@@ -97,21 +97,25 @@ impl SessionEngine {
             }
             ConnectionEvent::Echo { enabled, sga } => {
                 self.echo = Some(EchoMode { enabled, sga });
-                let mut actions = Vec::new();
                 if enabled && !sga {
-                    actions.push(ShellAction::Status(
-                        "server controls echo: masked input".to_owned(),
-                    ));
-                    actions.push(ShellAction::Secret(true));
+                    vec![
+                        ShellAction::Secret(true),
+                        ShellAction::CharacterMode(false),
+                        ShellAction::Status("server controls echo: masked input".to_owned()),
+                    ]
+                } else if enabled {
+                    vec![
+                        ShellAction::Secret(false),
+                        ShellAction::CharacterMode(true),
+                        ShellAction::Status("server controls echo (character mode)".to_owned()),
+                    ]
                 } else {
-                    actions.push(ShellAction::Status(if enabled {
-                        "server controls echo (character mode)".to_owned()
-                    } else {
-                        "echo returned to client".to_owned()
-                    }));
-                    actions.push(ShellAction::Secret(false));
+                    vec![
+                        ShellAction::Secret(false),
+                        ShellAction::CharacterMode(false),
+                        ShellAction::Status("echo returned to client".to_owned()),
+                    ]
                 }
-                actions
             }
             ConnectionEvent::Subnegotiation { option, payload } => {
                 self.last_option = Some(option);
@@ -251,8 +255,9 @@ mod tests {
                 sga: false,
             }),
             [
-                ShellAction::Status("server controls echo: masked input".to_owned()),
-                ShellAction::Secret(true)
+                ShellAction::Secret(true),
+                ShellAction::CharacterMode(false),
+                ShellAction::Status("server controls echo: masked input".to_owned())
             ]
         );
         assert_eq!(
@@ -268,8 +273,20 @@ mod tests {
                 sga: false,
             }),
             [
-                ShellAction::Status("echo returned to client".to_owned()),
-                ShellAction::Secret(false)
+                ShellAction::Secret(false),
+                ShellAction::CharacterMode(false),
+                ShellAction::Status("echo returned to client".to_owned())
+            ]
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Echo {
+                enabled: true,
+                sga: true,
+            }),
+            [
+                ShellAction::Secret(false),
+                ShellAction::CharacterMode(true),
+                ShellAction::Status("server controls echo (character mode)".to_owned())
             ]
         );
     }

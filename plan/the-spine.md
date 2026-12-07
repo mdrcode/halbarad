@@ -70,7 +70,7 @@ into a contracts crate then; do not create that crate before it is needed.
 
 | Contract | Owns | Must not know about |
 |---|---|---|
-| `MudConnection` | transport, telnet negotiation, byte-to-event decoding, line endings, resize, secret-line send policy | UI, game semantics, AI, persistence |
+| `MudConnection` | transport, telnet negotiation, byte-to-event decoding, line endings, raw-key send, resize, secret-line send policy | UI, game semantics, AI, persistence |
 | `MudEngine` | pure semantic state machine: apply events, produce actions | I/O, async, terminal, storage, providers |
 | `UserInterface` | terminal, input, rendering, run loop, composition | protocol internals, game rules, persistence schema |
 

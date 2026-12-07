@@ -35,6 +35,12 @@ pub trait MudConnection {
     /// Send one logical input line; the connection owns line endings.
     fn send_line(&mut self, line: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
+    /// Send raw terminal input bytes without adding line endings.
+    ///
+    /// Used by character-at-a-time mode. The connection still owns Telnet
+    /// escaping and any outgoing compression.
+    fn send_bytes(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
     /// Send a line that must not be echoed back by the adapter.
     ///
     /// A connection may still transmit it; this exists so local/demo adapters

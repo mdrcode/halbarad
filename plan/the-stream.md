@@ -1,8 +1,8 @@
 # The Stream — Main-Screen Renderer
 
-**Status:** design accepted; pinned dock, ANSI SGR, composer editing/history/paste/
-undo, stream buffering, scrollable help, resize redraw, generic TCP/Telnet shell
-implemented
+**Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
+editing/history/paste/undo, character-at-a-time mode, stream buffering,
+scrollable help, resize redraw, generic TCP/Telnet shell implemented
 **Last updated:** 2026-12-06
 **Implementation:** `crates/halbarad-renderer`, `crates/halbarad-telnet`,
 `src/shell.rs`, `src/tcp.rs`, `src/telnet.rs`
@@ -183,13 +183,14 @@ Implemented:
   are reset at their end so color cannot bleed across lines.
 - `Composer` state with Unicode-safe cursor movement, backspace/delete,
   home/end (Home/End and Ctrl-A/Ctrl-E), word movement/deletion,
-  delete-to-start/end, clear, and take. Rendering wraps the prompt and text and
-  returns a cursor relative to the composer's wrapped rows.
+  delete-to-start/end, clear, and take. It supports logical multiline text,
+  line-based up/down, and shift-arrow selection with replacement. Rendering
+  wraps each line, preserves the prompt only on the first row, and returns a
+  cursor relative to the wrapped rows.
 - `InputHistory` with Up/Down recall, draft preservation, and reset-on-record.
-- Bracketed-paste insertion that normalizes newlines/tabs to spaces and drops
-  other control characters.
-- Bounded composer undo/redo with cursor restoration and redo invalidation on
-  new edits.
+- Bracketed-paste insertion that preserves line breaks, normalizes carriage
+  returns, converts tabs to spaces, and drops other control characters.
+- Bounded composer undo/redo with cursor and selection restoration.
 - `StreamBuffer` that splits arbitrary chunks into complete lines and a partial
   tail; complete lines can settle into history while the tail stays live.
 - `HelpPane` with wrapping, open/close, viewport scrolling, and scroll clamping;
@@ -223,8 +224,9 @@ Implemented:
   `WONT ECHO` restores echo. Submissions bypass transcript, history, undo, and
   prompt history, use `send_secret`, and zeroize composer/line/encoded buffers.
   Demo adapters are silent for secret sends.
-- Character-at-a-time ECHO+SGA mode is tracked but not implemented; the shell
-  remains line-oriented.
+- Character-at-a-time ECHO+SGA mode: the composer is hidden and keys, arrows,
+  paste, and control characters are sent immediately through the connection.
+  Server echo remains terminal-owned.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -234,30 +236,33 @@ Implemented:
   - history appends with the dock present
   - dock shrink and stale-row clearing
   - interactive composer/help/submit with cursor placement
+  - multiline paste and submission
+  - character-at-a-time ECHO+SGA raw input
+  - resize growth/shrink and masked password input
 
 Current limitations: resize redraws the dock at the new bottom and scrolls
 history when the dock grows; terminal-owned history reflow remains
 terminal-specific. Styling is ANSI SGR plus OSC 8 hyperlink
 pass-through; semantic spans and markdown styling are not implemented. The
-composer is single-line (logically), without selection or multiline editing.
-Telnet covers core negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt
-replacement with
+composer supports multiline editing and in-composer selection; clipboard copy
+remains terminal-native. Telnet covers core negotiation, NAWS, TTYPE, GA prompt
+flushing, CR/ANSI prompt replacement with
 cursor positioning, wide cells, ECHO/SGA state, MCCP2 server-to-client
 decompression, MCCP3 client-to-server compression, typed MSDP/MSSP, and raw
-extension events; MXP/MSP/ZMP, CHARSET, LINEMODE, and character-at-a-time
-ECHO+SGA are not implemented. Secure input masks and zeroizes locally; a server that
+extension events; MXP/MSP/ZMP, CHARSET, LINEMODE are not implemented. Secure
+input masks and zeroizes locally; a server that
 ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
 line list. Verification is termlens PTY integration plus optional tmux/termless
 and manual native-terminal checks as documented in
-`plan/headless-harness.md`; real iTerm2, Terminal.app, tmux/screen, and ConPTY
-checks remain manual. The unpinned `Renderer` remains available but is not the
-production dock path.
+`plan/headless-harness.md` and `plan/compatibility-matrix.md`; native iTerm2,
+Terminal.app, tmux/screen, and ConPTY cells remain manual. The unpinned
+`Renderer` remains available but is not the production dock path.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
 - B-007 stateful engine; room/chat/game semantics still open.
-- B-003 renderer resize, now that termlens exists.
-- B-017 character-at-a-time mode; B-006 extension layers.
+- B-006 extension layers.
+- Native compatibility runs tracked in `plan/compatibility-matrix.md`.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
 deferred until the simple spike proves where it breaks.
@@ -401,3 +406,12 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Implemented resize redraw: dock reflow at the new size,
   history scrolled before dock growth, cursor clamped, and stale dock rows
   cleared. Termlens tests cover growth and shrink to the new bottom row.
+- **2026-12-06** — Added multiline composer and in-composer selection:
+  Shift/Alt-Enter and Ctrl-J newline insertion, line-based Home/End/Up/Down,
+  shift-arrow selection, selection-aware editing, selection rendering, and
+  multiline paste. Termlens covers paste and submission.
+- **2026-12-06** — Implemented character-at-a-time ECHO+SGA mode with raw
+  `send_bytes`, key/arrow/paste encoding, composer hiding, and an end-to-end
+  Telnet test that captures raw client keys.
+- **2026-12-06** — Added `plan/compatibility-matrix.md` with the terminal
+  matrix/runbook; termlens vt100 baseline passes, native rows remain manual.

@@ -1,7 +1,8 @@
 # Headless Terminal Harness
 
 **Status:** active
-**Related:** B-002, B-003, B-012; `plan/backlog.md`, `plan/the-stream.md`
+**Related:** B-002, B-003, B-012; `plan/backlog.md`, `plan/the-stream.md`,
+`plan/compatibility-matrix.md`
 
 ## Purpose
 
@@ -27,6 +28,8 @@ Coverage:
 - masked `/password` input not reaching the rendered screen
 - `/quit` exit status
 - resize growth/shrink with the dock at the new bottom and history retained
+- multiline paste rendering/submission
+- character-at-a-time ECHO+SGA raw key input
 
 Termlens is pinned to `=0.11.12` in `[dev-dependencies]`. It is test-only and
 must not enter the runtime dependency graph.

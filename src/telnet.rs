@@ -160,6 +160,13 @@ impl MudConnection for TelnetConnection {
         self.send_wire(line).await
     }
 
+    async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        let mut encoded = self.session.encode_client_data(bytes);
+        let result = self.write_outgoing(&encoded).await;
+        encoded.zeroize();
+        result
+    }
+
     async fn next_event(&mut self) -> Option<Self::Event> {
         loop {
             if let Some(event) = self.events.pop_front() {

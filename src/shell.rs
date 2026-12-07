@@ -11,8 +11,8 @@ use crossterm::event::{
 };
 use crossterm::terminal;
 use halbarad_renderer::{
-    Composer, CrosstermTerminal, HelpPane, InputHistory, LiveCursor, PinnedRenderer, StreamBuffer,
-    wrap_to_width,
+    Composer, ComposerView, CrosstermTerminal, HelpPane, InputHistory, LiveCursor, PinnedRenderer,
+    StreamBuffer, wrap_to_width,
 };
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
@@ -30,6 +30,8 @@ pub enum ShellAction {
     Prompt(String),
     ClearPrompt,
     Secret(bool),
+    /// Hide the composer and send input one keystroke at a time.
+    CharacterMode(bool),
     StreamChunk(String),
     EndStream,
     /// Send the supplied normal input line.
@@ -68,6 +70,10 @@ impl MudConnection for InMemoryConnection {
     }
 
     async fn send_secret(&mut self, _line: &str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    async fn send_bytes(&mut self, _bytes: &[u8]) -> Result<(), Self::Error> {
         Ok(())
     }
 
@@ -138,6 +144,7 @@ where
                 stream: StreamBuffer::new(),
                 server_prompt: None,
                 secret: false,
+                character_mode: false,
                 status: format!("connected: {endpoint}"),
             };
             let size = state.renderer.size();
@@ -179,6 +186,7 @@ struct ShellState {
     stream: StreamBuffer,
     server_prompt: Option<String>,
     secret: bool,
+    character_mode: bool,
     status: String,
 }
 
@@ -196,6 +204,14 @@ impl ShellState {
                 } else {
                     "secret input ended".to_owned()
                 };
+            }
+            ShellAction::CharacterMode(enabled) => {
+                self.character_mode = enabled;
+                if enabled {
+                    self.secret = false;
+                    self.composer.set_sensitive(false);
+                    self.composer.clear();
+                }
             }
             ShellAction::StreamChunk(chunk) => self.apply_stream_chunk(&chunk)?,
             ShellAction::EndStream => {
@@ -232,7 +248,12 @@ impl ShellState {
     fn compose(&mut self) -> (Vec<String>, LiveCursor) {
         let width = self.renderer.size().cols as usize;
         let prompt = if self.secret { SECRET_PROMPT } else { PROMPT };
-        let view = if self.secret {
+        let view = if self.character_mode {
+            ComposerView {
+                lines: Vec::new(),
+                cursor: LiveCursor { row: 0, col: 0 },
+            }
+        } else if self.secret {
             self.composer.render_masked(prompt, width, '*')
         } else {
             self.composer.render(prompt, width)
@@ -325,6 +346,38 @@ where
                         Event::Key(key) if key.kind == KeyEventKind::Press => {
                             dirty = true;
                             let control = key.modifiers.contains(KeyModifiers::CONTROL);
+                            let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+                            let alt = key.modifiers.contains(KeyModifiers::ALT);
+
+                            if state.character_mode {
+                                if control
+                                    && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+                                {
+                                    running = false;
+                                    break;
+                                }
+                                if key.code == KeyCode::F(1) {
+                                    state.help.toggle();
+                                    continue;
+                                }
+                                if state.help.is_open() {
+                                    match key.code {
+                                        KeyCode::PageUp => {
+                                            state.help.scroll_up(5);
+                                            continue;
+                                        }
+                                        KeyCode::PageDown => {
+                                            state.help.scroll_down(5);
+                                            continue;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                if let Some(bytes) = character_input(key.code, key.modifiers) {
+                                    connection.send_bytes(&bytes).await?;
+                                }
+                                continue;
+                            }
 
                             match key.code {
                                 KeyCode::Char('c') if control => running = false,
@@ -345,9 +398,14 @@ where
                                 KeyCode::Char('y') if control => {
                                     state.composer.redo();
                                 }
-                                KeyCode::Char(ch)
-                                    if !key.modifiers.contains(KeyModifiers::ALT) && !control =>
-                                {
+                                KeyCode::Char('j' | 'J') if control => {
+                                    state.composer.insert_char('\n');
+                                }
+                                KeyCode::Char('\n') => state.composer.insert_char('\n'),
+                                KeyCode::Enter if shift || alt => {
+                                    state.composer.insert_char('\n');
+                                }
+                                KeyCode::Char(ch) if !alt && !control => {
                                     state.composer.insert_char(ch);
                                 }
                                 KeyCode::Backspace => {
@@ -356,25 +414,46 @@ where
                                 KeyCode::Delete => {
                                     state.composer.delete();
                                 }
+                                KeyCode::Left if control && shift => {
+                                    state.composer.move_word_left_selecting()
+                                }
                                 KeyCode::Left if control => state.composer.move_word_left(),
+                                KeyCode::Left if shift => {
+                                    state.composer.move_left_selecting();
+                                }
                                 KeyCode::Left => {
                                     state.composer.move_left();
                                 }
+                                KeyCode::Right if control && shift => {
+                                    state.composer.move_word_right_selecting()
+                                }
                                 KeyCode::Right if control => state.composer.move_word_right(),
+                                KeyCode::Right if shift => {
+                                    state.composer.move_right_selecting();
+                                }
                                 KeyCode::Right => {
                                     state.composer.move_right();
                                 }
+                                KeyCode::Home if shift => state.composer.move_home_selecting(),
                                 KeyCode::Home => state.composer.move_home(),
+                                KeyCode::End if shift => state.composer.move_end_selecting(),
                                 KeyCode::End => state.composer.move_end(),
                                 KeyCode::Up if !state.secret => {
-                                    if let Some(text) =
-                                        state.history.previous_entry(state.composer.text())
+                                    if shift {
+                                        state.composer.move_up_selecting();
+                                    } else if !state.composer.move_up()
+                                        && let Some(text) =
+                                            state.history.previous_entry(state.composer.text())
                                     {
                                         state.composer.set_text(&text);
                                     }
                                 }
                                 KeyCode::Down if !state.secret => {
-                                    if let Some(text) = state.history.next_entry() {
+                                    if shift {
+                                        state.composer.move_down_selecting();
+                                    } else if !state.composer.move_down()
+                                        && let Some(text) = state.history.next_entry()
+                                    {
                                         state.composer.set_text(&text);
                                     }
                                 }
@@ -390,6 +469,8 @@ where
                                         state.secret = false;
                                         state.composer.set_sensitive(false);
                                         state.status = "password input cancelled".to_owned();
+                                    } else if state.composer.selection_range().is_some() {
+                                        state.composer.clear_selection();
                                     } else {
                                         state.composer.clear();
                                     }
@@ -461,7 +542,11 @@ where
                             }
                         }
                         Event::Paste(text) => {
-                            state.composer.insert_paste(&text);
+                            if state.character_mode {
+                                connection.send_bytes(text.as_bytes()).await?;
+                            } else {
+                                state.composer.insert_paste(&text);
+                            }
                             dirty = true;
                         }
                         Event::Resize(cols, rows) => {
@@ -489,10 +574,49 @@ where
     Ok(())
 }
 
+fn character_input(code: KeyCode, modifiers: KeyModifiers) -> Option<Vec<u8>> {
+    let control = modifiers.contains(KeyModifiers::CONTROL);
+    match code {
+        KeyCode::Char(ch) if control => {
+            let lower = ch.to_ascii_lowercase();
+            lower
+                .is_ascii_lowercase()
+                .then(|| vec![(lower as u8) & 0x1f])
+        }
+        KeyCode::Char(ch) => {
+            let mut bytes = Vec::new();
+            if modifiers.contains(KeyModifiers::ALT) {
+                bytes.push(0x1b);
+            }
+            let mut buffer = [0u8; 4];
+            bytes.extend_from_slice(ch.encode_utf8(&mut buffer).as_bytes());
+            Some(bytes)
+        }
+        KeyCode::Enter => Some(b"\r\n".to_vec()),
+        KeyCode::Tab => Some(vec![b'\t']),
+        KeyCode::Backspace => Some(vec![0x7f]),
+        KeyCode::Esc => Some(vec![0x1b]),
+        KeyCode::Left => Some(b"\x1b[D".to_vec()),
+        KeyCode::Right => Some(b"\x1b[C".to_vec()),
+        KeyCode::Up => Some(b"\x1b[A".to_vec()),
+        KeyCode::Down => Some(b"\x1b[B".to_vec()),
+        KeyCode::Home => Some(b"\x1b[H".to_vec()),
+        KeyCode::End => Some(b"\x1b[F".to_vec()),
+        KeyCode::Delete => Some(b"\x1b[3~".to_vec()),
+        KeyCode::Insert => Some(b"\x1b[2~".to_vec()),
+        KeyCode::PageUp => Some(b"\x1b[5~".to_vec()),
+        KeyCode::PageDown => Some(b"\x1b[6~".to_vec()),
+        _ => None,
+    }
+}
+
 fn help_lines() -> Vec<String> {
     vec![
         "\x1b[1mKey bindings\x1b[0m".to_owned(),
         "Enter           submit; blank line; /stream [count]".to_owned(),
+        "Shift/Alt-Enter newline; Ctrl-J newline".to_owned(),
+        "Shift-arrows    extend selection".to_owned(),
+        "Shift-Home/End  extend selection".to_owned(),
         "/password       masked secret input".to_owned(),
         "Left/Right      move cursor".to_owned(),
         "Ctrl-Left/Right move by word".to_owned(),
@@ -532,6 +656,35 @@ impl Drop for TerminalGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_character_mode_input() {
+        assert_eq!(
+            character_input(KeyCode::Char('a'), KeyModifiers::NONE),
+            Some(b"a".to_vec())
+        );
+        assert_eq!(
+            character_input(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            Some(vec![3])
+        );
+        assert_eq!(
+            character_input(KeyCode::Enter, KeyModifiers::NONE),
+            Some(b"\r\n".to_vec())
+        );
+        assert_eq!(
+            character_input(KeyCode::Backspace, KeyModifiers::NONE),
+            Some(vec![0x7f])
+        );
+        assert_eq!(
+            character_input(KeyCode::Up, KeyModifiers::NONE),
+            Some(b"\x1b[A".to_vec())
+        );
+        assert_eq!(
+            character_input(KeyCode::Char('x'), KeyModifiers::ALT),
+            Some(b"\x1bx".to_vec())
+        );
+        assert_eq!(character_input(KeyCode::F(2), KeyModifiers::NONE), None);
+    }
 
     #[tokio::test]
     async fn in_memory_connection_echoes() {

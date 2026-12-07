@@ -82,3 +82,76 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
     assert!(terminal.wait_exit()?.success());
     Ok(())
 }
+
+#[test]
+fn multiline_paste_renders_and_submits() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.paste("first line\nsecond line")?;
+    terminal
+        .wait_until(|screen| screen.contains("first line") && screen.contains("second line"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: first line"))?;
+    assert!(terminal.screen().full_text().contains("second line"));
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn character_mode_sends_raw_keys() -> termlens::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (sender, received) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(&[255, 251, 1, 255, 251, 3]).unwrap(); // WILL ECHO, WILL SGA
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .unwrap();
+
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 256];
+        let deadline = Instant::now() + StdDuration::from_secs(5);
+        while Instant::now() < deadline {
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    bytes.extend_from_slice(&buffer[..read]);
+                    if bytes.windows(3).any(|window| window == b"abc") {
+                        break;
+                    }
+                }
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+        sender.send(bytes).unwrap();
+    });
+
+    let endpoint = address.to_string();
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("character mode"))?;
+    terminal.send_str("abc")?;
+    let bytes = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(bytes.windows(3).any(|window| window == b"abc"));
+    assert!(terminal.wait_exit()?.success());
+    server.join().unwrap();
+    Ok(())
+}

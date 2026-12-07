@@ -52,6 +52,19 @@ impl MudConnection for TcpConnection {
         self.send_line(line).await
     }
 
+    async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        let Some(reader) = self.stream.as_mut() else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "TCP connection is not open",
+            ));
+        };
+        let stream = reader.get_mut();
+        stream.write_all(bytes).await?;
+        stream.flush().await?;
+        Ok(())
+    }
+
     async fn next_event(&mut self) -> Option<Self::Event> {
         if let Some(line) = take_line(&mut self.pending) {
             return Some(ConnectionEvent::Line(line));

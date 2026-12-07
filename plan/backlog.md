@@ -18,7 +18,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-014 | Bare-enter flush of trailing partial line | done | P0 | — | Empty submit commits the pending prompt line before sending CRLF. |
 | B-015 | Secure masked password input | done | P0 | — | Auto/`/password`, masked composer, no history/transcript, secret send path, zeroization; ECHO negotiation also drives masking. |
 | B-016 | Telnet ECHO-driven secret mode | done | P0 | B-015 | Accept WILL ECHO, emit echo/SGA state, mask line-mode server-owned echo, restore on WONT ECHO. |
-| B-017 | Character-at-a-time ECHO+SGA mode | queued | P1 | B-016 | Current shell remains line-oriented; per-keystroke mode is not implemented. |
+| B-017 | Character-at-a-time ECHO+SGA mode | done | P1 | B-016 | Raw key send path, composer hidden, key/arrow/paste encoding, termlens ECHO+SGA test. |
 | B-002 | Headless real-terminal test harness | done | P0 | — | Termlens PTY integration tests; tmux/termless/native-GUI plan in `plan/headless-harness.md`. |
 | B-003 | Renderer resize policy and cursor anchoring | done | P1 | B-002 | Bottom-anchored dock redraw; history scrolled before dock growth; cursor clamped; termlens resize tests. |
 | B-004 | MCCP2 decompression | done | P1 | — | Server-to-client zlib stream with stream-end fallback; MCCP3 is client-to-server and tracked separately. |
@@ -26,16 +26,16 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-005 | Typed MSDP/MSSP decoding | done | P1 | — | MSDP scalars/tables/arrays/value lists and MSSP repeated variables; `SessionEngine` stores decoded state. |
 | B-006 | MXP/MSP/ZMP/CHARSET/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` owns readiness, ECHO/SGA, password prompts, GMCP/MSDP/MSSP, and local input/submit policy; room/chat/game semantics remain. |
-| B-008 | Multiline composer and selection | queued | P2 | — | Current composer is logically single-line. |
+| B-008 | Multiline composer and selection | done | P2 | — | Line-based editing, newline paste, shift-arrow selection, selection-aware editing and rendering. |
 | B-009 | OSC 8 hyperlinks | done | P2 | — | Links pass through wrapping and history; Markdown styling split to B-020. |
 | B-020 | Markdown styling | deferred | P2 | B-009 | Tracked; semantic spans and markdown rendering are not implemented. |
 | B-010 | Production tabbed/HUD help and overlays | deferred | P2 | B-003 | Generic scrolling help exists; large views need alternate-screen overlays. |
 | B-011 | AI transport and stream integration | deferred | P2 | B-007 | `StreamBuffer` exists; no model transport yet. |
-| B-012 | Terminal compatibility matrix | queued | P1 | B-002 | Use termless/native/manual matrix in `plan/headless-harness.md`. |
+| B-012 | Terminal compatibility matrix | done | P1 | B-002 | Matrix and runbook in `plan/compatibility-matrix.md`; automated vt100 pass, native rows pending manual runs. |
 
 ## Near-term order
 
 1. B-007 engine continuation.
-2. B-017 character-at-a-time mode.
-3. B-006 extension layers; B-012 compatibility matrix.
-4. B-008 multiline composer; B-020 Markdown deferred.
+2. B-006 extension layers.
+3. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+   `plan/compatibility-matrix.md`.

@@ -20,6 +20,10 @@ impl MudConnection for MockConnection {
         Ok(())
     }
 
+    async fn send_bytes(&mut self, _bytes: &[u8]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     async fn next_event(&mut self) -> Option<Self::Event> {
         None
     }
