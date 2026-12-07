@@ -221,8 +221,8 @@ impl ShellState {
         )
     }
 
-    pub(super) fn prompt_text(&self) -> String {
-        self.expand(&self.config.prompt)
+    pub(super) fn input_leader_text(&self) -> String {
+        self.expand(&self.config.input_leader)
     }
 
     fn status_text(&self) -> String {
@@ -246,10 +246,10 @@ impl ShellState {
     pub(super) fn compose(&mut self) -> DockView {
         let size = self.renderer.size();
         let width = size.cols as usize;
-        let prompt = if self.secret {
-            self.expand(&self.config.secret_prompt)
+        let leader = if self.secret {
+            self.expand(&self.config.secret_leader)
         } else {
-            self.prompt_text()
+            self.input_leader_text()
         };
         let composer = if self.character_mode {
             ComposerView {
@@ -257,9 +257,9 @@ impl ShellState {
                 cursor: LiveCursor { row: 0, col: 0 },
             }
         } else if self.secret {
-            self.composer.render_masked(&prompt, width, '*')
+            self.composer.render_masked(&leader, width, '*')
         } else {
-            self.composer.render(&prompt, width)
+            self.composer.render(&leader, width)
         };
         let status = self.status_text();
         let mut right = self.expand(&self.config.chrome.right);

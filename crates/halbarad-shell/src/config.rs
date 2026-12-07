@@ -5,8 +5,10 @@
 /// Templates support `{endpoint}`, `{status}`, `{mode}`, and `{prompt}` placeholders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellConfig {
-    pub prompt: String,
-    pub secret_prompt: String,
+    /// Local leader shown before idle input.
+    pub input_leader: String,
+    /// Local leader shown before secret input.
+    pub secret_leader: String,
     /// Frames for the dock spinner shown while the server is not ready for input.
     /// An empty list disables the indicator.
     pub busy_frames: Vec<String>,
@@ -19,8 +21,8 @@ pub struct ShellConfig {
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
-            prompt: "\x1b[36m>\x1b[0m ".to_owned(),
-            secret_prompt: "\x1b[35mpassword>\x1b[0m ".to_owned(),
+            input_leader: "\x1b[36m>\x1b[0m ".to_owned(),
+            secret_leader: "\x1b[35mpassword>\x1b[0m ".to_owned(),
             busy_frames: ["◉···", "·◉··", "··◉·", "···◉", "··◉·", "·◉··"]
                 .into_iter()
                 .map(str::to_owned)

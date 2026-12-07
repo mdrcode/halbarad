@@ -465,14 +465,14 @@ impl Composer {
         true
     }
 
-    /// Render the prompt and composer text, returning wrapped lines and the
-    /// cursor relative to those lines.
-    pub fn render(&self, prompt: &str, width: usize) -> ComposerView {
-        self.render_text(prompt, width, &self.text, self.cursor)
+    /// Render the input leader and composer text, returning wrapped lines and
+    /// the cursor relative to those lines.
+    pub fn render(&self, leader: &str, width: usize) -> ComposerView {
+        self.render_text(leader, width, &self.text, self.cursor)
     }
 
     /// Render a masked version without exposing the underlying text.
-    pub fn render_masked(&self, prompt: &str, width: usize, mask: char) -> ComposerView {
+    pub fn render_masked(&self, leader: &str, width: usize, mask: char) -> ComposerView {
         let visible = self
             .text
             .chars()
@@ -484,10 +484,10 @@ impl Composer {
             .nth(cursor_chars)
             .map(|(index, _)| index)
             .unwrap_or(visible.len());
-        self.render_text(prompt, width, &visible, cursor)
+        self.render_text(leader, width, &visible, cursor)
     }
 
-    fn render_text(&self, prompt: &str, width: usize, text: &str, cursor: usize) -> ComposerView {
+    fn render_text(&self, leader: &str, width: usize, text: &str, cursor: usize) -> ComposerView {
         let selection = self.selection_range();
         let mut lines = Vec::new();
         let mut cursor_row = 0;
@@ -496,7 +496,7 @@ impl Composer {
 
         for (index, line) in text.split('\n').enumerate() {
             let line_end = line_start + line.len();
-            let prefix = if index == 0 { prompt } else { "" };
+            let prefix = if index == 0 { leader } else { "" };
             let display = self.decorate_line(line, line_start, selection.as_ref());
             let full = format!("{prefix}{display}");
             let base_row = lines.len();
