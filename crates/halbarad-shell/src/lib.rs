@@ -1,5 +1,6 @@
 mod config;
 mod keymap;
+mod prompt;
 mod raw_input;
 mod run;
 mod state;

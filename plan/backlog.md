@@ -31,7 +31,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-029 | GMCP gameplay packages | queued | P1 | B-028 | Decode and surface `Char`, `Room`, `Comm`, and related packages; advertise only implemented modules. |
 | B-030 | Extract input model from renderer | done | P2 | — | `halbarad-input` owns `Composer`, `ComposerView`, `InputHistory`, `LiveCursor`, and text metrics; renderer and shell consume it without a cycle. |
 | B-031 | Move raw key encoding into shell | done | P2 | B-030 | `character_input` now lives beside `keymap`; renderer no longer exports terminal key bytes. |
-| B-032 | Split ShellState by responsibility | queued | P2 | B-031 | Separate render/composition state from session/input state before completion and macros grow `ShellState`. |
+| B-032 | Split ShellState by responsibility | active | P2 | B-031 | Prompt tracking now lives in `prompt.rs`; remaining work is separating render/composition state from session/input state before completion and macros grow `ShellState`. |
 | B-033 | Type engine-to-shell presentation actions | queued | P2 | — | Replace display strings in `ShellAction::Status` and similar paths with typed events so shell owns wording and presentation. |
 | B-034 | Decide legacy Renderer and StreamBuffer ownership | done | P2 | B-030 | Retired the unused `Renderer` and moved `StreamBuffer` into shell; renderer now owns only production drawing primitives. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |

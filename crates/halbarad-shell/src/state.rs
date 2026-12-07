@@ -8,11 +8,11 @@ use halbarad_renderer::{
 
 use super::stream::StreamBuffer;
 
-use halbarad_connection::Prompt;
 use halbarad_engine::{PromptEchoPolicy, ShellAction};
 
 use super::config::{ShellConfig, expand_template};
 use super::keymap::InputAction;
+use super::prompt::{LivePrompt, PromptTracker};
 
 const BUSY_TICKS_PER_FRAME: u8 = 8;
 
@@ -21,48 +21,6 @@ pub(super) enum InputOutcome {
     Continue,
     Quit,
     Submit,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct LivePrompt {
-    text: String,
-    generation: u64,
-}
-
-#[derive(Debug, Default)]
-struct PromptTracker {
-    live: Option<LivePrompt>,
-    committed: Option<u64>,
-}
-
-impl PromptTracker {
-    fn receive(&mut self, prompt: Prompt) {
-        if self.committed == Some(prompt.generation) {
-            return;
-        }
-        self.live = Some(LivePrompt {
-            text: prompt.text,
-            generation: prompt.generation,
-        });
-    }
-
-    fn take(&mut self) -> Option<LivePrompt> {
-        let prompt = self.live.take()?;
-        self.committed = Some(prompt.generation);
-        Some(prompt)
-    }
-
-    fn is_committed(&self, generation: u64) -> bool {
-        self.committed == Some(generation)
-    }
-
-    fn clear(&mut self) {
-        self.live = None;
-    }
-
-    fn text(&self) -> Option<&str> {
-        self.live.as_ref().map(|prompt| prompt.text.as_str())
-    }
 }
 
 pub(super) struct ShellState {
@@ -472,29 +430,6 @@ pub(super) fn echo_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn prompt_tracker_suppresses_only_the_committed_generation() {
-        let mut tracker = PromptTracker::default();
-        let prompt = |generation| Prompt {
-            text: "HP: 100>".to_owned(),
-            generation,
-        };
-
-        tracker.receive(prompt(4));
-        assert_eq!(tracker.text(), Some("HP: 100>"));
-
-        let live = tracker.take().unwrap();
-        assert_eq!(live.generation, 4);
-        assert!(tracker.is_committed(4));
-        assert!(!tracker.is_committed(5));
-
-        tracker.receive(prompt(4));
-        assert_eq!(tracker.text(), None);
-
-        tracker.receive(prompt(5));
-        assert_eq!(tracker.text(), Some("HP: 100>"));
-    }
 
     #[test]
     fn compound_input_splits_trimmed_nonempty_segments() {
