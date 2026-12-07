@@ -9,6 +9,7 @@ use crate::text::{display_width, right_align, wrap_to_width};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockChrome {
     pub blank_before: bool,
+    pub bottom_rule: bool,
     pub fill: String,
     pub left: String,
     pub center: String,
@@ -20,6 +21,7 @@ impl Default for DockChrome {
     fn default() -> Self {
         Self {
             blank_before: true,
+            bottom_rule: true,
             fill: "─".to_owned(),
             left: String::new(),
             center: String::new(),
@@ -57,9 +59,14 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
         wrap_to_width(content.stream_partial, width)
     };
     let rule = render_rule(width, &content.chrome);
+    let bottom_rule = content
+        .chrome
+        .bottom_rule
+        .then(|| render_plain_rule(width, &content.chrome));
     let chrome_rows = usize::from(content.chrome.blank_before) + 1;
+    let bottom_rows = usize::from(content.chrome.bottom_rule);
 
-    let reserved = stream_rows.len() + chrome_rows + content.composer.lines.len() + 1;
+    let reserved = stream_rows.len() + chrome_rows + content.composer.lines.len() + bottom_rows + 1;
     let max_help = height.saturating_sub(reserved + 1);
     let help_rows = content.help.render(width, max_help);
 
@@ -81,6 +88,9 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
     }
     lines.push(rule);
     lines.extend(content.composer.lines);
+    if let Some(bottom_rule) = bottom_rule {
+        lines.push(bottom_rule);
+    }
     lines.push(right_align(content.status, width));
 
     DockView {
@@ -90,6 +100,21 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
             col: cursor_col as u16,
         },
     }
+}
+
+fn render_plain_rule(width: usize, chrome: &DockChrome) -> String {
+    render_rule(
+        width,
+        &DockChrome {
+            blank_before: false,
+            bottom_rule: false,
+            fill: chrome.fill.clone(),
+            left: String::new(),
+            center: String::new(),
+            right: String::new(),
+            style: chrome.style.clone(),
+        },
+    )
 }
 
 fn render_rule(width: usize, chrome: &DockChrome) -> String {
@@ -170,6 +195,7 @@ mod tests {
     fn chrome(left: &str) -> DockChrome {
         DockChrome {
             blank_before: false,
+            bottom_rule: false,
             left: left.to_owned(),
             style: String::new(),
             ..DockChrome::default()
@@ -226,6 +252,33 @@ mod tests {
         assert!(rule.starts_with("server> "));
         assert!(!rule.starts_with("\x1b[2m"));
         assert!(rule.contains("\x1b[2m"));
+    }
+
+    #[test]
+    fn bottom_rule_sits_between_input_and_status() {
+        let mut help = HelpPane::new(Vec::new());
+        let view = render_dock(
+            20,
+            10,
+            DockContent {
+                stream_partial: "",
+                help: &mut help,
+                composer: composer(),
+                status: "ready",
+                character_mode: false,
+                chrome: DockChrome {
+                    blank_before: false,
+                    bottom_rule: true,
+                    left: "server>".to_owned(),
+                    style: String::new(),
+                    ..DockChrome::default()
+                },
+            },
+        );
+        assert!(view.lines[0].starts_with("server>"));
+        assert_eq!(view.lines[1], "input");
+        assert!(view.lines[2].starts_with("─"));
+        assert!(view.lines[3].ends_with("ready"));
     }
 
     #[test]

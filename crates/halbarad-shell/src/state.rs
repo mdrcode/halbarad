@@ -214,6 +214,7 @@ impl ShellState {
         let status = self.status_text();
         let chrome = DockChrome {
             blank_before: self.config.chrome.blank_before,
+            bottom_rule: self.config.chrome.bottom_rule,
             fill: self.config.chrome.fill.clone(),
             left: self.expand(&self.config.chrome.left),
             center: self.expand(&self.config.chrome.center),
