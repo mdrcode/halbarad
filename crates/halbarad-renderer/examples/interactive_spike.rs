@@ -1,10 +1,12 @@
-use std::io;
-
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
-use halbarad_renderer::{CrosstermTerminal, LiveCursor, Renderer, display_width, wrap_to_width};
+use halbarad_renderer::{
+    CrosstermTerminal, LiveCursor, PinnedRenderer, display_width, wrap_to_width,
+};
 
-fn main() -> io::Result<()> {
+type AppResult = Result<(), Box<dyn std::error::Error>>;
+
+fn main() -> AppResult {
     terminal::enable_raw_mode()?;
     let result = run();
     let restore = terminal::disable_raw_mode();
@@ -14,8 +16,8 @@ fn main() -> io::Result<()> {
     result
 }
 
-fn run() -> io::Result<()> {
-    let mut renderer = Renderer::new(CrosstermTerminal::new())?;
+fn run() -> AppResult {
+    let mut renderer = PinnedRenderer::new(CrosstermTerminal::new())?;
     renderer.push_history(&[
         "Halbarad renderer spike".to_owned(),
         "Enter submits; F1 toggles help; Ctrl-C quits.".to_owned(),
@@ -27,15 +29,15 @@ fn run() -> io::Result<()> {
 
     let result = interactive(&mut renderer, &mut input, &mut help);
 
-    let _ = renderer.set_live(Vec::new());
+    let _ = renderer.clear_live();
     result
 }
 
 fn interactive(
-    renderer: &mut Renderer<CrosstermTerminal>,
+    renderer: &mut PinnedRenderer<CrosstermTerminal>,
     input: &mut String,
     help: &mut bool,
-) -> io::Result<()> {
+) -> AppResult {
     loop {
         let (live, cursor) = compose(renderer, input, *help);
         renderer.set_live_with_cursor(live, cursor)?;
@@ -81,7 +83,7 @@ fn interactive(
 }
 
 fn compose(
-    renderer: &Renderer<CrosstermTerminal>,
+    renderer: &PinnedRenderer<CrosstermTerminal>,
     input: &str,
     help: bool,
 ) -> (Vec<String>, LiveCursor) {

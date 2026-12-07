@@ -1,7 +1,7 @@
 # The Stream — Main-Screen Renderer
 
-**Status:** design accepted; renderer core and interactive spike implemented;
-fixed dock/resize pending
+**Status:** design accepted; pinned dock implemented; resize/styling/app
+integration pending
 **Last updated:** 2026-12-06
 **Implementation:** `crates/halbarad-renderer`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
@@ -162,31 +162,42 @@ The two are related, not identical.
 `crates/halbarad-renderer` is an implementation crate behind `UserInterface`. It
 does not depend on the app or The Spine contracts.
 
-Initial foundation (implemented):
+Implemented:
 
 - `Terminal` trait: size, write bytes, flush.
 - `CrosstermTerminal` backend using stdout.
 - Width helpers backed by `unicode-width`.
 - Synchronized-output constants.
-- Append-only history writer: final lines are written once and become
-  terminal-owned scrollback.
-- Reflowable live tail: clear/redraw from the tail start, wrap lines to the
-  terminal width with accurate row counts, and clear old rows when it shrinks.
-- Relative live cursor placement, preserved across history appends.
-- Byte-level unit tests plus real PTY smoke checks: a fixed scrollback spike and
-  an interactive composer/help/submit spike.
+- `PinnedRenderer`: fixed bottom dock, row-accounted history, full-screen
+  scrolling into native scrollback, dock growth/shrink, and absolute cursor
+  placement inside the dock.
+- `Renderer`: unpinned inline history/live-tail path retained as a fallback and
+  comparison point.
+- History lines are wrapped into physical rows before accounting, so long
+  history lines cannot silently consume dock rows.
+- Dock growth scrolls finished history off the top before drawing the new dock;
+  a dock that would fill the screen is rejected.
+- Startup resets the scroll region and clears only the visible screen.
+- Byte-level unit tests plus real PTY checks:
+  - fixed dock at the bottom under normal content
+  - dock growth with tall help and no lost history
+  - history appends with the dock present
+  - dock shrink and stale-row clearing
+  - interactive composer/help/submit with cursor placement
 
-Current limitations: the live tail is the last part of the document, not pinned
-to the bottom of the screen when content is short. Terminal resize handling is
-not implemented; the renderer captures its initial size. Fixed bottom docking,
-resize policy, and cursor anchoring remain part of the spike.
+Current limitations: terminal resize handling is not implemented; the renderer
+captures its initial size. Rendering is plain text; ANSI styling and ANSI-aware
+width accounting are not implemented. Streaming output that settles into
+history and the production help pane are not implemented yet. Verification is
+PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY checks remain. The
+unpinned `Renderer` remains available but is not the production dock path.
 
 Next implementation work:
 
-- Fixed bottom dock / screen anchoring.
-- Help pane as dock/HUD.
+- Resize policy and cursor anchoring.
+- Styled/ANSI-aware lines and width accounting.
 - Streaming live tail that settles into history.
-- Resize policy and replay/anchor recovery.
+- Production help pane and dock composition.
 - Temporary alternate-screen layers.
 - App integration behind `UserInterface`.
 
@@ -241,3 +252,9 @@ deferred until the simple spike proves where it breaks.
   history reached scrollback, old live rows were cleared, the cursor stayed in
   the composer, help toggled by changing live height, and submitted input
   persisted after the live tail was cleared.
+- **2026-12-06** — Implemented `PinnedRenderer`: row-accounted history, a dock
+  anchored to the bottom, full-screen scroll into native scrollback, dock
+  growth/shrink without overwriting history, and cursor placement inside the
+  dock. PTY stress check passed with 18 history rows, a growth to five dock rows,
+  three appended rows, and a shrink back to one row; no history was lost and no
+  stale dock rows remained.

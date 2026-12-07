@@ -6,10 +6,12 @@
 //!
 //! It must not depend on the application, MUD protocol, AI, or persistence.
 
+pub mod pinned;
 pub mod renderer;
 pub mod terminal;
 pub mod text;
 
+pub use pinned::{PinnedError, PinnedRenderer};
 pub use renderer::{LiveCursor, Renderer};
 pub use terminal::{CrosstermTerminal, Size, Terminal};
 pub use text::{display_width, truncate_to_width, wrap_to_width};
