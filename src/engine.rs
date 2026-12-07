@@ -1,13 +1,9 @@
-use std::fmt::Write as _;
-
 use halbarad_telnet::TelnetOption;
 use halbarad_telnet::extensions::{gmcp, msdp, mssp};
 
 use crate::component_traits::MudEngine;
 use crate::events::{ConnectionEvent, EngineEvent, PromptEchoPolicy};
 use crate::shell::ShellAction;
-
-const MAX_BULK_LINES: usize = 100_000;
 
 /// Stateful connection/session engine.
 ///
@@ -236,47 +232,8 @@ impl SessionEngine {
         if line == "/quit" {
             return vec![ShellAction::Quit];
         }
-        if line == "/stream" {
-            let mut actions = [
-                "Hello ",
-                "from ",
-                "the in-memory connection.\n",
-                "Partial tail stays live.",
-            ]
-            .into_iter()
-            .map(|chunk| ShellAction::StreamChunk(chunk.to_owned()))
-            .collect::<Vec<_>>();
-            actions.push(ShellAction::Status(
-                "demo stream: partial tail live".to_owned(),
-            ));
-            return actions;
-        }
-        if let Some(rest) = line.strip_prefix("/stream ") {
-            return match rest.trim().parse::<usize>() {
-                Ok(count) if count > 0 => {
-                    let requested = count;
-                    let count = count.min(MAX_BULK_LINES);
-                    vec![
-                        ShellAction::StreamChunk(bulk_text(count)),
-                        ShellAction::Status(format!(
-                            "bulk stream: {count} lines{}",
-                            if requested > count { " (capped)" } else { "" }
-                        )),
-                    ]
-                }
-                _ => vec![ShellAction::Status("usage: /stream [count]".to_owned())],
-            };
-        }
         vec![ShellAction::SubmitInput(line.to_owned())]
     }
-}
-
-fn bulk_text(count: usize) -> String {
-    let mut text = String::with_capacity(count * 32);
-    for index in 0..count {
-        let _ = writeln!(text, "stream {index:05} | bulk scroll test");
-    }
-    text
 }
 
 fn is_secret_prompt(text: &str) -> bool {
@@ -530,34 +487,6 @@ mod tests {
             engine.apply(EngineEvent::SecretInput),
             [ShellAction::SubmitSecret]
         );
-    }
-
-    #[test]
-    fn stream_commands_emit_chunks() {
-        let mut engine = SessionEngine::new();
-        let actions = engine.apply(EngineEvent::Input("/stream 3".to_owned()));
-        assert!(matches!(
-            &actions[0],
-            ShellAction::StreamChunk(chunk)
-                if chunk.lines().count() == 3
-                    && chunk.starts_with("stream 00000 | bulk scroll test\n")
-        ));
-        assert_eq!(
-            actions[1],
-            ShellAction::Status("bulk stream: 3 lines".to_owned())
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/stream nope".to_owned())),
-            [ShellAction::Status("usage: /stream [count]".to_owned())]
-        );
-    }
-
-    #[test]
-    fn bulk_text_generates_requested_lines() {
-        let text = bulk_text(500);
-        assert_eq!(text.lines().count(), 500);
-        assert!(text.starts_with("stream 00000 | bulk scroll test\n"));
-        assert!(text.ends_with("stream 00499 | bulk scroll test\n"));
     }
 
     #[test]

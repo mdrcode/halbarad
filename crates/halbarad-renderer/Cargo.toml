@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-crossterm.workspace = true
+crossterm = { workspace = true, features = ["events", "bracketed-paste"] }
 unicode-width.workspace = true
 zeroize.workspace = true
 

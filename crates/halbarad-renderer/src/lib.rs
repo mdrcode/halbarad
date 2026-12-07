@@ -9,6 +9,8 @@
 pub mod composer;
 pub mod help;
 pub mod history;
+pub mod input;
+pub mod lifecycle;
 pub mod pinned;
 pub mod renderer;
 pub mod stream;
@@ -18,6 +20,8 @@ pub mod text;
 pub use composer::{Composer, ComposerView};
 pub use help::HelpPane;
 pub use history::InputHistory;
+pub use input::character_input;
+pub use lifecycle::TerminalGuard;
 pub use pinned::{PinnedError, PinnedRenderer};
 pub use renderer::{LiveCursor, Renderer};
 pub use stream::StreamBuffer;

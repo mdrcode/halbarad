@@ -54,9 +54,9 @@ contracts, MUD protocol, AI, or persistence. It is not a contract in The Spine.
 Connections emit typed `ConnectionEvent`s: completed lines, live GA prompts,
 ready-for-input signals, and raw extension subnegotiations.
 
-`InMemoryConnection` is the local demo transport. `SessionEngine` is the
-stateful session/action engine for readiness, ECHO/SGA, password prompts, GMCP,
-MSDP/MSSP, and local input/submit policy. The shell wraps connection events as
+`InMemoryConnection` and `DemoEngine` are the local demo transport/policy.
+`SessionEngine` is the stateful session/action engine for readiness, ECHO/SGA,
+password prompts, GMCP, MSDP/MSSP, and real local input/submit policy. The shell wraps connection events as
 `EngineEvent::Connection` and feeds submitted input as `EngineEvent::Input` or
 `EngineEvent::SecretInput`. `TcpConnection` is raw CRLF text; `TelnetConnection`
 uses the `halbarad-telnet` codec/session for negotiation, NAWS, terminal type,

@@ -196,14 +196,17 @@ Implemented:
 - `HelpPane` with wrapping, open/close, viewport scrolling, and scroll clamping;
   the compose path reserves rows for the composer and status before handing the
   remaining height to help.
-- `TerminalShell` implements `UserInterface` and owns terminal lifecycle,
+- `TerminalShell` implements `UserInterface` and owns the shell entrypoint,
   the render/input loop, dock composition, and a tokio-driven connection loop.
-  It is generic over `MudConnection`/`MudEngine` with `ShellAction` as the
-  engine-action vocabulary.
-- `InMemoryConnection` remains the local demo transport.
+  The shell is split into `actions`, `state`, and `run`; terminal lifecycle
+  and character-key encoding live in `halbarad-renderer`.
+- The shell is generic over `MudConnection`/`MudEngine` with `ShellAction` as
+  the engine-action vocabulary.
+- `InMemoryConnection` and `DemoEngine` live in `src/demo.rs`; the demo engine
+  owns `/stream` and otherwise delegates to `SessionEngine`.
 - `SessionEngine` is the stateful session/action engine: it owns readiness,
-  ECHO/SGA mode, password-prompt policy, GMCP/MSDP/MSSP state, and local
-  input/submit policy (`/password`, `/stream`, `/quit`), and emits
+  ECHO/SGA mode, password-prompt policy, GMCP/MSDP/MSSP state, and real local
+  input/submit policy (`/password`, `/prompt-echo`, `/quit`), and emits
   `ShellAction`s. Room/chat/game semantics remain future work.
 - `TcpConnection` is a plain-text CRLF line adapter.
 - `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
@@ -407,6 +410,10 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Moved local input policy into `SessionEngine`: `/password`,
   `/stream`, `/quit`, normal submissions, and secret submission are engine
   actions. PTY check confirmed echo, stream, masked secret, and quit paths.
+- **2026-12-06** — Separated demo behavior from session policy: `/stream`,
+  `InMemoryConnection`, and `DemoEngine` now live in `src/demo.rs`; split the
+  shell into `actions`, `state`, and `run`, and moved terminal lifecycle and
+  character-key encoding into `halbarad-renderer`.
 - **2026-12-06** — Added MCCP3 client-to-server compression: handshake, outgoing
   zlib encoder, compressed negotiation/app bytes, and server-requested stop.
   End-to-end TCP test decoded compressed client data on the server side.
