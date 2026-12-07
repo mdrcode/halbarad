@@ -88,6 +88,36 @@ Limits: tmux is not iTerm2. It uses its own terminal model and
 `tmux-256color`/`screen-256color`; do not treat it as a native-compatibility
 result.
 
+## Tier 2b — optional: headless kitty
+
+Kitty can run without a visible window and expose a real terminal through its
+remote-control socket.
+
+```sh
+cargo build
+SOCK="/tmp/kitty-halbarad-$$.sock"
+LOG="/tmp/kitty-halbarad-$$.log"
+
+kitty --config NONE --start-as=hidden \
+  --instance-group halbarad-test-$$ \
+  --listen-on="unix:$SOCK" \
+  -o allow_remote_control=yes -o input_delay=0 \
+  --detach --detached-log="$LOG" \
+  ./target/debug/halbarad
+
+kitten @ --to "unix:$SOCK" ls
+kitten @ --to "unix:$SOCK" get-text --match id:1
+kitten @ --to "unix:$SOCK" send-text --match id:1 '/stream 2'
+kitten @ --to "unix:$SOCK" send-key --match id:1 enter
+kitten @ --to "unix:$SOCK" get-text --match id:1
+kitten @ --to "unix:$SOCK" action quit
+
+rm -f "$SOCK" "$LOG"
+```
+
+Use a unique socket and instance group; never attach this to the user's running
+kitty. This is optional/manual and not part of `cargo test`.
+
 ## Tier 3 — compatibility matrix: termless
 
 Use termless when validating B-012 across emulator engines. This is optional and

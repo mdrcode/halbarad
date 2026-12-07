@@ -11,14 +11,16 @@ This is the non-interactive shell used by the coding agent. It is **not** the
 user's iTerm2/Terminal.app session and says nothing about their terminal.
 
 - Darwin 24.6.0 arm64
-- tool shell reports `TERM=dumb`; `TERM_PROGRAM` unset; no GUI terminal session
+- tool shell reports `TERM=dumb`; `TERM_PROGRAM` unset
+- kitty 0.51.1 installed; headless hidden instance works with remote control
 - no `tmux`
 - Bun/Node available
 - termless CLI not usable directly via `bunx termless` in this environment
 
 `TERM=dumb` here means the command runner inherited a minimal terminfo entry
-with no color/cursor capabilities. Termlens is unaffected: it creates its own
-PTY and spawns the app with `TERM=xterm-256color`. Run native checks from a real
+with no color/cursor capabilities. It does not prevent kitty from starting a
+hidden instance. Termlens is also unaffected: it creates its own PTY and spawns
+the app with `TERM=xterm-256color`. Run other native checks from a real
 interactive terminal and record the actual `TERM`/`TERM_PROGRAM` values.
 
 ## Matrix
@@ -33,8 +35,8 @@ Status values: `pass`, `fail`, `unverified`, `unavailable`.
 | termless | Ghostty native/WASM | optional native | **unverified** | needs Zig/build or WASM package |
 | termless | Alacritty | optional native | **unverified** | needs Rust native binding |
 | termless | WezTerm | optional native | **unverified** | needs Rust native binding |
-| termless | Kitty | optional native | **unverified** | needs installed Kitty + Python |
-| iTerm2 | native macOS | manual | **unverified** | no GUI session |
+| Kitty | native | headless `--start-as=hidden` | **pass** | kitty 0.51.1: startup, `/stream 2`, masked `/password`; remote `get-text` |
+| iTerm2 | native macOS | manual | **unverified** | app present; no GUI automation session |
 | Terminal.app | native macOS | manual | **unverified** | no GUI session |
 | Ghostty | native | manual | **unverified** | not installed |
 | Windows Terminal | ConPTY | manual/Windows CI | **unverified** | no Windows host |
@@ -74,3 +76,5 @@ the row status and appending a dated note below.
   for the `termless` package; native/termless rows remain unverified.
 - **2026-12-06** — `tmux` is not installed in this environment; manual command
   plan remains in `plan/headless-harness.md`.
+- **2026-12-06** — kitty 0.51.1 passed headless startup, `/stream 2`, and masked
+  `/password` using `--start-as=hidden` and `kitten @` remote control.
