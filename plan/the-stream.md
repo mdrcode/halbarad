@@ -3,7 +3,7 @@
 **Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
 editing/history/paste/undo, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic TCP/Telnet shell implemented
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-07
 **Implementation:** `crates/halbarad-engine`, `crates/halbarad-renderer`,
 `crates/halbarad-telnet`, `src/shell/`, `src/tcp.rs`, `src/telnet.rs`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
@@ -162,8 +162,8 @@ The two are related, not identical.
 
 ## Renderer crate boundary
 
-`crates/halbarad-renderer` is an implementation crate behind `UserInterface`. It
-does not depend on the app or The Spine contracts.
+`crates/halbarad-renderer` provides rendering primitives behind the concrete
+shell. It does not depend on the app, engine, or connection adapters.
 
 Implemented:
 
@@ -196,8 +196,8 @@ Implemented:
 - `HelpPane` with wrapping, open/close, viewport scrolling, and scroll clamping;
   the compose path reserves rows for the composer and status before handing the
   remaining height to help.
-- `TerminalShell` implements `UserInterface` and owns the shell entrypoint,
-  the render/input loop, dock composition, and a tokio-driven connection loop.
+- `TerminalShell` is a concrete shell with a direct `run` method; it owns the
+  render/input loop, dock composition, and a tokio-driven connection loop.
   The shell is split into `state` and `run`; engine actions come directly from
   `halbarad-engine`, and terminal lifecycle/character-key encoding live in
   `halbarad-renderer`.
@@ -359,7 +359,7 @@ deferred until the simple spike proves where it breaks.
   wired F1 plus PageUp/PageDown into the interactive spike. PTY check scrolled a
   tall help pane while keeping the status dock pinned and history scrolled into
   native scrollback.
-- **2026-12-06** — Implemented `TerminalShell` behind `UserInterface` with
+- **2026-12-06** — Implemented `TerminalShell` with
   terminal lifecycle guards, render/input loop, dock composition, and in-memory
   connection/echo engine. Root `cargo run` now launches the shell. PTY check
   exercised submit, stream settlement, help, and shutdown.

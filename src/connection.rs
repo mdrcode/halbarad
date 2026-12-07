@@ -1,20 +1,7 @@
-//! Canonical component contracts for Halbarad.
+//! Connection port and terminal size for Halbarad adapters.
 //!
-//! This file is the connection/user-interface architectural spine. Read it
-//! first. The engine port lives in `halbarad-engine` and is re-exported here.
-//!
-//! Rules:
-//! - Contracts use domain types or associated types, never framework types
-//!   (ratatui, crossterm, tokio, reqwest, SeaORM, telnet internals).
-//! - Add a trait only when it earns a boundary: a test double, a second
-//!   implementation, a process/thread boundary, or an irreversible dependency
-//!   inversion. Otherwise use a concrete type.
-//! - Keep this file small enough to read in one sitting. Adapters, policy, and
-//!   implementation details belong elsewhere.
-//! - These are ports, not a framework. `impl Future` methods are not
-//!   dyn-compatible; prefer generics until dynamic dispatch is required.
-
-pub use halbarad_engine::MudEngine;
+//! This is the seam between the shell and a transport. Implementations may be
+//! TCP/telnet, an in-memory test double, or a future transport.
 
 /// Terminal dimensions used by the connection for resize negotiation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,8 +12,7 @@ pub struct TerminalSize {
 
 /// The client's connection to a MUD.
 ///
-/// Owns transport, telnet negotiation, and byte-to-event decoding. Implementations
-/// may be TCP/telnet, an in-memory test double, or a future transport.
+/// Owns transport, telnet negotiation, and byte-to-event decoding.
 pub trait MudConnection {
     type Event;
     type Error;
@@ -60,21 +46,4 @@ pub trait MudConnection {
 
     /// Close and release the connection.
     fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send;
-}
-
-/// The user-facing shell.
-///
-/// Owns the terminal, input, rendering, and the composition/run loop. It drives
-/// the engine and connection; it does not implement protocol or game semantics.
-pub trait UserInterface {
-    type Connection: MudConnection;
-    type Engine: MudEngine;
-    type Error;
-
-    /// Run the interface until shutdown.
-    fn run(
-        &mut self,
-        engine: Self::Engine,
-        connection: Self::Connection,
-    ) -> Result<(), Self::Error>;
 }

@@ -3,7 +3,9 @@ use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::future::pending;
 
-use crate::component_traits::{MudConnection, MudEngine, TerminalSize};
+use halbarad_engine::MudEngine;
+
+use crate::connection::{MudConnection, TerminalSize};
 use halbarad_engine::{ConnectionEvent, EngineEvent, SessionEngine, ShellAction};
 
 const MAX_BULK_LINES: usize = 100_000;

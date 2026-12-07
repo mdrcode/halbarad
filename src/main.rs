@@ -1,7 +1,6 @@
 use std::error::Error;
 
 use halbarad::SessionEngine;
-use halbarad::component_traits::UserInterface;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::shell::TerminalShell;
 use halbarad::tcp::TcpConnection;

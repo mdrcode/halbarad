@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use halbarad::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
+use halbarad::{MudConnection, MudEngine, TerminalSize};
 
 struct MockConnection;
 
@@ -48,24 +48,9 @@ impl MudEngine for MockEngine {
     }
 }
 
-struct MockUi;
-
-impl UserInterface for MockUi {
-    type Connection = MockConnection;
-    type Engine = MockEngine;
-    type Error = Infallible;
-
-    fn run(
-        &mut self,
-        _engine: Self::Engine,
-        _connection: Self::Connection,
-    ) -> Result<(), Self::Error> {
-        Ok(())
-    }
-}
-
 #[test]
-fn contracts_are_implementable() {
-    let mut ui = MockUi;
-    ui.run(MockEngine, MockConnection).unwrap();
+fn ports_are_implementable() {
+    let mut engine = MockEngine;
+    assert!(engine.apply(()).is_empty());
+    let _connection = MockConnection;
 }

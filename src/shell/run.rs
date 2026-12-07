@@ -8,8 +8,9 @@ use halbarad_renderer::{TerminalGuard, character_input};
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
-use crate::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
-use halbarad_engine::{ConnectionEvent, EngineEvent, ShellAction};
+use halbarad_engine::{ConnectionEvent, EngineEvent, MudEngine, ShellAction};
+
+use crate::connection::{MudConnection, TerminalSize};
 
 use super::state::{ShellState, echo_plan};
 
@@ -28,21 +29,14 @@ impl<C, E> TerminalShell<C, E> {
     }
 }
 
-impl<C, E> UserInterface for TerminalShell<C, E>
+impl<C, E> TerminalShell<C, E>
 where
     C: MudConnection<Event = ConnectionEvent>,
     C::Error: Error + 'static,
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
-    type Connection = C;
-    type Engine = E;
-    type Error = Box<dyn Error>;
-
-    fn run(
-        &mut self,
-        mut engine: Self::Engine,
-        mut connection: Self::Connection,
-    ) -> Result<(), Self::Error> {
+    /// Run the interface until shutdown.
+    pub fn run(&mut self, mut engine: E, mut connection: C) -> Result<(), Box<dyn Error>> {
         let _guard = TerminalGuard::enter()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
