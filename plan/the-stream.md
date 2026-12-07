@@ -214,9 +214,12 @@ Implemented:
   `Subnegotiation`. GA flushes the partial prompt into the live dock above the
   composer; the next complete line clears it. Subnegotiations reach the engine.
 - Secure password input: password-shaped prompts or `/password` enter a masked
-  composer; submissions bypass transcript, history, undo, and prompt history,
-  use `send_secret`, and zeroize composer/line/encoded buffers. Demo adapters
-  are silent for secret sends; real server-side echo remains external.
+  composer; Telnet `WILL ECHO` (without SGA) also enters masked mode, and
+  `WONT ECHO` restores echo. Submissions bypass transcript, history, undo, and
+  prompt history, use `send_secret`, and zeroize composer/line/encoded buffers.
+  Demo adapters are silent for secret sends.
+- Character-at-a-time ECHO+SGA mode is tracked but not implemented; the shell
+  remains line-oriented.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -232,12 +235,13 @@ captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
 spans, and markdown styling are not implemented. The composer is single-line
 (logically), without selection or multiline editing. Telnet covers core
 negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt replacement with
-cursor positioning, wide cells, and raw extension events; MCCP decompression,
-MXP/MSP/ZMP, CHARSET, and LINEMODE are not implemented. Secure input masks and
-zeroizes locally, but server-side echo/ECHO negotiation is not controlled.
-Help is a generic scrolling line list. Verification is PTY-based; real iTerm2,
-Terminal.app, tmux/screen, and ConPTY checks remain. The unpinned `Renderer`
-remains available but is not the production dock path.
+cursor positioning, wide cells, ECHO/SGA state, and raw extension events; MCCP
+decompression, MXP/MSP/ZMP, CHARSET, LINEMODE, and character-at-a-time ECHO+SGA
+are not implemented. Secure input masks and zeroizes locally; a server that
+ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
+line list. Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen,
+and ConPTY checks remain. The unpinned `Renderer` remains available but is not
+the production dock path.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
@@ -361,3 +365,7 @@ deferred until the simple spike proves where it breaks.
   masked composer, no transcript/history/undo, `send_secret`, zeroization, and
   automatic prompt clearing. PTY check confirmed stars only, no secret in raw
   output, clean `Login accepted`, and `password sent` status.
+- **2026-12-06** — Wired Telnet ECHO/SGA negotiation into secret mode: accept
+  WILL ECHO, emit echo state, mask line-mode server-owned echo, and restore on
+  WONT ECHO. PTY check confirmed DO/DONT ECHO, masked input without prompt
+  heuristics, and no secret in raw output.

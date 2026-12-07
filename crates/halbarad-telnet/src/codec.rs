@@ -19,6 +19,8 @@ pub enum TelnetEvent {
         option: TelnetOption,
         payload: Vec<u8>,
     },
+    /// Server-controlled echo state changed.
+    EchoMode { enabled: bool, sga: bool },
     /// Bytes the session wants written back to the peer.
     Send(Vec<u8>),
 }

@@ -146,6 +146,11 @@ impl TelnetSession {
         option: TelnetOption,
         events: &mut Vec<TelnetEvent>,
     ) {
+        if option == TelnetOption::Echo {
+            self.handle_echo(command, events);
+            return;
+        }
+
         match command {
             Negotiation::Do => {
                 if self.config.offer_local.contains(&option) {
@@ -177,10 +182,13 @@ impl TelnetSession {
             }
             Negotiation::Will => {
                 if self.config.offer_remote.contains(&option) {
-                    if self.remote_enabled.insert(option) && !self.remote_offered.contains(&option)
-                    {
+                    let newly_enabled = self.remote_enabled.insert(option);
+                    if newly_enabled && !self.remote_offered.contains(&option) {
                         self.remote_offered.insert(option);
                         send_negotiation(Negotiation::Do, option, events);
+                    }
+                    if newly_enabled && option == TelnetOption::SuppressGoAhead {
+                        self.emit_echo_mode(events);
                     }
                 } else {
                     self.remote_enabled.remove(&option);
@@ -189,10 +197,47 @@ impl TelnetSession {
                 }
             }
             Negotiation::Wont => {
-                self.remote_enabled.remove(&option);
+                let was_enabled = self.remote_enabled.remove(&option);
                 self.remote_offered.remove(&option);
+                if was_enabled && option == TelnetOption::SuppressGoAhead {
+                    self.emit_echo_mode(events);
+                }
             }
         }
+    }
+
+    fn handle_echo(&mut self, command: Negotiation, events: &mut Vec<TelnetEvent>) {
+        match command {
+            Negotiation::Will => {
+                let newly_enabled = self.remote_enabled.insert(TelnetOption::Echo);
+                if !self.remote_offered.contains(&TelnetOption::Echo) {
+                    self.remote_offered.insert(TelnetOption::Echo);
+                    send_negotiation(Negotiation::Do, TelnetOption::Echo, events);
+                }
+                if newly_enabled {
+                    self.emit_echo_mode(events);
+                }
+            }
+            Negotiation::Wont => {
+                let was_enabled = self.remote_enabled.remove(&TelnetOption::Echo);
+                self.remote_offered.remove(&TelnetOption::Echo);
+                send_negotiation(Negotiation::Dont, TelnetOption::Echo, events);
+                if was_enabled {
+                    self.emit_echo_mode(events);
+                }
+            }
+            Negotiation::Do => {
+                send_negotiation(Negotiation::Wont, TelnetOption::Echo, events);
+            }
+            Negotiation::Dont => {}
+        }
+    }
+
+    fn emit_echo_mode(&self, events: &mut Vec<TelnetEvent>) {
+        events.push(TelnetEvent::EchoMode {
+            enabled: self.remote_enabled.contains(&TelnetOption::Echo),
+            sga: self.remote_enabled.contains(&TelnetOption::SuppressGoAhead),
+        });
     }
 
     fn handle_subnegotiation(
@@ -312,6 +357,45 @@ mod tests {
             sent_bytes(&events),
             [255, 253, 201] // IAC DO GMCP
         );
+    }
+
+    #[test]
+    fn negotiates_echo_and_tracks_sga() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+
+        let events = session.feed(&[255, 251, 1]); // IAC WILL ECHO
+        assert_eq!(sent_bytes(&events), [255, 253, 1]); // IAC DO ECHO
+        assert!(events.contains(&TelnetEvent::EchoMode {
+            enabled: true,
+            sga: false
+        }));
+
+        let events = session.feed(&[255, 251, 3]); // IAC WILL SGA
+        assert_eq!(sent_bytes(&events), [255, 253, 3]); // IAC DO SGA
+        assert!(events.contains(&TelnetEvent::EchoMode {
+            enabled: true,
+            sga: true
+        }));
+
+        let events = session.feed(&[255, 252, 1]); // IAC WONT ECHO
+        assert_eq!(sent_bytes(&events), [255, 254, 1]); // IAC DONT ECHO
+        assert!(events.contains(&TelnetEvent::EchoMode {
+            enabled: false,
+            sga: true
+        }));
+
+        let events = session.feed(&[255, 252, 3]); // IAC WONT SGA
+        assert!(events.contains(&TelnetEvent::EchoMode {
+            enabled: false,
+            sga: false
+        }));
+    }
+
+    #[test]
+    fn refuses_do_echo() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        let events = session.feed(&[255, 253, 1]); // IAC DO ECHO
+        assert_eq!(sent_bytes(&events), [255, 252, 1]); // IAC WONT ECHO
     }
 
     #[test]

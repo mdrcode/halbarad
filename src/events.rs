@@ -9,6 +9,8 @@ pub enum ConnectionEvent {
     Prompt(String),
     /// The peer sent IAC GA: it is ready for input.
     Ready,
+    /// Telnet ECHO/SGA state changed.
+    Echo { enabled: bool, sga: bool },
     /// A Telnet subnegotiation payload not consumed by the session layer.
     Subnegotiation {
         option: TelnetOption,

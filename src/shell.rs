@@ -65,6 +65,23 @@ impl MudEngine for EchoEngine {
             ConnectionEvent::Ready => {
                 vec![ShellAction::Status("server ready for input".to_owned())]
             }
+            ConnectionEvent::Echo { enabled, sga } => {
+                let mut actions = Vec::new();
+                if enabled && !sga {
+                    actions.push(ShellAction::Status(
+                        "server controls echo: masked input".to_owned(),
+                    ));
+                    actions.push(ShellAction::Secret(true));
+                } else {
+                    actions.push(ShellAction::Status(if enabled {
+                        "server controls echo (character mode)".to_owned()
+                    } else {
+                        "echo returned to client".to_owned()
+                    }));
+                    actions.push(ShellAction::Secret(false));
+                }
+                actions
+            }
             ConnectionEvent::Subnegotiation { option, payload } => vec![ShellAction::Status(
                 format!("telnet {}: {} bytes", option.name(), payload.len()),
             )],
@@ -612,6 +629,26 @@ mod tests {
         assert_eq!(
             engine.apply(ConnectionEvent::Ready),
             [ShellAction::Status("server ready for input".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(ConnectionEvent::Echo {
+                enabled: true,
+                sga: false,
+            }),
+            [
+                ShellAction::Status("server controls echo: masked input".to_owned()),
+                ShellAction::Secret(true)
+            ]
+        );
+        assert_eq!(
+            engine.apply(ConnectionEvent::Echo {
+                enabled: false,
+                sga: false,
+            }),
+            [
+                ShellAction::Status("echo returned to client".to_owned()),
+                ShellAction::Secret(false)
+            ]
         );
         assert_eq!(
             engine.apply(ConnectionEvent::Subnegotiation {

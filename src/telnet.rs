@@ -63,6 +63,10 @@ impl TelnetConnection {
                     self.events
                         .push_back(ConnectionEvent::Subnegotiation { option, payload });
                 }
+                TelnetEvent::EchoMode { enabled, sga } => {
+                    self.events
+                        .push_back(ConnectionEvent::Echo { enabled, sga });
+                }
                 TelnetEvent::Command(_) | TelnetEvent::Negotiation { .. } => {}
             }
         }
