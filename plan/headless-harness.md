@@ -1,0 +1,146 @@
+# Headless Terminal Harness
+
+**Status:** active
+**Related:** B-002, B-003, B-012; `plan/backlog.md`, `plan/the-stream.md`
+
+## Purpose
+
+Test the real binary through a real PTY without requiring a GUI terminal in
+normal CI. The harness has four tiers; only tier 1 is a required cargo gate.
+
+## Tier 1 — required: termlens cargo tests
+
+`tests/tui_pty.rs` spawns `CARGO_BIN_EXE_halbarad` in a real PTY, renders output
+through a VT emulator, and asserts on the screen.
+
+Run:
+
+```sh
+cargo test --test tui_pty
+```
+
+Coverage:
+
+- startup and prompt
+- normal input and rendered echo
+- `/stream` output reaching the screen
+- masked `/password` input not reaching the rendered screen
+- `/quit` exit status
+
+Termlens is pinned to `=0.11.12` in `[dev-dependencies]`. It is test-only and
+must not enter the runtime dependency graph.
+
+What this proves: the binary enters raw mode, reads real terminal input, writes
+terminal control sequences, paints the screen, and exits cleanly.
+
+What this does not prove: native iTerm2/Terminal.app behavior, native reflow, or
+multiplexer differences. Termlens uses a VT emulator; it is not a GUI terminal.
+
+## Tier 2 — optional: tmux layout/scrollback check
+
+tmux provides a real PTY and a multiplexer screen model without a GUI. Use it
+for dock placement, history/scrollback, and resize/WINCH smoke checks.
+
+Prerequisites: `tmux`, built binary (`cargo build`).
+
+Run from the repository root:
+
+```sh
+SOCK=halbarad-harness
+tmux -L "$SOCK" kill-server 2>/dev/null || true
+tmux -L "$SOCK" new-session -d -s halbarad -x 100 -y 30 \
+  "cd '$PWD' && ./target/debug/halbarad"
+
+# Let the first frame settle.
+sleep 1
+
+tmux -L "$SOCK" send-keys -t halbarad 'hello' Enter
+sleep 0.2
+tmux -L "$SOCK" send-keys -t halbarad '/stream 40' Enter
+sleep 0.2
+
+# Visible screen and full history.
+tmux -L "$SOCK" capture-pane -p -J -t halbarad
+tmux -L "$SOCK" capture-pane -p -J -t halbarad -S -
+
+# Resize and inspect again.
+tmux -L "$SOCK" resize-window -t halbarad -x 80 -y 24
+sleep 0.5
+tmux -L "$SOCK" capture-pane -p -J -t halbarad -S -
+
+tmux -L "$SOCK" send-keys -t halbarad '/quit' Enter
+tmux -L "$SOCK" kill-server
+```
+
+Check:
+
+- composer/dock remains at the bottom after history growth
+- `stream 00039` is visible or in history
+- resize does not overwrite history
+- cursor stays in the composer
+- `/password` input renders as masks, not plaintext
+
+Limits: tmux is not iTerm2. It uses its own terminal model and
+`tmux-256color`/`screen-256color`; do not treat it as a native-compatibility
+result.
+
+## Tier 3 — compatibility matrix: termless
+
+Use termless when validating B-012 across emulator engines. This is optional and
+nightly/release-oriented; it is not a required PR gate.
+
+Prerequisites: Bun or Node, plus any native backend toolchain.
+
+Suggested flow:
+
+```sh
+bunx termless backends
+bunx termless doctor
+```
+
+Start with the zero-dependency `xtermjs` backend. Add native backends only where
+they answer a real question:
+
+- `xtermjs` — default screen/reflow baseline
+- `ghostty-native` — modern parser, reflow
+- `alacritty` — Rust emulator/reflow cross-check
+- `wezterm` — broad protocol coverage
+- `kitty` — only when testing Kitty keyboard/graphics
+- `peekaboo` — macOS actual-window automation, optional and slow
+
+Test the same short flows as tier 1 plus:
+
+- resize at 80×24 → 120×40 and back
+- history/scrollback after resize
+- wide characters and OSC 8 links
+- color/SGR survival
+- synchronized-update frames
+
+Record results in this file or a compatibility matrix before release.
+
+## Tier 4 — manual native terminal smoke
+
+Run before releases or after renderer/terminal changes. These are intentionally
+manual because GUI automation is brittle and often needs accessibility
+permissions.
+
+Checklist for iTerm2, Terminal.app, one Linux terminal, and one Windows
+Terminal/ConPTY path:
+
+- startup has a fixed dock and a working composer
+- typing, editing, history, and paste work
+- `/stream 5000` keeps history and does not overwrite the dock
+- resize while the dock is tall
+- `/password` masks input; no secret appears in the visible transcript
+- colors, wide characters, and OSC 8 links render
+- `/quit` restores the terminal mode and cursor
+
+Optional macOS actual-window automation: termless `peekaboo` backend. Requires
+accessibility permissions and a GUI session; do not add it to required CI.
+
+## Known gaps
+
+- Termlens' VT emulator does not model native terminal reflow.
+- tmux normalizes some terminal behavior and has its own `TERM`.
+- Native iTerm2/Terminal.app automation is not part of the required suite.
+- ConPTY behavior must be validated on Windows; macOS tests cannot substitute.

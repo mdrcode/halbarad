@@ -246,15 +246,17 @@ decompression, MCCP3 client-to-server compression, typed MSDP/MSSP, and raw
 extension events; MXP/MSP/ZMP, CHARSET, LINEMODE, and character-at-a-time
 ECHO+SGA are not implemented. Secure input masks and zeroizes locally; a server that
 ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
-line list. Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen,
-and ConPTY checks remain. The unpinned `Renderer` remains available but is not
-the production dock path.
+line list. Verification is termlens PTY integration plus optional tmux/termless
+and manual native-terminal checks as documented in
+`plan/headless-harness.md`; real iTerm2, Terminal.app, tmux/screen, and ConPTY
+checks remain manual. The unpinned `Renderer` remains available but is not the
+production dock path.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
 - B-007 stateful engine; room/chat/game semantics still open.
-- B-006 extension layers and B-017 character-at-a-time mode.
-- B-002/B-003 terminal harness and renderer resize.
+- B-003 renderer resize, now that termlens exists.
+- B-017 character-at-a-time mode; B-006 extension layers.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
 deferred until the simple spike proves where it breaks.
@@ -392,3 +394,6 @@ deferred until the simple spike proves where it breaks.
   End-to-end TCP test decoded compressed client data on the server side.
 - **2026-12-06** — Preserved OSC 8 hyperlinks through wrapping and history
   rendering; other OSC controls remain stripped. Markdown styling remains.
+- **2026-12-06** — Added termlens PTY integration tests and documented optional
+  tmux/termless/native-GUI harness tiers in `plan/headless-harness.md`; B-002 is
+  complete and B-003 is unblocked.
