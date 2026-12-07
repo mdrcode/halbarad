@@ -220,8 +220,9 @@ Implemented:
 - `ConnectionEvent` is typed: `Line`, live `Prompt`, generation-tagged
   `PromptLine`, `Charset`, `Ready` from IAC GA, and `Subnegotiation`. GA flushes the partial
   prompt into the live dock above the composer. On submit the live prompt is
-  committed by generation; a later completion or resend of the same generation
-  is suppressed without string matching. The echo policy is
+  committed by generation; sending a line clears the local prompt so server text
+  appended to the old prompt starts a fresh generation. A later completion or
+  resend of the same generation is suppressed without string matching. The echo policy is
   `/prompt-echo inline|separate|off`: inline joins prompt and input, separate
   prints the prompt then `> input`, and off prints only `> input`. With no live
   prompt, all policies use `> input`. Secret submissions echo the prompt alone
@@ -451,3 +452,7 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Added RFC 2066 CHARSET negotiation for MUME and other
   servers: UTF-8 preferred, ISO-8859-1/US-ASCII fallback, decoded at the
   connection boundary; outgoing text uses the negotiated encoding.
+- **2026-12-06** — Fixed swallowed appended prompts: sending a line now clears
+  the local prompt buffer, so MUME/MMapper text appended to the old prompt
+  (`Account password:`) gets a fresh generation and renders instead of being
+  suppressed as a committed prompt update.

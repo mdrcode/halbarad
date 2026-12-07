@@ -175,6 +175,10 @@ impl MudConnection for TelnetConnection {
         if line.is_empty() {
             self.flush_pending_prompt();
         }
+        // The client has moved past the displayed prompt. Clearing it here
+        // makes any server text appended to the old prompt a fresh generation
+        // instead of a same-generation prompt update.
+        self.prompt.clear();
         self.send_wire(line).await
     }
 

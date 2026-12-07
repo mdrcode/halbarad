@@ -253,3 +253,63 @@ fn credential_prompt_after_submit_is_not_duplicated() -> termlens::Result<()> {
     let _ = server.join();
     Ok(())
 }
+
+#[test]
+fn appended_password_prompt_after_submit_is_visible() -> termlens::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .write_all(b"By what name do you wish to be known? ")
+            .unwrap();
+        socket.write_all(&[255, 249]).unwrap();
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .unwrap();
+
+        let mut received = Vec::new();
+        let mut buffer = [0u8; 256];
+        let deadline = Instant::now() + StdDuration::from_secs(5);
+        while Instant::now() < deadline && !received.windows(7).any(|window| window == b"mdrcode") {
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => received.extend_from_slice(&buffer[..read]),
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+        // MUME/MMapper appends the next prompt to the current live prompt
+        // without a CR/LF boundary.
+        socket.write_all(b"Account password: ").unwrap();
+        socket.write_all(&[255, 249]).unwrap();
+        thread::sleep(StdDuration::from_millis(300));
+    });
+
+    let endpoint = address.to_string();
+    let mut terminal = Terminal::builder()
+        .size(100, 30)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("By what name"))?;
+    terminal.send_str("mdrcode")?;
+    terminal.send(Key::Enter)?;
+    terminal
+        .wait_until(|screen| screen.contains("By what name do you wish to be known? mdrcode"))?;
+    terminal.wait_until(|screen| screen.contains("Account password:"))?;
+
+    let _ = server.join();
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
