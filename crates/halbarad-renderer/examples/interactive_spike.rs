@@ -3,7 +3,7 @@ use crossterm::event::{
 };
 use crossterm::terminal;
 use halbarad_renderer::{
-    Composer, CrosstermTerminal, InputHistory, LiveCursor, PinnedRenderer, wrap_to_width,
+    Composer, CrosstermTerminal, HelpPane, InputHistory, LiveCursor, PinnedRenderer,
 };
 
 type AppResult = Result<(), Box<dyn std::error::Error>>;
@@ -33,7 +33,7 @@ fn run() -> AppResult {
 
     let mut composer = Composer::new();
     let mut history = InputHistory::new();
-    let mut help = false;
+    let mut help = HelpPane::new(help_lines());
 
     let result = interactive(&mut renderer, &mut composer, &mut history, &mut help);
 
@@ -45,10 +45,10 @@ fn interactive(
     renderer: &mut PinnedRenderer<CrosstermTerminal>,
     composer: &mut Composer,
     history: &mut InputHistory,
-    help: &mut bool,
+    help: &mut HelpPane,
 ) -> AppResult {
     loop {
-        let (live, cursor) = compose(renderer, composer, *help);
+        let (live, cursor) = compose(renderer, composer, help);
         renderer.set_live_with_cursor(live, cursor)?;
 
         let key = match event::read()? {
@@ -125,9 +125,9 @@ fn interactive(
                     composer.set_text(&text);
                 }
             }
-            KeyCode::F(1) => {
-                *help = !*help;
-            }
+            KeyCode::PageUp if help.is_open() => help.scroll_up(5),
+            KeyCode::PageDown if help.is_open() => help.scroll_down(5),
+            KeyCode::F(1) => help.toggle(),
             KeyCode::Esc => composer.clear(),
             _ => {}
         }
@@ -137,28 +137,21 @@ fn interactive(
 fn compose(
     renderer: &PinnedRenderer<CrosstermTerminal>,
     composer: &Composer,
-    help: bool,
+    help: &mut HelpPane,
 ) -> (Vec<String>, LiveCursor) {
     let width = renderer.size().cols as usize;
-    let mut live = Vec::new();
-
-    if help {
-        live.push("\x1b[1mHelp\x1b[0m".to_owned());
-        live.push("Enter submit | F1 help | Up/Down history | Ctrl-C quit".to_owned());
-    }
-
-    let rows_before_composer = live
-        .iter()
-        .map(|line| wrap_to_width(line, width).len())
-        .sum::<usize>();
     let view = composer.render("\x1b[36m>\x1b[0m ", width);
-    let cursor_row = rows_before_composer + view.cursor.row as usize;
+    let reserved = view.lines.len() + 1;
+    let max_help = (renderer.size().rows as usize).saturating_sub(reserved + 1);
+
+    let mut live = help.render(width, max_help);
+    let cursor_row = live.len() + view.cursor.row as usize;
     let cursor_col = view.cursor.col;
 
     live.extend(view.lines);
     live.push(format!(
         "\x1b[2mmain | help:{} | {}\x1b[0m",
-        if help { "on" } else { "off" },
+        if help.is_open() { "on" } else { "off" },
         if composer.is_empty() {
             "ready"
         } else {
@@ -173,4 +166,24 @@ fn compose(
             col: cursor_col,
         },
     )
+}
+
+fn help_lines() -> Vec<String> {
+    vec![
+        "\x1b[1mKey bindings\x1b[0m".to_owned(),
+        "Enter           submit".to_owned(),
+        "Left/Right      move cursor".to_owned(),
+        "Ctrl-Left/Right move by word".to_owned(),
+        "Home/End        line start/end".to_owned(),
+        "Backspace       delete before".to_owned(),
+        "Delete          delete at cursor".to_owned(),
+        "Ctrl-W/U/K      delete word/start/end".to_owned(),
+        "Ctrl-Z/Y        undo/redo".to_owned(),
+        "Up/Down         input history".to_owned(),
+        "PageUp/PageDown scroll this pane".to_owned(),
+        "F1              close help".to_owned(),
+        "Ctrl-C          quit".to_owned(),
+        "Paste           bracketed paste".to_owned(),
+        "Lines wrap; help scrolls independently.".to_owned(),
+    ]
 }
