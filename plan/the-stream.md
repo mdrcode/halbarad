@@ -1,6 +1,7 @@
 # The Stream — Main-Screen Renderer
 
-**Status:** design research + accepted direction, pending renderer spike
+**Status:** design accepted; renderer core and interactive spike implemented;
+fixed dock/resize pending
 **Last updated:** 2026-12-06
 **Implementation:** `crates/halbarad-renderer`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
@@ -161,21 +162,33 @@ The two are related, not identical.
 `crates/halbarad-renderer` is an implementation crate behind `UserInterface`. It
 does not depend on the app or The Spine contracts.
 
-Initial foundation (this iteration):
+Initial foundation (implemented):
 
 - `Terminal` trait: size, write bytes, flush.
 - `CrosstermTerminal` backend using stdout.
 - Width helpers backed by `unicode-width`.
 - Synchronized-output constants.
+- Append-only history writer: final lines are written once and become
+  terminal-owned scrollback.
+- Reflowable live tail: clear/redraw from the tail start, wrap lines to the
+  terminal width with accurate row counts, and clear old rows when it shrinks.
+- Relative live cursor placement, preserved across history appends.
+- Byte-level unit tests plus real PTY smoke checks: a fixed scrollback spike and
+  an interactive composer/help/submit spike.
+
+Current limitations: the live tail is the last part of the document, not pinned
+to the bottom of the screen when content is short. Terminal resize handling is
+not implemented; the renderer captures its initial size. Fixed bottom docking,
+resize policy, and cursor anchoring remain part of the spike.
 
 Next implementation work:
 
-- Main-screen history writer.
-- Live dock with dynamic height.
-- Live-tail viewport and line-level differential updates.
+- Fixed bottom dock / screen anchoring.
 - Help pane as dock/HUD.
-- Temporary alternate-screen layers.
+- Streaming live tail that settles into history.
 - Resize policy and replay/anchor recovery.
+- Temporary alternate-screen layers.
+- App integration behind `UserInterface`.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
 deferred until the simple spike proves where it breaks.
@@ -222,3 +235,9 @@ deferred until the simple spike proves where it breaks.
 
 - **2026-12-06** — Accepted main-screen renderer direction; extracted research
   from AQ-11; created renderer crate foundation and spike plan.
+- **2026-12-06** — Implemented the first renderer slice: append-only history,
+  reflowable live tail, width-aware wrapping, relative live cursor placement,
+  synchronized output, unit tests, and PTY smoke examples. PTY checks confirmed
+  history reached scrollback, old live rows were cleared, the cursor stayed in
+  the composer, help toggled by changing live height, and submitted input
+  persisted after the live tail was cleared.

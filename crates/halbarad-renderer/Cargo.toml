@@ -7,3 +7,6 @@ rust-version.workspace = true
 [dependencies]
 crossterm.workspace = true
 unicode-width.workspace = true
+
+[dev-dependencies]
+crossterm = { workspace = true, features = ["events"] }

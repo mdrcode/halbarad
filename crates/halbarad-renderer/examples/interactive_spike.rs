@@ -1,0 +1,119 @@
+use std::io;
+
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::terminal;
+use halbarad_renderer::{CrosstermTerminal, LiveCursor, Renderer, display_width, wrap_to_width};
+
+fn main() -> io::Result<()> {
+    terminal::enable_raw_mode()?;
+    let result = run();
+    let restore = terminal::disable_raw_mode();
+
+    println!();
+    restore?;
+    result
+}
+
+fn run() -> io::Result<()> {
+    let mut renderer = Renderer::new(CrosstermTerminal::new())?;
+    renderer.push_history(&[
+        "Halbarad renderer spike".to_owned(),
+        "Enter submits; F1 toggles help; Ctrl-C quits.".to_owned(),
+        String::new(),
+    ])?;
+
+    let mut input = String::new();
+    let mut help = false;
+
+    let result = interactive(&mut renderer, &mut input, &mut help);
+
+    let _ = renderer.set_live(Vec::new());
+    result
+}
+
+fn interactive(
+    renderer: &mut Renderer<CrosstermTerminal>,
+    input: &mut String,
+    help: &mut bool,
+) -> io::Result<()> {
+    loop {
+        let (live, cursor) = compose(renderer, input, *help);
+        renderer.set_live_with_cursor(live, cursor)?;
+
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+
+        match key.code {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+            KeyCode::Char(ch)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                input.push(ch);
+            }
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Enter => {
+                let submitted = std::mem::take(input);
+                if submitted.is_empty() {
+                    continue;
+                }
+
+                renderer.push_history(&[
+                    format!("> {submitted}"),
+                    format!("echo: {submitted}"),
+                    String::new(),
+                ])?;
+            }
+            KeyCode::F(1) => {
+                *help = !*help;
+            }
+            KeyCode::Esc => input.clear(),
+            _ => {}
+        }
+    }
+}
+
+fn compose(
+    renderer: &Renderer<CrosstermTerminal>,
+    input: &str,
+    help: bool,
+) -> (Vec<String>, LiveCursor) {
+    let width = renderer.size().cols as usize;
+    let mut live = Vec::new();
+
+    if help {
+        live.push("Help".to_owned());
+        live.push("Enter submit | Backspace delete | F1 close | Ctrl-C quit".to_owned());
+    }
+
+    let rows_before_composer = live
+        .iter()
+        .map(|line| wrap_to_width(line, width).len())
+        .sum::<usize>();
+    let composer = format!("> {input}");
+    let composer_rows = wrap_to_width(&composer, width);
+    let cursor_row = rows_before_composer + composer_rows.len().saturating_sub(1);
+    let cursor_col = display_width(composer_rows.last().map(String::as_str).unwrap_or(""));
+
+    live.push(composer);
+    live.push(format!(
+        "main | help:{} | {}",
+        if help { "on" } else { "off" },
+        if input.is_empty() { "ready" } else { "editing" }
+    ));
+
+    (
+        live,
+        LiveCursor {
+            row: cursor_row as u16,
+            col: cursor_col as u16,
+        },
+    )
+}

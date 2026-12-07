@@ -305,7 +305,7 @@ external endpoint. This decision affects architecture more than packaging.
 
 ## AQ-11. Screen ownership and renderer model
 
-**Direction (pending spike):** use a main-screen, native-scrollback renderer
+**Direction (spike in progress):** use a main-screen, native-scrollback renderer
 with a live dock, implemented directly on crossterm in
 `crates/halbarad-renderer`. ratatui is not the primary shell. The alternate
 screen is reserved for temporary fullscreen overlays.

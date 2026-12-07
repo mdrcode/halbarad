@@ -6,11 +6,13 @@
 //!
 //! It must not depend on the application, MUD protocol, AI, or persistence.
 
+pub mod renderer;
 pub mod terminal;
 pub mod text;
 
+pub use renderer::{LiveCursor, Renderer};
 pub use terminal::{CrosstermTerminal, Size, Terminal};
-pub use text::{display_width, truncate_to_width};
+pub use text::{display_width, truncate_to_width, wrap_to_width};
 
 /// Begin an atomic synchronized-output frame (`CSI ?2026h`).
 pub const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";
