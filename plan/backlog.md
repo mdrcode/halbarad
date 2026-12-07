@@ -2,7 +2,7 @@
 
 **Status:** active source of truth for planned implementation work
 **Last updated:** 2026-12-06
-**Related:** `plan/the-spine.md`, `plan/the-stream.md`,
+**Related:** `plan/archive/the-spine.md`, `plan/the-stream.md`,
 `plan/architecture-iter1.md`
 
 This is the consolidated work list. Design documents remain authoritative for

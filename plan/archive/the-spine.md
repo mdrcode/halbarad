@@ -1,6 +1,6 @@
 # The Spine — Component Contracts
 
-**Status:** living architecture index
+**Status:** archived · historical architecture index
 **Last updated:** 2026-12-07
 **Canonical sources:** `crates/halbarad-engine/src/lib.rs` for the engine port;
 `src/connection.rs` for the connection port.

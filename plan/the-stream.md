@@ -7,7 +7,7 @@ scrollable help, resize redraw, generic TCP/Telnet shell implemented
 **Implementation:** `crates/halbarad-engine`, `crates/halbarad-renderer`,
 `crates/halbarad-telnet`, `src/shell/`, `src/tcp.rs`, `src/telnet.rs`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
-`plan/the-spine.md`
+`plan/archive/the-spine.md`
 
 ## Verdict
 
