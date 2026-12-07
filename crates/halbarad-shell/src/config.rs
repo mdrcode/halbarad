@@ -21,7 +21,10 @@ impl Default for ShellConfig {
         Self {
             prompt: "\x1b[36m>\x1b[0m ".to_owned(),
             secret_prompt: "\x1b[35mpassword>\x1b[0m ".to_owned(),
-            busy_frames: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars().map(|ch| ch.to_string()).collect(),
+            busy_frames: ["◉···", "·◉··", "··◉·", "···◉", "··◉·", "·◉··"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
             help: default_help(),

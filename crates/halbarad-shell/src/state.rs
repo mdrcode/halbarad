@@ -10,6 +10,8 @@ use halbarad_engine::{PromptEchoPolicy, ShellAction};
 
 use super::config::{ShellConfig, expand_template};
 
+const BUSY_TICKS_PER_FRAME: u8 = 8;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LivePrompt {
     text: String,
@@ -149,7 +151,7 @@ impl ShellState {
         if self.ready || self.config.busy_frames.len() <= 1 {
             return false;
         }
-        self.busy_ticks = (self.busy_ticks + 1) % 4;
+        self.busy_ticks = (self.busy_ticks + 1) % BUSY_TICKS_PER_FRAME;
         if self.busy_ticks != 0 {
             return false;
         }

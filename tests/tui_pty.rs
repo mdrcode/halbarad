@@ -348,7 +348,11 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
             .find(|row| row.contains('─'))
             .expect("dock rule row")
     };
-    let spinner = |rule: &str| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars().find(|ch| rule.contains(*ch));
+    let spinner = |rule: &str| {
+        ["◉···", "·◉··", "··◉·", "···◉", "··◉·", "·◉··"]
+            .into_iter()
+            .find(|frame| rule.contains(frame))
+    };
     let busy = |rule: &str| spinner(rule).is_some();
 
     terminal.wait_until(|screen| screen.contains("HP: 100>") && !busy(&rule(screen)))?;
