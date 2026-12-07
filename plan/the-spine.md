@@ -16,20 +16,32 @@ elsewhere.
 ```
 src/
   component_traits.rs   ← The Spine: canonical contracts
-  lib.rs                ← re-exports the contracts
-  main.rs               ← future shell composition; intentionally empty for now
+  lib.rs                ← re-exports contracts and shell
+  main.rs               ← composes TerminalShell with in-memory adapters
+  shell.rs              ← UserInterface implementation, input/render loop, demo adapters
 crates/
   halbarad-renderer/    ← main-screen terminal renderer implementation
     src/lib.rs
+    src/pinned.rs
+    src/renderer.rs
+    src/composer.rs
+    src/help.rs
+    src/history.rs
+    src/stream.rs
     src/terminal.rs
     src/text.rs
+    examples/           ← PTY smoke/demo binaries
 tests/
   contracts.rs          ← compile-check mock implementations of every trait
 ```
 
-The root package holds The Spine. `halbarad-renderer` is an implementation crate
-behind `UserInterface`; it must not depend on the app, contracts, MUD protocol,
-AI, or persistence. It is not a contract in The Spine.
+The root package holds The Spine and the shell composition. `halbarad-renderer`
+is an implementation crate behind `UserInterface`; it must not depend on the app,
+contracts, MUD protocol, AI, or persistence. It is not a contract in The Spine.
+
+`TerminalShell` currently composes `PinnedRenderer`, `Composer`, `HelpPane`, and
+`StreamBuffer` with an in-memory connection and echo engine. It is the runnable
+composition proof, not the final MUD/AI adapter.
 
 If the contracts later need to be shared by multiple crates, extract this file
 into a contracts crate then; do not create that crate before it is needed.

@@ -4,5 +4,7 @@
 //! reading any implementation.
 
 pub mod component_traits;
+pub mod shell;
 
 pub use component_traits::*;
+pub use shell::{EchoEngine, InMemoryConnection, ShellAction, TerminalShell};

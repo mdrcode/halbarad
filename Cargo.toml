@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[dependencies]
+crossterm = { workspace = true, features = ["events", "bracketed-paste"] }
+halbarad-renderer = { path = "crates/halbarad-renderer" }
+
 [workspace]
 members = ["crates/halbarad-renderer"]
 resolver = "3"

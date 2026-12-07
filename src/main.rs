@@ -1,5 +1,9 @@
-//! Binary entry point.
-//!
-//! Composition will land here once the component contracts settle.
+use std::error::Error;
 
-fn main() {}
+use halbarad::component_traits::UserInterface;
+use halbarad::shell::{EchoEngine, InMemoryConnection, TerminalShell};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut shell = TerminalShell::new();
+    shell.run(EchoEngine, InMemoryConnection::new())
+}

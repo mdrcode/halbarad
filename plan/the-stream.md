@@ -1,10 +1,10 @@
 # The Stream — Main-Screen Renderer
 
 **Status:** design accepted; pinned dock, ANSI SGR, composer editing/history/paste/
-undo, stream buffering, and scrollable help implemented; resize/app integration
-pending
+undo, stream buffering, scrollable help, and in-memory app shell implemented;
+real adapters/resize pending
 **Last updated:** 2026-12-06
-**Implementation:** `crates/halbarad-renderer`
+**Implementation:** `crates/halbarad-renderer`, `src/shell.rs`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
 
 ## Verdict
@@ -193,6 +193,9 @@ Implemented:
 - `HelpPane` with wrapping, open/close, viewport scrolling, and scroll clamping;
   the compose path reserves rows for the composer and status before handing the
   remaining height to help.
+- `TerminalShell` implements `UserInterface` and owns terminal lifecycle,
+  the render/input loop, dock composition, and an in-memory connection/echo
+  engine for end-to-end proof.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -206,21 +209,19 @@ Implemented:
 Current limitations: terminal resize handling is not implemented; the renderer
 captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
 spans, and markdown styling are not implemented. The composer is single-line
-(logically), without selection or multiline editing. The stream buffer exists,
-but AI/stream transport integration is not implemented. Help is a generic
-scrolling line list, not the final tabbed/HUD help; app integration remains.
-Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY
-checks remain. The unpinned `Renderer` remains available but is not the
-production dock path.
+(logically), without selection or multiline editing. The shell is wired to
+in-memory adapters, not real MUD/AI transports. Help is a generic scrolling line
+list, not the final tabbed/HUD help. Verification is PTY-based; real iTerm2,
+Terminal.app, tmux/screen, and ConPTY checks remain. The unpinned `Renderer`
+remains available but is not the production dock path.
 
 Next implementation work:
 
 - Resize policy and cursor anchoring.
-- Styled/ANSI-aware lines and width accounting.
-- Streaming live tail that settles into history.
-- Production help pane and dock composition.
-- Temporary alternate-screen layers.
-- App integration behind `UserInterface`.
+- Replace in-memory adapters with real MUD/AI transports.
+- Multiline composer and selection.
+- Markdown/OSC hyperlink rendering.
+- Production tabbed/HUD help and temporary alternate-screen layers.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
 deferred until the simple spike proves where it breaks.
@@ -301,3 +302,7 @@ deferred until the simple spike proves where it breaks.
   wired F1 plus PageUp/PageDown into the interactive spike. PTY check scrolled a
   tall help pane while keeping the status dock pinned and history scrolled into
   native scrollback.
+- **2026-12-06** — Implemented `TerminalShell` behind `UserInterface` with
+  terminal lifecycle guards, render/input loop, dock composition, and in-memory
+  connection/echo engine. Root `cargo run` now launches the shell. PTY check
+  exercised submit, stream settlement, help, and shutdown.
