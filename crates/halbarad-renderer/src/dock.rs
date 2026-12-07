@@ -3,7 +3,7 @@
 use crate::composer::ComposerView;
 use crate::help::HelpPane;
 use crate::renderer::LiveCursor;
-use crate::text::{display_width, wrap_to_width};
+use crate::text::{display_width, right_align, wrap_to_width};
 
 /// Styled horizontal rule and labels above the input.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,7 +81,7 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
     }
     lines.push(rule);
     lines.extend(content.composer.lines);
-    lines.push(content.status.to_owned());
+    lines.push(right_align(content.status, width));
 
     DockView {
         lines,
@@ -188,7 +188,12 @@ mod tests {
         assert_eq!(view.lines[0], "tail");
         assert!(view.lines[1].starts_with("server> "));
         assert_eq!(view.lines[2], "input");
-        assert_eq!(view.lines.last().map(String::as_str), Some("ready"));
+        assert!(
+            view.lines
+                .last()
+                .is_some_and(|line| line.ends_with("ready"))
+        );
+        assert_eq!(view.lines.last().map(String::len), Some(40));
         assert_eq!(view.cursor, LiveCursor { row: 2, col: 5 });
     }
 

@@ -45,6 +45,18 @@ pub fn truncate_to_width(text: &str, max: usize) -> &str {
     text
 }
 
+/// Right-align text in a fixed display width, preserving ANSI sequences.
+pub fn right_align(text: &str, width: usize) -> String {
+    let text = truncate_to_width(text, width);
+    let used = display_width(text);
+    if used >= width {
+        return text.to_owned();
+    }
+    let mut line = " ".repeat(width - used);
+    line.push_str(text);
+    line
+}
+
 /// Wrap to at most `max` display cells per row without splitting a character.
 ///
 /// ANSI SGR and OSC 8 hyperlink sequences are preserved and ignored for width.

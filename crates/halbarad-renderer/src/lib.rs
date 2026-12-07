@@ -29,7 +29,7 @@ pub use pinned::{PinnedError, PinnedRenderer};
 pub use renderer::{LiveCursor, Renderer};
 pub use stream::StreamBuffer;
 pub use terminal::{CrosstermTerminal, Size};
-pub use text::{display_width, truncate_to_width, wrap_to_width};
+pub use text::{display_width, right_align, truncate_to_width, wrap_to_width};
 pub use traits::Terminal;
 
 /// Begin an atomic synchronized-output frame (`CSI ?2026h`).
