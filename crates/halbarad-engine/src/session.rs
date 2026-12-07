@@ -109,6 +109,10 @@ impl MudEngine for SessionEngine {
                 vec![ShellAction::Readiness(false), ShellAction::SubmitSecret]
             }
             EngineEvent::Tick(now) => self.tick(now),
+            EngineEvent::Clock(now) => {
+                self.now_ms = now;
+                Vec::new()
+            }
         }
     }
 }
@@ -613,7 +617,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
         engine.apply(EngineEvent::Tick(0));
         engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS));
-        engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS + 25));
+        engine.apply(EngineEvent::Clock(PING_INITIAL_DELAY_MS + 25));
 
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Subnegotiation {

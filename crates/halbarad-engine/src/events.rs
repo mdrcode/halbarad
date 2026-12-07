@@ -48,4 +48,6 @@ pub enum EngineEvent {
     SecretInput,
     /// Monotonic shell time in milliseconds.
     Tick(u64),
+    /// Refresh the monotonic clock without advancing timers.
+    Clock(u64),
 }

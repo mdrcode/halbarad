@@ -129,6 +129,8 @@ where
 
         match wake {
             Wake::Connection(Some(event)) => {
+                let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                engine.apply(EngineEvent::Clock(elapsed_ms));
                 for action in engine.apply(EngineEvent::Connection(event)) {
                     if !state.apply(action)? {
                         running = false;
