@@ -23,7 +23,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-003 | Renderer resize policy and cursor anchoring | blocked | P1 | B-002 | Avoid guessing terminal reflow behavior; currently renderer captures initial size. |
 | B-004 | MCCP2 decompression | done | P1 | — | Server-to-client zlib stream with stream-end fallback; MCCP3 is client-to-server and tracked separately. |
 | B-019 | MCCP3 client-to-server compression | queued | P2 | B-004 | Compress outgoing Telnet bytes after MCCP3 negotiation; MCCP3 is not server-to-client decompression. |
-| B-005 | Typed MSDP/MSSP decoding | queued | P1 | — | Raw subnegotiations already reach the engine; add typed protocol layers. |
+| B-005 | Typed MSDP/MSSP decoding | done | P1 | — | MSDP scalars/tables/arrays/value lists and MSSP repeated variables; `SessionEngine` stores decoded state. |
 | B-006 | MXP/MSP/ZMP/CHARSET/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` now owns readiness, ECHO/SGA, password-prompt, and GMCP policy; room/chat/game semantics remain. |
 | B-008 | Multiline composer and selection | queued | P2 | — | Current composer is logically single-line. |
@@ -35,6 +35,6 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 ## Near-term order
 
 1. B-007 engine continuation.
-2. B-005 typed MSDP/MSSP; B-019 MCCP3 outgoing compression.
+2. B-019 MCCP3 outgoing compression and B-006 extension layers.
 3. B-002/B-003 resize once the terminal harness exists.
 4. B-008/B-009 UI depth.

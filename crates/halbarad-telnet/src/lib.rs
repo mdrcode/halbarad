@@ -9,7 +9,7 @@
 //! - IAC escaping and encoding helpers
 //! - option negotiation state for common local/remote options
 //! - NAWS and terminal-type negotiation/replies
-//! - raw subnegotiation delivery plus typed NAWS/TTYPE/GMCP helpers
+//! - raw subnegotiation delivery plus typed NAWS/TTYPE/GMCP/MSDP/MSSP helpers
 //! - MCCP2 server-to-client zlib decompression with stream-end fallback
 //! - option vocabulary for GMCP, MSDP, MSSP, MCCP2/3, MSP, MXP, ZMP, CHARSET,
 //!   LINEMODE, EOR, and unknown options

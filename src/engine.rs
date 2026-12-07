@@ -1,5 +1,5 @@
 use halbarad_telnet::TelnetOption;
-use halbarad_telnet::extensions::gmcp;
+use halbarad_telnet::extensions::{gmcp, msdp, mssp};
 
 use crate::component_traits::MudEngine;
 use crate::events::ConnectionEvent;
@@ -15,6 +15,8 @@ pub struct SessionEngine {
     ready: bool,
     echo: Option<EchoMode>,
     gmcp_package: Option<String>,
+    msdp: Option<msdp::Msdp>,
+    mssp: Option<mssp::Mssp>,
     last_option: Option<TelnetOption>,
 }
 
@@ -39,6 +41,14 @@ impl SessionEngine {
 
     pub fn gmcp_package(&self) -> Option<&str> {
         self.gmcp_package.as_deref()
+    }
+
+    pub fn msdp(&self) -> Option<&msdp::Msdp> {
+        self.msdp.as_ref()
+    }
+
+    pub fn mssp(&self) -> Option<&mssp::Mssp> {
+        self.mssp.as_ref()
     }
 
     pub fn last_option(&self) -> Option<TelnetOption> {
@@ -96,6 +106,22 @@ impl MudEngine for SessionEngine {
                 {
                     self.gmcp_package = Some(message.package.to_owned());
                     return vec![ShellAction::Status(format!("gmcp: {}", message.package))];
+                }
+                if option == TelnetOption::Msdp {
+                    if let Some(message) = msdp::parse(&payload) {
+                        let count = message.variables.len();
+                        self.msdp = Some(message);
+                        return vec![ShellAction::Status(format!("msdp: {count} variables"))];
+                    }
+                    return vec![ShellAction::Status("msdp: malformed".to_owned())];
+                }
+                if option == TelnetOption::Mssp {
+                    if let Some(message) = mssp::parse(&payload) {
+                        let count = message.variables.len();
+                        self.mssp = Some(message);
+                        return vec![ShellAction::Status(format!("mssp: {count} variables"))];
+                    }
+                    return vec![ShellAction::Status("mssp: malformed".to_owned())];
                 }
                 vec![ShellAction::Status(format!(
                     "telnet {}: {} bytes",
@@ -203,6 +229,58 @@ mod tests {
                 "MCCP2 compression enabled".to_owned()
             )),
             [ShellAction::Status("MCCP2 compression enabled".to_owned())]
+        );
+    }
+
+    #[test]
+    fn decodes_mssp_and_msdp_into_state() {
+        let mut engine = SessionEngine::new();
+        let mssp_payload = [
+            mssp::VAR,
+            b'N',
+            b'A',
+            b'M',
+            b'E',
+            mssp::VAL,
+            b'H',
+            b'a',
+            b'l',
+        ];
+        assert_eq!(
+            engine.apply(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Mssp,
+                payload: mssp_payload.to_vec(),
+            }),
+            [ShellAction::Status("mssp: 1 variables".to_owned())]
+        );
+        assert_eq!(
+            engine.mssp().and_then(|mssp| mssp.get("NAME")),
+            Some(["Hal".to_owned()].as_slice())
+        );
+
+        let msdp_payload = [
+            msdp::VAR,
+            b'H',
+            b'E',
+            b'A',
+            b'L',
+            b'T',
+            b'H',
+            msdp::VAL,
+            b'1',
+            b'0',
+            b'0',
+        ];
+        assert_eq!(
+            engine.apply(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Msdp,
+                payload: msdp_payload.to_vec(),
+            }),
+            [ShellAction::Status("msdp: 1 variables".to_owned())]
+        );
+        assert_eq!(
+            engine.msdp().and_then(|msdp| msdp.get("HEALTH")),
+            Some(&msdp::MsdpValue::Scalar("100".to_owned()))
         );
     }
 }

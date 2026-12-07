@@ -205,8 +205,9 @@ Implemented:
   `ShellAction`s. Room/chat/game semantics remain future work.
 - `TcpConnection` is a plain-text CRLF line adapter.
 - `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
-  parsing, IAC escaping, option state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers, MCCP2
-  decompression, and raw extension subnegotiation delivery.
+  parsing, IAC escaping, option state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers,
+  typed MSDP/MSSP decoding, MCCP2 decompression, and raw extension
+  subnegotiation delivery.
 - `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
   sequences survive. A cell grid supports ANSI cursor movement/overwrite,
@@ -239,9 +240,9 @@ spans, and markdown styling are not implemented. The composer is single-line
 (logically), without selection or multiline editing. Telnet covers core
 negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt replacement with
 cursor positioning, wide cells, ECHO/SGA state, MCCP2 server-to-client
-decompression, and raw extension events; MCCP3 client-to-server compression,
-MXP/MSP/ZMP, CHARSET, LINEMODE, and character-at-a-time ECHO+SGA are not
-implemented. Secure input masks and zeroizes locally; a server that
+decompression, typed MSDP/MSSP, and raw extension events; MCCP3 client-to-server
+compression, MXP/MSP/ZMP, CHARSET, LINEMODE, and character-at-a-time ECHO+SGA are
+not implemented. Secure input masks and zeroizes locally; a server that
 ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
 line list. Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen,
 and ConPTY checks remain. The unpinned `Renderer` remains available but is not
@@ -250,7 +251,7 @@ the production dock path.
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
 - B-007 stateful engine; room/chat/game semantics still open.
-- B-005 typed MSDP/MSSP and B-019 MCCP3 outgoing compression.
+- B-019 MCCP3 outgoing compression and B-006 extension layers.
 - B-002/B-003 terminal harness and renderer resize.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
@@ -379,3 +380,5 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Added MCCP2 server-to-client decompression: streaming zlib,
   zlib stream-end fallback, DONT on decompression failure, and compression
   status events. MCCP3 is client-to-server and remains queued as B-019.
+- **2026-12-06** — Added typed MSDP (scalars/tables/arrays/value lists) and MSSP
+  parsing; `SessionEngine` stores decoded extension state and reports summaries.
