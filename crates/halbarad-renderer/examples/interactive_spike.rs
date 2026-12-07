@@ -77,6 +77,12 @@ fn interactive(
             KeyCode::Char('k') if control => {
                 composer.delete_to_end();
             }
+            KeyCode::Char('z') if control => {
+                composer.undo();
+            }
+            KeyCode::Char('y') if control => {
+                composer.redo();
+            }
             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::ALT) && !control => {
                 composer.insert_char(ch);
             }

@@ -1,9 +1,21 @@
+use std::collections::VecDeque;
+
 use crate::renderer::LiveCursor;
 use crate::text::{display_width, wrap_to_width};
+
+const UNDO_LIMIT: usize = 100;
 
 /// Editable single-line composer state with a byte cursor at char boundaries.
 #[derive(Debug, Default)]
 pub struct Composer {
+    text: String,
+    cursor: usize,
+    undo: VecDeque<Snapshot>,
+    redo: VecDeque<Snapshot>,
+}
+
+#[derive(Debug, Clone)]
+struct Snapshot {
     text: String,
     cursor: usize,
 }
@@ -33,11 +45,16 @@ impl Composer {
     }
 
     pub fn insert_char(&mut self, ch: char) {
+        self.checkpoint();
         self.text.insert(self.cursor, ch);
         self.cursor += ch.len_utf8();
     }
 
     pub fn insert_str(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.checkpoint();
         self.text.insert_str(self.cursor, text);
         self.cursor += text.len();
     }
@@ -69,6 +86,7 @@ impl Composer {
         let Some(previous) = self.previous_boundary(self.cursor) else {
             return false;
         };
+        self.checkpoint();
         self.text.drain(previous..self.cursor);
         self.cursor = previous;
         true
@@ -78,6 +96,7 @@ impl Composer {
         let Some(next) = self.next_boundary(self.cursor) else {
             return false;
         };
+        self.checkpoint();
         self.text.drain(self.cursor..next);
         true
     }
@@ -119,6 +138,7 @@ impl Composer {
         if start == self.cursor {
             return false;
         }
+        self.checkpoint();
         self.text.drain(start..self.cursor);
         self.cursor = start;
         true
@@ -129,6 +149,7 @@ impl Composer {
         if end == self.cursor {
             return false;
         }
+        self.checkpoint();
         self.text.drain(self.cursor..end);
         true
     }
@@ -137,6 +158,7 @@ impl Composer {
         if self.cursor == 0 {
             return false;
         }
+        self.checkpoint();
         self.text.drain(..self.cursor);
         self.cursor = 0;
         true
@@ -146,16 +168,26 @@ impl Composer {
         if self.cursor == self.text.len() {
             return false;
         }
+        self.checkpoint();
         self.text.truncate(self.cursor);
         true
     }
 
     pub fn clear(&mut self) {
+        if self.text.is_empty() {
+            return;
+        }
+        self.checkpoint();
         self.text.clear();
         self.cursor = 0;
     }
 
     pub fn set_text(&mut self, text: &str) {
+        if self.text == text {
+            self.cursor = text.len();
+            return;
+        }
+        self.checkpoint();
         self.text.clear();
         self.text.push_str(text);
         self.cursor = self.text.len();
@@ -163,7 +195,52 @@ impl Composer {
 
     pub fn take(&mut self) -> String {
         self.cursor = 0;
+        self.undo.clear();
+        self.redo.clear();
         std::mem::take(&mut self.text)
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(previous) = self.undo.pop_back() else {
+            return false;
+        };
+        self.redo.push_back(self.snapshot());
+        self.restore(previous);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop_back() else {
+            return false;
+        };
+        self.undo.push_back(self.snapshot());
+        self.trim_undo();
+        self.restore(next);
+        true
+    }
+
+    fn checkpoint(&mut self) {
+        self.undo.push_back(self.snapshot());
+        self.trim_undo();
+        self.redo.clear();
+    }
+
+    fn trim_undo(&mut self) {
+        while self.undo.len() > UNDO_LIMIT {
+            self.undo.pop_front();
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            text: self.text.clone(),
+            cursor: self.cursor,
+        }
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.text = snapshot.text;
+        self.cursor = snapshot.cursor;
     }
 
     /// Render the prompt and composer text, returning wrapped lines and the
@@ -286,6 +363,46 @@ mod tests {
         composer.move_left();
         composer.delete();
         assert_eq!(composer.text(), "ac");
+    }
+
+    #[test]
+    fn undo_redo_edits() {
+        let mut composer = Composer::new();
+        composer.insert_str("abc");
+        composer.insert_char('d');
+
+        assert!(composer.undo());
+        assert_eq!(composer.text(), "abc");
+        assert_eq!(composer.cursor(), 3);
+
+        assert!(composer.undo());
+        assert_eq!(composer.text(), "");
+        assert!(!composer.undo());
+
+        assert!(composer.redo());
+        assert_eq!(composer.text(), "abc");
+
+        composer.insert_char('X');
+        assert!(!composer.redo());
+        assert_eq!(composer.text(), "abcX");
+    }
+
+    #[test]
+    fn undo_restores_deletion_and_cursor() {
+        let mut composer = make_composer("hello", 5);
+        composer.backspace();
+        assert_eq!(composer.text(), "hell");
+        assert!(composer.undo());
+        assert_eq!(composer.text(), "hello");
+        assert_eq!(composer.cursor(), 5);
+    }
+
+    #[test]
+    fn take_clears_edit_history() {
+        let mut composer = make_composer("hello", 5);
+        assert_eq!(composer.take(), "hello");
+        assert!(!composer.undo());
+        assert!(!composer.redo());
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod composer;
 pub mod history;
 pub mod pinned;
 pub mod renderer;
+pub mod stream;
 pub mod terminal;
 pub mod text;
 
@@ -17,6 +18,7 @@ pub use composer::{Composer, ComposerView};
 pub use history::InputHistory;
 pub use pinned::{PinnedError, PinnedRenderer};
 pub use renderer::{LiveCursor, Renderer};
+pub use stream::StreamBuffer;
 pub use terminal::{CrosstermTerminal, Size, Terminal};
 pub use text::{display_width, truncate_to_width, wrap_to_width};
 

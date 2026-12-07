@@ -1,8 +1,7 @@
 # The Stream — Main-Screen Renderer
 
-**Status:** design accepted; pinned dock, ANSI SGR styling, composer editing,
-input history, and bracketed paste implemented; resize/streaming/app integration
-pending
+**Status:** design accepted; pinned dock, ANSI SGR, composer editing/history/paste/
+undo, and stream buffering implemented; resize/app integration pending
 **Last updated:** 2026-12-06
 **Implementation:** `crates/halbarad-renderer`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
@@ -186,6 +185,10 @@ Implemented:
 - `InputHistory` with Up/Down recall, draft preservation, and reset-on-record.
 - Bracketed-paste insertion that normalizes newlines/tabs to spaces and drops
   other control characters.
+- Bounded composer undo/redo with cursor restoration and redo invalidation on
+  new edits.
+- `StreamBuffer` that splits arbitrary chunks into complete lines and a partial
+  tail; complete lines can settle into history while the tail stays live.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -199,11 +202,11 @@ Implemented:
 Current limitations: terminal resize handling is not implemented; the renderer
 captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
 spans, and markdown styling are not implemented. The composer is single-line
-(logically), without selection, undo, or multiline editing. Streaming output
-that settles into history and the production help pane are not implemented yet.
-Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY
-checks remain. The unpinned `Renderer` remains available but is not the
-production dock path.
+(logically), without selection or multiline editing. The stream buffer exists,
+but AI/stream transport integration and the production help pane are not
+implemented. Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen,
+and ConPTY checks remain. The unpinned `Renderer` remains available but is not
+the production dock path.
 
 Next implementation work:
 
@@ -286,3 +289,6 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Added bracketed-paste handling. Pasted multiline text is
   normalized to one logical line before insertion. PTY check pasted a two-line
   payload and submitted it as `hello world`.
+- **2026-12-06** — Added `StreamBuffer` and a PTY streaming demo: complete chunks
+  settle into history while the partial tail remains in the dock. Added bounded
+  composer undo/redo with Ctrl-Z/Ctrl-Y; unit and PTY checks passed.
