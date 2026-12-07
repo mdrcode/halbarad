@@ -6,6 +6,7 @@ use super::codec::{TelnetEvent, encode_data, encode_negotiation, encode_subnegot
 use super::encoding::CharacterEncoding;
 use super::extensions::naws::Naws;
 use super::extensions::ttype;
+use super::gmcp;
 use super::mccp::MccpDecoder;
 use super::protocol::{Negotiation, TelnetOption};
 
@@ -280,6 +281,9 @@ impl TelnetSession {
                         self.remote_offered.insert(option);
                         send_negotiation(Negotiation::Do, option, events);
                     }
+                    if newly_enabled && option == TelnetOption::Gmcp {
+                        send_gmcp_handshake(events);
+                    }
                     if newly_enabled && option == TelnetOption::SuppressGoAhead {
                         self.emit_echo_mode(events);
                     }
@@ -507,6 +511,12 @@ fn send_subnegotiation(option: TelnetOption, payload: &[u8], events: &mut Vec<Te
     events.push(TelnetEvent::Send(bytes));
 }
 
+fn send_gmcp_handshake(events: &mut Vec<TelnetEvent>) {
+    for payload in gmcp::core::handshake(env!("CARGO_PKG_VERSION")) {
+        send_subnegotiation(TelnetOption::Gmcp, payload.as_bytes(), events);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -652,9 +662,37 @@ mod tests {
         let mut session = TelnetSession::new(SessionConfig::default());
         let events = session.feed(&[255, 251, 201]); // IAC WILL GMCP
         assert!(session.remote_enabled().contains(&TelnetOption::Gmcp));
+
+        let mut codec = TelnetCodec::new();
+        let mut decoded = Vec::new();
+        codec.feed(&sent_bytes(&events), &mut decoded);
+        assert!(decoded.iter().any(|event| matches!(
+            event,
+            TelnetEvent::Negotiation {
+                command: Negotiation::Do,
+                option: TelnetOption::Gmcp
+            }
+        )));
+        let payloads = decoded
+            .iter()
+            .filter_map(|event| match event {
+                TelnetEvent::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                    payload,
+                } => Some(payload.as_slice()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
-            sent_bytes(&events),
-            [255, 253, 201] // IAC DO GMCP
+            payloads,
+            [
+                format!(
+                    "Core.Hello {{\"Client\":\"Halbarad\",\"Version\":\"{}\"}}",
+                    env!("CARGO_PKG_VERSION")
+                )
+                .as_bytes(),
+                b"Core.Supports.Set [\"Core 1\"]"
+            ]
         );
     }
 

@@ -24,6 +24,7 @@ pub mod charset;
 pub mod codec;
 pub mod encoding;
 pub mod extensions;
+pub mod gmcp;
 pub mod mccp;
 pub mod prompt;
 pub mod protocol;

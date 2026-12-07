@@ -66,23 +66,6 @@ pub mod ttype {
     }
 }
 
-pub mod gmcp {
-    /// A GMCP package plus its JSON payload.
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct GmcpMessage<'a> {
-        pub package: &'a str,
-        pub json: &'a str,
-    }
-
-    pub fn parse(payload: &[u8]) -> Option<GmcpMessage<'_>> {
-        let payload = std::str::from_utf8(payload).ok()?;
-        let (package, json) = payload
-            .split_once(char::is_whitespace)
-            .unwrap_or((payload, ""));
-        Some(GmcpMessage { package, json })
-    }
-}
-
 pub mod msdp {
     use std::collections::BTreeMap;
 
@@ -308,13 +291,6 @@ mod tests {
             ttype::parse(&ttype::encode_send()),
             Some(ttype::TerminalType::Send)
         );
-    }
-
-    #[test]
-    fn gmcp_splits_package_and_json() {
-        let message = gmcp::parse(b"Char.Vitals {\"hp\":100}").unwrap();
-        assert_eq!(message.package, "Char.Vitals");
-        assert_eq!(message.json, "{\"hp\":100}");
     }
 
     #[test]

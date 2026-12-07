@@ -1,6 +1,7 @@
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::TelnetOption;
-use halbarad_connection::telnet::extensions::{gmcp, msdp, mssp};
+use halbarad_connection::telnet::extensions::{msdp, mssp};
+use halbarad_connection::telnet::gmcp;
 
 use crate::MudEngine;
 use crate::actions::ShellAction;
@@ -181,6 +182,16 @@ impl SessionEngine {
                     && let Some(message) = gmcp::parse(&payload)
                 {
                     self.gmcp_package = Some(message.package.to_owned());
+                    if message.package == gmcp::core::GOODBYE {
+                        let reason = gmcp::core::goodbye_reason(message.json)
+                            .unwrap_or_else(|| message.json.trim_matches('"').to_owned());
+                        let mut actions = Vec::new();
+                        if !reason.is_empty() {
+                            actions.push(ShellAction::Print(reason));
+                        }
+                        actions.push(ShellAction::Status("server closing connection".to_owned()));
+                        return actions;
+                    }
                     return vec![ShellAction::Status(format!("gmcp: {}", message.package))];
                 }
                 if option == TelnetOption::Msdp {
@@ -461,6 +472,22 @@ mod tests {
         );
         assert_eq!(engine.gmcp_package(), Some("Char.Vitals"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
+    }
+
+    #[test]
+    fn displays_core_goodbye_reason() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: b"Core.Goodbye \"Goodbye, adventurer\"".to_vec(),
+            }),
+            [
+                ShellAction::Print("Goodbye, adventurer".to_owned()),
+                ShellAction::Status("server closing connection".to_owned())
+            ]
+        );
+        assert_eq!(engine.gmcp_package(), Some("Core.Goodbye"));
     }
 
     #[test]
