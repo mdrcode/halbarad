@@ -1,7 +1,7 @@
 # The Stream — Main-Screen Renderer
 
-**Status:** design accepted; pinned dock implemented; resize/styling/app
-integration pending
+**Status:** design accepted; pinned dock and ANSI SGR styling implemented;
+resize/streaming/app integration pending
 **Last updated:** 2026-12-06
 **Implementation:** `crates/halbarad-renderer`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
@@ -175,6 +175,9 @@ Implemented:
   comparison point.
 - History lines are wrapped into physical rows before accounting, so long
   history lines cannot silently consume dock rows.
+- ANSI SGR-aware width, truncation, and wrapping. SGR sequences are zero-width
+  and are not split; non-SGR control/escape sequences are stripped. Styled lines
+  are reset at their end so color cannot bleed across lines.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -186,11 +189,11 @@ Implemented:
   - interactive composer/help/submit with cursor placement
 
 Current limitations: terminal resize handling is not implemented; the renderer
-captures its initial size. Rendering is plain text; ANSI styling and ANSI-aware
-width accounting are not implemented. Streaming output that settles into
-history and the production help pane are not implemented yet. Verification is
-PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY checks remain. The
-unpinned `Renderer` remains available but is not the production dock path.
+captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
+spans, and markdown styling are not implemented. Streaming output that settles
+into history and the production help pane are not implemented yet. Verification
+is PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY checks remain.
+The unpinned `Renderer` remains available but is not the production dock path.
 
 Next implementation work:
 
@@ -258,3 +261,8 @@ deferred until the simple spike proves where it breaks.
   dock. PTY stress check passed with 18 history rows, a growth to five dock rows,
   three appended rows, and a shrink back to one row; no history was lost and no
   stale dock rows remained.
+- **2026-12-06** — Added ANSI SGR-aware text measurement, truncation, and
+  wrapping. SGR sequences are preserved and zero-width; other control sequences
+  are stripped; styled lines terminate with a reset. The interactive spike now
+  uses styled history, help, composer prompt, and status; PTY check passed with
+  ANSI sequences present.

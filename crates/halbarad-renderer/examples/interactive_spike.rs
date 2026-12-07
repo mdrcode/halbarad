@@ -19,7 +19,7 @@ fn main() -> AppResult {
 fn run() -> AppResult {
     let mut renderer = PinnedRenderer::new(CrosstermTerminal::new())?;
     renderer.push_history(&[
-        "Halbarad renderer spike".to_owned(),
+        "\x1b[1mHalbarad renderer spike\x1b[0m".to_owned(),
         "Enter submits; F1 toggles help; Ctrl-C quits.".to_owned(),
         String::new(),
     ])?;
@@ -91,7 +91,7 @@ fn compose(
     let mut live = Vec::new();
 
     if help {
-        live.push("Help".to_owned());
+        live.push("\x1b[1mHelp\x1b[0m".to_owned());
         live.push("Enter submit | Backspace delete | F1 close | Ctrl-C quit".to_owned());
     }
 
@@ -99,14 +99,14 @@ fn compose(
         .iter()
         .map(|line| wrap_to_width(line, width).len())
         .sum::<usize>();
-    let composer = format!("> {input}");
+    let composer = format!("\x1b[36m>\x1b[0m {input}");
     let composer_rows = wrap_to_width(&composer, width);
     let cursor_row = rows_before_composer + composer_rows.len().saturating_sub(1);
     let cursor_col = display_width(composer_rows.last().map(String::as_str).unwrap_or(""));
 
     live.push(composer);
     live.push(format!(
-        "main | help:{} | {}",
+        "\x1b[2mmain | help:{} | {}\x1b[0m",
         if help { "on" } else { "off" },
         if input.is_empty() { "ready" } else { "editing" }
     ));

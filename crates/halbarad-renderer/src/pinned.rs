@@ -398,6 +398,20 @@ mod tests {
     }
 
     #[test]
+    fn preserves_sgr_across_wrapped_history() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(5, 8)).unwrap();
+        renderer.terminal.take();
+
+        renderer
+            .push_history(&["\x1b[31mabcdef\x1b[0m".to_owned()])
+            .unwrap();
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[1;1H\x1b[31mabcde\r\nf\x1b[0m")
+        );
+    }
+
+    #[test]
     fn rejects_dock_that_fills_the_screen() {
         let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 2)).unwrap();
         let error = renderer
