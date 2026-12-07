@@ -412,6 +412,16 @@ mod tests {
     }
 
     #[test]
+    fn preserves_osc8_hyperlinks_in_history() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 8)).unwrap();
+        renderer.terminal.take();
+
+        let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
+        renderer.push_history(&[link.to_owned()]).unwrap();
+        assert_eq!(renderer.terminal.take(), frame(&format!("\x1b[1;1H{link}")));
+    }
+
+    #[test]
     fn rejects_dock_that_fills_the_screen() {
         let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 2)).unwrap();
         let error = renderer

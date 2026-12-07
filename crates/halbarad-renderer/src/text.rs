@@ -4,8 +4,8 @@ const RESET_STYLE: &str = "\x1b[0m";
 
 /// Display width of a string in terminal cells.
 ///
-/// ANSI SGR sequences are zero-width. Other escape/control sequences are
-/// stripped by [`wrap_to_width`] and ignored here.
+/// ANSI SGR and OSC 8 hyperlink sequences are zero-width. Other escape/control
+/// sequences are stripped by [`wrap_to_width`] and ignored here.
 pub fn display_width(text: &str) -> usize {
     let mut index = 0;
     let mut width = 0;
@@ -47,9 +47,9 @@ pub fn truncate_to_width(text: &str, max: usize) -> &str {
 
 /// Wrap to at most `max` display cells per row without splitting a character.
 ///
-/// ANSI SGR sequences are preserved and ignored for width. Other control
-/// sequences are stripped. The final row gets a reset if the line used styling,
-/// so colors do not bleed into the next rendered line.
+/// ANSI SGR and OSC 8 hyperlink sequences are preserved and ignored for width.
+/// Other control sequences are stripped. The final row gets a reset if the line
+/// used styling, so colors do not bleed into the next rendered line.
 ///
 /// A single character wider than `max` is kept intact in its own row.
 pub fn wrap_to_width(text: &str, max: usize) -> Vec<String> {
@@ -80,6 +80,11 @@ pub fn wrap_to_width(text: &str, max: usize) -> Vec<String> {
                     .push_str(sequence);
                 styled = true;
             }
+            Token::Osc8(sequence) => {
+                rows.last_mut()
+                    .expect("rows is never empty")
+                    .push_str(sequence);
+            }
             Token::Control => {}
         }
         index = end;
@@ -98,6 +103,7 @@ pub fn wrap_to_width(text: &str, max: usize) -> Vec<String> {
 enum Token<'a> {
     Char(char),
     Sgr(&'a str),
+    Osc8(&'a str),
     Control,
 }
 
@@ -121,18 +127,28 @@ fn next_token(text: &str, index: usize) -> (Token<'_>, usize) {
             b'[' => csi_token(text, index),
             b']' => {
                 let mut end = index + 2;
+                let mut terminated = false;
                 while end < bytes.len() {
                     if bytes[end] == 0x07 {
                         end += 1;
+                        terminated = true;
                         break;
                     }
                     if bytes[end] == 0x1b && end + 1 < bytes.len() && bytes[end + 1] == b'\\' {
                         end += 2;
+                        terminated = true;
                         break;
                     }
                     end += 1;
                 }
-                (Token::Control, end)
+                if terminated
+                    && bytes.get(index + 2) == Some(&b'8')
+                    && bytes.get(index + 3) == Some(&b';')
+                {
+                    (Token::Osc8(&text[index..end]), end)
+                } else {
+                    (Token::Control, end)
+                }
             }
             _ => {
                 let next = text[index + 1..]
@@ -227,6 +243,17 @@ mod tests {
         assert_eq!(
             wrap_to_width("\x1b]0;title\x07text", 5),
             vec!["text".to_owned()]
+        );
+    }
+
+    #[test]
+    fn preserves_osc8_hyperlinks() {
+        let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
+        assert_eq!(wrap_to_width(link, 5), vec![link.to_owned()]);
+        assert_eq!(display_width(link), 4);
+        assert_eq!(
+            wrap_to_width(&format!("{link} more"), 5),
+            vec![format!("{link} "), "more".to_owned()]
         );
     }
 }

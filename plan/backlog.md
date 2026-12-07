@@ -27,7 +27,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-006 | MXP/MSP/ZMP/CHARSET/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` owns readiness, ECHO/SGA, password prompts, GMCP/MSDP/MSSP, and local input/submit policy; room/chat/game semantics remain. |
 | B-008 | Multiline composer and selection | queued | P2 | — | Current composer is logically single-line. |
-| B-009 | Markdown and OSC 8 hyperlinks | queued | P2 | — | Renderer currently supports ANSI SGR only; strips OSC links. |
+| B-009 | Markdown and OSC 8 hyperlinks | active | P2 | — | OSC 8 links pass through wrapping and history; Markdown styling remains. |
 | B-010 | Production tabbed/HUD help and overlays | deferred | P2 | B-003 | Generic scrolling help exists; large views need alternate-screen overlays. |
 | B-011 | AI transport and stream integration | deferred | P2 | B-007 | `StreamBuffer` exists; no model transport yet. |
 | B-012 | Terminal compatibility matrix | queued | P1 | B-002 | iTerm2, Terminal.app, tmux/screen, ConPTY. |

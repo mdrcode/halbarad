@@ -236,10 +236,11 @@ Implemented:
   - interactive composer/help/submit with cursor placement
 
 Current limitations: terminal resize handling is not implemented; the renderer
-captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
-spans, and markdown styling are not implemented. The composer is single-line
-(logically), without selection or multiline editing. Telnet covers core
-negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt replacement with
+captures its initial size. Styling is ANSI SGR plus OSC 8 hyperlink
+pass-through; semantic spans and markdown styling are not implemented. The
+composer is single-line (logically), without selection or multiline editing.
+Telnet covers core negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt
+replacement with
 cursor positioning, wide cells, ECHO/SGA state, MCCP2 server-to-client
 decompression, MCCP3 client-to-server compression, typed MSDP/MSSP, and raw
 extension events; MXP/MSP/ZMP, CHARSET, LINEMODE, and character-at-a-time
@@ -389,3 +390,5 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Added MCCP3 client-to-server compression: handshake, outgoing
   zlib encoder, compressed negotiation/app bytes, and server-requested stop.
   End-to-end TCP test decoded compressed client data on the server side.
+- **2026-12-06** — Preserved OSC 8 hyperlinks through wrapping and history
+  rendering; other OSC controls remain stripped. Markdown styling remains.
