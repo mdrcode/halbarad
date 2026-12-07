@@ -27,6 +27,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-005 | Typed MSDP/MSSP decoding | done | P1 | — | MSDP scalars/tables/arrays/value lists and MSSP repeated variables; `SessionEngine` stores decoded state. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
+| B-023 | Grapheme-aware display and editing | queued | P2 | — | Use grapheme clusters for width, wrapping, cursor, selection, and prompt cells; fixes emoji variation selectors, skin tones, ZWJ sequences, and flags. Current per-`char` width overcounts complex emoji. |
 | B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` owns readiness, ECHO/SGA, password prompts, GMCP/MSDP/MSSP, and local input/submit policy; room/chat/game semantics remain. |
 | B-008 | Multiline composer and selection | done | P2 | — | Line-based editing, newline paste, shift-arrow selection, selection-aware editing and rendering. |
 | B-009 | OSC 8 hyperlinks | done | P2 | — | Links pass through wrapping and history; Markdown styling split to B-020. |
