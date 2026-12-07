@@ -1,8 +1,9 @@
 use std::error::Error;
 
+use halbarad_input::{Composer, ComposerView, InputHistory, LiveCursor, display_width};
 use halbarad_renderer::{
-    Composer, ComposerView, CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane,
-    InputHistory, LiveCursor, PinnedRenderer, RuleChrome, StreamBuffer, display_width, render_dock,
+    CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane, PinnedRenderer, RuleChrome,
+    StreamBuffer, render_dock,
 };
 
 use halbarad_connection::Prompt;

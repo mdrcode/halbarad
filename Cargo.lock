@@ -186,12 +186,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbarad-input"
+version = "0.1.0"
+dependencies = [
+ "unicode-width",
+ "zeroize",
+]
+
+[[package]]
 name = "halbarad-renderer"
 version = "0.1.0"
 dependencies = [
  "crossterm",
- "unicode-width",
- "zeroize",
+ "halbarad-input",
 ]
 
 [[package]]
@@ -201,6 +208,7 @@ dependencies = [
  "crossterm",
  "halbarad-connection",
  "halbarad-engine",
+ "halbarad-input",
  "halbarad-renderer",
  "tokio",
  "zeroize",

@@ -1,0 +1,19 @@
+//! Editable input state, history, and text measurement.
+
+mod composer;
+mod history;
+mod text;
+
+pub use composer::{Composer, ComposerView};
+pub use history::InputHistory;
+pub use text::{display_width, right_align, truncate_to_width, wrap_to_width};
+
+/// Cursor position relative to a rendered live region.
+///
+/// `row` is zero-based within the wrapped region. `col` is a display-cell
+/// offset from the start of that row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveCursor {
+    pub row: u16,
+    pub col: u16,
+}

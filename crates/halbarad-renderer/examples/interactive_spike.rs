@@ -2,9 +2,8 @@ use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
 use crossterm::terminal;
-use halbarad_renderer::{
-    Composer, CrosstermTerminal, HelpPane, InputHistory, LiveCursor, PinnedRenderer,
-};
+use halbarad_input::{Composer, InputHistory, LiveCursor};
+use halbarad_renderer::{CrosstermTerminal, HelpPane, PinnedRenderer};
 
 type AppResult = Result<(), Box<dyn std::error::Error>>;
 

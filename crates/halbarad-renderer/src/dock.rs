@@ -1,9 +1,8 @@
 //! Live dock composition: stream tail, chrome rule, composer, help, and status.
 
-use crate::composer::ComposerView;
+use halbarad_input::{ComposerView, LiveCursor, display_width, right_align, wrap_to_width};
+
 use crate::help::HelpPane;
-use crate::renderer::LiveCursor;
-use crate::text::{display_width, right_align, wrap_to_width};
 
 /// Styled horizontal rule and labels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,8 +182,7 @@ fn render_rule(width: usize, chrome: &RuleChrome) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::composer::ComposerView;
-    use crate::renderer::LiveCursor;
+    use halbarad_input::{ComposerView, LiveCursor};
 
     fn composer() -> ComposerView {
         ComposerView {

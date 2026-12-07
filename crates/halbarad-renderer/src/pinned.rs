@@ -1,9 +1,9 @@
 use std::error::Error as StdError;
 use std::fmt;
 
-use crate::renderer::LiveCursor;
+use halbarad_input::{LiveCursor, wrap_to_width};
+
 use crate::terminal::Size;
-use crate::text::wrap_to_width;
 use crate::traits::Terminal;
 use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
 

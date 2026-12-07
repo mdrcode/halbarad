@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use zeroize::Zeroize;
 
-use crate::renderer::LiveCursor;
+use crate::LiveCursor;
 use crate::text::{display_width, wrap_to_width};
 
 const UNDO_LIMIT: usize = 100;

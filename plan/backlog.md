@@ -29,7 +29,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-027 | GMCP Core liveness | queued | P2 | B-026 | Periodic `Core.KeepAlive` and client-initiated `Core.Ping` with last observed RTT. |
 | B-028 | GMCP dynamic support lists | queued | P2 | B-026 | `Core.Supports.Add` / `Remove`, package version registry, and lifecycle for pluggable modules. |
 | B-029 | GMCP gameplay packages | queued | P1 | B-028 | Decode and surface `Char`, `Room`, `Comm`, and related packages; advertise only implemented modules. |
-| B-030 | Extract input model from renderer | queued | P2 | — | Move `Composer`, `ComposerView`, and `InputHistory` into a dedicated input crate; update renderer `DockContent` and examples without creating a renderer/shell cycle. |
+| B-030 | Extract input model from renderer | done | P2 | — | `halbarad-input` owns `Composer`, `ComposerView`, `InputHistory`, `LiveCursor`, and text metrics; renderer and shell consume it without a cycle. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | queued | P2 | — | Use grapheme clusters for width, wrapping, cursor, selection, and prompt cells; fixes emoji variation selectors, skin tones, ZWJ sequences, and flags. Current per-`char` width overcounts complex emoji. |

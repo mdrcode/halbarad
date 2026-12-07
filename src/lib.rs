@@ -1,8 +1,8 @@
 //! Halbarad client library.
 //!
 //! The shell and demo transport live here. Connection ports and adapters live in
-//! `halbarad-connection`; the engine is implemented by `halbarad-engine`; terminal
-//! plumbing lives in `halbarad-renderer`.
+//! `halbarad-connection`; the engine is implemented by `halbarad-engine`; input
+//! state lives in `halbarad-input`; terminal plumbing lives in `halbarad-renderer`.
 
 pub mod demo;
 

@@ -6,8 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 crossterm = { workspace = true, features = ["events", "bracketed-paste"] }
-unicode-width.workspace = true
-zeroize.workspace = true
+halbarad-input = { path = "../halbarad-input" }
 
 [dev-dependencies]
 crossterm = { workspace = true, features = ["events", "bracketed-paste"] }

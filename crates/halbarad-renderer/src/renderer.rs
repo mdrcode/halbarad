@@ -1,17 +1,8 @@
+use halbarad_input::{LiveCursor, wrap_to_width};
+
 use crate::terminal::Size;
-use crate::text::wrap_to_width;
 use crate::traits::Terminal;
 use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
-
-/// Cursor position relative to the rendered live tail.
-///
-/// `row` is the zero-based wrapped row within the live tail. `col` is a display
-/// cell offset from the start of that row. Values are clamped to the live tail.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LiveCursor {
-    pub row: u16,
-    pub col: u16,
-}
 
 /// Main-screen renderer with append-only history and a reflowable live tail.
 ///

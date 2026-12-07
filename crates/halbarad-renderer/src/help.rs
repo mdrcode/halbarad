@@ -1,4 +1,4 @@
-use crate::text::wrap_to_width;
+use halbarad_input::wrap_to_width;
 
 /// Scrollable help content rendered as part of the live dock.
 #[derive(Debug, Default)]

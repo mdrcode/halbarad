@@ -6,30 +6,24 @@
 //!
 //! It must not depend on the application, MUD protocol, AI, or persistence.
 
-pub mod composer;
 pub mod dock;
 pub mod help;
-pub mod history;
 pub mod input;
 pub mod lifecycle;
 pub mod pinned;
 pub mod renderer;
 pub mod stream;
 pub mod terminal;
-pub mod text;
 pub mod traits;
 
-pub use composer::{Composer, ComposerView};
 pub use dock::{DockChrome, DockContent, DockView, RuleChrome, render_dock};
 pub use help::HelpPane;
-pub use history::InputHistory;
 pub use input::character_input;
 pub use lifecycle::TerminalGuard;
 pub use pinned::{PinnedError, PinnedRenderer};
-pub use renderer::{LiveCursor, Renderer};
+pub use renderer::Renderer;
 pub use stream::StreamBuffer;
 pub use terminal::{CrosstermTerminal, Size};
-pub use text::{display_width, right_align, truncate_to_width, wrap_to_width};
 pub use traits::Terminal;
 
 /// Begin an atomic synchronized-output frame (`CSI ?2026h`).
