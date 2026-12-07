@@ -16,7 +16,7 @@ user's iTerm2/Terminal.app session and says nothing about their terminal.
 - tmux 3.8 installed; headless sessions pass
 - iTerm2 3.7.3 installed; AppleScript sessions pass
 - Terminal.app 2.14 installed; `do script` sessions pass
-- Ghostty app installed; automation pending
+- Ghostty app installed; AppleScript API present, command-launch probe failed
 - WezTerm dropped from scope
 - Alacritty not installed
 - Bun/Node available
@@ -39,7 +39,7 @@ Status values: `pass`, `fail`, `unverified`, `unavailable`.
 | Kitty | native | headless `--start-as=hidden` | **pass** | kitty 0.51.1: startup, `/stream 2`, masked `/password`; remote `get-text` |
 | iTerm2 | native macOS | AppleScript | **pass** | iTerm2 3.7.3: startup, `/stream 2`, masked `/password`; resize 80×25 → 120×38 |
 | Terminal.app | native macOS | AppleScript | **pass** | 2.14: startup, `/stream 2` |
-| Ghostty | native | manual | **unverified** | app 1.4.0 installed; CLI cannot launch emulator on macOS |
+| Ghostty | native | AppleScript/GUI | **unverified** | 1.4.0; API exists, command-launch probe failed; no screen-content API |
 | Alacritty | native | manual | **unavailable** | cask not installed |
 | termless | `xtermjs` | optional Node/Bun | **unverified** | CLI setup needed |
 | termless | Ghostty native/WASM | optional native | **unverified** | needs Zig/build or WASM package |
@@ -89,5 +89,7 @@ the row status and appending a dated note below.
 - **2026-12-06** — iTerm2 3.7.3 passed AppleScript startup, `/stream 2`, masked
   `/password`, and resize 80×25 → 120×38 in disposable windows.
 - **2026-12-06** — Terminal.app 2.14 passed `do script` startup and `/stream 2`.
-- **2026-12-06** — WezTerm dropped from scope. Ghostty app is installed but
-  macOS CLI launching is unsupported; Alacritty is not installed.
+- **2026-12-06** — WezTerm dropped from scope. Ghostty 1.4.0 launched with
+  `open -na Ghostty.app`; its AppleScript API is present, but the command-launch
+  probe failed and it exposes no screen-content property. Alacritty is not
+  installed.
