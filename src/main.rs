@@ -3,8 +3,7 @@ use std::error::Error;
 use halbarad::SessionEngine;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::shell::TerminalShell;
-use halbarad::tcp::TcpConnection;
-use halbarad::telnet::TelnetConnection;
+use halbarad::{TcpConnection, TelnetConnection};
 
 fn main() -> Result<(), Box<dyn Error>> {
     match std::env::args().nth(1) {

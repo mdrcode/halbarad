@@ -1,6 +1,6 @@
 //! RFC 2066 TELNET CHARSET subnegotiation helpers.
 
-use crate::encoding::CharacterEncoding;
+use super::encoding::CharacterEncoding;
 
 pub const REQUEST: u8 = 1;
 pub const ACCEPTED: u8 = 2;

@@ -1,9 +1,10 @@
-use halbarad_telnet::TelnetOption;
-use halbarad_telnet::extensions::{gmcp, msdp, mssp};
+use halbarad_connection::ConnectionEvent;
+use halbarad_connection::telnet::TelnetOption;
+use halbarad_connection::telnet::extensions::{gmcp, msdp, mssp};
 
 use crate::MudEngine;
 use crate::actions::ShellAction;
-use crate::events::{ConnectionEvent, EngineEvent, PromptEchoPolicy};
+use crate::events::{EngineEvent, PromptEchoPolicy};
 
 /// Stateful connection/session engine.
 ///
@@ -248,8 +249,8 @@ fn is_secret_prompt(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::Prompt;
-    use halbarad_telnet::CharacterEncoding;
+    use halbarad_connection::Prompt;
+    use halbarad_connection::telnet::CharacterEncoding;
 
     fn prompt(text: &str) -> Prompt {
         Prompt {

@@ -9,7 +9,6 @@ pub mod session;
 pub mod traits;
 
 pub use actions::ShellAction;
-pub use events::{ConnectionEvent, EngineEvent, Prompt, PromptEchoPolicy, PromptLine};
-pub use halbarad_telnet::CharacterEncoding;
+pub use events::{EngineEvent, PromptEchoPolicy};
 pub use session::{EchoMode, SessionEngine};
 pub use traits::MudEngine;

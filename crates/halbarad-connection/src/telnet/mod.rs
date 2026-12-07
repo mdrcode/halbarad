@@ -1,8 +1,8 @@
-//! Telnet protocol core for Halbarad.
+//! Telnet protocol core and connection adapter for Halbarad.
 //!
-//! This crate is deliberately transport-free: it parses arbitrary byte chunks
-//! into Telnet events, negotiates common options, and exposes MUD subnegotiation
-//! payloads. The async TCP adapter lives in the application crate.
+//! This submodule parses arbitrary byte chunks into Telnet events, negotiates
+//! common options, and exposes MUD subnegotiation payloads. The async Telnet
+//! `MudConnection` adapter lives in [`adapter`].
 //!
 //! Implemented:
 //! - incremental codec with fragmented IAC/negotiation/subnegotiation handling
@@ -19,6 +19,7 @@
 //! Not implemented yet: MXP/MSP/ZMP rendering and LINEMODE editing. Unknown
 //! subnegotiations are still delivered raw so adapters can layer them on later.
 
+pub mod adapter;
 pub mod charset;
 pub mod codec;
 pub mod encoding;
@@ -28,6 +29,7 @@ pub mod prompt;
 pub mod protocol;
 pub mod session;
 
+pub use adapter::TelnetConnection;
 pub use charset::CharsetMessage;
 pub use codec::{TelnetCodec, TelnetEvent};
 pub use encoding::CharacterEncoding;

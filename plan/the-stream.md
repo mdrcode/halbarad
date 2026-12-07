@@ -5,7 +5,7 @@ editing/history/paste/undo, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic TCP/Telnet shell implemented
 **Last updated:** 2026-12-07
 **Implementation:** `crates/halbarad-engine`, `crates/halbarad-renderer`,
-`crates/halbarad-telnet`, `src/shell/`, `src/tcp.rs`, `src/telnet.rs`
+`crates/halbarad-connection`, `src/shell/`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/archive/the-spine.md`
 
@@ -210,10 +210,10 @@ Implemented:
   policy, GMCP/MSDP/MSSP state, and real local input/submit policy (`/password`,
   `/prompt-echo`, `/quit`). Room/chat/game semantics remain future work.
 - `TcpConnection` is a plain-text CRLF line adapter.
-- `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
-  parsing, IAC escaping, option state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers,
-  typed MSDP/MSSP decoding, MCCP2 decompression, MCCP3 compression, and raw
-  extension subnegotiation delivery.
+- `halbarad-connection` owns `MudConnection`, `TcpConnection`, and
+  `TelnetConnection`. Its `telnet` submodule contains the protocol core:
+  fragmented IAC parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers,
+  MCCP2/3, CHARSET, prompt assembly, and raw extension delivery.
 - `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
   sequences survive. A cell grid supports ANSI cursor movement/overwrite,

@@ -1,4 +1,6 @@
-use crate::events::{Prompt, PromptEchoPolicy, PromptLine};
+use halbarad_connection::{Prompt, PromptLine};
+
+use crate::events::PromptEchoPolicy;
 
 /// Actions the shell understands from an engine.
 #[derive(Clone, Debug, PartialEq, Eq)]

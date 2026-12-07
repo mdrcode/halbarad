@@ -1,13 +1,13 @@
 use std::collections::BTreeSet;
 
-use crate::TelnetCodec;
-use crate::charset::{self, CharsetMessage};
-use crate::codec::{TelnetEvent, encode_data, encode_negotiation, encode_subnegotiation};
-use crate::encoding::CharacterEncoding;
-use crate::extensions::naws::Naws;
-use crate::extensions::ttype;
-use crate::mccp::MccpDecoder;
-use crate::protocol::{Negotiation, TelnetOption};
+use super::TelnetCodec;
+use super::charset::{self, CharsetMessage};
+use super::codec::{TelnetEvent, encode_data, encode_negotiation, encode_subnegotiation};
+use super::encoding::CharacterEncoding;
+use super::extensions::naws::Naws;
+use super::extensions::ttype;
+use super::mccp::MccpDecoder;
+use super::protocol::{Negotiation, TelnetOption};
 
 /// Session policy for initial option offers and terminal metadata.
 #[derive(Clone, Debug)]
@@ -515,7 +515,7 @@ mod tests {
     use flate2::write::ZlibEncoder;
 
     use super::*;
-    use crate::extensions::naws::Naws;
+    use crate::telnet::extensions::naws::Naws;
 
     fn compress(input: &[u8]) -> Vec<u8> {
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -568,13 +568,17 @@ mod tests {
     #[test]
     fn requests_charset_after_do() {
         let mut session = TelnetSession::new(SessionConfig::default());
-        let events = session.feed(&[crate::protocol::IAC, crate::protocol::DO, 42]);
+        let events = session.feed(&[
+            crate::telnet::protocol::IAC,
+            crate::telnet::protocol::DO,
+            42,
+        ]);
         let sent = sent_bytes(&events);
         assert!(sent.windows(4).any(|window| {
             window
                 == [
-                    crate::protocol::IAC,
-                    crate::protocol::SB,
+                    crate::telnet::protocol::IAC,
+                    crate::telnet::protocol::SB,
                     42,
                     charset::REQUEST,
                 ]
@@ -585,8 +589,8 @@ mod tests {
     fn accepts_server_charset_request() {
         let mut session = TelnetSession::new(SessionConfig::default());
         let events = session.feed(&[
-            crate::protocol::IAC,
-            crate::protocol::SB,
+            crate::telnet::protocol::IAC,
+            crate::telnet::protocol::SB,
             42,
             charset::REQUEST,
             b';',
@@ -597,8 +601,8 @@ mod tests {
             b'n',
             b'-',
             b'1',
-            crate::protocol::IAC,
-            crate::protocol::SE,
+            crate::telnet::protocol::IAC,
+            crate::telnet::protocol::SE,
         ]);
         let sent = sent_bytes(&events);
         assert!(

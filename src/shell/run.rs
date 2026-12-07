@@ -8,9 +8,8 @@ use halbarad_renderer::{TerminalGuard, character_input};
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
-use halbarad_engine::{ConnectionEvent, EngineEvent, MudEngine, ShellAction};
-
-use crate::traits::{MudConnection, TerminalSize};
+use halbarad_connection::{ConnectionEvent, MudConnection, TerminalSize};
+use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
 
 use super::state::{ShellState, echo_plan};
 

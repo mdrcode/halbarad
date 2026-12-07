@@ -159,13 +159,23 @@ dependencies = [
 name = "halbarad"
 version = "0.1.0"
 dependencies = [
- "bytes",
  "crossterm",
+ "halbarad-connection",
  "halbarad-engine",
  "halbarad-renderer",
- "halbarad-telnet",
  "termlens",
  "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "halbarad-connection"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "tokio",
+ "unicode-width",
  "zeroize",
 ]
 
@@ -173,7 +183,7 @@ dependencies = [
 name = "halbarad-engine"
 version = "0.1.0"
 dependencies = [
- "halbarad-telnet",
+ "halbarad-connection",
 ]
 
 [[package]]
@@ -183,14 +193,6 @@ dependencies = [
  "crossterm",
  "unicode-width",
  "zeroize",
-]
-
-[[package]]
-name = "halbarad-telnet"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "unicode-width",
 ]
 
 [[package]]

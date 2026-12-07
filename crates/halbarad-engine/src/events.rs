@@ -1,19 +1,4 @@
-use halbarad_telnet::{CharacterEncoding, TelnetOption};
-
-/// A live server prompt tagged with its transport generation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Prompt {
-    pub text: String,
-    pub generation: u64,
-}
-
-/// A completed line from the prompt buffer, tagged with the prompt generation
-/// that completed it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PromptLine {
-    pub text: String,
-    pub generation: u64,
-}
+use halbarad_connection::ConnectionEvent;
 
 /// How submitted prompts are echoed into history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,29 +46,4 @@ pub enum EngineEvent {
     Input(String),
     /// A submitted secret was produced; the contents stay in the shell.
     SecretInput,
-}
-
-/// Decoded event delivered by a `MudConnection` to the shell.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ConnectionEvent {
-    /// A completed line of application data.
-    Line(String),
-    /// Server prompt flushed by IAC GA; render live, not as history.
-    Prompt(Prompt),
-    /// A completed line from the prompt buffer, tagged so a just-submitted
-    /// prompt is not duplicated in history.
-    PromptLine(PromptLine),
-    /// The peer sent IAC GA: it is ready for input.
-    Ready,
-    /// Telnet ECHO/SGA state changed.
-    Echo { enabled: bool, sga: bool },
-    /// CHARSET negotiation selected a text encoding.
-    Charset(CharacterEncoding),
-    /// Transport/session status suitable for the HUD.
-    Status(String),
-    /// A Telnet subnegotiation payload not consumed by the session layer.
-    Subnegotiation {
-        option: TelnetOption,
-        payload: Vec<u8>,
-    },
 }

@@ -1,21 +1,18 @@
 //! Halbarad client library.
 //!
-//! The shell, connection adapters, and demo transport live here. The engine is
-//! implemented by `halbarad-engine`; terminal plumbing lives in
-//! `halbarad-renderer` and Telnet protocol handling in `halbarad-telnet`.
+//! The shell and demo transport live here. Connection ports and adapters live in
+//! `halbarad-connection`; the engine is implemented by `halbarad-engine`; terminal
+//! plumbing lives in `halbarad-renderer`.
 
 pub mod demo;
 pub mod shell;
-pub mod tcp;
-pub mod telnet;
-pub mod traits;
 
 pub use demo::{DemoEngine, InMemoryConnection};
+pub use halbarad_connection::{
+    ConnectionEvent, MudConnection, Prompt, PromptLine, TcpConnection, TelnetConnection,
+    TerminalSize,
+};
 pub use halbarad_engine::{
-    ConnectionEvent, EchoMode, EngineEvent, MudEngine, Prompt, PromptEchoPolicy, PromptLine,
-    SessionEngine, ShellAction,
+    EchoMode, EngineEvent, MudEngine, PromptEchoPolicy, SessionEngine, ShellAction,
 };
 pub use shell::TerminalShell;
-pub use tcp::TcpConnection;
-pub use telnet::TelnetConnection;
-pub use traits::{MudConnection, TerminalSize};

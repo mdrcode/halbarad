@@ -1,23 +1,20 @@
 use std::collections::VecDeque;
 use std::io;
 
+use super::codec::TelnetEvent;
+use super::protocol::TelnetCommand;
+use super::session::{SessionConfig, TelnetSession};
+use super::{CharacterEncoding, MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine};
+use crate::events::{ConnectionEvent, Prompt, PromptLine};
+use crate::traits::{MudConnection, TerminalSize};
 use bytes::BytesMut;
-use halbarad_telnet::codec::TelnetEvent;
-use halbarad_telnet::protocol::TelnetCommand;
-use halbarad_telnet::session::{SessionConfig, TelnetSession};
-use halbarad_telnet::{
-    CharacterEncoding, MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine,
-};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zeroize::Zeroize;
 
-use crate::traits::{MudConnection, TerminalSize};
-use halbarad_engine::{ConnectionEvent, Prompt, PromptLine};
-
 /// Telnet-aware TCP connection.
 ///
-/// Negotiation, NAWS, and terminal-type handling live in `halbarad-telnet`; this
+/// Negotiation, NAWS, and terminal-type handling live in this module; this
 /// adapter owns the socket, line assembly, and the async `MudConnection` shape.
 pub struct TelnetConnection {
     stream: Option<TcpStream>,
@@ -95,7 +92,7 @@ impl TelnetConnection {
                     self.events.push_back(ConnectionEvent::Charset(encoding));
                 }
                 TelnetEvent::Compression { enabled, option } => {
-                    if option == halbarad_telnet::TelnetOption::Mccp3 {
+                    if option == super::TelnetOption::Mccp3 {
                         self.mccp3 = enabled.then(MccpEncoder::new);
                     }
                     let state = if enabled { "enabled" } else { "disabled" };
@@ -348,7 +345,7 @@ mod tests {
         connection
             .handle_events(vec![TelnetEvent::Compression {
                 enabled: true,
-                option: halbarad_telnet::TelnetOption::Mccp3,
+                option: crate::telnet::TelnetOption::Mccp3,
             }])
             .await
             .unwrap();
@@ -356,7 +353,7 @@ mod tests {
         connection
             .handle_events(vec![TelnetEvent::Compression {
                 enabled: false,
-                option: halbarad_telnet::TelnetOption::Mccp3,
+                option: crate::telnet::TelnetOption::Mccp3,
             }])
             .await
             .unwrap();
@@ -365,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn mccp3_compresses_client_data() {
-        use halbarad_telnet::MccpDecoder;
+        use crate::telnet::MccpDecoder;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
         use tokio::time::{Duration, timeout};

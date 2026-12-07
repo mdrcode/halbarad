@@ -1,5 +1,5 @@
-use crate::encoding::CharacterEncoding;
-use crate::protocol::{
+use super::encoding::CharacterEncoding;
+use super::protocol::{
     DO, DONT, IAC, Negotiation, SB, SE, TelnetCommand, TelnetOption, WILL, WONT,
 };
 
@@ -176,7 +176,7 @@ pub fn encode_subnegotiation(option: TelnetOption, payload: &[u8], out: &mut Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{DONT, GA};
+    use crate::telnet::protocol::{DONT, GA};
 
     #[test]
     fn unescapes_literal_iac_in_data() {
