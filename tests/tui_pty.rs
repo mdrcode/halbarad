@@ -436,6 +436,8 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     terminal.wait_until(busy)?;
     let first = spinner(&terminal.screen()).unwrap();
+    assert!(terminal.screen().row_text(22).contains(first));
+    assert!(!terminal.screen().row_text(20).contains(first));
     terminal.wait_until(|screen| spinner(screen) != Some(first))?;
 
     advance.send(()).unwrap();
