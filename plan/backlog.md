@@ -20,7 +20,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-016 | Telnet ECHO-driven secret mode | done | P0 | B-015 | Accept WILL ECHO, emit echo/SGA state, mask line-mode server-owned echo, restore on WONT ECHO. |
 | B-017 | Character-at-a-time ECHO+SGA mode | queued | P1 | B-016 | Current shell remains line-oriented; per-keystroke mode is not implemented. |
 | B-002 | Headless real-terminal test harness | done | P0 | — | Termlens PTY integration tests; tmux/termless/native-GUI plan in `plan/headless-harness.md`. |
-| B-003 | Renderer resize policy and cursor anchoring | queued | P1 | B-002 | Harness is ready; implement resize policy and `resize_and_wait` assertions. |
+| B-003 | Renderer resize policy and cursor anchoring | done | P1 | B-002 | Bottom-anchored dock redraw; history scrolled before dock growth; cursor clamped; termlens resize tests. |
 | B-004 | MCCP2 decompression | done | P1 | — | Server-to-client zlib stream with stream-end fallback; MCCP3 is client-to-server and tracked separately. |
 | B-019 | MCCP3 client-to-server compression | done | P2 | B-004 | Compresses all outgoing Telnet bytes after handshake; server-requested stop supported; no UI-initiated Z_FINISH. |
 | B-005 | Typed MSDP/MSSP decoding | done | P1 | — | MSDP scalars/tables/arrays/value lists and MSSP repeated variables; `SessionEngine` stores decoded state. |
@@ -36,6 +36,6 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 ## Near-term order
 
 1. B-007 engine continuation.
-2. B-003 renderer resize; B-017 character-at-a-time mode.
+2. B-017 character-at-a-time mode.
 3. B-006 extension layers; B-012 compatibility matrix.
 4. B-008 multiline composer; B-020 Markdown deferred.

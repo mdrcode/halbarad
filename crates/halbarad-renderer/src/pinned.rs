@@ -86,6 +86,58 @@ impl<T: Terminal> PinnedRenderer<T> {
         self.size
     }
 
+    /// Re-read terminal size and redraw the dock at the new bottom.
+    ///
+    /// Terminal-owned history above the dock is not rewritten or reflowed. The
+    /// old and new dock footprints are cleared at the new bottom so stale live
+    /// rows do not remain; finished history is left to the terminal's reflow
+    /// rules. The cursor is re-anchored relative to the dock.
+    pub fn resize(&mut self) -> Result<(), PinnedError<T::Error>> {
+        let size = self.terminal.size()?;
+        if size == self.size {
+            return Ok(());
+        }
+
+        let height = dock_height(&self.live, size.cols as usize);
+        if height > 0 && height >= size.rows as usize {
+            return Err(PinnedError::DockTooTall {
+                rows: height.min(u16::MAX as usize) as u16,
+                terminal_rows: size.rows,
+            });
+        }
+
+        let old_start = dock_start(self.size, self.dock_rows);
+        let new_start = dock_start(size, height as u16);
+        self.size = size;
+        self.begin_frame()?;
+
+        if let Some(new_start) = new_start {
+            let scroll = self.history_end.saturating_sub(new_start.saturating_sub(1));
+            if scroll > 0 {
+                self.scroll_screen(scroll)?;
+                self.history_end -= scroll;
+            }
+        }
+
+        let clear_start = match (old_start, new_start) {
+            (Some(old), Some(new)) => Some(old.min(new)),
+            (Some(old), None) => Some(old),
+            (None, Some(new)) => Some(new),
+            (None, None) => None,
+        }
+        .map(|row| row.clamp(1, size.rows.max(1)));
+
+        if let Some(row) = clear_start {
+            self.move_cursor(row, 1)?;
+            self.terminal.write_all(b"\x1b[0J")?;
+        }
+
+        self.history_end = size.rows.saturating_sub(height as u16);
+        self.dock_rows = height as u16;
+        self.draw_dock()?;
+        self.end_frame()
+    }
+
     /// Append final lines above the dock, scrolling finished rows into
     /// scrollback when the dock would otherwise overlap them.
     pub fn push_history(&mut self, lines: &[String]) -> Result<(), PinnedError<T::Error>> {
@@ -275,6 +327,10 @@ fn dock_height(lines: &[String], width: usize) -> usize {
         .sum()
 }
 
+fn dock_start(size: Size, dock_rows: u16) -> Option<u16> {
+    (dock_rows > 0).then(|| size.rows.saturating_sub(dock_rows) + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use std::convert::Infallible;
@@ -419,6 +475,83 @@ mod tests {
         let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
         renderer.push_history(&[link.to_owned()]).unwrap();
         assert_eq!(renderer.terminal.take(), frame(&format!("\x1b[1;1H{link}")));
+    }
+
+    #[test]
+    fn resize_scrolls_history_before_a_growing_dock() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 6)).unwrap();
+        renderer.terminal.take();
+
+        let history = (0..5).map(|index| format!("h{index}")).collect::<Vec<_>>();
+        renderer.push_history(&history).unwrap();
+        renderer.set_live(vec!["12345678".to_owned()]).unwrap();
+        renderer.terminal.take();
+
+        renderer.terminal.size = Size { cols: 4, rows: 6 };
+        renderer.resize().unwrap();
+
+        assert_eq!(renderer.history_end, 4);
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[6;1H\r\n\x1b[5;1H\x1b[0J\x1b[5;1H\x1b[0J1234\r\n5678")
+        );
+    }
+
+    #[test]
+    fn resize_redraws_dock_at_new_bottom() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 6)).unwrap();
+        renderer.terminal.take();
+
+        renderer.push_history(&["one".to_owned()]).unwrap();
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.terminal.take();
+
+        renderer.terminal.size = Size { cols: 20, rows: 10 };
+        renderer.resize().unwrap();
+
+        assert_eq!(renderer.history_end, 9);
+        assert_eq!(renderer.dock_rows, 1);
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[6;1H\x1b[0J\x1b[10;1H\x1b[0Jdock")
+        );
+    }
+
+    #[test]
+    fn resize_clamps_cursor_into_the_new_dock() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 6)).unwrap();
+        renderer.terminal.take();
+
+        renderer
+            .set_live_with_cursor(vec!["compose".to_owned()], LiveCursor { row: 0, col: 3 })
+            .unwrap();
+        renderer.terminal.take();
+
+        renderer.terminal.size = Size { cols: 20, rows: 10 };
+        renderer.resize().unwrap();
+
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[6;1H\x1b[0J\x1b[10;1H\x1b[0Jcompose\x1b[10;4H")
+        );
+    }
+
+    #[test]
+    fn resize_rejects_a_dock_that_no_longer_fits() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 4)).unwrap();
+        renderer.terminal.take();
+        renderer
+            .set_live(vec!["one".to_owned(), "two".to_owned()])
+            .unwrap();
+
+        renderer.terminal.size = Size { cols: 10, rows: 2 };
+        assert!(matches!(
+            renderer.resize(),
+            Err(PinnedError::DockTooTall {
+                rows: 2,
+                terminal_rows: 2
+            })
+        ));
     }
 
     #[test]

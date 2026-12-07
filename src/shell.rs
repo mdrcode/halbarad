@@ -466,6 +466,8 @@ where
                         }
                         Event::Resize(cols, rows) => {
                             connection.resize(TerminalSize { cols, rows }).await?;
+                            state.renderer.resize()?;
+                            dirty = true;
                         }
                         _ => {}
                     }

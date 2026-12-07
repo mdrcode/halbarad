@@ -1,8 +1,8 @@
 # The Stream — Main-Screen Renderer
 
 **Status:** design accepted; pinned dock, ANSI SGR, composer editing/history/paste/
-undo, stream buffering, scrollable help, generic TCP/Telnet shell implemented;
-resize pending
+undo, stream buffering, scrollable help, resize redraw, generic TCP/Telnet shell
+implemented
 **Last updated:** 2026-12-06
 **Implementation:** `crates/halbarad-renderer`, `crates/halbarad-telnet`,
 `src/shell.rs`, `src/tcp.rs`, `src/telnet.rs`
@@ -172,8 +172,8 @@ Implemented:
 - Width helpers backed by `unicode-width`.
 - Synchronized-output constants.
 - `PinnedRenderer`: fixed bottom dock, row-accounted history, full-screen
-  scrolling into native scrollback, dock growth/shrink, and absolute cursor
-  placement inside the dock.
+  scrolling into native scrollback, dock growth/shrink, explicit resize redraw,
+  and absolute cursor placement inside the dock.
 - `Renderer`: unpinned inline history/live-tail path retained as a fallback and
   comparison point.
 - History lines are wrapped into physical rows before accounting, so long
@@ -235,8 +235,9 @@ Implemented:
   - dock shrink and stale-row clearing
   - interactive composer/help/submit with cursor placement
 
-Current limitations: terminal resize handling is not implemented; the renderer
-captures its initial size. Styling is ANSI SGR plus OSC 8 hyperlink
+Current limitations: resize redraws the dock at the new bottom and scrolls
+history when the dock grows; terminal-owned history reflow remains
+terminal-specific. Styling is ANSI SGR plus OSC 8 hyperlink
 pass-through; semantic spans and markdown styling are not implemented. The
 composer is single-line (logically), without selection or multiline editing.
 Telnet covers core negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt
@@ -397,3 +398,6 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Added termlens PTY integration tests and documented optional
   tmux/termless/native-GUI harness tiers in `plan/headless-harness.md`; B-002 is
   complete and B-003 is unblocked.
+- **2026-12-06** — Implemented resize redraw: dock reflow at the new size,
+  history scrolled before dock growth, cursor clamped, and stale dock rows
+  cleared. Termlens tests cover growth and shrink to the new bottom row.

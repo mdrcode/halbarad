@@ -26,6 +26,7 @@ Coverage:
 - `/stream` output reaching the screen
 - masked `/password` input not reaching the rendered screen
 - `/quit` exit status
+- resize growth/shrink with the dock at the new bottom and history retained
 
 Termlens is pinned to `=0.11.12` in `[dev-dependencies]`. It is test-only and
 must not enter the runtime dependency graph.
