@@ -3,7 +3,10 @@
 //! This is the seam between the shell and a transport. Implementations may be
 //! TCP/telnet, an in-memory test double, or a future transport.
 
-/// Terminal dimensions used by the connection for resize negotiation.
+/// Dimensions reported to the peer.
+///
+/// `rows` is the usable content height after subtracting the local dock, not
+/// necessarily the physical terminal height.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalSize {
     pub cols: u16,
@@ -38,7 +41,7 @@ pub trait MudConnection {
     /// Yield the next decoded event. `None` means the connection ended.
     fn next_event(&mut self) -> impl Future<Output = Option<Self::Event>> + Send;
 
-    /// Update terminal dimensions.
+    /// Update the peer-visible content dimensions.
     fn resize(
         &mut self,
         size: TerminalSize,

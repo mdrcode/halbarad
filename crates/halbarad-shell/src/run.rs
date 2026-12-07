@@ -54,13 +54,6 @@ where
             connection.connect(&endpoint).await?;
 
             let mut state = ShellState::new(&endpoint, config)?;
-            let size = state.renderer.size();
-            connection
-                .resize(TerminalSize {
-                    cols: size.cols,
-                    rows: size.rows,
-                })
-                .await?;
             let banner = state.banner_text();
             state.push_text(&banner)?;
 
@@ -101,13 +94,25 @@ where
 {
     let mut dirty = true;
     let mut running = true;
+    let mut reported_size = None;
     let mut ticker = interval(Duration::from_millis(25));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     while running {
         if dirty {
-            let (live, cursor) = state.compose();
-            state.renderer.set_live_with_cursor(live, cursor)?;
+            let dock = state.compose();
+            let size = state.renderer.size();
+            let content_size = TerminalSize {
+                cols: size.cols,
+                rows: content_rows(size.rows, dock.lines.len()),
+            };
+            if reported_size != Some(content_size) {
+                connection.resize(content_size).await?;
+                reported_size = Some(content_size);
+            }
+            state
+                .renderer
+                .set_live_with_cursor(dock.lines, dock.cursor)?;
             dirty = false;
         }
 
@@ -351,8 +356,7 @@ where
                             }
                             dirty = true;
                         }
-                        Event::Resize(cols, rows) => {
-                            connection.resize(TerminalSize { cols, rows }).await?;
+                        Event::Resize(_, _) => {
                             state.renderer.resize()?;
                             dirty = true;
                         }
@@ -374,4 +378,22 @@ where
     }
 
     Ok(())
+}
+
+fn content_rows(terminal_rows: u16, dock_rows: usize) -> u16 {
+    terminal_rows
+        .saturating_sub(u16::try_from(dock_rows).unwrap_or(u16::MAX))
+        .max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_height_subtracts_dock_rows() {
+        assert_eq!(content_rows(30, 5), 25);
+        assert_eq!(content_rows(5, 30), 1);
+        assert_eq!(content_rows(1, 0), 1);
+    }
 }

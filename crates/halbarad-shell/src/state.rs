@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use halbarad_renderer::{
-    Composer, ComposerView, CrosstermTerminal, DockChrome, DockContent, HelpPane, InputHistory,
-    LiveCursor, PinnedRenderer, StreamBuffer, render_dock,
+    Composer, ComposerView, CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane,
+    InputHistory, LiveCursor, PinnedRenderer, StreamBuffer, render_dock,
 };
 
 use halbarad_connection::Prompt;
@@ -193,7 +193,7 @@ impl ShellState {
         self.expand(&self.config.banner)
     }
 
-    pub(super) fn compose(&mut self) -> (Vec<String>, LiveCursor) {
+    pub(super) fn compose(&mut self) -> DockView {
         let size = self.renderer.size();
         let width = size.cols as usize;
         let prompt = if self.secret {
@@ -221,7 +221,7 @@ impl ShellState {
             right: self.expand(&self.config.chrome.right),
             style: self.config.chrome.style.clone(),
         };
-        let dock = render_dock(
+        render_dock(
             width,
             size.rows as usize,
             DockContent {
@@ -232,8 +232,7 @@ impl ShellState {
                 character_mode: self.character_mode,
                 chrome,
             },
-        );
-        (dock.lines, dock.cursor)
+        )
     }
 }
 
