@@ -1,0 +1,224 @@
+# The Stream — Main-Screen Renderer
+
+**Status:** design research + accepted direction, pending renderer spike
+**Last updated:** 2026-12-06
+**Implementation:** `crates/halbarad-renderer`
+**Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
+
+## Verdict
+
+Build a **main-screen, scrollback-preserving renderer** directly on crossterm.
+Do not use ratatui as the primary shell. The terminal owns the transcript and its
+native scrollback; the app owns only a live dock and a small live tail.
+
+The Pi model is the target. It is **not** immediate mode. pi-tui is a retained
+component tree with line-level differential rendering. The important distinction
+is screen ownership, not retained vs. immediate.
+
+## What the pi screenshots show
+
+- The transcript sits in the terminal’s normal screen/scrollback; there is no
+  fullscreen border or app-owned scrollback.
+- The composer and status bar are a live dock pinned to the bottom. The composer
+  can grow/shrink; finished transcript above it is not overwritten.
+- The second screenshot’s tabbed Files/Models/Chat/Git/MCP/SSH/Secrets pane is a
+  **dock/HUD or layer**, not transcript history. It consumes live rows. Large
+  versions should become a temporary alternate-screen overlay.
+- Native terminal selection, search, copy, and scrolling remain available.
+
+## Terminology
+
+- **Main screen / inline mode / native scrollback** — app writes to the normal
+  terminal buffer; finished output becomes terminal scrollback.
+- **Alternate screen buffer** — app owns a second screen (`smcup`/`rmcup`);
+  typically no native scrollback.
+- **Immediate-mode rendering** — rebuild and paint the whole frame from state on
+  each draw. ratatui is this style. It does not imply a fixed redraw rate.
+- **Retained-mode rendering** — persistent component tree with cached render
+  output, painted differentially. pi-tui uses this.
+- **Raw mode** — input mode only; unrelated to screen ownership.
+- **Differential rendering** — compare the new frame/rows to the previous frame
+  and rewrite only changed rows.
+- **Synchronized output** — `CSI ?2026h`/`CSI ?2026l`, buffering a frame so the
+  terminal presents it atomically.
+- **Dock** — live bottom chrome (composer, status, help/HUD).
+- **Live tail** — active streaming output not yet settled into history.
+- **History/commit frontier** — ordered finished rows that have been written to
+  native scrollback exactly once.
+
+## Research findings
+
+### pi-tui
+
+Sources:
+[pi-tui README](https://github.com/earendil-works/pi/blob/main/packages/tui/README.md),
+[pi renderer write-up](https://mariozechner.at/posts/2025-11-30-pi-coding-agent/).
+
+- Two renderers: `TuiMainScreen` (normal buffer, native scrollback) and
+  `TuiAltScreen` (fixed viewport, app-owned scrollback).
+- The coding agent uses the main screen.
+- Retained mode: components are persistent objects with cached `render(width)`
+  output.
+- Differential rendering: compare rendered lines to the last frame; rewrite only
+  what changed. Synchronized output prevents flicker.
+- Resize is the hard edge: content above the visible viewport cannot be rewritten.
+  pi’s simpler renderer clears/re-renders on width changes.
+- The write-up explicitly rejects full-screen ownership for this kind of linear,
+  terminal-native application because it loses native scroll/search/selection.
+
+### oh-my-pi
+
+Sources:
+[renderer contract](https://github.com/can1357/oh-my-pi/blob/main/docs/tui-core-renderer.md),
+[runtime internals](https://github.com/can1357/oh-my-pi/blob/main/docs/tui-runtime-internals.md).
+
+- Three regions: `main` transcript, `dock` live chrome, `layer` overlays.
+- Finished nodes retire into terminal scrollback exactly once.
+- Explicit history batches, commit frontier, viewport allocation, stable
+  streaming heads, replay after display loss/width change, and resize policies.
+- Fullscreen is optional; inline is the normal shape. Large overlays use the
+  alternate screen temporarily.
+- Complexity is real: tall live panels below transcript have clipped rows that
+  never reached scrollback ([#12735](https://github.com/can1357/oh-my-pi/issues/12735),
+  [#17423](https://github.com/can1357/oh-my-pi/issues/17423)); resize-scrollback
+  changes were startup-only ([#20845](https://github.com/can1357/oh-my-pi/issues/20845)).
+  Our help pane must not repeat these failures.
+
+### Landscape
+
+Sources:
+[How Coding Agents Draw Their Input Box](https://nohzafk.github.io/posts/2026-09-28-how-coding-agents-draw-the-input-box),
+[Signature Flicker](https://steipete.me/posts/2025/signature-flicker).
+
+- Claude Code, Gemini CLI, Codex, and pi keep the main screen. Claude/Gemini tried
+  or considered alternate screen and moved back.
+- Alternate screen buys smoother app-owned redraw but loses native find/selection;
+  users notice.
+- Codex uses a scroll region plus insert-above (DECSTBM). It preserves scrollback
+  but has known Zellij/ConPTY history loss and difficult resize behavior.
+  ratatui’s `Viewport::Inline` is the supported form of this design.
+- The editor and the renderer are separate problems. Multi-line editing, paste,
+  completion, and selection are editor work; flicker/lost history/resize are
+  renderer work.
+
+## Architecture
+
+```mermaid
+flowchart TB
+  Server[Server / AI stream] --> Tail[Live tail]
+  Tail -->|settle| History[Transcript history]
+  History -->|append once| Scrollback[(Terminal native scrollback)]
+  Tail -->|differential| Viewport[Live viewport]
+  Dock[Dock: composer, status, help] --> Viewport
+  Overlay[Large help/search overlay] --> Alt[(Temporary alternate screen)]
+```
+
+### Regions
+
+1. **Transcript/history** — append-only, written once to the main screen.
+2. **Live tail** — active streaming output; redrawable; settles into history.
+3. **Dock** — composer, status, optional help/HUD; dynamic height.
+4. **Layers** — large temporary overlays on the alternate screen.
+
+### Core invariant
+
+**Finished transcript rows must be committed to native scrollback before dock
+growth can hide them.** A dock or help pane must never consume live transcript
+rows and drop them from both the screen and scrollback.
+
+### App-owned logical transcript
+
+Terminal scrollback is the user-facing history, but it is not queryable by the
+app. Keep a logical transcript for AI context, search, persistence, and replay.
+The two are related, not identical.
+
+## Options considered
+
+### A. Main-screen differential renderer — recommended
+
+- Retained dock/live-tail rows, line-level diffing, synchronized output.
+- Append settled rows above the dock; no alternate screen in normal play.
+- Full control over the Pi-like UX.
+- More code than ratatui; resize must be designed explicitly.
+
+### B. Main-screen scroll region + insert-above
+
+- Codex design; ratatui inline viewport is a shortcut.
+- Risks: mux/ConPTY scrollback loss, cursor artifacts, resize replays.
+
+### C. Alternate-screen TUI
+
+- Simpler redraw and layout; loses native scrollback/find/selection.
+- Rejected for normal play; reserved for temporary fullscreen overlays.
+
+### D. Hybrid
+
+- A plus temporary alternate-screen layers for large help/search.
+- Likely final shape.
+
+## Renderer crate boundary
+
+`crates/halbarad-renderer` is an implementation crate behind `UserInterface`. It
+does not depend on the app or The Spine contracts.
+
+Initial foundation (this iteration):
+
+- `Terminal` trait: size, write bytes, flush.
+- `CrosstermTerminal` backend using stdout.
+- Width helpers backed by `unicode-width`.
+- Synchronized-output constants.
+
+Next implementation work:
+
+- Main-screen history writer.
+- Live dock with dynamic height.
+- Live-tail viewport and line-level differential updates.
+- Help pane as dock/HUD.
+- Temporary alternate-screen layers.
+- Resize policy and replay/anchor recovery.
+
+The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
+deferred until the simple spike proves where it breaks.
+
+## Required spike
+
+1. Main screen, raw mode, synchronized output, no alternate screen.
+2. Append-only history writer plus dynamic dock.
+3. Toggleable help pane that changes dock height.
+4. Streaming live tail that settles into scrollback.
+5. Resize behavior and cursor anchoring.
+6. Verify iTerm2, Terminal.app, tmux, and one multiplexer/Windows path if
+   available; check native selection/search/copy and scrollback integrity.
+7. Prove a tall help pane cannot lose finished rows.
+
+## Risks / open questions
+
+- Resize: no clean answer on main screen; choose `preserve`, `append`, or
+  `rebuild` after spike.
+- Cursor anchoring when the user scrolls the terminal; terminals do not report
+  scroll position consistently.
+- Synchronized output support is uneven; fallback must be flicker-tolerant.
+- Multiplexers/ConPTY may treat scroll regions and line operations differently.
+- Terminal-native history cannot be rewritten; app must accept terminal-owned
+  history after settle.
+- Dock growth must commit history first; otherwise rows disappear.
+- Main-screen mouse capture must be minimal so native selection remains intact.
+- The renderer is not a full TUI framework; do not grow it beyond the dock,
+  history, and overlay contract without evidence.
+
+## Sources
+
+- pi-tui: <https://github.com/earendil-works/pi/blob/main/packages/tui/README.md>
+- pi write-up: <https://mariozechner.at/posts/2025-11-30-pi-coding-agent/>
+- oh-my-pi renderer contract:
+  <https://github.com/can1357/oh-my-pi/blob/main/docs/tui-core-renderer.md>
+- oh-my-pi runtime internals:
+  <https://github.com/can1357/oh-my-pi/blob/main/docs/tui-runtime-internals.md>
+- Landscape survey:
+  <https://nohzafk.github.io/posts/2026-09-28-how-coding-agents-draw-the-input-box>
+- Signature Flicker: <https://steipete.me/posts/2025/signature-flicker>
+
+## Update log
+
+- **2026-12-06** — Accepted main-screen renderer direction; extracted research
+  from AQ-11; created renderer crate foundation and spike plan.

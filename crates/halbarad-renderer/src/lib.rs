@@ -1,0 +1,18 @@
+//! Main-screen terminal rendering primitives for Halbarad.
+//!
+//! This crate owns the scrollback-preserving renderer. It writes into the
+//! terminal's normal screen, keeps finished transcript in native scrollback, and
+//! redraws only the live dock/live tail.
+//!
+//! It must not depend on the application, MUD protocol, AI, or persistence.
+
+pub mod terminal;
+pub mod text;
+
+pub use terminal::{CrosstermTerminal, Size, Terminal};
+pub use text::{display_width, truncate_to_width};
+
+/// Begin an atomic synchronized-output frame (`CSI ?2026h`).
+pub const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";
+/// End an atomic synchronized-output frame (`CSI ?2026l`).
+pub const END_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026l";

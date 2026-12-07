@@ -94,7 +94,7 @@ local inference lands.
 | AQ-4 | Event-driven redraw or fixed-frame tick? | event-driven with coalescing | medium |
 | AQ-6 | When does the app hub need to become actors/services? | after state or feature count grows | medium |
 | AQ-9 | What observability belongs in the binary? | file-backed tracing + optional metrics | medium |
-| AQ-11 | Alternate-screen fullscreen TUI or inline/native-scrollback rendering? | alternate screen for iteration 1 | medium |
+| AQ-11 | Main-screen native scrollback + live dock, or alternate-screen TUI? | main-screen with a custom crossterm renderer; prototype first | high |
 
 ### Deferred beyond v0.1.0
 
@@ -303,78 +303,18 @@ external endpoint. This decision affects architecture more than packaging.
 
 ---
 
-## AQ-11. Screen ownership: alternate-screen TUI vs. native scrollback
+## AQ-11. Screen ownership and renderer model
 
-### The actual terms
+**Direction (pending spike):** use a main-screen, native-scrollback renderer
+with a live dock, implemented directly on crossterm in
+`crates/halbarad-renderer`. ratatui is not the primary shell. The alternate
+screen is reserved for temporary fullscreen overlays.
 
-- **Alternate screen buffer** — the terminal’s second screen (`smcup`/`rmcup`).
-  The app owns the visible screen and restores the previous terminal contents on
-  exit. This is the usual “fullscreen TUI” model.
-- **Inline mode / native scrollback** — the app writes into the terminal’s normal
-  screen and lets the terminal own scrollback, selection, search, and copy.
-- **Immediate-mode rendering** — the app rebuilds and renders the entire frame
-  from state on each draw; ratatui is this style. It does not mean the app
-  redraws constantly: draws can remain event-driven.
-- **Retained-mode rendering** — a persistent widget tree is mutated and only
-  changed parts are repainted. Not the current model.
-- **Raw mode** — terminal input mode (no line buffering/signal processing). It is
-  unrelated to screen ownership and is not the term for this decision.
+Full research, terminology, architecture, options, invariants, and spike plan:
+`plan/the-stream.md`.
 
-### Current behavior
-
-`ratatui::init()` enters the alternate screen buffer and hides the terminal
-cursor outside our input position. The client rebuilds the whole frame on every
-input/network/AI event, and ratatui diffs the resulting buffer to the terminal.
-There is no fixed redraw tick.
-
-Game output is stored in an internal `VecDeque<Line>` scrollback. The terminal’s
-native scrollback is not populated by MUD text while in the alternate screen.
-On exit, the terminal restores whatever was behind the alternate screen; the
-internal scrollback is gone unless we persist it separately.
-
-### Options
-
-**A. Alternate-screen immediate-mode TUI (current).**
-- Pros: stable layout; persistent Oracle panel, status line, input line; full
-  control of colour, scrolling, and future mouse support; no output interleaving.
-- Cons: terminal-native scrollback, selection, search, and copy are not the game
-  transcript; app must implement or persist those; alternate-screen interaction
-  with multiplexers/terminal copy modes needs testing.
-
-**B. Inline mode / native scrollback.**
-- Pros: terminal owns transcript, search, copy, logging, and accessibility; less
-  redraw; behaves like a high-quality line-oriented client; survives app changes.
-- Cons: hard to keep a persistent side panel/status/input without owning rows;
-  output and UI interleave; resize/reflow can split the input/status area; mouse
-  and multi-pane UX are constrained; AI panel becomes overlay or separate view.
-
-**C. Hybrid.**
-- Keep game output in native scrollback, reserve a small inline region for input
-  and status, and open a temporary alternate-screen overlay for the Oracle or
-  large search views. Ratatui supports inline viewports, but the interaction
-  between inline drawing and arbitrary server output must be designed carefully.
-
-### Current lean
-
-Stay on the alternate-screen immediate-mode TUI for iteration 1. The Oracle
-panel, status, and stable input are core to the product thesis, and app-owned
-scrollback is required for AI context and room memory anyway. Revisit native
-scrollback when we add transcript persistence/search or if terminal-native copy
-and scrollback prove more valuable than the integrated panel.
-
-A cheap future escape hatch is a line-oriented/plain mode (`--plain` or
-equivalent) that writes server output to stdout and keeps the Oracle optional.
-That would test demand for native scrollback without destabilizing the main TUI.
-
-### Experiments
-
-1. Measure terminal-native selection/search/copy friction in the current
-   alternate-screen client.
-2. Prototype an inline ratatui viewport with a fixed input/status region under
-   real MUD output.
-3. Evaluate a temporary alternate-screen Oracle overlay over native scrollback.
-4. Decide when internal scrollback should be persisted so leaving the TUI does
-   not lose the transcript.
+Remaining decision: resize policy and the exact diff/history protocol after the
+renderer spike.
 
 ---
 
@@ -384,8 +324,9 @@ That would test demand for native scrollback without destabilizing the main TUI.
 2. Decide whether to cap Tokio workers for the client runtime.
 3. Add file-backed tracing before the next live-server debugging pass.
 4. Add redraw coalescing only if measured streaming frames cause pressure.
-5. Prototype inline/native-scrollback mode or a plain mode before committing to
-   alternate-screen-only UX indefinitely.
+5. Spike the main-screen crossterm renderer: native scrollback, dynamic dock,
+   help pane, streaming live tail, and resize behavior. See
+   `plan/the-stream.md`. No alternate screen for normal play.
 6. Keep AI/model work and world identity out of v0.1.0; see the deferred AQs and
    `plan/ai-model-thinking.md`.
 
@@ -404,3 +345,7 @@ That would test demand for native scrollback without destabilizing the main TUI.
   decisions blocking current work.
 - **2026-12-06** — Deferred AQ-2, AQ-5, AQ-7, AQ-8, and AQ-10 beyond v0.1.0.
   Active register is now AQ-1, AQ-3, AQ-4, AQ-6, AQ-9, and AQ-11.
+- **2026-12-06** — AQ-11 revised after pi/oh-my-pi research: main screen with
+  native scrollback and a live dock, custom crossterm renderer, ratatui not
+  primary. Detailed research moved to `plan/the-stream.md`; renderer crate
+  scaffolded at `crates/halbarad-renderer`.

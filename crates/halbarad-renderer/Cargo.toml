@@ -1,0 +1,9 @@
+[package]
+name = "halbarad-renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+crossterm.workspace = true
+unicode-width.workspace = true
