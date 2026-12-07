@@ -21,7 +21,6 @@ pub struct SessionEngine {
     secret: bool,
     secret_from_prompt: bool,
     character_mode: bool,
-    persisted_prompt: Option<String>,
     gmcp_package: Option<String>,
     msdp: Option<msdp::Msdp>,
     mssp: Option<mssp::Mssp>,
@@ -75,7 +74,6 @@ impl MudEngine for SessionEngine {
             EngineEvent::SecretInput => {
                 self.secret = false;
                 self.secret_from_prompt = false;
-                self.persisted_prompt = None;
                 vec![ShellAction::SubmitSecret]
             }
         }
@@ -87,7 +85,6 @@ impl SessionEngine {
         match event {
             ConnectionEvent::Line(line) => {
                 self.ready = false;
-                self.persisted_prompt = None;
                 let mut actions = vec![ShellAction::ClearPrompt, ShellAction::Print(line.clone())];
                 if is_secret_prompt(&line) && !self.secret {
                     self.secret = true;
@@ -97,18 +94,7 @@ impl SessionEngine {
                 actions
             }
             ConnectionEvent::Prompt(prompt) => {
-                let persistent = is_persistent_prompt(&prompt);
-                let mut actions = Vec::new();
-                if persistent {
-                    if self.persisted_prompt.as_deref() != Some(prompt.as_str()) {
-                        self.persisted_prompt = Some(prompt.clone());
-                        actions.push(ShellAction::ClearPrompt);
-                        actions.push(ShellAction::Print(prompt.clone()));
-                    }
-                } else {
-                    self.persisted_prompt = None;
-                    actions.push(ShellAction::Prompt(prompt.clone()));
-                }
+                let mut actions = vec![ShellAction::Prompt(prompt.clone())];
                 if is_secret_prompt(&prompt) {
                     if !self.secret {
                         self.secret = true;
@@ -261,10 +247,6 @@ fn bulk_text(count: usize) -> String {
     text
 }
 
-fn is_persistent_prompt(text: &str) -> bool {
-    is_secret_prompt(text) || text.trim_end().ends_with('?')
-}
-
 fn is_secret_prompt(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let trimmed = lower.trim_end();
@@ -284,14 +266,13 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
             [
-                ShellAction::ClearPrompt,
-                ShellAction::Print("Account password:".to_owned()),
+                ShellAction::Prompt("Account password:".to_owned()),
                 ShellAction::Secret(true)
             ]
         );
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
-            []
+            [ShellAction::Prompt("Account password:".to_owned())]
         );
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Prompt("Account>".to_owned())),
@@ -307,36 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn question_prompts_are_persisted_once() {
-        let mut engine = SessionEngine::new();
-        assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(
-                "By what name do you wish to be known?".to_owned()
-            )),
-            [
-                ShellAction::ClearPrompt,
-                ShellAction::Print("By what name do you wish to be known?".to_owned())
-            ]
-        );
-        assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(
-                "By what name do you wish to be known?".to_owned()
-            )),
-            []
-        );
-        engine.apply_connection(ConnectionEvent::Line("Available commands:".to_owned()));
-        assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(
-                "By what name do you wish to be known?".to_owned()
-            )),
-            [
-                ShellAction::ClearPrompt,
-                ShellAction::Print("By what name do you wish to be known?".to_owned())
-            ]
-        );
-    }
-
-    #[test]
     fn secret_submission_leaves_secret_mode() {
         let mut engine = SessionEngine::new();
         engine.apply_connection(ConnectionEvent::Prompt("Password:".to_owned()));
@@ -347,8 +298,7 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Prompt("Password:".to_owned())),
             [
-                ShellAction::ClearPrompt,
-                ShellAction::Print("Password:".to_owned()),
+                ShellAction::Prompt("Password:".to_owned()),
                 ShellAction::Secret(true)
             ]
         );
@@ -360,8 +310,7 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
             [
-                ShellAction::ClearPrompt,
-                ShellAction::Print("Account password:".to_owned()),
+                ShellAction::Prompt("Account password:".to_owned()),
                 ShellAction::Secret(true)
             ]
         );
@@ -385,8 +334,7 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
             [
-                ShellAction::ClearPrompt,
-                ShellAction::Print("Account password:".to_owned()),
+                ShellAction::Prompt("Account password:".to_owned()),
                 ShellAction::Secret(true),
                 ShellAction::CharacterMode(false)
             ]

@@ -248,6 +248,15 @@ impl ShellState {
         Ok(())
     }
 
+    fn echo_server_prompt(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(prompt) = self.server_prompt.take()
+            && !prompt.trim().is_empty()
+        {
+            self.push_text(&prompt)?;
+        }
+        Ok(())
+    }
+
     fn compose(&mut self) -> (Vec<String>, LiveCursor) {
         let width = self.renderer.size().cols as usize;
         let prompt = if self.secret { SECRET_PROMPT } else { PROMPT };
@@ -503,8 +512,8 @@ where
                                         let mut password = state.composer.take();
                                         state.composer.set_sensitive(false);
                                         state.secret = false;
-                                        state.server_prompt = None;
 
+                                        state.echo_server_prompt()?;
                                         let mut send_secret = false;
                                         for action in engine.apply(EngineEvent::SecretInput) {
                                             match action {
@@ -529,6 +538,7 @@ where
                                     }
 
                                     let line = state.composer.take();
+                                    state.echo_server_prompt()?;
                                     if line.is_empty() {
                                         submitted = Some(String::new());
                                         break;

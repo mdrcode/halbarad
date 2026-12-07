@@ -218,10 +218,9 @@ Implemented:
   endpoint; `tcp://` opts into the raw line adapter.
 - `ConnectionEvent` is typed: `Line`, live `Prompt`, `Ready` from IAC GA, and
   `Subnegotiation`. GA flushes the partial prompt into the live dock above the
-  composer; the next complete line clears it. Question-shaped and credential
-  prompts are persisted to history instead of being treated as transient status
-  rows; ordinary `HP: …>`/`Account>` prompts remain live. Subnegotiations reach
-  the engine.
+  composer; when the user submits input, the current live prompt is copied into
+  history before the input/secret is sent. Ordinary status prompts otherwise
+  stay live in the dock. Subnegotiations reach the engine.
 - Secure password input: password-shaped prompts or `/password` enter a masked
   composer; Telnet `WILL ECHO` (without SGA) also enters masked mode, and
   `WONT ECHO` restores echo. Submissions bypass transcript, history, undo, and
@@ -427,3 +426,6 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Question-shaped and credential prompts are persisted to
   history while ordinary MUD status prompts stay live; repeated prompt repaints
   are deduplicated.
+- **2026-12-06** — Overrode prompt-arrival persistence: the current live prompt
+  is echoed into history on submit instead. This applies to normal and secret
+  submissions.
