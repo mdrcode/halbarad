@@ -1,0 +1,36 @@
+# Backlog
+
+**Status:** active source of truth for planned implementation work
+**Last updated:** 2026-12-06
+**Related:** `plan/the-spine.md`, `plan/the-stream.md`,
+`plan/architecture-iter1.md`
+
+This is the consolidated work list. Design documents remain authoritative for
+architecture and rationale; this file owns priority, status, and dependencies.
+
+Status values: `next`, `active`, `blocked`, `queued`, `done`, `deferred`.
+Priority: `P0` immediate, `P1` near-term, `P2` later.
+
+| ID | Item | Status | Priority | Depends on | Notes |
+|---|---|---|---|---|---|
+| B-001 | Common MUD prompt replacement | done | P0 | — | `\r`, CRLF, backspace, ANSI erase, SGR, fragmented sequences. |
+| B-013 | ANSI cursor-position prompt redraw | queued | P1 | B-001 | `CSI A/B/C/D/G/H/f`, styled cell overwrite/editing. |
+| B-002 | Headless real-terminal test harness | blocked | P0 | — | User investigating a real terminal emulator/PTY harness. |
+| B-003 | Renderer resize policy and cursor anchoring | blocked | P1 | B-002 | Avoid guessing terminal reflow behavior; currently renderer captures initial size. |
+| B-004 | MCCP2/MCCP3 decompression | queued | P1 | — | Add streaming zlib decompression around the Telnet byte stream. |
+| B-005 | Typed MSDP/MSSP decoding | queued | P1 | — | Raw subnegotiations already reach the engine; add typed protocol layers. |
+| B-006 | MXP/MSP/ZMP/CHARSET/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
+| B-007 | Real MUD engine and action policy | next | P0 | — | Replace `EchoEngine` demo; move room/chat/prompt semantics out of the shell. |
+| B-008 | Multiline composer and selection | queued | P2 | — | Current composer is logically single-line. |
+| B-009 | Markdown and OSC 8 hyperlinks | queued | P2 | — | Renderer currently supports ANSI SGR only; strips OSC links. |
+| B-010 | Production tabbed/HUD help and overlays | deferred | P2 | B-003 | Generic scrolling help exists; large views need alternate-screen overlays. |
+| B-011 | AI transport and stream integration | deferred | P2 | B-007 | `StreamBuffer` exists; no model transport yet. |
+| B-012 | Terminal compatibility matrix | queued | P1 | B-002 | iTerm2, Terminal.app, tmux/screen, ConPTY. |
+
+## Near-term order
+
+1. B-007 real engine/action policy.
+2. B-004 and B-005 Telnet/MUD extensions.
+3. B-013 cursor-position prompt redraw.
+4. B-002/B-003 resize once the terminal harness exists.
+5. B-008/B-009 UI depth.

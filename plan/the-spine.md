@@ -40,6 +40,7 @@ crates/
     src/session.rs
     src/protocol.rs
     src/extensions.rs
+    src/prompt.rs       ← CR/ANSI-aware prompt line assembly
 tests/
   contracts.rs          ← compile-check mock implementations of every trait
 ```

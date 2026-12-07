@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::io;
 
 use bytes::BytesMut;
+use halbarad_telnet::PromptBuffer;
 use halbarad_telnet::codec::TelnetEvent;
 use halbarad_telnet::protocol::TelnetCommand;
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
@@ -19,7 +20,7 @@ pub struct TelnetConnection {
     stream: Option<TcpStream>,
     session: TelnetSession,
     input: BytesMut,
-    line_buffer: Vec<u8>,
+    prompt: PromptBuffer,
     events: VecDeque<ConnectionEvent>,
 }
 
@@ -29,7 +30,7 @@ impl TelnetConnection {
             stream: None,
             session: TelnetSession::new(SessionConfig::default()),
             input: BytesMut::new(),
-            line_buffer: Vec::new(),
+            prompt: PromptBuffer::new(),
             events: VecDeque::new(),
         }
     }
@@ -52,7 +53,7 @@ impl TelnetConnection {
                 TelnetEvent::Data(bytes) => self.push_data(&bytes),
                 TelnetEvent::Send(bytes) => self.write_bytes(&bytes).await?,
                 TelnetEvent::Command(TelnetCommand::GoAhead) => {
-                    if let Some(prompt) = self.take_partial() {
+                    if let Some(prompt) = self.prompt.take() {
                         self.events.push_back(ConnectionEvent::Prompt(prompt));
                     }
                     self.events.push_back(ConnectionEvent::Ready);
@@ -68,24 +69,11 @@ impl TelnetConnection {
     }
 
     fn push_data(&mut self, bytes: &[u8]) {
-        self.line_buffer.extend_from_slice(bytes);
-
-        while let Some(newline) = self.line_buffer.iter().position(|byte| *byte == b'\n') {
-            let line = self.line_buffer.drain(..=newline).collect::<Vec<_>>();
-            let text = String::from_utf8_lossy(&line);
-            self.events.push_back(ConnectionEvent::Line(
-                text.trim_end_matches(['\r', '\n']).to_owned(),
-            ));
+        let mut lines = Vec::new();
+        self.prompt.feed(bytes, &mut lines);
+        for line in lines {
+            self.events.push_back(ConnectionEvent::Line(line));
         }
-    }
-
-    fn take_partial(&mut self) -> Option<String> {
-        if self.line_buffer.is_empty() {
-            return None;
-        }
-        let bytes = std::mem::take(&mut self.line_buffer);
-        let text = String::from_utf8_lossy(&bytes);
-        Some(text.trim_end_matches(['\r', '\n']).to_owned())
     }
 }
 
@@ -103,7 +91,7 @@ impl MudConnection for TelnetConnection {
         let stream = TcpStream::connect(endpoint).await?;
         self.stream = Some(stream);
         self.input.clear();
-        self.line_buffer.clear();
+        self.prompt.clear();
         self.events.clear();
 
         let events = self.session.start();
@@ -138,7 +126,7 @@ impl MudConnection for TelnetConnection {
             let Self { stream, input, .. } = self;
             let stream = stream.as_mut()?;
             match stream.read_buf(input).await {
-                Ok(0) => return self.take_partial().map(ConnectionEvent::Line),
+                Ok(0) => return self.prompt.take().map(ConnectionEvent::Line),
                 Ok(_) => {}
                 Err(_) => return None,
             }
@@ -155,7 +143,7 @@ impl MudConnection for TelnetConnection {
             let _ = stream.shutdown().await;
         }
         self.input.clear();
-        self.line_buffer.clear();
+        self.prompt.clear();
         self.events.clear();
         Ok(())
     }
@@ -191,7 +179,15 @@ mod tests {
             connection.events.pop_front(),
             Some(ConnectionEvent::Line("hello".to_owned()))
         );
-        assert_eq!(connection.line_buffer, b"world");
-        assert_eq!(connection.take_partial().as_deref(), Some("world"));
+        assert_eq!(connection.prompt.current(), b"world");
+        assert_eq!(connection.prompt.take().as_deref(), Some("world"));
+    }
+
+    #[test]
+    fn replaces_prompt_on_carriage_return() {
+        let mut connection = TelnetConnection::new();
+        connection.push_data(b"HP: 100> \rHP: 90> ");
+        assert!(connection.events.is_empty());
+        assert_eq!(connection.prompt.current(), b"HP: 90> ");
     }
 }

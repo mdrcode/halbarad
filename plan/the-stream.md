@@ -6,7 +6,8 @@ resize pending
 **Last updated:** 2026-12-06
 **Implementation:** `crates/halbarad-renderer`, `crates/halbarad-telnet`,
 `src/shell.rs`, `src/tcp.rs`, `src/telnet.rs`
-**Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
+**Related:** `plan/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
+`plan/the-spine.md`
 
 ## Verdict
 
@@ -203,6 +204,9 @@ Implemented:
 - `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
   parsing, IAC escaping, option state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers, and
   raw extension subnegotiation delivery.
+- `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
+  prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
+  sequences survive while other ANSI controls are stripped.
 - Root `TelnetConnection` adapts it to async TCP and is the default non-memory
   endpoint; `tcp://` opts into the raw line adapter.
 - `ConnectionEvent` is typed: `Line`, live `Prompt`, `Ready` from IAC GA, and
@@ -222,21 +226,19 @@ Current limitations: terminal resize handling is not implemented; the renderer
 captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
 spans, and markdown styling are not implemented. The composer is single-line
 (logically), without selection or multiline editing. Telnet covers core
-negotiation, NAWS, TTYPE, GA prompt flushing, and raw extension events; MCCP
-decompression, MXP/MSP/ZMP, CHARSET, LINEMODE, and general CR/ANSI prompt
-replacement are not implemented. Help is a generic scrolling line list.
-Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY
-checks remain. The unpinned `Renderer` remains available but is not the
-production dock path.
+negotiation, NAWS, TTYPE, GA prompt flushing, common CR/ANSI erase/backspace
+prompt replacement, and raw extension events; ANSI cursor-position redraw, MCCP
+decompression, MXP/MSP/ZMP, CHARSET, and LINEMODE are not implemented. Help is a
+generic scrolling line list. Verification is PTY-based; real iTerm2,
+Terminal.app, tmux/screen, and ConPTY checks remain. The unpinned `Renderer`
+remains available but is not the production dock path.
 
-Next implementation work:
+Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
-- Resize policy and cursor anchoring.
-- MCCP decompression, MSDP/MSSP decoding, and prompt replacement semantics.
-- MXP/MSP/ZMP/CHARSET/LINEMODE extension layers.
-- Multiline composer and selection.
-- Markdown/OSC hyperlink rendering.
-- Production tabbed/HUD help and temporary alternate-screen layers.
+- B-007 real MUD engine/action policy.
+- B-004/B-005 MCCP and typed MSDP/MSSP.
+- B-013 ANSI cursor-position prompt redraw.
+- B-002/B-003 terminal harness and renderer resize.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
 deferred until the simple spike proves where it breaks.
@@ -339,3 +341,7 @@ deferred until the simple spike proves where it breaks.
   GA flushes a partial MUD prompt into a live dock line and marks the server
   ready; the next complete line clears the prompt. Subnegotiation events now
   reach the engine. PTY check confirmed the prompt stayed out of history.
+- **2026-12-06** — Added `PromptBuffer` prompt replacement: bare CR replaces,
+  CRLF completes, backspace edits, ANSI erase clears, and SGR is preserved
+  across fragmented input. PTY check replaced `HP: 100>` with `HP: 80>` and
+  dropped erased prompt garbage.

@@ -19,9 +19,11 @@
 
 pub mod codec;
 pub mod extensions;
+pub mod prompt;
 pub mod protocol;
 pub mod session;
 
 pub use codec::{TelnetCodec, TelnetEvent};
+pub use prompt::PromptBuffer;
 pub use protocol::{Negotiation, TelnetCommand, TelnetOption};
 pub use session::{SessionConfig, TelnetSession};
