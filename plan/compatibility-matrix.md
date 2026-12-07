@@ -12,8 +12,13 @@ user's iTerm2/Terminal.app session and says nothing about their terminal.
 
 - Darwin 24.6.0 arm64
 - tool shell reports `TERM=dumb`; `TERM_PROGRAM` unset
-- kitty 0.51.1 installed; headless hidden instance works with remote control
-- no `tmux`
+- kitty 0.51.1 installed; headless hidden mode passes
+- tmux 3.8 installed; headless sessions pass
+- iTerm2 3.7.3 installed; AppleScript sessions pass
+- Terminal.app 2.14 installed; `do script` sessions pass
+- Ghostty app installed; automation pending
+- WezTerm dropped from scope
+- Alacritty not installed
 - Bun/Node available
 - termless CLI not usable directly via `bunx termless` in this environment
 
@@ -30,15 +35,16 @@ Status values: `pass`, `fail`, `unverified`, `unavailable`.
 | Target | Backend | Mode | Status | Evidence / notes |
 |---|---|---|---|---|
 | termlens | `vt100` crate | automated cargo | **pass** | `cargo test --test tui_pty`; 5 flows |
-| tmux | tmux screen model | manual | **unavailable** | `tmux` not installed here |
-| termless | `xtermjs` | optional Node/Bun | **unverified** | matrix plan ready; CLI setup needed |
+| tmux | tmux screen model | headless socket | **pass** | tmux 3.8: startup, `/stream 2` |
+| Kitty | native | headless `--start-as=hidden` | **pass** | kitty 0.51.1: startup, `/stream 2`, masked `/password`; remote `get-text` |
+| iTerm2 | native macOS | AppleScript | **pass** | iTerm2 3.7.3: startup, `/stream 2`, masked `/password`; resize 80×25 → 120×38 |
+| Terminal.app | native macOS | AppleScript | **pass** | 2.14: startup, `/stream 2` |
+| Ghostty | native | manual | **unverified** | app 1.4.0 installed; CLI cannot launch emulator on macOS |
+| Alacritty | native | manual | **unavailable** | cask not installed |
+| termless | `xtermjs` | optional Node/Bun | **unverified** | CLI setup needed |
 | termless | Ghostty native/WASM | optional native | **unverified** | needs Zig/build or WASM package |
 | termless | Alacritty | optional native | **unverified** | needs Rust native binding |
-| termless | WezTerm | optional native | **unverified** | needs Rust native binding |
-| Kitty | native | headless `--start-as=hidden` | **pass** | kitty 0.51.1: startup, `/stream 2`, masked `/password`; remote `get-text` |
-| iTerm2 | native macOS | manual | **unverified** | app present; no GUI automation session |
-| Terminal.app | native macOS | manual | **unverified** | no GUI session |
-| Ghostty | native | manual | **unverified** | not installed |
+| GNU screen | screen model | headless | **unverified** | installed; detached hardcopy returned empty |
 | Windows Terminal | ConPTY | manual/Windows CI | **unverified** | no Windows host |
 
 ## Required checks
@@ -78,3 +84,10 @@ the row status and appending a dated note below.
   plan remains in `plan/headless-harness.md`.
 - **2026-12-06** — kitty 0.51.1 passed headless startup, `/stream 2`, and masked
   `/password` using `--start-as=hidden` and `kitten @` remote control.
+- **2026-12-06** — tmux 3.8 passed headless startup and `/stream 2` via an
+  isolated `-S` socket.
+- **2026-12-06** — iTerm2 3.7.3 passed AppleScript startup, `/stream 2`, masked
+  `/password`, and resize 80×25 → 120×38 in disposable windows.
+- **2026-12-06** — Terminal.app 2.14 passed `do script` startup and `/stream 2`.
+- **2026-12-06** — WezTerm dropped from scope. Ghostty app is installed but
+  macOS CLI launching is unsupported; Alacritty is not installed.

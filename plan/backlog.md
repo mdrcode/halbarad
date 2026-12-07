@@ -31,7 +31,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-020 | Markdown styling | deferred | P2 | B-009 | Tracked; semantic spans and markdown rendering are not implemented. |
 | B-010 | Production tabbed/HUD help and overlays | deferred | P2 | B-003 | Generic scrolling help exists; large views need alternate-screen overlays. |
 | B-011 | AI transport and stream integration | deferred | P2 | B-007 | `StreamBuffer` exists; no model transport yet. |
-| B-012 | Terminal compatibility matrix | done | P1 | B-002 | Matrix/runbook in `plan/compatibility-matrix.md`; termlens and headless kitty pass; other native rows pending. |
+| B-012 | Terminal compatibility matrix | done | P1 | B-002 | Matrix/runbook in `plan/compatibility-matrix.md`; termlens, kitty, tmux, iTerm2, Terminal.app pass; Ghostty/Alacritty/ConPTY pending; WezTerm out of scope. |
 
 ## Near-term order
 

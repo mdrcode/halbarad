@@ -138,7 +138,6 @@ they answer a real question:
 - `xtermjs` — default screen/reflow baseline
 - `ghostty-native` — modern parser, reflow
 - `alacritty` — Rust emulator/reflow cross-check
-- `wezterm` — broad protocol coverage
 - `kitty` — only when testing Kitty keyboard/graphics
 - `peekaboo` — macOS actual-window automation, optional and slow
 
