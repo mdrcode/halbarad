@@ -365,3 +365,68 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
     let _ = server.join();
     Ok(())
 }
+
+#[test]
+fn compound_input_sends_each_command_and_keeps_joined_history() -> termlens::Result<()> {
+    use std::io::{ErrorKind, Read};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (sender, received) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let deadline = Instant::now() + StdDuration::from_secs(5);
+        while Instant::now() < deadline {
+            if bytes.windows(6).any(|window| window == b"look\r\n")
+                && bytes.windows(7).any(|window| window == b"score\r\n")
+            {
+                break;
+            }
+            let mut buffer = [0u8; 256];
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => bytes.extend_from_slice(&buffer[..read]),
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+        sender.send(bytes).unwrap();
+        thread::sleep(StdDuration::from_millis(300));
+    });
+
+    let endpoint = address.to_string();
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("look; score")?;
+    terminal.send(Key::Enter)?;
+
+    let bytes = received.recv_timeout(StdDuration::from_secs(5)).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    let look = text.find("look\r\n").expect("first command");
+    let score = text.find("score\r\n").expect("second command");
+    assert!(look < score);
+
+    terminal.send(Key::Up)?;
+    terminal.wait_until(|screen| screen.full_text().matches("look; score").count() >= 2)?;
+    terminal.send(Key::Esc)?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
+    Ok(())
+}

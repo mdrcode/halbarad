@@ -137,8 +137,8 @@ where
                 if state.tick_busy() {
                     dirty = true;
                 }
-                let mut submitted = None;
-                let mut secret_submitted = false;
+                let mut submitted_lines = Vec::new();
+                let mut submitted_secret = None;
 
                 while event::poll(Duration::ZERO)? {
                     match event::read()? {
@@ -298,8 +298,7 @@ where
                                         }
                                         if running && send_secret {
                                             state.status = "password sent".to_owned();
-                                            submitted = Some(password);
-                                            secret_submitted = true;
+                                            submitted_secret = Some(password);
                                         } else {
                                             password.zeroize();
                                         }
@@ -312,7 +311,7 @@ where
                                         if let Some(prompt) = &prompt {
                                             state.echo_prompt(prompt)?;
                                         }
-                                        submitted = Some(String::new());
+                                        submitted_lines.push(String::new());
                                         break;
                                     }
 
@@ -324,26 +323,26 @@ where
                                     }
                                     state.push_text(&input_echo)?;
 
-                                    let mut send_input = None;
-                                    for action in engine.apply(EngineEvent::Input(line)) {
-                                        match action {
-                                            ShellAction::SubmitInput(text) => {
-                                                send_input = Some(text);
-                                            }
-                                            ShellAction::SubmitSecret => {}
-                                            other => {
-                                                if !state.apply(other)? {
-                                                    running = false;
-                                                    break;
+                                    for command in state.split_input(&line) {
+                                        for action in engine.apply(EngineEvent::Input(command)) {
+                                            match action {
+                                                ShellAction::SubmitInput(text) => {
+                                                    submitted_lines.push(text);
+                                                }
+                                                ShellAction::SubmitSecret => {}
+                                                other => {
+                                                    if !state.apply(other)? {
+                                                        running = false;
+                                                        break;
+                                                    }
                                                 }
                                             }
                                         }
+                                        if !running {
+                                            break;
+                                        }
                                     }
                                     if !running {
-                                        break;
-                                    }
-                                    if let Some(line) = send_input {
-                                        submitted = Some(line);
                                         break;
                                     }
                                     continue;
@@ -367,12 +366,13 @@ where
                     }
                 }
 
-                if let Some(mut line) = submitted {
-                    let result = if secret_submitted {
-                        connection.send_secret(&line).await
-                    } else {
-                        connection.send_line(&line).await
-                    };
+                if let Some(mut secret) = submitted_secret {
+                    let result = connection.send_secret(&secret).await;
+                    secret.zeroize();
+                    result?;
+                }
+                for mut line in submitted_lines {
+                    let result = connection.send_line(&line).await;
                     line.zeroize();
                     result?;
                 }

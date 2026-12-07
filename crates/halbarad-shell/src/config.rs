@@ -12,6 +12,8 @@ pub struct ShellConfig {
     /// Frames for the dock spinner shown while the server is not ready for input.
     /// An empty list disables the indicator.
     pub busy_frames: Vec<String>,
+    /// Delimiter used to split compound input; defaults to `;`.
+    pub compound_delimiter: char,
     pub status: String,
     pub banner: String,
     pub help: Vec<String>,
@@ -27,6 +29,7 @@ impl Default for ShellConfig {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            compound_delimiter: ';',
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
             help: default_help(),

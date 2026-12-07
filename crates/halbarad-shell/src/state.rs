@@ -225,6 +225,10 @@ impl ShellState {
         self.expand(&self.config.input_leader)
     }
 
+    pub(super) fn split_input(&self, line: &str) -> Vec<String> {
+        split_compound_input(line, self.config.compound_delimiter)
+    }
+
     fn status_text(&self) -> String {
         self.expand(&self.config.status)
     }
@@ -324,6 +328,17 @@ fn is_blank_line(line: &str) -> bool {
 /// Fixed transcript marker. The configurable dock prompt must not leak into history.
 const TRANSCRIPT_PROMPT: &str = "\x1b[36m>\x1b[0m ";
 
+fn split_compound_input(line: &str, delimiter: char) -> Vec<String> {
+    if !line.contains(delimiter) {
+        return vec![line.to_owned()];
+    }
+    line.split(delimiter)
+        .map(str::trim)
+        .filter(|command| !command.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 pub(super) fn echo_plan(
     policy: PromptEchoPolicy,
     prompt: Option<&LivePrompt>,
@@ -364,6 +379,16 @@ mod tests {
 
         tracker.receive(prompt(5));
         assert_eq!(tracker.text(), Some("HP: 100>"));
+    }
+
+    #[test]
+    fn compound_input_splits_trimmed_nonempty_segments() {
+        assert_eq!(
+            split_compound_input("look; score ; ;say hi", ';'),
+            ["look", "score", "say hi"]
+        );
+        assert_eq!(split_compound_input("say hi", ';'), ["say hi"]);
+        assert!(split_compound_input(" ; ", ';').is_empty());
     }
 
     #[test]
