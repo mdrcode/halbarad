@@ -7,13 +7,14 @@ use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
 use crate::events::{EngineEvent, PromptEchoPolicy};
 use crate::gmcp::{
-    CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, CharName, CharStatusVars, CharVitals,
-    parse_char_name, parse_char_status_vars, parse_char_vitals,
+    CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, CharName, CharStatusVars, CharVitals, GROUP_ADD,
+    GROUP_REMOVE, GROUP_SET, GROUP_UPDATE, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE,
+    ROOM_CHARS_SET, ROOM_CHARS_UPDATE, RoomChars, parse_char_name, parse_char_status_vars,
+    parse_char_vitals, parse_group_id, parse_group_set, parse_group_update, parse_room_char_id,
+    parse_room_char_update, parse_room_chars_set,
 };
 
 const KEEPALIVE_INTERVAL_MS: u64 = 60_000;
-const PING_INITIAL_DELAY_MS: u64 = 1_000;
-const PING_INTERVAL_MS: u64 = 10_000;
 
 /// Stateful connection/session engine.
 ///
@@ -29,14 +30,12 @@ pub struct SessionEngine {
     character_mode: bool,
     gmcp_package: Option<String>,
     gmcp_ready: bool,
-    now_ms: u64,
     keepalive_at: Option<u64>,
-    ping_at: Option<u64>,
-    ping_sent_at: Option<u64>,
-    last_ping_ms: Option<u64>,
     char_name: Option<CharName>,
     vitals: Option<CharVitals>,
     status_vars: Option<CharStatusVars>,
+    room_chars: RoomChars,
+    group: Group,
     msdp: Option<msdp::Msdp>,
     mssp: Option<mssp::Mssp>,
     last_option: Option<TelnetOption>,
@@ -65,10 +64,6 @@ impl SessionEngine {
         self.gmcp_package.as_deref()
     }
 
-    pub fn last_ping_ms(&self) -> Option<u64> {
-        self.last_ping_ms
-    }
-
     pub fn char_name(&self) -> Option<&CharName> {
         self.char_name.as_ref()
     }
@@ -79,6 +74,14 @@ impl SessionEngine {
 
     pub fn status_vars(&self) -> Option<&CharStatusVars> {
         self.status_vars.as_ref()
+    }
+
+    pub fn room_chars(&self) -> &RoomChars {
+        &self.room_chars
+    }
+
+    pub fn group(&self) -> &Group {
+        &self.group
     }
 
     pub fn msdp(&self) -> Option<&msdp::Msdp> {
@@ -109,10 +112,6 @@ impl MudEngine for SessionEngine {
                 vec![ShellAction::Readiness(false), ShellAction::SubmitSecret]
             }
             EngineEvent::Tick(now) => self.tick(now),
-            EngineEvent::Clock(now) => {
-                self.now_ms = now;
-                Vec::new()
-            }
         }
     }
 }
@@ -214,8 +213,6 @@ impl SessionEngine {
             ConnectionEvent::GmcpReady => {
                 self.gmcp_ready = true;
                 self.keepalive_at = None;
-                self.ping_at = None;
-                self.ping_sent_at = None;
                 vec![ShellAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
             }
             ConnectionEvent::Subnegotiation { option, payload } => {
@@ -224,14 +221,6 @@ impl SessionEngine {
                     && let Some(message) = gmcp::parse(&payload)
                 {
                     self.gmcp_package = Some(message.package.to_owned());
-                    if message.package.eq_ignore_ascii_case(gmcp::core::PING) {
-                        let Some(sent_at) = self.ping_sent_at.take() else {
-                            return Vec::new();
-                        };
-                        let rtt = self.now_ms.saturating_sub(sent_at);
-                        self.last_ping_ms = Some(rtt);
-                        return vec![ShellAction::Status(StatusEvent::Ping(rtt))];
-                    }
                     if message.package.eq_ignore_ascii_case(CHAR_NAME)
                         && let Some(name) = parse_char_name(message.json)
                     {
@@ -249,6 +238,54 @@ impl SessionEngine {
                         && let Some(update) = parse_char_status_vars(message.json)
                     {
                         self.status_vars.get_or_insert_default().extend(update);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_SET)
+                        && let Some(chars) = parse_room_chars_set(message.json)
+                    {
+                        self.room_chars.replace(chars);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_ADD)
+                        && let Some((id, character)) = parse_room_char_update(message.json)
+                    {
+                        self.room_chars.insert(id, character);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_UPDATE)
+                        && let Some((id, update)) = parse_room_char_update(message.json)
+                    {
+                        self.room_chars.update(id, update);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_REMOVE)
+                        && let Some(id) = parse_room_char_id(message.json)
+                    {
+                        self.room_chars.remove(id);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(GROUP_SET)
+                        && let Some(group) = parse_group_set(message.json)
+                    {
+                        self.group.replace(group);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(GROUP_ADD)
+                        && let Some((id, character)) = parse_group_update(message.json)
+                    {
+                        self.group.insert(id, character);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(GROUP_UPDATE)
+                        && let Some((id, update)) = parse_group_update(message.json)
+                    {
+                        self.group.update(id, update);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(GROUP_REMOVE)
+                        && let Some(id) = parse_group_id(message.json)
+                    {
+                        self.group.remove(id);
                         return Vec::new();
                     }
                     if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
@@ -296,7 +333,6 @@ impl SessionEngine {
     }
 
     fn tick(&mut self, now: u64) -> Vec<ShellAction> {
-        self.now_ms = now;
         if !self.gmcp_ready {
             return Vec::new();
         }
@@ -309,17 +345,6 @@ impl SessionEngine {
             Some(at) if now >= at => {
                 actions.push(ShellAction::SendGmcp(gmcp::core::keepalive()));
                 self.keepalive_at = Some(now.saturating_add(KEEPALIVE_INTERVAL_MS));
-            }
-            Some(_) => {}
-        }
-        match self.ping_at {
-            None => {
-                self.ping_at = Some(now.saturating_add(PING_INITIAL_DELAY_MS));
-            }
-            Some(at) if now >= at => {
-                actions.push(ShellAction::SendGmcp(gmcp::core::ping(self.last_ping_ms)));
-                self.ping_sent_at = Some(now);
-                self.ping_at = Some(now.saturating_add(PING_INTERVAL_MS));
             }
             Some(_) => {}
         }
@@ -587,50 +612,113 @@ mod tests {
     }
 
     #[test]
-    fn schedules_gmcp_liveness_after_ready() {
+    fn schedules_gmcp_keepalive_after_ready() {
         let mut engine = SessionEngine::new();
         assert_eq!(
             engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady)),
             [ShellAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
         );
         assert!(engine.apply(EngineEvent::Tick(0)).is_empty());
-        assert_eq!(
-            engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS)),
-            [ShellAction::SendGmcp("Core.Ping".to_owned())]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS + PING_INTERVAL_MS)),
-            [ShellAction::SendGmcp("Core.Ping".to_owned())]
+        assert!(
+            engine
+                .apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS - 1))
+                .is_empty()
         );
         assert_eq!(
             engine.apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS)),
-            [
-                ShellAction::SendGmcp("Core.KeepAlive".to_owned()),
-                ShellAction::SendGmcp("Core.Ping".to_owned())
-            ]
+            [ShellAction::SendGmcp("Core.KeepAlive".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS * 2)),
+            [ShellAction::SendGmcp("Core.KeepAlive".to_owned())]
         );
     }
 
     #[test]
-    fn reports_ping_rtt_from_core_ping_reply() {
+    fn tracks_group_and_self_snared() {
         let mut engine = SessionEngine::new();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
-        engine.apply(EngineEvent::Tick(0));
-        engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS));
-        engine.apply(EngineEvent::Clock(PING_INITIAL_DELAY_MS + 25));
+        assert!(
+            engine
+                .apply_connection(ConnectionEvent::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                    payload: br#"Group.Set [{"id":1,"name":"Helfric","type":"you","snared":true}]"#
+                        .to_vec(),
+                })
+                .is_empty()
+        );
+        assert!(
+            engine
+                .group()
+                .self_char()
+                .is_some_and(crate::GroupChar::is_snared)
+        );
+        assert_eq!(engine.group().len(), 1);
 
-        assert_eq!(
-            engine.apply_connection(ConnectionEvent::Subnegotiation {
-                option: TelnetOption::Gmcp,
-                payload: b"Core.Ping".to_vec(),
-            }),
-            [ShellAction::Status(StatusEvent::Ping(25))]
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Group.Update {"id":1,"snared":false}"#.to_vec(),
+        });
+        assert!(!engine.group().self_char().unwrap().is_snared());
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: b"Group.Remove 1".to_vec(),
+        });
+        assert!(engine.group().is_empty());
+    }
+
+    #[test]
+    fn tracks_room_chars_set_add_update_remove() {
+        let mut engine = SessionEngine::new();
+        assert!(
+            engine
+                .apply_connection(ConnectionEvent::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                    payload: br#"Room.Chars.Set [{"id":7,"name":"Helfric","flags":["snared"]},{"id":9,"name":"a root"}]"#.to_vec(),
+                })
+                .is_empty()
         );
-        assert_eq!(engine.last_ping_ms(), Some(25));
+        assert_eq!(engine.room_chars().len(), 2);
         assert_eq!(
-            engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS + PING_INTERVAL_MS)),
-            [ShellAction::SendGmcp("Core.Ping 25".to_owned())]
+            engine
+                .room_chars()
+                .get(7)
+                .and_then(|character| character.get("flags")),
+            Some(&crate::RoomValue::Array(vec!["snared".to_owned()]))
         );
+
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload:
+                br#"Room.Chars.Update {"id":7,"flags":["unable to quit"],"position":"standing"}"#
+                    .to_vec(),
+        });
+        assert_eq!(
+            engine
+                .room_chars()
+                .get(7)
+                .and_then(|character| character.get("name"))
+                .cloned(),
+            Some(crate::RoomValue::Text("Helfric".to_owned()))
+        );
+        assert_eq!(
+            engine
+                .room_chars()
+                .get(7)
+                .and_then(|character| character.get("flags")),
+            Some(&crate::RoomValue::Array(vec!["unable to quit".to_owned()]))
+        );
+
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Room.Chars.Add {"id":11,"name":"a bee"}"#.to_vec(),
+        });
+        assert_eq!(engine.room_chars().len(), 3);
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: b"Room.Chars.Remove 9".to_vec(),
+        });
+        assert_eq!(engine.room_chars().len(), 2);
+        assert!(engine.room_chars().get(9).is_none());
     }
 
     #[test]

@@ -12,7 +12,6 @@ pub enum StatusEvent {
     EchoCharacter,
     EchoClient,
     Gmcp(String),
-    Ping(u64),
     Msdp { variables: usize },
     MsdpMalformed,
     Mssp { variables: usize },

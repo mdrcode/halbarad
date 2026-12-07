@@ -3,7 +3,6 @@
 pub const HELLO: &str = "Core.Hello";
 pub const GOODBYE: &str = "Core.Goodbye";
 pub const KEEPALIVE: &str = "Core.KeepAlive";
-pub const PING: &str = "Core.Ping";
 
 pub fn hello(version: &str) -> String {
     format!("Core.Hello {{\"Client\":\"Halbarad\",\"Version\":\"{version}\"}}")
@@ -21,13 +20,6 @@ pub fn keepalive() -> String {
     KEEPALIVE.to_owned()
 }
 
-pub fn ping(last_rtt_ms: Option<u64>) -> String {
-    match last_rtt_ms {
-        Some(rtt) => format!("{PING} {rtt}"),
-        None => PING.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -38,7 +30,7 @@ mod tests {
             handshake("1.2.3", &super::super::Registry::default()),
             [
                 "Core.Hello {\"Client\":\"Halbarad\",\"Version\":\"1.2.3\"}".to_owned(),
-                "Core.Supports.Set [\"Core 1\",\"Char 1\"]".to_owned()
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room.Chars 1\",\"Group 1\"]".to_owned()
             ]
         );
     }
@@ -58,10 +50,8 @@ mod tests {
     }
 
     #[test]
-    fn builds_liveness_messages() {
+    fn builds_liveness_message() {
         assert_eq!(keepalive(), "Core.KeepAlive");
-        assert_eq!(ping(None), "Core.Ping");
-        assert_eq!(ping(Some(42)), "Core.Ping 42");
     }
 
     #[test]

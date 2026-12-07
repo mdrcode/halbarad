@@ -12,7 +12,12 @@ pub struct Registry {
 impl Default for Registry {
     fn default() -> Self {
         Self {
-            packages: vec![("Core".to_owned(), 1), ("Char".to_owned(), 1)],
+            packages: vec![
+                ("Core".to_owned(), 1),
+                ("Char".to_owned(), 1),
+                ("Room.Chars".to_owned(), 1),
+                ("Group".to_owned(), 1),
+            ],
         }
     }
 }

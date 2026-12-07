@@ -29,11 +29,11 @@ fn record(direction: &str, text: &str) {
     let Ok(mut file) = lock.lock() else {
         return;
     };
-    let seconds = SystemTime::now()
+    let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
+        .map(|duration| duration.as_millis())
         .unwrap_or_default();
-    let _ = writeln!(file, "{seconds} {direction} {text}");
+    let _ = writeln!(file, "{millis} {direction} {text}");
     let _ = file.flush();
 }
 

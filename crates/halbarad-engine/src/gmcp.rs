@@ -8,6 +8,157 @@ use serde_json::Value;
 pub const CHAR_NAME: &str = "Char.Name";
 pub const CHAR_VITALS: &str = "Char.Vitals";
 pub const CHAR_STATUS_VARS: &str = "Char.StatusVars";
+pub const ROOM_CHARS_SET: &str = "Room.Chars.Set";
+pub const ROOM_CHARS_ADD: &str = "Room.Chars.Add";
+pub const ROOM_CHARS_UPDATE: &str = "Room.Chars.Update";
+pub const ROOM_CHARS_REMOVE: &str = "Room.Chars.Remove";
+pub const GROUP_SET: &str = "Group.Set";
+pub const GROUP_ADD: &str = "Group.Add";
+pub const GROUP_UPDATE: &str = "Group.Update";
+pub const GROUP_REMOVE: &str = "Group.Remove";
+
+/// One scalar or string-array value from `Room.Chars`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoomValue {
+    Number(u64),
+    Text(String),
+    Bool(bool),
+    Null,
+    Array(Vec<String>),
+}
+
+/// One character in the room, keyed by MUME's character id.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoomChar {
+    fields: BTreeMap<String, RoomValue>,
+}
+
+impl RoomChar {
+    pub fn get(&self, key: &str) -> Option<&RoomValue> {
+        self.fields.get(key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &RoomValue)> {
+        self.fields.iter().map(|(key, value)| (key.as_str(), value))
+    }
+
+    pub fn merge(&mut self, update: RoomChar) {
+        self.fields.extend(update.fields);
+    }
+}
+
+/// Current room characters from `Room.Chars.Set/Add/Update/Remove`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoomChars {
+    chars: BTreeMap<u64, RoomChar>,
+}
+
+impl RoomChars {
+    pub fn get(&self, id: u64) -> Option<&RoomChar> {
+        self.chars.get(&id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (u64, &RoomChar)> {
+        self.chars.iter().map(|(id, char)| (*id, char))
+    }
+
+    pub fn len(&self) -> usize {
+        self.chars.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chars.is_empty()
+    }
+
+    pub fn replace(&mut self, chars: RoomChars) {
+        self.chars = chars.chars;
+    }
+
+    pub fn insert(&mut self, id: u64, char: RoomChar) {
+        self.chars.insert(id, char);
+    }
+
+    pub fn update(&mut self, id: u64, update: RoomChar) {
+        self.chars.entry(id).or_default().merge(update);
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        self.chars.remove(&id);
+    }
+}
+
+/// One member of the player's group.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GroupChar {
+    fields: BTreeMap<String, RoomValue>,
+}
+
+impl GroupChar {
+    pub fn get(&self, key: &str) -> Option<&RoomValue> {
+        self.fields.get(key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &RoomValue)> {
+        self.fields.iter().map(|(key, value)| (key.as_str(), value))
+    }
+
+    pub fn merge(&mut self, update: GroupChar) {
+        self.fields.extend(update.fields);
+    }
+
+    pub fn is_snared(&self) -> bool {
+        matches!(self.get("snared"), Some(RoomValue::Bool(true)))
+    }
+}
+
+/// Current group members from `Group.Set/Add/Update/Remove`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Group {
+    chars: BTreeMap<u64, GroupChar>,
+}
+
+impl Group {
+    pub fn get(&self, id: u64) -> Option<&GroupChar> {
+        self.chars.get(&id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (u64, &GroupChar)> {
+        self.chars.iter().map(|(id, character)| (*id, character))
+    }
+
+    pub fn len(&self) -> usize {
+        self.chars.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chars.is_empty()
+    }
+
+    pub fn replace(&mut self, group: Group) {
+        self.chars = group.chars;
+    }
+
+    pub fn insert(&mut self, id: u64, character: GroupChar) {
+        self.chars.insert(id, character);
+    }
+
+    pub fn update(&mut self, id: u64, update: GroupChar) {
+        self.chars.entry(id).or_default().merge(update);
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        self.chars.remove(&id);
+    }
+
+    pub fn self_char(&self) -> Option<&GroupChar> {
+        self.chars.values().find(|character| {
+            matches!(
+                character.get("type"),
+                Some(RoomValue::Text(kind)) if kind == "you"
+            )
+        })
+    }
+}
 
 /// Character identity from `Char.Name`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -139,6 +290,79 @@ pub fn parse_char_status_vars(json: &str) -> Option<CharStatusVars> {
     )
 }
 
+pub fn parse_room_chars_set(json: &str) -> Option<RoomChars> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let chars = value.as_array()?;
+    Some(RoomChars {
+        chars: chars.iter().filter_map(parse_room_char).collect(),
+    })
+}
+
+pub fn parse_room_char_update(json: &str) -> Option<(u64, RoomChar)> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    parse_room_char(&value)
+}
+
+pub fn parse_room_char_id(json: &str) -> Option<u64> {
+    serde_json::from_str(json).ok()
+}
+
+fn parse_room_char(value: &Value) -> Option<(u64, RoomChar)> {
+    let object = value.as_object()?;
+    let id = object.get("id")?.as_u64()?;
+    let fields = object
+        .iter()
+        .filter(|(key, _)| *key != "id")
+        .filter_map(|(key, value)| room_value(value).map(|value| (key.clone(), value)))
+        .collect();
+    Some((id, RoomChar { fields }))
+}
+
+fn room_value(value: &Value) -> Option<RoomValue> {
+    Some(match value {
+        Value::String(value) => RoomValue::Text(value.clone()),
+        Value::Number(value) => RoomValue::Number(value.as_u64()?),
+        Value::Bool(value) => RoomValue::Bool(*value),
+        Value::Null => RoomValue::Null,
+        Value::Array(values) => RoomValue::Array(
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+        ),
+        _ => return None,
+    })
+}
+
+pub fn parse_group_set(json: &str) -> Option<Group> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let chars = value.as_array()?;
+    Some(Group {
+        chars: chars.iter().filter_map(parse_group_char).collect(),
+    })
+}
+
+pub fn parse_group_update(json: &str) -> Option<(u64, GroupChar)> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    parse_group_char(&value)
+}
+
+pub fn parse_group_id(json: &str) -> Option<u64> {
+    serde_json::from_str(json).ok()
+}
+
+fn parse_group_char(value: &Value) -> Option<(u64, GroupChar)> {
+    let object = value.as_object()?;
+    let id = object.get("id")?.as_u64()?;
+    let fields = object
+        .iter()
+        .filter(|(key, _)| *key != "id")
+        .filter_map(|(key, value)| room_value(value).map(|value| (key.clone(), value)))
+        .collect();
+    Some((id, GroupChar { fields }))
+}
+
 fn text(value: Option<&Value>) -> Option<String> {
     value?.as_str().map(str::to_owned)
 }
@@ -195,6 +419,58 @@ mod tests {
         assert_eq!(vars.get("race").map(String::as_str), Some("Troll"));
         assert_eq!(vars.get("level").map(String::as_str), Some("42"));
         assert_eq!(vars.get("flying").map(String::as_str), Some("false"));
+    }
+
+    #[test]
+    fn parses_room_chars_and_merges_updates() {
+        let mut chars = parse_room_chars_set(
+            r#"[{"id":7,"name":"Helfric","flags":["snared"],"fighting":"a small tangle of roots"},{"id":9,"name":"a root"}]"#,
+        )
+        .unwrap();
+        assert_eq!(chars.len(), 2);
+        assert_eq!(
+            chars.get(7).and_then(|c| c.get("flags")),
+            Some(&RoomValue::Array(vec!["snared".to_owned()]))
+        );
+        chars.update(
+            7,
+            parse_room_char_update(r#"{"id":7,"flags":["unable to quit"],"position":"standing"}"#)
+                .unwrap()
+                .1,
+        );
+        assert_eq!(
+            chars.get(7).and_then(|c| c.get("flags")),
+            Some(&RoomValue::Array(vec!["unable to quit".to_owned()]))
+        );
+        assert_eq!(
+            chars.get(7).and_then(|c| c.get("name")),
+            Some(&RoomValue::Text("Helfric".to_owned()))
+        );
+        chars.remove(9);
+        assert_eq!(chars.len(), 1);
+    }
+
+    #[test]
+    fn parses_group_and_updates_snared() {
+        let mut group = parse_group_set(
+            r#"[{"id":1,"name":"Helfric","type":"you","snared":true,"hp":142,"maxhp":202},{"id":2,"name":"a drone bee","type":"ally","snared":false}]"#,
+        )
+        .unwrap();
+        assert_eq!(group.len(), 2);
+        assert!(group.self_char().is_some_and(GroupChar::is_snared));
+        group.update(
+            1,
+            parse_group_update(r#"{"id":1,"snared":false,"position":"standing"}"#)
+                .unwrap()
+                .1,
+        );
+        assert!(!group.self_char().unwrap().is_snared());
+        assert_eq!(
+            group.get(1).and_then(|character| character.get("name")),
+            Some(&RoomValue::Text("Helfric".to_owned()))
+        );
+        group.remove(2);
+        assert_eq!(group.len(), 1);
     }
 
     #[test]

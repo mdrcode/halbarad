@@ -7,7 +7,6 @@ pub(super) fn format_status(event: StatusEvent) -> String {
         StatusEvent::EchoCharacter => "server controls echo (character mode)".to_owned(),
         StatusEvent::EchoClient => "echo returned to client".to_owned(),
         StatusEvent::Gmcp(package) => format!("gmcp: {package}"),
-        StatusEvent::Ping(rtt) => format!("ping: {rtt} ms"),
         StatusEvent::Msdp { variables } => format!("msdp: {variables} variables"),
         StatusEvent::MsdpMalformed => "msdp: malformed".to_owned(),
         StatusEvent::Mssp { variables } => format!("mssp: {variables} variables"),
@@ -35,7 +34,6 @@ mod tests {
             format_status(StatusEvent::Gmcp("Char.Vitals".to_owned())),
             "gmcp: Char.Vitals"
         );
-        assert_eq!(format_status(StatusEvent::Ping(42)), "ping: 42 ms");
         assert_eq!(
             format_status(StatusEvent::Charset(CharacterEncoding::Latin1)),
             "charset: ISO-8859-1"

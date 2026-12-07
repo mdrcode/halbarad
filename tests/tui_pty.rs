@@ -133,7 +133,10 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
                 Ok(0) => break,
                 Ok(read) => {
                     bytes.extend_from_slice(&buffer[..read]);
-                    if bytes.windows(b"Core.Ping".len()).any(|w| w == b"Core.Ping") {
+                    if bytes
+                        .windows(b"Core.Supports.Set".len())
+                        .any(|w| w == b"Core.Supports.Set")
+                    {
                         let name =
                             b"Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}";
                         socket.write_all(&[255, 250, 201]).unwrap();
