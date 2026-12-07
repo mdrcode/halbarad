@@ -12,6 +12,8 @@ pub struct ShellConfig {
     /// Frames for the dock spinner shown while the server is not ready for input.
     /// An empty list disables the indicator.
     pub busy_frames: Vec<String>,
+    /// Fixed display width reserved for the busy indicator.
+    pub busy_width: usize,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
     /// Command names offered as local completion candidates.
@@ -31,6 +33,7 @@ impl Default for ShellConfig {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            busy_width: 4,
             compound_delimiter: ';',
             completions: ["/password", "/prompt-echo", "/quit"]
                 .into_iter()

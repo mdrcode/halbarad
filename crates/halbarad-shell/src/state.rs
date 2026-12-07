@@ -1,6 +1,8 @@
 use std::error::Error;
 
-use halbarad_input::{Completion, Composer, ComposerView, InputHistory, LiveCursor, display_width};
+use halbarad_input::{
+    Completion, Composer, ComposerView, InputHistory, LiveCursor, display_width, right_align,
+};
 use halbarad_renderer::{
     CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane, PinnedRenderer, RuleChrome,
     render_dock,
@@ -370,14 +372,14 @@ impl ShellState {
         self.expand(&self.config.banner)
     }
 
-    fn busy_indicator(&self) -> Option<&str> {
+    fn busy_indicator(&self) -> Option<String> {
         if self.display.ready {
             return None;
         }
         let frames = &self.config.busy_frames;
         frames
             .get(self.display.busy_frame % frames.len().max(1))
-            .map(String::as_str)
+            .map(|frame| right_align(frame, self.config.busy_width))
     }
 
     pub(super) fn compose(&mut self) -> DockView {
@@ -414,7 +416,7 @@ impl ShellState {
                 if !right.is_empty() {
                     right.push(' ');
                 }
-                right.push_str(indicator);
+                right.push_str(&indicator);
             }
             RuleChrome {
                 fill: bottom.fill.clone(),
@@ -523,6 +525,12 @@ mod tests {
         );
         assert_eq!(split_compound_input("say hi", ';'), ["say hi"]);
         assert!(split_compound_input(" ; ", ';').is_empty());
+    }
+
+    #[test]
+    fn busy_width_pads_and_clips_frames() {
+        assert_eq!(right_align("◉", 4), "   ◉");
+        assert_eq!(right_align("abcdef", 4), "abcd");
     }
 
     #[test]
