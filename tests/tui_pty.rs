@@ -342,28 +342,23 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
         .args([endpoint])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
-    let rule = |screen: &termlens::Screen| {
-        (0..24)
-            .map(|row| screen.row_text(row))
-            .find(|row| row.contains('─'))
-            .expect("dock rule row")
-    };
-    let spinner = |rule: &str| {
+    let spinner = |screen: &termlens::Screen| {
+        let text = screen.full_text();
         ["◉···", "·◉··", "··◉·", "···◉", "··◉·", "·◉··"]
             .into_iter()
-            .find(|frame| rule.contains(frame))
+            .find(|frame| text.contains(frame))
     };
-    let busy = |rule: &str| spinner(rule).is_some();
+    let busy = |screen: &termlens::Screen| spinner(screen).is_some();
 
-    terminal.wait_until(|screen| screen.contains("HP: 100>") && !busy(&rule(screen)))?;
+    terminal.wait_until(|screen| screen.contains("HP: 100>") && !busy(screen))?;
     terminal.send_str("look")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| busy(&rule(screen)))?;
-    let first = spinner(&rule(&terminal.screen())).unwrap();
-    terminal.wait_until(|screen| spinner(&rule(screen)) != Some(first))?;
+    terminal.wait_until(busy)?;
+    let first = spinner(&terminal.screen()).unwrap();
+    terminal.wait_until(|screen| spinner(screen) != Some(first))?;
 
     advance.send(()).unwrap();
-    terminal.wait_until(|screen| !busy(&rule(screen)))?;
+    terminal.wait_until(|screen| !busy(screen))?;
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());

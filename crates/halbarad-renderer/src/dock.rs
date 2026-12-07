@@ -5,11 +5,10 @@ use crate::help::HelpPane;
 use crate::renderer::LiveCursor;
 use crate::text::{display_width, right_align, wrap_to_width};
 
-/// Styled horizontal rule and labels above the input.
+/// Styled horizontal rule and labels.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DockChrome {
-    pub blank_before: bool,
-    pub bottom_rule: bool,
+pub struct RuleChrome {
+    /// Fill character; an empty string renders labels without a visible line.
     pub fill: String,
     pub left: String,
     pub center: String,
@@ -17,16 +16,32 @@ pub struct DockChrome {
     pub style: String,
 }
 
-impl Default for DockChrome {
+impl Default for RuleChrome {
     fn default() -> Self {
         Self {
-            blank_before: true,
-            bottom_rule: true,
             fill: "─".to_owned(),
             left: String::new(),
             center: String::new(),
             right: String::new(),
             style: "\x1b[2m".to_owned(),
+        }
+    }
+}
+
+/// Chrome for the dock rules above and below the composer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DockChrome {
+    pub blank_before: bool,
+    pub top: RuleChrome,
+    pub bottom: Option<RuleChrome>,
+}
+
+impl Default for DockChrome {
+    fn default() -> Self {
+        Self {
+            blank_before: true,
+            top: RuleChrome::default(),
+            bottom: Some(RuleChrome::default()),
         }
     }
 }
@@ -58,13 +73,14 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
     } else {
         wrap_to_width(content.stream_partial, width)
     };
-    let rule = render_rule(width, &content.chrome);
+    let rule = render_rule(width, &content.chrome.top);
     let bottom_rule = content
         .chrome
-        .bottom_rule
-        .then(|| render_plain_rule(width, &content.chrome));
+        .bottom
+        .as_ref()
+        .map(|chrome| render_rule(width, chrome));
     let chrome_rows = usize::from(content.chrome.blank_before) + 1;
-    let bottom_rows = usize::from(content.chrome.bottom_rule);
+    let bottom_rows = usize::from(bottom_rule.is_some());
 
     let reserved = stream_rows.len() + chrome_rows + content.composer.lines.len() + bottom_rows + 1;
     let max_help = height.saturating_sub(reserved + 1);
@@ -102,23 +118,8 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
     }
 }
 
-fn render_plain_rule(width: usize, chrome: &DockChrome) -> String {
-    render_rule(
-        width,
-        &DockChrome {
-            blank_before: false,
-            bottom_rule: false,
-            fill: chrome.fill.clone(),
-            left: String::new(),
-            center: String::new(),
-            right: String::new(),
-            style: chrome.style.clone(),
-        },
-    )
-}
-
-fn render_rule(width: usize, chrome: &DockChrome) -> String {
-    let fill = chrome.fill.chars().next().unwrap_or('─').to_string();
+fn render_rule(width: usize, chrome: &RuleChrome) -> String {
+    let fill = chrome.fill.chars().next().unwrap_or(' ').to_string();
     let style = if chrome.style.is_empty() {
         String::new()
     } else {
@@ -195,10 +196,12 @@ mod tests {
     fn chrome(left: &str) -> DockChrome {
         DockChrome {
             blank_before: false,
-            bottom_rule: false,
-            left: left.to_owned(),
-            style: String::new(),
-            ..DockChrome::default()
+            top: RuleChrome {
+                left: left.to_owned(),
+                style: String::new(),
+                ..RuleChrome::default()
+            },
+            bottom: None,
         }
     }
 
@@ -242,8 +245,11 @@ mod tests {
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
-                    style: "\x1b[2m".to_owned(),
-                    left: "server>".to_owned(),
+                    top: RuleChrome {
+                        style: "\x1b[2m".to_owned(),
+                        left: "server>".to_owned(),
+                        ..RuleChrome::default()
+                    },
                     ..DockChrome::default()
                 },
             },
@@ -268,10 +274,15 @@ mod tests {
                 character_mode: false,
                 chrome: DockChrome {
                     blank_before: false,
-                    bottom_rule: true,
-                    left: "server>".to_owned(),
-                    style: String::new(),
-                    ..DockChrome::default()
+                    top: RuleChrome {
+                        left: "server>".to_owned(),
+                        style: String::new(),
+                        ..RuleChrome::default()
+                    },
+                    bottom: Some(RuleChrome {
+                        style: String::new(),
+                        ..RuleChrome::default()
+                    }),
                 },
             },
         );
@@ -279,6 +290,67 @@ mod tests {
         assert_eq!(view.lines[1], "input");
         assert!(view.lines[2].starts_with("─"));
         assert!(view.lines[3].ends_with("ready"));
+    }
+
+    #[test]
+    fn top_and_bottom_rules_use_separate_chrome() {
+        let mut help = HelpPane::new(Vec::new());
+        let view = render_dock(
+            20,
+            10,
+            DockContent {
+                stream_partial: "",
+                help: &mut help,
+                composer: composer(),
+                status: "ready",
+                character_mode: false,
+                chrome: DockChrome {
+                    blank_before: false,
+                    top: RuleChrome {
+                        fill: "=".to_owned(),
+                        style: String::new(),
+                        ..RuleChrome::default()
+                    },
+                    bottom: Some(RuleChrome {
+                        fill: "-".to_owned(),
+                        style: String::new(),
+                        ..RuleChrome::default()
+                    }),
+                },
+            },
+        );
+        assert!(view.lines[0].starts_with("="));
+        assert!(view.lines[2].starts_with("-"));
+    }
+
+    #[test]
+    fn empty_fill_keeps_labels_without_a_visible_line() {
+        let mut help = HelpPane::new(Vec::new());
+        let view = render_dock(
+            20,
+            10,
+            DockContent {
+                stream_partial: "",
+                help: &mut help,
+                composer: composer(),
+                status: "ready",
+                character_mode: false,
+                chrome: DockChrome {
+                    blank_before: false,
+                    top: RuleChrome {
+                        fill: String::new(),
+                        left: "server>".to_owned(),
+                        right: "spin".to_owned(),
+                        style: String::new(),
+                        ..RuleChrome::default()
+                    },
+                    bottom: None,
+                },
+            },
+        );
+        assert!(view.lines[0].starts_with("server>"));
+        assert!(view.lines[0].ends_with("spin"));
+        assert!(!view.lines[0].contains('─'));
     }
 
     #[test]

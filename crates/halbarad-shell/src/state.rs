@@ -2,7 +2,7 @@ use std::error::Error;
 
 use halbarad_renderer::{
     Composer, ComposerView, CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane,
-    InputHistory, LiveCursor, PinnedRenderer, StreamBuffer, display_width, render_dock,
+    InputHistory, LiveCursor, PinnedRenderer, RuleChrome, StreamBuffer, display_width, render_dock,
 };
 
 use halbarad_connection::Prompt;
@@ -262,21 +262,32 @@ impl ShellState {
             self.composer.render(&leader, width)
         };
         let status = self.status_text();
-        let mut right = self.expand(&self.config.chrome.right);
+        let top = &self.config.chrome.top;
+        let mut right = self.expand(&top.right);
         if let Some(indicator) = self.busy_indicator() {
             if !right.is_empty() {
                 right.push(' ');
             }
             right.push_str(indicator);
         }
+        let top = RuleChrome {
+            fill: top.fill.clone(),
+            left: self.expand(&top.left),
+            center: self.expand(&top.center),
+            right,
+            style: top.style.clone(),
+        };
+        let bottom = self.config.chrome.bottom.as_ref().map(|bottom| RuleChrome {
+            fill: bottom.fill.clone(),
+            left: self.expand(&bottom.left),
+            center: self.expand(&bottom.center),
+            right: self.expand(&bottom.right),
+            style: bottom.style.clone(),
+        });
         let chrome = DockChrome {
             blank_before: blank_leader(self.config.chrome.blank_before, self.last_transcript_blank),
-            bottom_rule: self.config.chrome.bottom_rule,
-            fill: self.config.chrome.fill.clone(),
-            left: self.expand(&self.config.chrome.left),
-            center: self.expand(&self.config.chrome.center),
-            right,
-            style: self.config.chrome.style.clone(),
+            top,
+            bottom,
         };
         render_dock(
             width,

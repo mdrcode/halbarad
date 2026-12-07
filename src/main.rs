@@ -4,7 +4,7 @@ use halbarad::SessionEngine;
 use halbarad::TelnetConnection;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::{ShellConfig, TerminalShell};
-use halbarad_renderer::DockChrome;
+use halbarad_renderer::{DockChrome, RuleChrome};
 
 fn shell_config() -> ShellConfig {
     ShellConfig {
@@ -12,7 +12,11 @@ fn shell_config() -> ShellConfig {
         secret_leader: "\x1b[35m\u{f023}\x1b[0m ".to_owned(),
         chrome: DockChrome {
             blank_before: true,
-            left: "{prompt}".to_owned(),
+            top: RuleChrome {
+                fill: String::new(),
+                left: "{prompt}".to_owned(),
+                ..RuleChrome::default()
+            },
             ..DockChrome::default()
         },
         banner: "Halbarad shell\nConnection: {endpoint}\nType /stream [count], /prompt-echo; F1 help; Ctrl-C quits.\n".to_owned(),
