@@ -254,7 +254,7 @@ input masks and zeroizes locally; a server that
 ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
 line list. Verification is termlens PTY integration plus optional tmux/termless
 and manual native-terminal checks as documented in
-`plan/headless-harness.md` and `plan/compatibility-matrix.md`; native iTerm2,
+`runbook/headless-harness.md` and `plan/compatibility-matrix.md`; native iTerm2,
 Terminal.app, tmux/screen, and ConPTY cells remain manual. The unpinned
 `Renderer` remains available but is not the production dock path.
 
@@ -401,7 +401,7 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Preserved OSC 8 hyperlinks through wrapping and history
   rendering; other OSC controls remain stripped. Markdown styling remains.
 - **2026-12-06** — Added termlens PTY integration tests and documented optional
-  tmux/termless/native-GUI harness tiers in `plan/headless-harness.md`; B-002 is
+  tmux/termless/native-GUI harness tiers in `runbook/headless-harness.md`; B-002 is
   complete and B-003 is unblocked.
 - **2026-12-06** — Implemented resize redraw: dock reflow at the new size,
   history scrolled before dock growth, cursor clamped, and stale dock rows

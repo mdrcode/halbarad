@@ -19,7 +19,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-015 | Secure masked password input | done | P0 | — | Auto/`/password`, masked composer, no history/transcript, secret send path, zeroization; ECHO negotiation also drives masking. |
 | B-016 | Telnet ECHO-driven secret mode | done | P0 | B-015 | Accept WILL ECHO, emit echo/SGA state, mask line-mode server-owned echo, restore on WONT ECHO. |
 | B-017 | Character-at-a-time ECHO+SGA mode | done | P1 | B-016 | Raw key send path, composer hidden, key/arrow/paste encoding, termlens ECHO+SGA test. |
-| B-002 | Headless real-terminal test harness | done | P0 | — | Termlens PTY integration tests; tmux/termless/native-GUI plan in `plan/headless-harness.md`. |
+| B-002 | Headless real-terminal test harness | done | P0 | — | Termlens PTY integration tests; tmux/termless/native-GUI plan in `runbook/headless-harness.md`. |
 | B-003 | Renderer resize policy and cursor anchoring | done | P1 | B-002 | Bottom-anchored dock redraw; history scrolled before dock growth; cursor clamped; termlens resize tests. |
 | B-004 | MCCP2 decompression | done | P1 | — | Server-to-client zlib stream with stream-end fallback; MCCP3 is client-to-server and tracked separately. |
 | B-019 | MCCP3 client-to-server compression | done | P2 | B-004 | Compresses all outgoing Telnet bytes after handshake; server-requested stop supported; no UI-initiated Z_FINISH. |
