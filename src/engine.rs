@@ -103,6 +103,7 @@ impl MudEngine for SessionEngine {
                     payload.len()
                 ))]
             }
+            ConnectionEvent::Status(status) => vec![ShellAction::Status(status)],
         }
     }
 }
@@ -192,5 +193,16 @@ mod tests {
         );
         assert_eq!(engine.gmcp_package(), Some("Char.Vitals"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
+    }
+
+    #[test]
+    fn forwards_transport_status() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply(ConnectionEvent::Status(
+                "MCCP2 compression enabled".to_owned()
+            )),
+            [ShellAction::Status("MCCP2 compression enabled".to_owned())]
+        );
     }
 }

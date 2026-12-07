@@ -21,7 +21,8 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-017 | Character-at-a-time ECHO+SGA mode | queued | P1 | B-016 | Current shell remains line-oriented; per-keystroke mode is not implemented. |
 | B-002 | Headless real-terminal test harness | blocked | P0 | — | User investigating a real terminal emulator/PTY harness. |
 | B-003 | Renderer resize policy and cursor anchoring | blocked | P1 | B-002 | Avoid guessing terminal reflow behavior; currently renderer captures initial size. |
-| B-004 | MCCP2/MCCP3 decompression | queued | P1 | — | Add streaming zlib decompression around the Telnet byte stream. |
+| B-004 | MCCP2 decompression | done | P1 | — | Server-to-client zlib stream with stream-end fallback; MCCP3 is client-to-server and tracked separately. |
+| B-019 | MCCP3 client-to-server compression | queued | P2 | B-004 | Compress outgoing Telnet bytes after MCCP3 negotiation; MCCP3 is not server-to-client decompression. |
 | B-005 | Typed MSDP/MSSP decoding | queued | P1 | — | Raw subnegotiations already reach the engine; add typed protocol layers. |
 | B-006 | MXP/MSP/ZMP/CHARSET/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` now owns readiness, ECHO/SGA, password-prompt, and GMCP policy; room/chat/game semantics remain. |
@@ -33,7 +34,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 ## Near-term order
 
-1. B-007 real engine/action policy.
-2. B-004 and B-005 Telnet/MUD extensions.
+1. B-007 engine continuation.
+2. B-005 typed MSDP/MSSP; B-019 MCCP3 outgoing compression.
 3. B-002/B-003 resize once the terminal harness exists.
 4. B-008/B-009 UI depth.

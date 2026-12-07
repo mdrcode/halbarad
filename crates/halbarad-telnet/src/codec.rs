@@ -21,6 +21,10 @@ pub enum TelnetEvent {
     },
     /// Server-controlled echo state changed.
     EchoMode { enabled: bool, sga: bool },
+    /// MCCP compression started or stopped.
+    Compression { enabled: bool, option: TelnetOption },
+    /// Protocol-level error surfaced by a session layer.
+    Error(String),
     /// Bytes the session wants written back to the peer.
     Send(Vec<u8>),
 }
@@ -56,75 +60,82 @@ impl TelnetCodec {
 
     pub fn feed(&mut self, bytes: &[u8], events: &mut Vec<TelnetEvent>) {
         for &byte in bytes {
-            match self.state {
-                State::Data => {
-                    if byte == IAC {
-                        self.state = State::Iac;
-                    } else {
-                        self.data.push(byte);
-                    }
+            self.feed_one(byte, events);
+        }
+        self.flush(events);
+    }
+
+    pub(crate) fn feed_one(&mut self, byte: u8, events: &mut Vec<TelnetEvent>) {
+        match self.state {
+            State::Data => {
+                if byte == IAC {
+                    self.state = State::Iac;
+                } else {
+                    self.data.push(byte);
                 }
-                State::Iac => match byte {
-                    IAC => {
-                        self.data.push(IAC);
-                        self.state = State::Data;
-                    }
-                    WILL | WONT | DO | DONT => {
-                        if let Some(command) = Negotiation::from_byte(byte) {
-                            self.flush_data(events);
-                            self.state = State::Negotiation(command);
-                        }
-                    }
-                    SB => {
-                        self.flush_data(events);
-                        self.state = State::SubnegotiationOption;
-                    }
-                    _ => {
-                        if let Some(command) = TelnetCommand::from_byte(byte) {
-                            self.flush_data(events);
-                            events.push(TelnetEvent::Command(command));
-                        }
-                        self.state = State::Data;
-                    }
-                },
-                State::Negotiation(command) => {
-                    self.flush_data(events);
-                    events.push(TelnetEvent::Negotiation {
-                        command,
-                        option: TelnetOption::from_byte(byte),
-                    });
+            }
+            State::Iac => match byte {
+                IAC => {
+                    self.data.push(IAC);
                     self.state = State::Data;
                 }
-                State::SubnegotiationOption => {
-                    self.option = Some(TelnetOption::from_byte(byte));
-                    self.subnegotiation.clear();
+                WILL | WONT | DO | DONT => {
+                    if let Some(command) = Negotiation::from_byte(byte) {
+                        self.flush_data(events);
+                        self.state = State::Negotiation(command);
+                    }
+                }
+                SB => {
+                    self.flush_data(events);
+                    self.state = State::SubnegotiationOption;
+                }
+                _ => {
+                    if let Some(command) = TelnetCommand::from_byte(byte) {
+                        self.flush_data(events);
+                        events.push(TelnetEvent::Command(command));
+                    }
+                    self.state = State::Data;
+                }
+            },
+            State::Negotiation(command) => {
+                self.flush_data(events);
+                events.push(TelnetEvent::Negotiation {
+                    command,
+                    option: TelnetOption::from_byte(byte),
+                });
+                self.state = State::Data;
+            }
+            State::SubnegotiationOption => {
+                self.option = Some(TelnetOption::from_byte(byte));
+                self.subnegotiation.clear();
+                self.state = State::Subnegotiation;
+            }
+            State::Subnegotiation => {
+                if byte == IAC {
+                    self.state = State::SubnegotiationIac;
+                } else {
+                    self.subnegotiation.push(byte);
+                }
+            }
+            State::SubnegotiationIac => {
+                if byte == SE {
+                    events.push(TelnetEvent::Subnegotiation {
+                        option: self.option.unwrap_or(TelnetOption::Other(0)),
+                        payload: std::mem::take(&mut self.subnegotiation),
+                    });
+                    self.option = None;
+                    self.state = State::Data;
+                } else if byte == IAC {
+                    self.subnegotiation.push(IAC);
                     self.state = State::Subnegotiation;
-                }
-                State::Subnegotiation => {
-                    if byte == IAC {
-                        self.state = State::SubnegotiationIac;
-                    } else {
-                        self.subnegotiation.push(byte);
-                    }
-                }
-                State::SubnegotiationIac => {
-                    if byte == SE {
-                        events.push(TelnetEvent::Subnegotiation {
-                            option: self.option.unwrap_or(TelnetOption::Other(0)),
-                            payload: std::mem::take(&mut self.subnegotiation),
-                        });
-                        self.option = None;
-                        self.state = State::Data;
-                    } else if byte == IAC {
-                        self.subnegotiation.push(IAC);
-                        self.state = State::Subnegotiation;
-                    } else {
-                        self.state = State::Subnegotiation;
-                    }
+                } else {
+                    self.state = State::Subnegotiation;
                 }
             }
         }
+    }
 
+    pub(crate) fn flush(&mut self, events: &mut Vec<TelnetEvent>) {
         self.flush_data(events);
     }
 

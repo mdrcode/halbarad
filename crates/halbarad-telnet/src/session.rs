@@ -4,6 +4,7 @@ use crate::TelnetCodec;
 use crate::codec::{TelnetEvent, encode_data, encode_negotiation, encode_subnegotiation};
 use crate::extensions::naws::Naws;
 use crate::extensions::ttype;
+use crate::mccp::MccpDecoder;
 use crate::protocol::{Negotiation, TelnetOption};
 
 /// Session policy for initial option offers and terminal metadata.
@@ -32,6 +33,7 @@ impl Default for SessionConfig {
                 TelnetOption::Gmcp,
                 TelnetOption::Msdp,
                 TelnetOption::Mssp,
+                TelnetOption::Mccp2,
             ]
             .into_iter()
             .collect(),
@@ -51,6 +53,8 @@ pub struct TelnetSession {
     remote_enabled: BTreeSet<TelnetOption>,
     local_offered: BTreeSet<TelnetOption>,
     remote_offered: BTreeSet<TelnetOption>,
+    compression: Option<MccpDecoder>,
+    compression_option: Option<TelnetOption>,
 }
 
 impl TelnetSession {
@@ -63,7 +67,13 @@ impl TelnetSession {
             remote_enabled: BTreeSet::new(),
             local_offered: BTreeSet::new(),
             remote_offered: BTreeSet::new(),
+            compression: None,
+            compression_option: None,
         }
+    }
+
+    pub fn compression_active(&self) -> bool {
+        self.compression.is_some()
     }
 
     pub fn config(&self) -> &SessionConfig {
@@ -116,22 +126,77 @@ impl TelnetSession {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<TelnetEvent> {
-        let mut raw = Vec::new();
-        self.codec.feed(bytes, &mut raw);
-
         let mut events = Vec::new();
+        for &byte in bytes {
+            if let Some(decoder) = self.compression.as_mut() {
+                let mut decompressed = Vec::new();
+                let option = self.compression_option.unwrap_or(TelnetOption::Mccp2);
+                let result = decoder.feed(&[byte], &mut decompressed);
+                let finished = decoder.is_finished();
+                if let Err(error) = result {
+                    self.compression = None;
+                    self.compression_option = None;
+                    self.remote_enabled.remove(&TelnetOption::Mccp2);
+                    self.remote_offered.remove(&TelnetOption::Mccp2);
+                    send_negotiation(Negotiation::Dont, TelnetOption::Mccp2, &mut events);
+                    events.push(TelnetEvent::Error(format!(
+                        "MCCP decompression failed: {error}"
+                    )));
+                    continue;
+                }
+                for byte in decompressed {
+                    self.feed_plain_byte(byte, &mut events);
+                }
+                if finished {
+                    self.stop_compression(option, &mut events);
+                }
+            } else {
+                self.feed_plain_byte(byte, &mut events);
+            }
+        }
+        self.codec.flush(&mut events);
+        events
+    }
+
+    fn feed_plain_byte(&mut self, byte: u8, events: &mut Vec<TelnetEvent>) {
+        let mut raw = Vec::new();
+        self.codec.feed_one(byte, &mut raw);
         for event in raw {
             match event {
                 TelnetEvent::Negotiation { command, option } => {
-                    self.handle_negotiation(command, option, &mut events);
+                    self.handle_negotiation(command, option, events);
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
-                    self.handle_subnegotiation(option, &payload, &mut events);
+                    if option == TelnetOption::Mccp2 {
+                        if self.compression.is_none() {
+                            self.start_compression(option, events);
+                        }
+                    } else {
+                        self.handle_subnegotiation(option, &payload, events);
+                    }
                 }
                 other => events.push(other),
             }
         }
-        events
+    }
+
+    fn start_compression(&mut self, option: TelnetOption, events: &mut Vec<TelnetEvent>) {
+        self.compression = Some(MccpDecoder::new());
+        self.compression_option = Some(option);
+        events.push(TelnetEvent::Compression {
+            enabled: true,
+            option,
+        });
+    }
+
+    fn stop_compression(&mut self, option: TelnetOption, events: &mut Vec<TelnetEvent>) {
+        if self.compression.take().is_some() {
+            self.compression_option = None;
+            events.push(TelnetEvent::Compression {
+                enabled: false,
+                option,
+            });
+        }
     }
 
     pub fn encode_client_data(&self, bytes: &[u8]) -> Vec<u8> {
@@ -201,6 +266,9 @@ impl TelnetSession {
                 self.remote_offered.remove(&option);
                 if was_enabled && option == TelnetOption::SuppressGoAhead {
                     self.emit_echo_mode(events);
+                }
+                if matches!(option, TelnetOption::Mccp2 | TelnetOption::Mccp3) {
+                    self.stop_compression(option, events);
                 }
             }
         }
@@ -278,8 +346,19 @@ fn send_subnegotiation(option: TelnetOption, payload: &[u8], events: &mut Vec<Te
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+
     use super::*;
     use crate::extensions::naws::Naws;
+
+    fn compress(input: &[u8]) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(input).unwrap();
+        encoder.finish().unwrap()
+    }
 
     fn sent_bytes(events: &[TelnetEvent]) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -432,5 +511,78 @@ mod tests {
                 payload: vec![1, 2],
             }
         );
+    }
+
+    #[test]
+    fn starts_mccp2_and_decompresses_following_bytes() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        session.feed(&[255, 251, 86]); // IAC WILL MCCP2
+
+        let compressed = compress(b"hello from mccp\r\n");
+        let mut input = vec![255, 250, 86, 255, 240]; // IAC SB MCCP2 IAC SE
+        input.extend_from_slice(&compressed);
+        let events = session.feed(&input);
+
+        assert!(events.contains(&TelnetEvent::Compression {
+            enabled: true,
+            option: TelnetOption::Mccp2
+        }));
+        assert!(events.iter().any(
+            |event| matches!(event, TelnetEvent::Data(bytes) if bytes == b"hello from mccp\r\n")
+        ));
+    }
+
+    #[test]
+    fn mccp2_stream_end_returns_to_plain_stream() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        session.feed(&[255, 251, 86]); // IAC WILL MCCP2
+        let compressed = compress(b"compressed");
+        let mut input = vec![255, 250, 86, 255, 240]; // start MCCP2
+        input.extend_from_slice(&compressed);
+
+        let events = session.feed(&input);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, TelnetEvent::Data(bytes) if bytes == b"compressed"))
+        );
+        assert!(events.contains(&TelnetEvent::Compression {
+            enabled: false,
+            option: TelnetOption::Mccp2
+        }));
+
+        let events = session.feed(b"after");
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, TelnetEvent::Data(bytes) if bytes == b"after"))
+        );
+    }
+
+    #[test]
+    fn rejects_mccp3_because_outgoing_compression_is_unsupported() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        let events = session.feed(&[255, 251, 87]); // IAC WILL MCCP3
+        assert_eq!(
+            sent_bytes(&events),
+            [255, 254, 87] // IAC DONT MCCP3
+        );
+        assert!(!session.remote_enabled().contains(&TelnetOption::Mccp3));
+    }
+
+    #[test]
+    fn mccp_error_is_reported_and_disables_compression() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        let events = session.feed(&[
+            255, 250, 86, 255, 240, // start MCCP2
+            b'n', b'o', b't', b' ', b'z', b'l', b'i', b'b',
+        ]);
+        assert!(
+            events.iter().any(
+                |event| matches!(event, TelnetEvent::Error(message) if message.contains("MCCP"))
+            )
+        );
+        assert!(sent_bytes(&events).ends_with(&[255, 254, 86])); // IAC DONT MCCP2
+        assert!(!session.compression_active());
     }
 }

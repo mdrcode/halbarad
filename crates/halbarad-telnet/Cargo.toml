@@ -5,4 +5,5 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+flate2.workspace = true
 unicode-width.workspace = true

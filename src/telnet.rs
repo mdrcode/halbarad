@@ -67,6 +67,17 @@ impl TelnetConnection {
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
                 }
+                TelnetEvent::Compression { enabled, option } => {
+                    let state = if enabled { "enabled" } else { "disabled" };
+                    self.events.push_back(ConnectionEvent::Status(format!(
+                        "{} compression {state}",
+                        option.name()
+                    )));
+                }
+                TelnetEvent::Error(error) => {
+                    self.events
+                        .push_back(ConnectionEvent::Status(format!("telnet error: {error}")));
+                }
                 TelnetEvent::Command(_) | TelnetEvent::Negotiation { .. } => {}
             }
         }

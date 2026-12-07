@@ -11,6 +11,8 @@ pub enum ConnectionEvent {
     Ready,
     /// Telnet ECHO/SGA state changed.
     Echo { enabled: bool, sga: bool },
+    /// Transport/session status suitable for the HUD.
+    Status(String),
     /// A Telnet subnegotiation payload not consumed by the session layer.
     Subnegotiation {
         option: TelnetOption,
