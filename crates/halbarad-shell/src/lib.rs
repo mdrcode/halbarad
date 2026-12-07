@@ -4,6 +4,7 @@ mod prompt;
 mod raw_input;
 mod run;
 mod state;
+mod status;
 mod stream;
 mod submit;
 

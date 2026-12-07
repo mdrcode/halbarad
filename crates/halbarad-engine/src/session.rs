@@ -4,7 +4,7 @@ use halbarad_connection::telnet::extensions::{msdp, mssp};
 use halbarad_connection::telnet::gmcp;
 
 use crate::MudEngine;
-use crate::actions::ShellAction;
+use crate::actions::{ShellAction, StatusEvent};
 use crate::events::{EngineEvent, PromptEchoPolicy};
 
 /// Stateful connection/session engine.
@@ -133,7 +133,7 @@ impl SessionEngine {
                 self.ready = true;
                 vec![
                     ShellAction::Readiness(true),
-                    ShellAction::Status("server ready for input".to_owned()),
+                    ShellAction::Status(StatusEvent::ServerReady),
                 ]
             }
             ConnectionEvent::Echo { enabled, sga } => {
@@ -145,7 +145,7 @@ impl SessionEngine {
                     vec![
                         ShellAction::Secret(true),
                         ShellAction::CharacterMode(false),
-                        ShellAction::Status("server controls echo: masked input".to_owned()),
+                        ShellAction::Status(StatusEvent::EchoMasked),
                     ]
                 } else if enabled {
                     if self.secret && self.secret_from_prompt {
@@ -153,7 +153,7 @@ impl SessionEngine {
                         vec![
                             ShellAction::Secret(true),
                             ShellAction::CharacterMode(false),
-                            ShellAction::Status("server controls echo: masked input".to_owned()),
+                            ShellAction::Status(StatusEvent::EchoMasked),
                         ]
                     } else {
                         self.secret = false;
@@ -162,7 +162,7 @@ impl SessionEngine {
                         vec![
                             ShellAction::Secret(false),
                             ShellAction::CharacterMode(true),
-                            ShellAction::Status("server controls echo (character mode)".to_owned()),
+                            ShellAction::Status(StatusEvent::EchoCharacter),
                         ]
                     }
                 } else {
@@ -172,7 +172,7 @@ impl SessionEngine {
                     vec![
                         ShellAction::Secret(false),
                         ShellAction::CharacterMode(false),
-                        ShellAction::Status("echo returned to client".to_owned()),
+                        ShellAction::Status(StatusEvent::EchoClient),
                     ]
                 }
             }
@@ -189,55 +189,54 @@ impl SessionEngine {
                         if !reason.is_empty() {
                             actions.push(ShellAction::Print(reason));
                         }
-                        actions.push(ShellAction::Status("server closing connection".to_owned()));
+                        actions.push(ShellAction::Status(StatusEvent::ServerClosing));
                         return actions;
                     }
-                    return vec![ShellAction::Status(format!("gmcp: {}", message.package))];
+                    return vec![ShellAction::Status(StatusEvent::Gmcp(
+                        message.package.to_owned(),
+                    ))];
                 }
                 if option == TelnetOption::Msdp {
                     if let Some(message) = msdp::parse(&payload) {
                         let count = message.variables.len();
                         self.msdp = Some(message);
-                        return vec![ShellAction::Status(format!("msdp: {count} variables"))];
+                        return vec![ShellAction::Status(StatusEvent::Msdp { variables: count })];
                     }
-                    return vec![ShellAction::Status("msdp: malformed".to_owned())];
+                    return vec![ShellAction::Status(StatusEvent::MsdpMalformed)];
                 }
                 if option == TelnetOption::Mssp {
                     if let Some(message) = mssp::parse(&payload) {
                         let count = message.variables.len();
                         self.mssp = Some(message);
-                        return vec![ShellAction::Status(format!("mssp: {count} variables"))];
+                        return vec![ShellAction::Status(StatusEvent::Mssp { variables: count })];
                     }
-                    return vec![ShellAction::Status("mssp: malformed".to_owned())];
+                    return vec![ShellAction::Status(StatusEvent::MsspMalformed)];
                 }
-                vec![ShellAction::Status(format!(
-                    "telnet {}: {} bytes",
-                    option.name(),
-                    payload.len()
-                ))]
+                vec![ShellAction::Status(StatusEvent::Telnet {
+                    option,
+                    bytes: payload.len(),
+                })]
             }
-            ConnectionEvent::Status(status) => vec![ShellAction::Status(status)],
+            ConnectionEvent::Status(status) => {
+                vec![ShellAction::Status(StatusEvent::Transport(status))]
+            }
             ConnectionEvent::Charset(encoding) => {
-                vec![ShellAction::Status(format!("charset: {encoding}"))]
+                vec![ShellAction::Status(StatusEvent::Charset(encoding))]
             }
         }
     }
 
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
         if line == "/prompt-echo" {
-            return vec![ShellAction::Status(
-                "usage: /prompt-echo inline|separate|off".to_owned(),
-            )];
+            return vec![ShellAction::Status(StatusEvent::PromptEchoUsage)];
         }
         if let Some(value) = line.strip_prefix("/prompt-echo ") {
             return match PromptEchoPolicy::parse(value.trim()) {
                 Some(policy) => vec![
                     ShellAction::SetPromptEcho(policy),
-                    ShellAction::Status(format!("prompt echo: {policy}")),
+                    ShellAction::Status(StatusEvent::PromptEcho(policy)),
                 ],
-                None => vec![ShellAction::Status(
-                    "usage: /prompt-echo inline|separate|off".to_owned(),
-                )],
+                None => vec![ShellAction::Status(StatusEvent::PromptEchoUsage)],
             };
         }
         if line == "/password" {
@@ -247,7 +246,7 @@ impl SessionEngine {
                 self.secret_from_prompt = true;
                 actions.push(ShellAction::Secret(true));
             }
-            actions.push(ShellAction::Status("password input (masked)".to_owned()));
+            actions.push(ShellAction::Status(StatusEvent::PasswordInput));
             return actions;
         }
         if line == "/quit" {
@@ -256,7 +255,7 @@ impl SessionEngine {
         self.ready = false;
         vec![
             ShellAction::Readiness(false),
-            ShellAction::Status("waiting for server".to_owned()),
+            ShellAction::Status(StatusEvent::WaitingForServer),
             ShellAction::SubmitInput(line.to_owned()),
         ]
     }
@@ -346,7 +345,7 @@ mod tests {
             [
                 ShellAction::Secret(true),
                 ShellAction::CharacterMode(false),
-                ShellAction::Status("server controls echo: masked input".to_owned())
+                ShellAction::Status(StatusEvent::EchoMasked)
             ]
         );
 
@@ -373,7 +372,7 @@ mod tests {
             engine.apply_connection(ConnectionEvent::Ready),
             [
                 ShellAction::Readiness(true),
-                ShellAction::Status("server ready for input".to_owned())
+                ShellAction::Status(StatusEvent::ServerReady)
             ]
         );
         assert!(engine.is_ready());
@@ -395,14 +394,12 @@ mod tests {
             engine.apply(EngineEvent::Input("/prompt-echo separate".to_owned())),
             [
                 ShellAction::SetPromptEcho(PromptEchoPolicy::Separate),
-                ShellAction::Status("prompt echo: separate".to_owned())
+                ShellAction::Status(StatusEvent::PromptEcho(PromptEchoPolicy::Separate))
             ]
         );
         assert_eq!(
             engine.apply(EngineEvent::Input("/prompt-echo nope".to_owned())),
-            [ShellAction::Status(
-                "usage: /prompt-echo inline|separate|off".to_owned()
-            )]
+            [ShellAction::Status(StatusEvent::PromptEchoUsage)]
         );
     }
 
@@ -426,7 +423,7 @@ mod tests {
             [
                 ShellAction::Secret(true),
                 ShellAction::CharacterMode(false),
-                ShellAction::Status("server controls echo: masked input".to_owned())
+                ShellAction::Status(StatusEvent::EchoMasked)
             ]
         );
         assert_eq!(
@@ -444,7 +441,7 @@ mod tests {
             [
                 ShellAction::Secret(false),
                 ShellAction::CharacterMode(false),
-                ShellAction::Status("echo returned to client".to_owned())
+                ShellAction::Status(StatusEvent::EchoClient)
             ]
         );
         assert_eq!(
@@ -455,7 +452,7 @@ mod tests {
             [
                 ShellAction::Secret(false),
                 ShellAction::CharacterMode(true),
-                ShellAction::Status("server controls echo (character mode)".to_owned())
+                ShellAction::Status(StatusEvent::EchoCharacter)
             ]
         );
     }
@@ -468,7 +465,9 @@ mod tests {
                 option: TelnetOption::Gmcp,
                 payload: b"Char.Vitals {\"hp\":100}".to_vec(),
             }),
-            [ShellAction::Status("gmcp: Char.Vitals".to_owned())]
+            [ShellAction::Status(StatusEvent::Gmcp(
+                "Char.Vitals".to_owned()
+            ))]
         );
         assert_eq!(engine.gmcp_package(), Some("Char.Vitals"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
@@ -484,7 +483,7 @@ mod tests {
             }),
             [
                 ShellAction::Print("Goodbye, adventurer".to_owned()),
-                ShellAction::Status("server closing connection".to_owned())
+                ShellAction::Status(StatusEvent::ServerClosing)
             ]
         );
         assert_eq!(engine.gmcp_package(), Some("Core.Goodbye"));
@@ -495,7 +494,9 @@ mod tests {
         let mut engine = SessionEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Charset(CharacterEncoding::Latin1)),
-            [ShellAction::Status("charset: ISO-8859-1".to_owned())]
+            [ShellAction::Status(StatusEvent::Charset(
+                CharacterEncoding::Latin1
+            ))]
         );
     }
 
@@ -506,7 +507,9 @@ mod tests {
             engine.apply_connection(ConnectionEvent::Status(
                 "MCCP2 compression enabled".to_owned()
             )),
-            [ShellAction::Status("MCCP2 compression enabled".to_owned())]
+            [ShellAction::Status(StatusEvent::Transport(
+                "MCCP2 compression enabled".to_owned()
+            ))]
         );
     }
 
@@ -518,7 +521,7 @@ mod tests {
             [
                 ShellAction::ClearPrompt,
                 ShellAction::Secret(true),
-                ShellAction::Status("password input (masked)".to_owned())
+                ShellAction::Status(StatusEvent::PasswordInput)
             ]
         );
         assert_eq!(
@@ -529,7 +532,7 @@ mod tests {
             engine.apply(EngineEvent::Input("hello".to_owned())),
             [
                 ShellAction::Readiness(false),
-                ShellAction::Status("waiting for server".to_owned()),
+                ShellAction::Status(StatusEvent::WaitingForServer),
                 ShellAction::SubmitInput("hello".to_owned())
             ]
         );
@@ -558,7 +561,7 @@ mod tests {
                 option: TelnetOption::Mssp,
                 payload: mssp_payload.to_vec(),
             }),
-            [ShellAction::Status("mssp: 1 variables".to_owned())]
+            [ShellAction::Status(StatusEvent::Mssp { variables: 1 })]
         );
         assert_eq!(
             engine.mssp().and_then(|mssp| mssp.get("NAME")),
@@ -583,7 +586,7 @@ mod tests {
                 option: TelnetOption::Msdp,
                 payload: msdp_payload.to_vec(),
             }),
-            [ShellAction::Status("msdp: 1 variables".to_owned())]
+            [ShellAction::Status(StatusEvent::Msdp { variables: 1 })]
         );
         assert_eq!(
             engine.msdp().and_then(|msdp| msdp.get("HEALTH")),

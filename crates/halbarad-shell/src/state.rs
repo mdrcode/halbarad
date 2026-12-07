@@ -13,6 +13,7 @@ use halbarad_engine::{PromptEchoPolicy, ShellAction};
 use super::config::{ShellConfig, expand_template};
 use super::keymap::InputAction;
 use super::prompt::{LivePrompt, PromptTracker};
+use super::status::format_status;
 
 const BUSY_TICKS_PER_FRAME: u8 = 8;
 
@@ -121,7 +122,7 @@ impl ShellState {
                     self.push_history_lines(remaining)?;
                 }
             }
-            ShellAction::Status(status) => self.display.status = status,
+            ShellAction::Status(status) => self.display.status = format_status(status),
             ShellAction::SubmitInput(_) | ShellAction::SubmitSecret => {}
             ShellAction::Quit => return Ok(false),
         }

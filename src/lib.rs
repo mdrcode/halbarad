@@ -11,6 +11,6 @@ pub use halbarad_connection::{
     ConnectionEvent, MudConnection, Prompt, PromptLine, TelnetConnection, TerminalSize,
 };
 pub use halbarad_engine::{
-    EchoMode, EngineEvent, MudEngine, PromptEchoPolicy, SessionEngine, ShellAction,
+    EchoMode, EngineEvent, MudEngine, PromptEchoPolicy, SessionEngine, ShellAction, StatusEvent,
 };
 pub use halbarad_shell::{ShellConfig, TerminalShell};

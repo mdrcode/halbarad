@@ -32,7 +32,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-030 | Extract input model from renderer | done | P2 | — | `halbarad-input` owns `Composer`, `ComposerView`, `InputHistory`, `LiveCursor`, and text metrics; renderer and shell consume it without a cycle. |
 | B-031 | Move raw key encoding into shell | done | P2 | B-030 | `character_input` now lives beside `keymap`; renderer no longer exports terminal key bytes. |
 | B-032 | Split ShellState by responsibility | done | P2 | B-031 | `ShellState` now groups `InputState` and `DisplayState`; prompt tracking lives in `prompt.rs`, ready for completion and macro work. |
-| B-033 | Type engine-to-shell presentation actions | queued | P2 | — | Replace display strings in `ShellAction::Status` and similar paths with typed events so shell owns wording and presentation. |
+| B-033 | Type engine-to-shell presentation actions | done | P2 | — | `ShellAction::Status` carries `StatusEvent`; shell formats protocol/transport statuses and owns user-facing wording. |
 | B-034 | Decide legacy Renderer and StreamBuffer ownership | done | P2 | B-030 | Retired the unused `Renderer` and moved `StreamBuffer` into shell; renderer now owns only production drawing primitives. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |

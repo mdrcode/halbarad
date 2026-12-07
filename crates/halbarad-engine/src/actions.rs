@@ -1,6 +1,30 @@
+use halbarad_connection::telnet::{CharacterEncoding, TelnetOption};
 use halbarad_connection::{Prompt, PromptLine};
 
 use crate::events::PromptEchoPolicy;
+
+/// Typed engine status. The shell owns the user-facing wording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusEvent {
+    ServerReady,
+    WaitingForServer,
+    ServerClosing,
+    EchoMasked,
+    EchoCharacter,
+    EchoClient,
+    Gmcp(String),
+    Msdp { variables: usize },
+    MsdpMalformed,
+    Mssp { variables: usize },
+    MsspMalformed,
+    Telnet { option: TelnetOption, bytes: usize },
+    Charset(CharacterEncoding),
+    PromptEcho(PromptEchoPolicy),
+    PromptEchoUsage,
+    PasswordInput,
+    Transport(String),
+    Text(String),
+}
 
 /// Actions the shell understands from an engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +45,6 @@ pub enum ShellAction {
     SubmitInput(String),
     /// Send the shell's current secret input.
     SubmitSecret,
-    Status(String),
+    Status(StatusEvent),
     Quit,
 }

@@ -7,7 +7,7 @@ use halbarad_engine::MudEngine;
 
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::{MudConnection, TerminalSize};
-use halbarad_engine::{EngineEvent, SessionEngine, ShellAction};
+use halbarad_engine::{EngineEvent, SessionEngine, ShellAction, StatusEvent};
 
 const MAX_BULK_LINES: usize = 100_000;
 
@@ -103,9 +103,9 @@ fn stream_actions(line: &str) -> Option<Vec<ShellAction>> {
         .into_iter()
         .map(|chunk| ShellAction::StreamChunk(chunk.to_owned()))
         .collect::<Vec<_>>();
-        actions.push(ShellAction::Status(
+        actions.push(ShellAction::Status(StatusEvent::Text(
             "demo stream: partial tail live".to_owned(),
-        ));
+        )));
         return Some(actions);
     }
     let rest = line.strip_prefix("/stream ")?;
@@ -115,13 +115,15 @@ fn stream_actions(line: &str) -> Option<Vec<ShellAction>> {
             let count = count.min(MAX_BULK_LINES);
             vec![
                 ShellAction::StreamChunk(bulk_text(count)),
-                ShellAction::Status(format!(
+                ShellAction::Status(StatusEvent::Text(format!(
                     "bulk stream: {count} lines{}",
                     if requested > count { " (capped)" } else { "" }
-                )),
+                ))),
             ]
         }
-        _ => vec![ShellAction::Status("usage: /stream [count]".to_owned())],
+        _ => vec![ShellAction::Status(StatusEvent::Text(
+            "usage: /stream [count]".to_owned(),
+        ))],
     })
 }
 
@@ -149,11 +151,13 @@ mod tests {
         ));
         assert_eq!(
             actions[1],
-            ShellAction::Status("bulk stream: 3 lines".to_owned())
+            ShellAction::Status(StatusEvent::Text("bulk stream: 3 lines".to_owned()))
         );
         assert_eq!(
             engine.apply(EngineEvent::Input("/stream nope".to_owned())),
-            [ShellAction::Status("usage: /stream [count]".to_owned())]
+            [ShellAction::Status(StatusEvent::Text(
+                "usage: /stream [count]".to_owned()
+            ))]
         );
     }
 
