@@ -8,7 +8,6 @@
 
 pub mod dock;
 pub mod help;
-pub mod input;
 pub mod lifecycle;
 pub mod pinned;
 pub mod renderer;
@@ -18,7 +17,6 @@ pub mod traits;
 
 pub use dock::{DockChrome, DockContent, DockView, RuleChrome, render_dock};
 pub use help::HelpPane;
-pub use input::character_input;
 pub use lifecycle::TerminalGuard;
 pub use pinned::{PinnedError, PinnedRenderer};
 pub use renderer::Renderer;

@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use halbarad_renderer::{TerminalGuard, character_input};
+use halbarad_renderer::TerminalGuard;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
@@ -13,6 +13,7 @@ use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
 
 use super::config::ShellConfig;
 use super::keymap::{KeyContext, input_action};
+use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
 use super::submit::{SubmitOutcome, submit};
 
