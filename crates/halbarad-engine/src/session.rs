@@ -224,15 +224,16 @@ impl SessionEngine {
                         return vec![ShellAction::Status(StatusEvent::Ping(rtt))];
                     }
                     if message.package.eq_ignore_ascii_case(CHAR_VITALS)
-                        && let Some(vitals) = parse_char_vitals(message.json)
+                        && let Some(update) = parse_char_vitals(message.json)
                     {
-                        self.vitals = Some(vitals.clone());
-                        return vec![ShellAction::Vitals(vitals)];
+                        let vitals = self.vitals.get_or_insert_default();
+                        vitals.merge(update);
+                        return vec![ShellAction::Vitals(vitals.clone())];
                     }
                     if message.package.eq_ignore_ascii_case(CHAR_STATUS_VARS)
-                        && let Some(status_vars) = parse_char_status_vars(message.json)
+                        && let Some(update) = parse_char_status_vars(message.json)
                     {
-                        self.status_vars = Some(status_vars);
+                        self.status_vars.get_or_insert_default().extend(update);
                         return Vec::new();
                     }
                     if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
@@ -631,6 +632,16 @@ mod tests {
         assert_eq!(vitals.mana_text.as_deref(), Some("fine"));
         assert_eq!(engine.vitals().and_then(|vitals| vitals.hp), Some(71));
 
+        let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: b"Char.Vitals {\"mana\":80}".to_vec(),
+        });
+        let [ShellAction::Vitals(vitals)] = actions.as_slice() else {
+            panic!("expected merged vitals");
+        };
+        assert_eq!(vitals.hp, Some(71));
+        assert_eq!(vitals.mana, Some(80));
+
         assert!(
             engine
                 .apply_connection(ConnectionEvent::Subnegotiation {
@@ -645,6 +656,13 @@ mod tests {
                 .and_then(|vars| vars.get("race"))
                 .map(String::as_str),
             Some("Troll")
+        );
+        assert_eq!(
+            engine
+                .status_vars()
+                .and_then(|vars| vars.get("level"))
+                .map(String::as_str),
+            Some("12")
         );
     }
 
