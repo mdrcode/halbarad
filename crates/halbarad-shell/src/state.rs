@@ -65,6 +65,7 @@ pub(super) struct ShellState {
     pub(super) secret: bool,
     pub(super) character_mode: bool,
     pub(super) status: String,
+    last_transcript_blank: bool,
 }
 
 impl ShellState {
@@ -82,6 +83,7 @@ impl ShellState {
             secret: false,
             character_mode: false,
             status: format!("connected: {endpoint}"),
+            last_transcript_blank: false,
         })
     }
 
@@ -121,6 +123,7 @@ impl ShellState {
                 let remaining = self.stream.finish();
                 if !remaining.is_empty() {
                     self.renderer.push_history(&remaining)?;
+                    self.last_transcript_blank = remaining.last().is_some_and(String::is_empty);
                 }
             }
             ShellAction::Status(status) => self.status = status,
@@ -135,6 +138,7 @@ impl ShellState {
         let complete = self.stream.take_complete();
         if !complete.is_empty() {
             self.renderer.push_history(&complete)?;
+            self.last_transcript_blank = complete.last().is_some_and(String::is_empty);
         }
         Ok(())
     }
@@ -145,6 +149,9 @@ impl ShellState {
             .map(|line| line.trim_end_matches('\r').to_owned())
             .collect::<Vec<_>>();
         self.renderer.push_history(&lines)?;
+        if let Some(last) = lines.last() {
+            self.last_transcript_blank = last.is_empty();
+        }
         Ok(())
     }
 
@@ -213,7 +220,7 @@ impl ShellState {
         };
         let status = self.status_text();
         let chrome = DockChrome {
-            blank_before: self.config.chrome.blank_before,
+            blank_before: blank_leader(self.config.chrome.blank_before, self.last_transcript_blank),
             bottom_rule: self.config.chrome.bottom_rule,
             fill: self.config.chrome.fill.clone(),
             left: self.expand(&self.config.chrome.left),
@@ -243,6 +250,10 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     }
     line.push_str(input);
     line
+}
+
+fn blank_leader(configured: bool, transcript_ends_blank: bool) -> bool {
+    configured && !transcript_ends_blank
 }
 
 /// Fixed transcript marker. The configurable dock prompt must not leak into history.
@@ -288,6 +299,13 @@ mod tests {
 
         tracker.receive(prompt(5));
         assert_eq!(tracker.text(), Some("HP: 100>"));
+    }
+
+    #[test]
+    fn blank_leader_is_skipped_after_blank_transcript() {
+        assert!(blank_leader(true, false));
+        assert!(!blank_leader(true, true));
+        assert!(!blank_leader(false, false));
     }
 
     #[test]
