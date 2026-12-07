@@ -65,6 +65,9 @@ pub(super) struct ShellState {
     pub(super) secret: bool,
     pub(super) character_mode: bool,
     pub(super) status: String,
+    ready: bool,
+    busy_frame: usize,
+    busy_ticks: u8,
     last_transcript_blank: bool,
 }
 
@@ -83,6 +86,9 @@ impl ShellState {
             secret: false,
             character_mode: false,
             status: format!("connected: {endpoint}"),
+            ready: true,
+            busy_frame: 0,
+            busy_ticks: 0,
             last_transcript_blank: false,
         })
     }
@@ -97,6 +103,13 @@ impl ShellState {
                 }
             }
             ShellAction::ClearPrompt => self.prompt.clear(),
+            ShellAction::Readiness(ready) => {
+                if self.ready != ready {
+                    self.ready = ready;
+                    self.busy_frame = 0;
+                    self.busy_ticks = 0;
+                }
+            }
             ShellAction::SetPromptEcho(policy) => self.prompt_echo = policy,
             ShellAction::Secret(enabled) => {
                 if self.secret == enabled {
@@ -130,6 +143,18 @@ impl ShellState {
             ShellAction::Quit => return Ok(false),
         }
         Ok(true)
+    }
+
+    pub(super) fn tick_busy(&mut self) -> bool {
+        if self.ready || self.config.busy_frames.len() <= 1 {
+            return false;
+        }
+        self.busy_ticks = (self.busy_ticks + 1) % 4;
+        if self.busy_ticks != 0 {
+            return false;
+        }
+        self.busy_frame = self.busy_frame.wrapping_add(1);
+        true
     }
 
     pub(super) fn apply_stream_chunk(&mut self, chunk: &str) -> Result<(), Box<dyn Error>> {
@@ -206,6 +231,16 @@ impl ShellState {
         self.expand(&self.config.banner)
     }
 
+    fn busy_indicator(&self) -> Option<&str> {
+        if self.ready {
+            return None;
+        }
+        let frames = &self.config.busy_frames;
+        frames
+            .get(self.busy_frame % frames.len().max(1))
+            .map(String::as_str)
+    }
+
     pub(super) fn compose(&mut self) -> DockView {
         let size = self.renderer.size();
         let width = size.cols as usize;
@@ -225,13 +260,20 @@ impl ShellState {
             self.composer.render(&prompt, width)
         };
         let status = self.status_text();
+        let mut right = self.expand(&self.config.chrome.right);
+        if let Some(indicator) = self.busy_indicator() {
+            if !right.is_empty() {
+                right.push(' ');
+            }
+            right.push_str(indicator);
+        }
         let chrome = DockChrome {
             blank_before: blank_leader(self.config.chrome.blank_before, self.last_transcript_blank),
             bottom_rule: self.config.chrome.bottom_rule,
             fill: self.config.chrome.fill.clone(),
             left: self.expand(&self.config.chrome.left),
             center: self.expand(&self.config.chrome.center),
-            right: self.expand(&self.config.chrome.right),
+            right,
             style: self.config.chrome.style.clone(),
         };
         render_dock(

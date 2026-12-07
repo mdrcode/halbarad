@@ -71,7 +71,8 @@ impl MudEngine for SessionEngine {
             EngineEvent::SecretInput => {
                 self.secret = false;
                 self.secret_from_prompt = false;
-                vec![ShellAction::SubmitSecret]
+                self.ready = false;
+                vec![ShellAction::Readiness(false), ShellAction::SubmitSecret]
             }
         }
     }
@@ -82,7 +83,11 @@ impl SessionEngine {
         match event {
             ConnectionEvent::Line(line) => {
                 self.ready = false;
-                let mut actions = vec![ShellAction::ClearPrompt, ShellAction::Print(line.clone())];
+                let mut actions = vec![
+                    ShellAction::Readiness(false),
+                    ShellAction::ClearPrompt,
+                    ShellAction::Print(line.clone()),
+                ];
                 if is_secret_prompt(&line) && !self.secret {
                     self.secret = true;
                     self.secret_from_prompt = true;
@@ -93,6 +98,7 @@ impl SessionEngine {
             ConnectionEvent::PromptLine(line) => {
                 self.ready = false;
                 let mut actions = vec![
+                    ShellAction::Readiness(false),
                     ShellAction::ClearPrompt,
                     ShellAction::PromptLine(line.clone()),
                 ];
@@ -124,7 +130,10 @@ impl SessionEngine {
             }
             ConnectionEvent::Ready => {
                 self.ready = true;
-                vec![ShellAction::Status("server ready for input".to_owned())]
+                vec![
+                    ShellAction::Readiness(true),
+                    ShellAction::Status("server ready for input".to_owned()),
+                ]
             }
             ConnectionEvent::Echo { enabled, sga } => {
                 self.echo = Some(EchoMode { enabled, sga });
@@ -233,7 +242,12 @@ impl SessionEngine {
         if line == "/quit" {
             return vec![ShellAction::Quit];
         }
-        vec![ShellAction::SubmitInput(line.to_owned())]
+        self.ready = false;
+        vec![
+            ShellAction::Readiness(false),
+            ShellAction::Status("waiting for server".to_owned()),
+            ShellAction::SubmitInput(line.to_owned()),
+        ]
     }
 }
 
@@ -292,7 +306,7 @@ mod tests {
         engine.apply_connection(ConnectionEvent::Prompt(prompt("Password:")));
         assert_eq!(
             engine.apply(EngineEvent::SecretInput),
-            [ShellAction::SubmitSecret]
+            [ShellAction::Readiness(false), ShellAction::SubmitSecret]
         );
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Prompt(prompt("Password:"))),
@@ -346,12 +360,16 @@ mod tests {
         assert!(!engine.is_ready());
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Ready),
-            [ShellAction::Status("server ready for input".to_owned())]
+            [
+                ShellAction::Readiness(true),
+                ShellAction::Status("server ready for input".to_owned())
+            ]
         );
         assert!(engine.is_ready());
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Line("hello".to_owned())),
             [
+                ShellAction::Readiness(false),
                 ShellAction::ClearPrompt,
                 ShellAction::Print("hello".to_owned())
             ]
@@ -482,11 +500,15 @@ mod tests {
         );
         assert_eq!(
             engine.apply(EngineEvent::Input("hello".to_owned())),
-            [ShellAction::SubmitInput("hello".to_owned())]
+            [
+                ShellAction::Readiness(false),
+                ShellAction::Status("waiting for server".to_owned()),
+                ShellAction::SubmitInput("hello".to_owned())
+            ]
         );
         assert_eq!(
             engine.apply(EngineEvent::SecretInput),
-            [ShellAction::SubmitSecret]
+            [ShellAction::Readiness(false), ShellAction::SubmitSecret]
         );
     }
 

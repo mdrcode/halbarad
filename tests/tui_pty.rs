@@ -313,3 +313,56 @@ fn appended_password_prompt_after_submit_is_visible() -> termlens::Result<()> {
     let _ = server.join();
     Ok(())
 }
+
+#[test]
+fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration as StdDuration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (advance, wait_for_input) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(b"HP: 100> ").unwrap();
+        socket.write_all(&[255, 249]).unwrap(); // IAC GA
+        let _ = wait_for_input.recv_timeout(StdDuration::from_secs(5));
+        socket.write_all(&[255, 249]).unwrap(); // bare IAC GA
+        thread::sleep(StdDuration::from_millis(300));
+    });
+
+    let endpoint = address.to_string();
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    let rule = |screen: &termlens::Screen| {
+        (0..24)
+            .map(|row| screen.row_text(row))
+            .find(|row| row.contains('─'))
+            .expect("dock rule row")
+    };
+    let spinner = |rule: &str| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars().find(|ch| rule.contains(*ch));
+    let busy = |rule: &str| spinner(rule).is_some();
+
+    terminal.wait_until(|screen| screen.contains("HP: 100>") && !busy(&rule(screen)))?;
+    terminal.send_str("look")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| busy(&rule(screen)))?;
+    let first = spinner(&rule(&terminal.screen())).unwrap();
+    terminal.wait_until(|screen| spinner(&rule(screen)) != Some(first))?;
+
+    advance.send(()).unwrap();
+    terminal.wait_until(|screen| !busy(&rule(screen)))?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
+    Ok(())
+}

@@ -134,6 +134,9 @@ where
             }
             Wake::Connection(None) => running = false,
             Wake::Tick => {
+                if state.tick_busy() {
+                    dirty = true;
+                }
                 let mut submitted = None;
                 let mut secret_submitted = false;
 

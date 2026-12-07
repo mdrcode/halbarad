@@ -9,6 +9,8 @@ pub enum ShellAction {
     Prompt(Prompt),
     PromptLine(PromptLine),
     ClearPrompt,
+    /// Whether the server is ready for more input.
+    Readiness(bool),
     SetPromptEcho(PromptEchoPolicy),
     Secret(bool),
     /// Hide the composer and send input one keystroke at a time.

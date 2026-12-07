@@ -7,6 +7,9 @@
 pub struct ShellConfig {
     pub prompt: String,
     pub secret_prompt: String,
+    /// Frames for the dock spinner shown while the server is not ready for input.
+    /// An empty list disables the indicator.
+    pub busy_frames: Vec<String>,
     pub status: String,
     pub banner: String,
     pub help: Vec<String>,
@@ -18,6 +21,7 @@ impl Default for ShellConfig {
         Self {
             prompt: "\x1b[36m>\x1b[0m ".to_owned(),
             secret_prompt: "\x1b[35mpassword>\x1b[0m ".to_owned(),
+            busy_frames: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars().map(|ch| ch.to_string()).collect(),
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
             help: default_help(),

@@ -1,9 +1,9 @@
 use std::error::Error;
 
 use halbarad::SessionEngine;
+use halbarad::TelnetConnection;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::{ShellConfig, TerminalShell};
-use halbarad::{TcpConnection, TelnetConnection};
 use halbarad_renderer::DockChrome;
 
 fn shell_config() -> ShellConfig {
@@ -50,20 +50,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             shell.run(DemoEngine::new(), InMemoryConnection::new())
         }
         Some(endpoint) => {
-            if let Some(endpoint) = endpoint.strip_prefix("tcp://") {
-                let mut shell = TerminalShell::<TcpConnection, SessionEngine>::with_config(
-                    endpoint,
-                    shell_config(),
-                );
-                shell.run(SessionEngine::new(), TcpConnection::new())
-            } else {
-                let endpoint = endpoint.strip_prefix("telnet://").unwrap_or(&endpoint);
-                let mut shell = TerminalShell::<TelnetConnection, SessionEngine>::with_config(
-                    endpoint,
-                    shell_config(),
-                );
-                shell.run(SessionEngine::new(), TelnetConnection::new())
-            }
+            let endpoint = endpoint.strip_prefix("telnet://").unwrap_or(&endpoint);
+            let mut shell = TerminalShell::<TelnetConnection, SessionEngine>::with_config(
+                endpoint,
+                shell_config(),
+            );
+            shell.run(SessionEngine::new(), TelnetConnection::new())
         }
     }
 }
