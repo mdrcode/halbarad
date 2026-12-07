@@ -54,10 +54,12 @@ contracts, MUD protocol, AI, or persistence. It is not a contract in The Spine.
 Connections emit typed `ConnectionEvent`s: completed lines, live GA prompts,
 ready-for-input signals, and raw extension subnegotiations.
 
-`InMemoryConnection`/`EchoEngine` are the local demo. `TcpConnection` is raw
-CRLF text; `TelnetConnection` uses the `halbarad-telnet` codec/session for
-negotiation, NAWS, and terminal type. Telnet extensions beyond the current
-crate scope remain raw subnegotiation events.
+`InMemoryConnection` is the local demo transport. `SessionEngine` is the
+stateful session/action engine for readiness, ECHO/SGA, password prompts, and
+GMCP status. `TcpConnection` is raw CRLF text; `TelnetConnection` uses the
+`halbarad-telnet` codec/session for negotiation, NAWS, and terminal type.
+Telnet extensions beyond the current crate scope remain raw subnegotiation
+events.
 
 If the contracts later need to be shared by multiple crates, extract this file
 into a contracts crate then; do not create that crate before it is needed.

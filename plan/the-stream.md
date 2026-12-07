@@ -199,7 +199,10 @@ Implemented:
   the render/input loop, dock composition, and a tokio-driven connection loop.
   It is generic over `MudConnection`/`MudEngine` with `ShellAction` as the
   engine-action vocabulary.
-- `InMemoryConnection`/`EchoEngine` remain the local demo.
+- `InMemoryConnection` remains the local demo transport.
+- `SessionEngine` is the stateful session/action engine: it owns readiness,
+  ECHO/SGA mode, password-prompt policy, and GMCP status, and emits
+  `ShellAction`s. Room/chat/game semantics remain future work.
 - `TcpConnection` is a plain-text CRLF line adapter.
 - `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
   parsing, IAC escaping, option state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers, and
@@ -245,7 +248,7 @@ the production dock path.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
-- B-007 real MUD engine/action policy.
+- B-007 stateful engine; room/chat/game semantics still open.
 - B-004/B-005 MCCP and typed MSDP/MSSP.
 - B-002/B-003 terminal harness and renderer resize.
 
@@ -369,3 +372,6 @@ deferred until the simple spike proves where it breaks.
   WILL ECHO, emit echo state, mask line-mode server-owned echo, and restore on
   WONT ECHO. PTY check confirmed DO/DONT ECHO, masked input without prompt
   heuristics, and no secret in raw output.
+- **2026-12-06** — Replaced `EchoEngine` with stateful `SessionEngine`: readiness,
+  ECHO/SGA, password prompts, and GMCP status are engine policy now. Tests
+  cover state transitions and narrow prompt detection.

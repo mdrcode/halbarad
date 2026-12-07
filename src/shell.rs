@@ -38,66 +38,6 @@ pub enum ShellAction {
     Quit,
 }
 
-/// Demo engine: turns connection events into transcript or stream actions.
-#[derive(Debug, Default)]
-pub struct EchoEngine;
-
-impl MudEngine for EchoEngine {
-    type Event = ConnectionEvent;
-    type Action = ShellAction;
-
-    fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
-        match event {
-            ConnectionEvent::Line(line) => {
-                let mut actions = vec![ShellAction::ClearPrompt, ShellAction::Print(line.clone())];
-                if is_secret_prompt(&line) {
-                    actions.push(ShellAction::Secret(true));
-                }
-                actions
-            }
-            ConnectionEvent::Prompt(prompt) => {
-                let mut actions = vec![ShellAction::Prompt(prompt.clone())];
-                if is_secret_prompt(&prompt) {
-                    actions.push(ShellAction::Secret(true));
-                }
-                actions
-            }
-            ConnectionEvent::Ready => {
-                vec![ShellAction::Status("server ready for input".to_owned())]
-            }
-            ConnectionEvent::Echo { enabled, sga } => {
-                let mut actions = Vec::new();
-                if enabled && !sga {
-                    actions.push(ShellAction::Status(
-                        "server controls echo: masked input".to_owned(),
-                    ));
-                    actions.push(ShellAction::Secret(true));
-                } else {
-                    actions.push(ShellAction::Status(if enabled {
-                        "server controls echo (character mode)".to_owned()
-                    } else {
-                        "echo returned to client".to_owned()
-                    }));
-                    actions.push(ShellAction::Secret(false));
-                }
-                actions
-            }
-            ConnectionEvent::Subnegotiation { option, payload } => vec![ShellAction::Status(
-                format!("telnet {}: {} bytes", option.name(), payload.len()),
-            )],
-        }
-    }
-}
-
-fn is_secret_prompt(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let trimmed = lower.trim_end();
-    let mentions_secret =
-        lower.contains("password") || lower.contains("passphrase") || lower.contains("passwd");
-    let prompt_shaped = trimmed.ends_with(':') || trimmed.ends_with('>');
-    mentions_secret && prompt_shaped && trimmed.chars().count() <= 120
-}
-
 /// In-memory connection used to exercise the shell without a server.
 #[derive(Debug, Default)]
 pub struct InMemoryConnection {
@@ -604,69 +544,6 @@ impl Drop for TerminalGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn echo_engine_routes_events() {
-        let mut engine = EchoEngine;
-        assert_eq!(
-            engine.apply(ConnectionEvent::Line("echo: hi".to_owned())),
-            [
-                ShellAction::ClearPrompt,
-                ShellAction::Print("echo: hi".to_owned())
-            ]
-        );
-        assert_eq!(
-            engine.apply(ConnectionEvent::Prompt("HP: 100>".to_owned())),
-            [ShellAction::Prompt("HP: 100>".to_owned())]
-        );
-        assert_eq!(
-            engine.apply(ConnectionEvent::Prompt("Password:".to_owned())),
-            [
-                ShellAction::Prompt("Password:".to_owned()),
-                ShellAction::Secret(true)
-            ]
-        );
-        assert_eq!(
-            engine.apply(ConnectionEvent::Ready),
-            [ShellAction::Status("server ready for input".to_owned())]
-        );
-        assert_eq!(
-            engine.apply(ConnectionEvent::Echo {
-                enabled: true,
-                sga: false,
-            }),
-            [
-                ShellAction::Status("server controls echo: masked input".to_owned()),
-                ShellAction::Secret(true)
-            ]
-        );
-        assert_eq!(
-            engine.apply(ConnectionEvent::Echo {
-                enabled: false,
-                sga: false,
-            }),
-            [
-                ShellAction::Status("echo returned to client".to_owned()),
-                ShellAction::Secret(false)
-            ]
-        );
-        assert_eq!(
-            engine.apply(ConnectionEvent::Subnegotiation {
-                option: halbarad_telnet::TelnetOption::Gmcp,
-                payload: b"Core.Hello {}".to_vec(),
-            }),
-            [ShellAction::Status("telnet GMCP: 13 bytes".to_owned())]
-        );
-    }
-
-    #[test]
-    fn identifies_password_prompts_narrowly() {
-        assert!(is_secret_prompt("Password:"));
-        assert!(is_secret_prompt("Enter your passphrase: "));
-        assert!(is_secret_prompt("passwd> "));
-        assert!(!is_secret_prompt("Password: Login accepted"));
-        assert!(!is_secret_prompt("your password has expired"));
-    }
 
     #[test]
     fn bulk_text_generates_requested_lines() {

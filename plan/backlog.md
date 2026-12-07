@@ -24,7 +24,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-004 | MCCP2/MCCP3 decompression | queued | P1 | — | Add streaming zlib decompression around the Telnet byte stream. |
 | B-005 | Typed MSDP/MSSP decoding | queued | P1 | — | Raw subnegotiations already reach the engine; add typed protocol layers. |
 | B-006 | MXP/MSP/ZMP/CHARSET/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
-| B-007 | Real MUD engine and action policy | next | P0 | — | Replace `EchoEngine` demo; move room/chat/prompt semantics out of the shell. |
+| B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` now owns readiness, ECHO/SGA, password-prompt, and GMCP policy; room/chat/game semantics remain. |
 | B-008 | Multiline composer and selection | queued | P2 | — | Current composer is logically single-line. |
 | B-009 | Markdown and OSC 8 hyperlinks | queued | P2 | — | Renderer currently supports ANSI SGR only; strips OSC links. |
 | B-010 | Production tabbed/HUD help and overlays | deferred | P2 | B-003 | Generic scrolling help exists; large views need alternate-screen overlays. |
