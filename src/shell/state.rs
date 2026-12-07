@@ -5,9 +5,7 @@ use halbarad_renderer::{
     StreamBuffer, display_width, wrap_to_width,
 };
 
-use crate::events::{Prompt, PromptEchoPolicy};
-
-use super::actions::ShellAction;
+use halbarad_engine::{Prompt, PromptEchoPolicy, ShellAction};
 
 const PROMPT: &str = "\x1b[36m>\x1b[0m ";
 const SECRET_PROMPT: &str = "\x1b[35mpassword>\x1b[0m ";

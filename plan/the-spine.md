@@ -16,18 +16,15 @@ elsewhere.
 ```
 src/
   component_traits.rs   ← The Spine: canonical contracts
-  lib.rs                ← re-exports contracts, shell, events, and adapters
+  lib.rs                ← re-exports contracts, shell, engine, and adapters
   main.rs               ← in-memory demo, Telnet default, tcp:// raw mode
   demo.rs               ← InMemoryConnection and DemoEngine
   shell/
     mod.rs
-    actions.rs          ← engine action vocabulary re-export
     state.rs            ← shell state, prompt tracking, compose
     run.rs              ← UserInterface implementation and render loop
   tcp.rs                ← plain-text TCP line connection
   telnet.rs             ← async Telnet adapter over TcpStream
-  engine.rs             ← compatibility re-export of halbarad-engine
-  events.rs             ← compatibility re-export of engine events
 crates/
   halbarad-engine/      ← stateful MUD session engine and action/event vocabulary
     src/lib.rs
@@ -61,9 +58,9 @@ is an implementation crate behind `UserInterface`; it must not depend on the app
 contracts, MUD protocol, AI, or persistence. It is not a contract in The Spine.
 
 `halbarad-engine` owns `SessionEngine`, the engine action/event vocabulary, and
-the `MudEngine` port. `TerminalShell<C, E>` composes `PinnedRenderer`,
-`Composer`, `HelpPane`, and `StreamBuffer` over a generic
-`MudConnection`/`MudEngine` pair.
+the `MudEngine` port. The root imports engine types directly; no compatibility
+modules remain. `TerminalShell<C, E>` composes `PinnedRenderer`, `Composer`,
+`HelpPane`, and `StreamBuffer` over a generic `MudConnection`/`MudEngine` pair.
 Connections emit typed `ConnectionEvent`s: completed lines, live GA prompts,
 ready-for-input signals, and raw extension subnegotiations.
 

@@ -4,9 +4,7 @@ use std::fmt::Write as _;
 use std::future::pending;
 
 use crate::component_traits::{MudConnection, MudEngine, TerminalSize};
-use crate::engine::SessionEngine;
-use crate::events::{ConnectionEvent, EngineEvent};
-use crate::shell::ShellAction;
+use halbarad_engine::{ConnectionEvent, EngineEvent, SessionEngine, ShellAction};
 
 const MAX_BULK_LINES: usize = 100_000;
 

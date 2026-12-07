@@ -13,7 +13,7 @@ use tokio::net::TcpStream;
 use zeroize::Zeroize;
 
 use crate::component_traits::{MudConnection, TerminalSize};
-use crate::events::{ConnectionEvent, Prompt, PromptLine};
+use halbarad_engine::{ConnectionEvent, Prompt, PromptLine};
 
 /// Telnet-aware TCP connection.
 ///

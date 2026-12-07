@@ -307,9 +307,9 @@ fn appended_password_prompt_after_submit_is_visible() -> termlens::Result<()> {
         .wait_until(|screen| screen.contains("By what name do you wish to be known? mdrcode"))?;
     terminal.wait_until(|screen| screen.contains("Account password:"))?;
 
-    let _ = server.join();
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
     Ok(())
 }

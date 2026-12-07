@@ -198,8 +198,9 @@ Implemented:
   remaining height to help.
 - `TerminalShell` implements `UserInterface` and owns the shell entrypoint,
   the render/input loop, dock composition, and a tokio-driven connection loop.
-  The shell is split into `actions`, `state`, and `run`; terminal lifecycle
-  and character-key encoding live in `halbarad-renderer`.
+  The shell is split into `state` and `run`; engine actions come directly from
+  `halbarad-engine`, and terminal lifecycle/character-key encoding live in
+  `halbarad-renderer`.
 - The shell is generic over `MudConnection`/`MudEngine` with `ShellAction` as
   the engine-action vocabulary.
 - `InMemoryConnection` and `DemoEngine` live in `src/demo.rs`; the demo engine

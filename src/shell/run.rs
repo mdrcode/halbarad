@@ -9,9 +9,8 @@ use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
 use crate::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
-use crate::events::{ConnectionEvent, EngineEvent};
+use halbarad_engine::{ConnectionEvent, EngineEvent, ShellAction};
 
-use super::actions::ShellAction;
 use super::state::{ShellState, echo_plan};
 
 /// Main-screen shell backed by the pinned renderer.
