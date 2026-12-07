@@ -419,7 +419,8 @@ where
                                 KeyCode::Enter => {
                                     let line = state.composer.take();
                                     if line.is_empty() {
-                                        continue;
+                                        submitted = Some(String::new());
+                                        break;
                                     }
 
                                     state.history.record(&line);
@@ -471,7 +472,7 @@ fn bulk_text(count: usize) -> String {
 fn help_lines() -> Vec<String> {
     vec![
         "\x1b[1mKey bindings\x1b[0m".to_owned(),
-        "Enter           submit; /stream [count] for bulk output".to_owned(),
+        "Enter           submit; blank line; /stream [count]".to_owned(),
         "Left/Right      move cursor".to_owned(),
         "Ctrl-Left/Right move by word".to_owned(),
         "Home/End Ctrl-A/E line start/end".to_owned(),
