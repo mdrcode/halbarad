@@ -213,16 +213,20 @@ Implemented:
 - `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
   sequences survive. A cell grid supports ANSI cursor movement/overwrite,
-  erase-in-line/display, wide characters, and fragmented sequences.
+  erase-in-line/display, wide characters, and fragmented sequences. Each prompt
+  generation is tagged on live prompts and completed lines.
 - Root `TelnetConnection` adapts it to async TCP and is the default non-memory
   endpoint; `tcp://` opts into the raw line adapter.
-- `ConnectionEvent` is typed: `Line`, live `Prompt`, `Ready` from IAC GA, and
-  `Subnegotiation`. GA flushes the partial prompt into the live dock above the
-  composer; when the user submits input, the current live prompt is copied into
-  history with the submitted input on one line (or alone for a secret); if no
-  prompt is live, the composer falls back to the `> input` transcript style.
-  Ordinary status prompts otherwise stay live in the dock. Subnegotiations reach
-  the engine.
+- `ConnectionEvent` is typed: `Line`, live `Prompt`, generation-tagged
+  `PromptLine`, `Ready` from IAC GA, and `Subnegotiation`. GA flushes the partial
+  prompt into the live dock above the composer. On submit the live prompt is
+  committed by generation; a later completion or resend of the same generation
+  is suppressed without string matching. The echo policy is
+  `/prompt-echo inline|separate|off`: inline joins prompt and input, separate
+  prints the prompt then `> input`, and off prints only `> input`. With no live
+  prompt, all policies use `> input`. Secret submissions echo the prompt alone
+  unless the policy is off. Ordinary status prompts stay live in the dock.
+  Subnegotiations reach the engine.
 - Secure password input: password-shaped prompts or `/password` enter a masked
   composer; Telnet `WILL ECHO` (without SGA) also enters masked mode, and
   `WONT ECHO` restores echo. Submissions bypass transcript, history, undo, and
@@ -437,3 +441,7 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Changed prompt echo to one line: the live prompt and submitted
   input are joined (`Prompt input`); no-prompt submissions keep `> input`.
   Secret submissions echo the prompt alone.
+- **2026-12-06** — Replaced string prompt dedupe with transport prompt
+  generations. `PromptBuffer` tags prompts and completed lines; the shell
+  commits a generation on submit and suppresses only that generation. Added
+  `/prompt-echo inline|separate|off` (`PromptEchoPolicy`).

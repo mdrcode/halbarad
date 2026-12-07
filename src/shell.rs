@@ -18,7 +18,7 @@ use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
 use crate::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
-use crate::events::{ConnectionEvent, EngineEvent};
+use crate::events::{ConnectionEvent, EngineEvent, Prompt, PromptEchoPolicy, PromptLine};
 
 const PROMPT: &str = "\x1b[36m>\x1b[0m ";
 const SECRET_PROMPT: &str = "\x1b[35mpassword>\x1b[0m ";
@@ -27,8 +27,10 @@ const SECRET_PROMPT: &str = "\x1b[35mpassword>\x1b[0m ";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellAction {
     Print(String),
-    Prompt(String),
+    Prompt(Prompt),
+    PromptLine(PromptLine),
     ClearPrompt,
+    SetPromptEcho(PromptEchoPolicy),
     Secret(bool),
     /// Hide the composer and send input one keystroke at a time.
     CharacterMode(bool),
@@ -142,8 +144,8 @@ where
                 history: InputHistory::new(),
                 help: HelpPane::new(help_lines()),
                 stream: StreamBuffer::new(),
-                server_prompt: None,
-                last_echoed_prompt: None,
+                prompt: PromptTracker::default(),
+                prompt_echo: PromptEchoPolicy::default(),
                 secret: false,
                 character_mode: false,
                 status: format!("connected: {endpoint}"),
@@ -156,7 +158,7 @@ where
                 })
                 .await?;
             state.push_text(&format!(
-                "Halbarad shell\nConnection: {endpoint}\nType /stream [count]; F1 help; Ctrl-C quits.\n"
+                "Halbarad shell\nConnection: {endpoint}\nType /stream [count], /prompt-echo; F1 help; Ctrl-C quits.\n"
             ))?;
 
             let result = run_loop(&mut state, &mut engine, &mut connection).await;
@@ -179,14 +181,56 @@ where
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LivePrompt {
+    text: String,
+    generation: u64,
+}
+
+#[derive(Debug, Default)]
+struct PromptTracker {
+    live: Option<LivePrompt>,
+    committed: Option<u64>,
+}
+
+impl PromptTracker {
+    fn receive(&mut self, prompt: Prompt) {
+        if self.committed == Some(prompt.generation) {
+            return;
+        }
+        self.live = Some(LivePrompt {
+            text: prompt.text,
+            generation: prompt.generation,
+        });
+    }
+
+    fn take(&mut self) -> Option<LivePrompt> {
+        let prompt = self.live.take()?;
+        self.committed = Some(prompt.generation);
+        Some(prompt)
+    }
+
+    fn is_committed(&self, generation: u64) -> bool {
+        self.committed == Some(generation)
+    }
+
+    fn clear(&mut self) {
+        self.live = None;
+    }
+
+    fn text(&self) -> Option<&str> {
+        self.live.as_ref().map(|prompt| prompt.text.as_str())
+    }
+}
+
 struct ShellState {
     renderer: PinnedRenderer<CrosstermTerminal>,
     composer: Composer,
     history: InputHistory,
     help: HelpPane,
     stream: StreamBuffer,
-    server_prompt: Option<String>,
-    last_echoed_prompt: Option<String>,
+    prompt: PromptTracker,
+    prompt_echo: PromptEchoPolicy,
     secret: bool,
     character_mode: bool,
     status: String,
@@ -195,29 +239,15 @@ struct ShellState {
 impl ShellState {
     fn apply(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
         match action {
-            ShellAction::Print(text) => {
-                if let Some(previous) = self.last_echoed_prompt.take()
-                    && text.trim_end() == previous.trim_end()
-                {
-                    return Ok(true);
-                }
-                self.push_text(&text)?;
-            }
-            ShellAction::Prompt(prompt) => {
-                if let Some(previous) = self.last_echoed_prompt.take() {
-                    if let Some(suffix) = prompt.strip_prefix(&previous) {
-                        let suffix = suffix.trim_start();
-                        self.server_prompt = (!suffix.is_empty()).then(|| suffix.to_owned());
-                    } else {
-                        self.server_prompt = Some(prompt);
-                    }
-                } else {
-                    self.server_prompt = Some(prompt);
+            ShellAction::Print(text) => self.push_text(&text)?,
+            ShellAction::Prompt(prompt) => self.prompt.receive(prompt),
+            ShellAction::PromptLine(line) => {
+                if !self.prompt.is_committed(line.generation) {
+                    self.push_text(&line.text)?;
                 }
             }
-            ShellAction::ClearPrompt => {
-                self.server_prompt = None;
-            }
+            ShellAction::ClearPrompt => self.prompt.clear(),
+            ShellAction::SetPromptEcho(policy) => self.prompt_echo = policy,
             ShellAction::Secret(enabled) => {
                 if self.secret == enabled {
                     return Ok(true);
@@ -270,13 +300,15 @@ impl ShellState {
         Ok(())
     }
 
-    fn take_echo_prompt(&mut self) -> Option<String> {
-        let prompt = self.server_prompt.take();
-        self.last_echoed_prompt = prompt
-            .as_ref()
-            .filter(|prompt| !prompt.trim().is_empty())
-            .cloned();
-        prompt.filter(|prompt| !prompt.trim().is_empty())
+    fn take_echo_prompt(&mut self) -> Option<LivePrompt> {
+        self.prompt.take()
+    }
+
+    fn echo_prompt(&mut self, prompt: &LivePrompt) -> Result<(), Box<dyn Error>> {
+        if self.prompt_echo != PromptEchoPolicy::Off {
+            self.push_text(&prompt.text)?;
+        }
+        Ok(())
     }
 
     fn compose(&mut self) -> (Vec<String>, LiveCursor) {
@@ -300,8 +332,8 @@ impl ShellState {
             wrap_to_width(partial, width)
         };
         let prompt_rows = self
-            .server_prompt
-            .as_deref()
+            .prompt
+            .text()
             .map(|prompt| wrap_to_width(prompt, width))
             .unwrap_or_default();
 
@@ -536,7 +568,7 @@ where
                                         state.secret = false;
 
                                         if let Some(prompt) = state.take_echo_prompt() {
-                                            state.push_text(&prompt)?;
+                                            state.echo_prompt(&prompt)?;
                                         }
                                         let mut send_secret = false;
                                         for action in engine.apply(EngineEvent::SecretInput) {
@@ -564,19 +596,20 @@ where
                                     let line = state.composer.take();
                                     let prompt = state.take_echo_prompt();
                                     if line.is_empty() {
-                                        if let Some(prompt) = prompt {
-                                            state.push_text(&prompt)?;
+                                        if let Some(prompt) = &prompt {
+                                            state.echo_prompt(prompt)?;
                                         }
                                         submitted = Some(String::new());
                                         break;
                                     }
 
                                     state.history.record(&line);
-                                    let echo = match prompt {
-                                        Some(prompt) => combine_prompt_input(&prompt, &line),
-                                        None => format!("\x1b[36m>\x1b[0m {line}"),
-                                    };
-                                    state.push_text(&echo)?;
+                                    let (prompt_echo, input_echo) =
+                                        echo_plan(state.prompt_echo, prompt.as_ref(), &line);
+                                    if let Some(prompt_echo) = prompt_echo {
+                                        state.push_text(&prompt_echo)?;
+                                    }
+                                    state.push_text(&input_echo)?;
 
                                     let mut send_input = None;
                                     for action in engine.apply(EngineEvent::Input(line)) {
@@ -647,6 +680,21 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     line
 }
 
+fn echo_plan(
+    policy: PromptEchoPolicy,
+    prompt: Option<&LivePrompt>,
+    input: &str,
+) -> (Option<String>, String) {
+    let local = format!("{PROMPT}{input}");
+    match (policy, prompt) {
+        (PromptEchoPolicy::Inline, Some(prompt)) => {
+            (None, combine_prompt_input(&prompt.text, input))
+        }
+        (PromptEchoPolicy::Separate, Some(prompt)) => (Some(prompt.text.clone()), local),
+        _ => (None, local),
+    }
+}
+
 fn character_input(code: KeyCode, modifiers: KeyModifiers) -> Option<Vec<u8>> {
     let control = modifiers.contains(KeyModifiers::CONTROL);
     match code {
@@ -687,6 +735,7 @@ fn help_lines() -> Vec<String> {
     vec![
         "\x1b[1mKey bindings\x1b[0m".to_owned(),
         "Enter           submit; blank line; /stream [count]".to_owned(),
+        "/prompt-echo    inline|separate|off".to_owned(),
         "Shift/Alt-Enter newline; Ctrl-J newline".to_owned(),
         "Shift-arrows    extend selection".to_owned(),
         "Shift-Home/End  extend selection".to_owned(),
@@ -729,6 +778,49 @@ impl Drop for TerminalGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_tracker_suppresses_only_the_committed_generation() {
+        let mut tracker = PromptTracker::default();
+        let prompt = |generation| Prompt {
+            text: "HP: 100>".to_owned(),
+            generation,
+        };
+
+        tracker.receive(prompt(4));
+        assert_eq!(tracker.text(), Some("HP: 100>"));
+
+        let live = tracker.take().unwrap();
+        assert_eq!(live.generation, 4);
+        assert!(tracker.is_committed(4));
+        assert!(!tracker.is_committed(5));
+
+        tracker.receive(prompt(4));
+        assert_eq!(tracker.text(), None);
+
+        tracker.receive(prompt(5));
+        assert_eq!(tracker.text(), Some("HP: 100>"));
+    }
+
+    #[test]
+    fn echo_policy_plans_inline_separate_and_off() {
+        let prompt = LivePrompt {
+            text: "HP: 100>".to_owned(),
+            generation: 1,
+        };
+        assert_eq!(
+            echo_plan(PromptEchoPolicy::Inline, Some(&prompt), "look"),
+            (None, "HP: 100> look".to_owned())
+        );
+        assert_eq!(
+            echo_plan(PromptEchoPolicy::Separate, Some(&prompt), "look"),
+            (Some("HP: 100>".to_owned()), format!("{PROMPT}look"))
+        );
+        assert_eq!(
+            echo_plan(PromptEchoPolicy::Off, Some(&prompt), "look"),
+            (None, format!("{PROMPT}look"))
+        );
+    }
 
     #[test]
     fn encodes_character_mode_input() {

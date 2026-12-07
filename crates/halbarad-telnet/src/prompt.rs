@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthChar;
 /// completes the existing line. Backspace and ANSI erase/edit controls modify
 /// the prompt. SGR sequences are preserved per cell; other ANSI controls are
 /// consumed. Cursor movement supports CSI A/B/C/D/G/H/f.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PromptBuffer {
     cells: Vec<Cell>,
     cursor: usize,
@@ -15,6 +15,36 @@ pub struct PromptBuffer {
     state: State,
     csi: Vec<u8>,
     utf8: Vec<u8>,
+    generation: u64,
+}
+
+/// A completed line from the prompt buffer and the prompt generation it came
+/// from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptLine {
+    pub text: String,
+    pub generation: u64,
+}
+
+/// The current live prompt and its generation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptSnapshot {
+    pub text: String,
+    pub generation: u64,
+}
+
+impl Default for PromptBuffer {
+    fn default() -> Self {
+        Self {
+            cells: Vec::new(),
+            cursor: 0,
+            style: String::new(),
+            state: State::Normal,
+            csi: Vec::new(),
+            utf8: Vec::new(),
+            generation: 1,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -52,14 +82,19 @@ impl PromptBuffer {
     /// Snapshot the prompt without consuming its cells, so later ANSI redraw can
     /// still edit the same line.
     pub fn snapshot(&self) -> Option<String> {
-        if self.cells.is_empty() {
-            None
-        } else {
-            Some(self.render())
-        }
+        self.snapshot_prompt().map(|prompt| prompt.text)
     }
 
-    pub fn feed(&mut self, bytes: &[u8], lines: &mut Vec<String>) {
+    /// Snapshot the current prompt together with its generation.
+    pub fn snapshot_prompt(&self) -> Option<PromptSnapshot> {
+        (!self.cells.is_empty()).then(|| PromptSnapshot {
+            text: self.render(),
+            generation: self.generation,
+        })
+    }
+
+    /// Feed bytes, appending completed lines tagged with their prompt generation.
+    pub fn feed(&mut self, bytes: &[u8], lines: &mut Vec<PromptLine>) {
         let mut index = 0;
 
         while index < bytes.len() {
@@ -101,8 +136,7 @@ impl PromptBuffer {
                         self.state = State::Normal;
                         index += 1;
                     } else {
-                        self.cells.clear();
-                        self.cursor = 0;
+                        self.reset_prompt();
                         self.state = State::Normal;
                     }
                 }
@@ -152,30 +186,39 @@ impl PromptBuffer {
 
     /// Take the current prompt line, if any.
     pub fn take(&mut self) -> Option<String> {
-        if self.cells.is_empty() {
-            return None;
-        }
-        let text = self.render();
-        self.cells.clear();
-        self.cursor = 0;
-        self.style.clear();
-        Some(text)
+        self.take_prompt().map(|prompt| prompt.text)
+    }
+
+    /// Take the current prompt together with its generation.
+    pub fn take_prompt(&mut self) -> Option<PromptLine> {
+        let prompt = self.snapshot_prompt()?;
+        self.reset_prompt();
+        Some(PromptLine {
+            text: prompt.text,
+            generation: prompt.generation,
+        })
     }
 
     pub fn clear(&mut self) {
-        self.cells.clear();
-        self.cursor = 0;
-        self.style.clear();
+        self.reset_prompt();
         self.state = State::Normal;
         self.csi.clear();
         self.utf8.clear();
     }
 
-    fn emit_line(&mut self, lines: &mut Vec<String>) {
-        lines.push(self.render());
+    fn reset_prompt(&mut self) {
         self.cells.clear();
         self.cursor = 0;
         self.style.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn emit_line(&mut self, lines: &mut Vec<PromptLine>) {
+        lines.push(PromptLine {
+            text: self.render(),
+            generation: self.generation,
+        });
+        self.reset_prompt();
     }
 
     fn render(&self) -> String {
@@ -434,7 +477,20 @@ mod tests {
     fn feed(buffer: &mut PromptBuffer, bytes: &[u8]) -> Vec<String> {
         let mut lines = Vec::new();
         buffer.feed(bytes, &mut lines);
-        lines
+        lines.into_iter().map(|line| line.text).collect()
+    }
+
+    #[test]
+    fn lines_carry_the_prompt_generation() {
+        let mut buffer = PromptBuffer::new();
+        let mut lines = Vec::new();
+        buffer.feed(b"old\r\nnew", &mut lines);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "old");
+        let old_generation = lines[0].generation;
+        let snapshot = buffer.snapshot_prompt().unwrap();
+        assert_eq!(snapshot.text, "new");
+        assert!(snapshot.generation > old_generation);
     }
 
     #[test]

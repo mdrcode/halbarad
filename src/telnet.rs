@@ -5,13 +5,13 @@ use bytes::BytesMut;
 use halbarad_telnet::codec::TelnetEvent;
 use halbarad_telnet::protocol::TelnetCommand;
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
-use halbarad_telnet::{MccpEncoder, PromptBuffer};
+use halbarad_telnet::{MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zeroize::Zeroize;
 
 use crate::component_traits::{MudConnection, TerminalSize};
-use crate::events::ConnectionEvent;
+use crate::events::{ConnectionEvent, Prompt, PromptLine};
 
 /// Telnet-aware TCP connection.
 ///
@@ -70,8 +70,11 @@ impl TelnetConnection {
                 TelnetEvent::Data(bytes) => self.push_data(&bytes),
                 TelnetEvent::Send(bytes) => self.write_outgoing(&bytes).await?,
                 TelnetEvent::Command(TelnetCommand::GoAhead) => {
-                    if let Some(prompt) = self.prompt.snapshot() {
-                        self.events.push_back(ConnectionEvent::Prompt(prompt));
+                    if let Some(prompt) = self.prompt.snapshot_prompt() {
+                        self.events.push_back(ConnectionEvent::Prompt(Prompt {
+                            text: prompt.text,
+                            generation: prompt.generation,
+                        }));
                     }
                     self.events.push_back(ConnectionEvent::Ready);
                 }
@@ -104,16 +107,24 @@ impl TelnetConnection {
     }
 
     fn push_data(&mut self, bytes: &[u8]) {
-        let mut lines = Vec::new();
+        let mut lines = Vec::<BufferPromptLine>::new();
         self.prompt.feed(bytes, &mut lines);
         for line in lines {
-            self.events.push_back(ConnectionEvent::Line(line));
+            self.events
+                .push_back(ConnectionEvent::PromptLine(PromptLine {
+                    text: line.text,
+                    generation: line.generation,
+                }));
         }
     }
 
     fn flush_pending_prompt(&mut self) {
-        if let Some(prompt) = self.prompt.take() {
-            self.events.push_back(ConnectionEvent::Line(prompt));
+        if let Some(prompt) = self.prompt.take_prompt() {
+            self.events
+                .push_back(ConnectionEvent::PromptLine(PromptLine {
+                    text: prompt.text,
+                    generation: prompt.generation,
+                }));
         }
     }
 
@@ -188,7 +199,14 @@ impl MudConnection for TelnetConnection {
             let Self { stream, input, .. } = self;
             let stream = stream.as_mut()?;
             match stream.read_buf(input).await {
-                Ok(0) => return self.prompt.take().map(ConnectionEvent::Line),
+                Ok(0) => {
+                    return self.prompt.take_prompt().map(|prompt| {
+                        ConnectionEvent::PromptLine(PromptLine {
+                            text: prompt.text,
+                            generation: prompt.generation,
+                        })
+                    });
+                }
                 Ok(_) => {}
                 Err(_) => return None,
             }
@@ -226,7 +244,10 @@ mod tests {
 
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::Prompt("prompt> ".to_owned()))
+            Some(ConnectionEvent::Prompt(Prompt {
+                text: "prompt> ".to_owned(),
+                generation: 1,
+            }))
         );
         assert_eq!(connection.events.pop_front(), Some(ConnectionEvent::Ready));
     }
@@ -239,7 +260,10 @@ mod tests {
         connection.push_data(b"\nworld");
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::Line("hello".to_owned()))
+            Some(ConnectionEvent::PromptLine(PromptLine {
+                text: "hello".to_owned(),
+                generation: 1,
+            }))
         );
         assert_eq!(connection.prompt.current(), "world");
         assert_eq!(connection.prompt.take().as_deref(), Some("world"));
@@ -260,7 +284,10 @@ mod tests {
         connection.flush_pending_prompt();
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::Line("trailing text".to_owned()))
+            Some(ConnectionEvent::PromptLine(PromptLine {
+                text: "trailing text".to_owned(),
+                generation: 1,
+            }))
         );
         assert!(connection.prompt.is_empty());
     }

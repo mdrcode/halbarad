@@ -28,6 +28,6 @@ pub mod session;
 
 pub use codec::{TelnetCodec, TelnetEvent};
 pub use mccp::{MccpDecoder, MccpEncoder, MccpError};
-pub use prompt::PromptBuffer;
+pub use prompt::{PromptBuffer, PromptLine, PromptSnapshot};
 pub use protocol::{Negotiation, TelnetCommand, TelnetOption};
 pub use session::{SessionConfig, TelnetSession};

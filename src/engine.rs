@@ -4,7 +4,7 @@ use halbarad_telnet::TelnetOption;
 use halbarad_telnet::extensions::{gmcp, msdp, mssp};
 
 use crate::component_traits::MudEngine;
-use crate::events::{ConnectionEvent, EngineEvent};
+use crate::events::{ConnectionEvent, EngineEvent, PromptEchoPolicy};
 use crate::shell::ShellAction;
 
 const MAX_BULK_LINES: usize = 100_000;
@@ -93,9 +93,22 @@ impl SessionEngine {
                 }
                 actions
             }
+            ConnectionEvent::PromptLine(line) => {
+                self.ready = false;
+                let mut actions = vec![
+                    ShellAction::ClearPrompt,
+                    ShellAction::PromptLine(line.clone()),
+                ];
+                if is_secret_prompt(&line.text) && !self.secret {
+                    self.secret = true;
+                    self.secret_from_prompt = true;
+                    actions.push(ShellAction::Secret(true));
+                }
+                actions
+            }
             ConnectionEvent::Prompt(prompt) => {
                 let mut actions = vec![ShellAction::Prompt(prompt.clone())];
-                if is_secret_prompt(&prompt) {
+                if is_secret_prompt(&prompt.text) {
                     if !self.secret {
                         self.secret = true;
                         self.secret_from_prompt = true;
@@ -191,6 +204,22 @@ impl SessionEngine {
     }
 
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
+        if line == "/prompt-echo" {
+            return vec![ShellAction::Status(
+                "usage: /prompt-echo inline|separate|off".to_owned(),
+            )];
+        }
+        if let Some(value) = line.strip_prefix("/prompt-echo ") {
+            return match PromptEchoPolicy::parse(value.trim()) {
+                Some(policy) => vec![
+                    ShellAction::SetPromptEcho(policy),
+                    ShellAction::Status(format!("prompt echo: {policy}")),
+                ],
+                None => vec![ShellAction::Status(
+                    "usage: /prompt-echo inline|separate|off".to_owned(),
+                )],
+            };
+        }
         if line == "/password" {
             let mut actions = vec![ShellAction::ClearPrompt];
             if !self.secret {
@@ -259,46 +288,54 @@ fn is_secret_prompt(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::Prompt;
+
+    fn prompt(text: &str) -> Prompt {
+        Prompt {
+            text: text.to_owned(),
+            generation: 1,
+        }
+    }
 
     #[test]
     fn password_prompt_is_idempotent_until_a_normal_prompt() {
         let mut engine = SessionEngine::new();
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
+            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account password:"))),
             [
-                ShellAction::Prompt("Account password:".to_owned()),
+                ShellAction::Prompt(prompt("Account password:")),
                 ShellAction::Secret(true)
             ]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
-            [ShellAction::Prompt("Account password:".to_owned())]
+            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account password:"))),
+            [ShellAction::Prompt(prompt("Account password:"))]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt("Account>".to_owned())),
+            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account>"))),
             [
-                ShellAction::Prompt("Account>".to_owned()),
+                ShellAction::Prompt(prompt("Account>")),
                 ShellAction::Secret(false)
             ]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt("Account>".to_owned())),
-            [ShellAction::Prompt("Account>".to_owned())]
+            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account>"))),
+            [ShellAction::Prompt(prompt("Account>"))]
         );
     }
 
     #[test]
     fn secret_submission_leaves_secret_mode() {
         let mut engine = SessionEngine::new();
-        engine.apply_connection(ConnectionEvent::Prompt("Password:".to_owned()));
+        engine.apply_connection(ConnectionEvent::Prompt(prompt("Password:")));
         assert_eq!(
             engine.apply(EngineEvent::SecretInput),
             [ShellAction::SubmitSecret]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt("Password:".to_owned())),
+            engine.apply_connection(ConnectionEvent::Prompt(prompt("Password:"))),
             [
-                ShellAction::Prompt("Password:".to_owned()),
+                ShellAction::Prompt(prompt("Password:")),
                 ShellAction::Secret(true)
             ]
         );
@@ -308,9 +345,9 @@ mod tests {
     fn secret_prompt_wins_over_echo_character_mode() {
         let mut engine = SessionEngine::new();
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
+            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account password:"))),
             [
-                ShellAction::Prompt("Account password:".to_owned()),
+                ShellAction::Prompt(prompt("Account password:")),
                 ShellAction::Secret(true)
             ]
         );
@@ -332,9 +369,9 @@ mod tests {
             sga: true,
         });
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
+            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account password:"))),
             [
-                ShellAction::Prompt("Account password:".to_owned()),
+                ShellAction::Prompt(prompt("Account password:")),
                 ShellAction::Secret(true),
                 ShellAction::CharacterMode(false)
             ]
@@ -358,6 +395,24 @@ mod tests {
             ]
         );
         assert!(!engine.is_ready());
+    }
+
+    #[test]
+    fn routes_prompt_echo_policy() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/prompt-echo separate".to_owned())),
+            [
+                ShellAction::SetPromptEcho(PromptEchoPolicy::Separate),
+                ShellAction::Status("prompt echo: separate".to_owned())
+            ]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/prompt-echo nope".to_owned())),
+            [ShellAction::Status(
+                "usage: /prompt-echo inline|separate|off".to_owned()
+            )]
+        );
     }
 
     #[test]
