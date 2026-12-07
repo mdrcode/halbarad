@@ -1,9 +1,13 @@
+use std::fmt::Write as _;
+
 use halbarad_telnet::TelnetOption;
 use halbarad_telnet::extensions::{gmcp, msdp, mssp};
 
 use crate::component_traits::MudEngine;
-use crate::events::ConnectionEvent;
+use crate::events::{ConnectionEvent, EngineEvent};
 use crate::shell::ShellAction;
+
+const MAX_BULK_LINES: usize = 100_000;
 
 /// Stateful connection/session engine.
 ///
@@ -57,10 +61,20 @@ impl SessionEngine {
 }
 
 impl MudEngine for SessionEngine {
-    type Event = ConnectionEvent;
+    type Event = EngineEvent;
     type Action = ShellAction;
 
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
+        match event {
+            EngineEvent::Connection(event) => self.apply_connection(event),
+            EngineEvent::Input(line) => self.apply_input(&line),
+            EngineEvent::SecretInput => vec![ShellAction::SubmitSecret],
+        }
+    }
+}
+
+impl SessionEngine {
+    fn apply_connection(&mut self, event: ConnectionEvent) -> Vec<ShellAction> {
         match event {
             ConnectionEvent::Line(line) => {
                 self.ready = false;
@@ -132,6 +146,59 @@ impl MudEngine for SessionEngine {
             ConnectionEvent::Status(status) => vec![ShellAction::Status(status)],
         }
     }
+
+    fn apply_input(&self, line: &str) -> Vec<ShellAction> {
+        if line == "/password" {
+            return vec![
+                ShellAction::ClearPrompt,
+                ShellAction::Secret(true),
+                ShellAction::Status("password input (masked)".to_owned()),
+            ];
+        }
+        if line == "/quit" {
+            return vec![ShellAction::Quit];
+        }
+        if line == "/stream" {
+            let mut actions = [
+                "Hello ",
+                "from ",
+                "the in-memory connection.\n",
+                "Partial tail stays live.",
+            ]
+            .into_iter()
+            .map(|chunk| ShellAction::StreamChunk(chunk.to_owned()))
+            .collect::<Vec<_>>();
+            actions.push(ShellAction::Status(
+                "demo stream: partial tail live".to_owned(),
+            ));
+            return actions;
+        }
+        if let Some(rest) = line.strip_prefix("/stream ") {
+            return match rest.trim().parse::<usize>() {
+                Ok(count) if count > 0 => {
+                    let requested = count;
+                    let count = count.min(MAX_BULK_LINES);
+                    vec![
+                        ShellAction::StreamChunk(bulk_text(count)),
+                        ShellAction::Status(format!(
+                            "bulk stream: {count} lines{}",
+                            if requested > count { " (capped)" } else { "" }
+                        )),
+                    ]
+                }
+                _ => vec![ShellAction::Status("usage: /stream [count]".to_owned())],
+            };
+        }
+        vec![ShellAction::SubmitInput(line.to_owned())]
+    }
+}
+
+fn bulk_text(count: usize) -> String {
+    let mut text = String::with_capacity(count * 32);
+    for index in 0..count {
+        let _ = writeln!(text, "stream {index:05} | bulk scroll test");
+    }
+    text
 }
 
 fn is_secret_prompt(text: &str) -> bool {
@@ -152,12 +219,12 @@ mod tests {
         let mut engine = SessionEngine::new();
         assert!(!engine.is_ready());
         assert_eq!(
-            engine.apply(ConnectionEvent::Ready),
+            engine.apply_connection(ConnectionEvent::Ready),
             [ShellAction::Status("server ready for input".to_owned())]
         );
         assert!(engine.is_ready());
         assert_eq!(
-            engine.apply(ConnectionEvent::Line("hello".to_owned())),
+            engine.apply_connection(ConnectionEvent::Line("hello".to_owned())),
             [
                 ShellAction::ClearPrompt,
                 ShellAction::Print("hello".to_owned())
@@ -179,7 +246,7 @@ mod tests {
     fn tracks_echo_and_sga() {
         let mut engine = SessionEngine::new();
         assert_eq!(
-            engine.apply(ConnectionEvent::Echo {
+            engine.apply_connection(ConnectionEvent::Echo {
                 enabled: true,
                 sga: false,
             }),
@@ -196,7 +263,7 @@ mod tests {
             })
         );
         assert_eq!(
-            engine.apply(ConnectionEvent::Echo {
+            engine.apply_connection(ConnectionEvent::Echo {
                 enabled: false,
                 sga: false,
             }),
@@ -211,7 +278,7 @@ mod tests {
     fn tracks_gmcp_package() {
         let mut engine = SessionEngine::new();
         assert_eq!(
-            engine.apply(ConnectionEvent::Subnegotiation {
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
                 option: TelnetOption::Gmcp,
                 payload: b"Char.Vitals {\"hp\":100}".to_vec(),
             }),
@@ -225,11 +292,64 @@ mod tests {
     fn forwards_transport_status() {
         let mut engine = SessionEngine::new();
         assert_eq!(
-            engine.apply(ConnectionEvent::Status(
+            engine.apply_connection(ConnectionEvent::Status(
                 "MCCP2 compression enabled".to_owned()
             )),
             [ShellAction::Status("MCCP2 compression enabled".to_owned())]
         );
+    }
+
+    #[test]
+    fn routes_input_commands_and_submissions() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/password".to_owned())),
+            [
+                ShellAction::ClearPrompt,
+                ShellAction::Secret(true),
+                ShellAction::Status("password input (masked)".to_owned())
+            ]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/quit".to_owned())),
+            [ShellAction::Quit]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("hello".to_owned())),
+            [ShellAction::SubmitInput("hello".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::SecretInput),
+            [ShellAction::SubmitSecret]
+        );
+    }
+
+    #[test]
+    fn stream_commands_emit_chunks() {
+        let mut engine = SessionEngine::new();
+        let actions = engine.apply(EngineEvent::Input("/stream 3".to_owned()));
+        assert!(matches!(
+            &actions[0],
+            ShellAction::StreamChunk(chunk)
+                if chunk.lines().count() == 3
+                    && chunk.starts_with("stream 00000 | bulk scroll test\n")
+        ));
+        assert_eq!(
+            actions[1],
+            ShellAction::Status("bulk stream: 3 lines".to_owned())
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/stream nope".to_owned())),
+            [ShellAction::Status("usage: /stream [count]".to_owned())]
+        );
+    }
+
+    #[test]
+    fn bulk_text_generates_requested_lines() {
+        let text = bulk_text(500);
+        assert_eq!(text.lines().count(), 500);
+        assert!(text.starts_with("stream 00000 | bulk scroll test\n"));
+        assert!(text.ends_with("stream 00499 | bulk scroll test\n"));
     }
 
     #[test]
@@ -247,7 +367,7 @@ mod tests {
             b'l',
         ];
         assert_eq!(
-            engine.apply(ConnectionEvent::Subnegotiation {
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
                 option: TelnetOption::Mssp,
                 payload: mssp_payload.to_vec(),
             }),
@@ -272,7 +392,7 @@ mod tests {
             b'0',
         ];
         assert_eq!(
-            engine.apply(ConnectionEvent::Subnegotiation {
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
                 option: TelnetOption::Msdp,
                 payload: msdp_payload.to_vec(),
             }),

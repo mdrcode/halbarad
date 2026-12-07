@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::error::Error;
-use std::fmt::Write as _;
 use std::future::pending;
 use std::io::{self, Write};
 use std::marker::PhantomData;
@@ -19,11 +18,10 @@ use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
 use crate::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
-use crate::events::ConnectionEvent;
+use crate::events::{ConnectionEvent, EngineEvent};
 
 const PROMPT: &str = "\x1b[36m>\x1b[0m ";
 const SECRET_PROMPT: &str = "\x1b[35mpassword>\x1b[0m ";
-const MAX_BULK_LINES: usize = 100_000;
 
 /// Actions the shell understands from an engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +32,10 @@ pub enum ShellAction {
     Secret(bool),
     StreamChunk(String),
     EndStream,
+    /// Send the supplied normal input line.
+    SubmitInput(String),
+    /// Send the shell's current secret input.
+    SubmitSecret,
     Status(String),
     Quit,
 }
@@ -106,9 +108,9 @@ impl<C, E> TerminalShell<C, E> {
 
 impl<C, E> UserInterface for TerminalShell<C, E>
 where
-    C: MudConnection,
+    C: MudConnection<Event = ConnectionEvent>,
     C::Error: Error + 'static,
-    E: MudEngine<Event = C::Event, Action = ShellAction>,
+    E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
     type Connection = C;
     type Engine = E;
@@ -203,6 +205,7 @@ impl ShellState {
                 }
             }
             ShellAction::Status(status) => self.status = status,
+            ShellAction::SubmitInput(_) | ShellAction::SubmitSecret => {}
             ShellAction::Quit => return Ok(false),
         }
         Ok(true)
@@ -215,46 +218,6 @@ impl ShellState {
             self.renderer.push_history(&complete)?;
         }
         Ok(())
-    }
-
-    fn run_stream_command(&mut self, line: &str) -> Result<bool, Box<dyn Error>> {
-        if line == "/password" {
-            self.secret = true;
-            self.composer.set_sensitive(true);
-            self.status = "password input (masked)".to_owned();
-            return Ok(true);
-        }
-
-        if line == "/stream" {
-            for chunk in [
-                "Hello ",
-                "from ",
-                "the in-memory connection.\n",
-                "Partial tail stays live.",
-            ] {
-                self.apply_stream_chunk(chunk)?;
-            }
-            self.status = "demo stream: partial tail live".to_owned();
-            return Ok(true);
-        }
-
-        if let Some(rest) = line.strip_prefix("/stream ") {
-            match rest.trim().parse::<usize>() {
-                Ok(count) if count > 0 => {
-                    let requested = count;
-                    let count = count.min(MAX_BULK_LINES);
-                    self.apply_stream_chunk(&bulk_text(count))?;
-                    self.status = format!(
-                        "bulk stream: {count} lines{}",
-                        if requested > count { " (capped)" } else { "" }
-                    );
-                }
-                _ => self.status = "usage: /stream [count]".to_owned(),
-            }
-            return Ok(true);
-        }
-
-        Ok(false)
     }
 
     fn push_text(&mut self, text: &str) -> Result<(), Box<dyn Error>> {
@@ -320,9 +283,9 @@ async fn run_loop<C, E>(
     connection: &mut C,
 ) -> Result<(), Box<dyn Error>>
 where
-    C: MudConnection,
+    C: MudConnection<Event = ConnectionEvent>,
     C::Error: Error + 'static,
-    E: MudEngine<Event = C::Event, Action = ShellAction>,
+    E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
     let mut dirty = true;
     let mut running = true;
@@ -344,7 +307,7 @@ where
 
         match wake {
             Wake::Connection(Some(event)) => {
-                for action in engine.apply(event) {
+                for action in engine.apply(EngineEvent::Connection(event)) {
                     if !state.apply(action)? {
                         running = false;
                         break;
@@ -433,13 +396,31 @@ where
                                 }
                                 KeyCode::Enter => {
                                     if state.secret {
-                                        let password = state.composer.take();
+                                        let mut password = state.composer.take();
                                         state.composer.set_sensitive(false);
                                         state.secret = false;
                                         state.server_prompt = None;
-                                        state.status = "password sent".to_owned();
-                                        submitted = Some(password);
-                                        secret_submitted = true;
+
+                                        let mut send_secret = false;
+                                        for action in engine.apply(EngineEvent::SecretInput) {
+                                            match action {
+                                                ShellAction::SubmitSecret => send_secret = true,
+                                                ShellAction::SubmitInput(_) => {}
+                                                other => {
+                                                    if !state.apply(other)? {
+                                                        running = false;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if running && send_secret {
+                                            state.status = "password sent".to_owned();
+                                            submitted = Some(password);
+                                            secret_submitted = true;
+                                        } else {
+                                            password.zeroize();
+                                        }
                                         break;
                                     }
 
@@ -452,16 +433,29 @@ where
                                     state.history.record(&line);
                                     state.push_text(&format!("\x1b[36m>\x1b[0m {line}"))?;
 
-                                    if line == "/quit" {
-                                        running = false;
+                                    let mut send_input = None;
+                                    for action in engine.apply(EngineEvent::Input(line)) {
+                                        match action {
+                                            ShellAction::SubmitInput(text) => {
+                                                send_input = Some(text);
+                                            }
+                                            ShellAction::SubmitSecret => {}
+                                            other => {
+                                                if !state.apply(other)? {
+                                                    running = false;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if !running {
                                         break;
                                     }
-                                    if state.run_stream_command(&line)? {
-                                        continue;
+                                    if let Some(line) = send_input {
+                                        submitted = Some(line);
+                                        break;
                                     }
-
-                                    submitted = Some(line);
-                                    break;
+                                    continue;
                                 }
                                 _ => {}
                             }
@@ -491,14 +485,6 @@ where
     }
 
     Ok(())
-}
-
-fn bulk_text(count: usize) -> String {
-    let mut text = String::with_capacity(count * 32);
-    for index in 0..count {
-        let _ = writeln!(text, "stream {index:05} | bulk scroll test");
-    }
-    text
 }
 
 fn help_lines() -> Vec<String> {
@@ -544,14 +530,6 @@ impl Drop for TerminalGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bulk_text_generates_requested_lines() {
-        let text = bulk_text(500);
-        assert_eq!(text.lines().count(), 500);
-        assert!(text.starts_with("stream 00000 | bulk scroll test\n"));
-        assert!(text.ends_with("stream 00499 | bulk scroll test\n"));
-    }
 
     #[tokio::test]
     async fn in_memory_connection_echoes() {

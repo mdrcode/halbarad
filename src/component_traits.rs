@@ -72,7 +72,7 @@ pub trait MudEngine {
 /// the engine and connection; it does not implement protocol or game semantics.
 pub trait UserInterface {
     type Connection: MudConnection;
-    type Engine: MudEngine<Event = <Self::Connection as MudConnection>::Event>;
+    type Engine: MudEngine;
     type Error;
 
     /// Run the interface until shutdown.

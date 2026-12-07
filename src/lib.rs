@@ -12,7 +12,7 @@ pub mod telnet;
 
 pub use component_traits::*;
 pub use engine::{EchoMode, SessionEngine};
-pub use events::ConnectionEvent;
+pub use events::{ConnectionEvent, EngineEvent};
 pub use shell::{InMemoryConnection, ShellAction, TerminalShell};
 pub use tcp::TcpConnection;
 pub use telnet::TelnetConnection;

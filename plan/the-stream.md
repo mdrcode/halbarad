@@ -201,7 +201,8 @@ Implemented:
   engine-action vocabulary.
 - `InMemoryConnection` remains the local demo transport.
 - `SessionEngine` is the stateful session/action engine: it owns readiness,
-  ECHO/SGA mode, password-prompt policy, and GMCP status, and emits
+  ECHO/SGA mode, password-prompt policy, GMCP/MSDP/MSSP state, and local
+  input/submit policy (`/password`, `/stream`, `/quit`), and emits
   `ShellAction`s. Room/chat/game semantics remain future work.
 - `TcpConnection` is a plain-text CRLF line adapter.
 - `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
@@ -382,3 +383,6 @@ deferred until the simple spike proves where it breaks.
   status events. MCCP3 is client-to-server and remains queued as B-019.
 - **2026-12-06** — Added typed MSDP (scalars/tables/arrays/value lists) and MSSP
   parsing; `SessionEngine` stores decoded extension state and reports summaries.
+- **2026-12-06** — Moved local input policy into `SessionEngine`: `/password`,
+  `/stream`, `/quit`, normal submissions, and secret submission are engine
+  actions. PTY check confirmed echo, stream, masked secret, and quit paths.
