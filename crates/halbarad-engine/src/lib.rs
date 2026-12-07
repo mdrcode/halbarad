@@ -5,10 +5,12 @@
 
 pub mod actions;
 pub mod events;
+pub mod gmcp;
 pub mod session;
 pub mod traits;
 
 pub use actions::{ShellAction, StatusEvent};
 pub use events::{EngineEvent, PromptEchoPolicy};
+pub use gmcp::{CharStatusVars, CharVitals};
 pub use session::{EchoMode, SessionEngine};
 pub use traits::MudEngine;

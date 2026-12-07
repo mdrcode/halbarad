@@ -26,6 +26,8 @@ pub enum TelnetEvent {
     Charset { encoding: CharacterEncoding },
     /// MCCP compression started or stopped.
     Compression { enabled: bool, option: TelnetOption },
+    /// GMCP negotiation completed and the client handshake was sent.
+    GmcpReady,
     /// Protocol-level error surfaced by a session layer.
     Error(String),
     /// Bytes the session wants written back to the peer.

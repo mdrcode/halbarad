@@ -14,6 +14,10 @@ pub struct ShellConfig {
     pub busy_frames: Vec<String>,
     /// Fixed display width reserved for the busy indicator.
     pub busy_width: usize,
+    /// Template for the current GMCP ping label. Empty hides it.
+    pub ping_template: String,
+    /// Template for the GMCP vitals HUD. Empty hides it.
+    pub vitals_template: String,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
     /// Command names offered as local completion candidates.
@@ -34,6 +38,8 @@ impl Default for ShellConfig {
                 .map(str::to_owned)
                 .collect(),
             busy_width: 4,
+            ping_template: "\x1b[2m{ping}\x1b[0m".to_owned(),
+            vitals_template: "\x1b[2mHP {hp}  Mana {mana}  MV {mp}\x1b[0m".to_owned(),
             compound_delimiter: ';',
             completions: ["/password", "/prompt-echo", "/quit"]
                 .into_iter()

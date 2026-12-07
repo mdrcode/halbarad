@@ -26,9 +26,9 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-019 | MCCP3 client-to-server compression | done | P2 | B-004 | Compresses all outgoing Telnet bytes after handshake; server-requested stop supported; no UI-initiated Z_FINISH. |
 | B-005 | Typed MSDP/MSSP decoding | done | P1 | — | MSDP scalars/tables/arrays/value lists and MSSP repeated variables; `SessionEngine` stores decoded state. |
 | B-026 | GMCP Core handshake and Goodbye | done | P1 | — | Client sends spec-shaped `Core.Hello` and `Core.Supports.Set ["Core 1"]`; server `Core.Goodbye` is decoded and shown. |
-| B-027 | GMCP Core liveness | queued | P2 | B-026 | Periodic `Core.KeepAlive` and client-initiated `Core.Ping` with last observed RTT. |
-| B-028 | GMCP dynamic support lists | queued | P2 | B-026 | `Core.Supports.Add` / `Remove`, package version registry, and lifecycle for pluggable modules. |
-| B-029 | GMCP gameplay packages | queued | P1 | B-028 | Decode and surface `Char`, `Room`, `Comm`, and related packages; advertise only implemented modules. |
+| B-027 | GMCP Core liveness | done | P2 | B-026 | Engine sends `Core.KeepAlive` every 60s and `Core.Ping` after a 1s grace, then retries every 10s; replies update RTT and feed a configurable chrome ping label. Direct MUME replies; the MMapper proxy currently drops `Core.Ping`. |
+| B-028 | GMCP dynamic support lists | queued | P2 | B-026 | Package/version registry and settable `Core.Supports.Set` list are in place. Runtime `Core.Supports.Add` / `Remove` wire changes and module lifecycle remain. |
+| B-029 | GMCP gameplay packages | active | P1 | B-028 | `Char.Vitals` and `Char.StatusVars` decode into engine state; vitals render in the chrome. Advertise `Core 1`/`Char 1`; `Room` and `Comm` remain. |
 | B-030 | Extract input model from renderer | done | P2 | — | `halbarad-input` owns `Composer`, `ComposerView`, `InputHistory`, `LiveCursor`, and text metrics; renderer and shell consume it without a cycle. |
 | B-031 | Move raw key encoding into shell | done | P2 | B-030 | `character_input` now lives beside `keymap`; renderer no longer exports terminal key bytes. |
 | B-032 | Split ShellState by responsibility | done | P2 | B-031 | `ShellState` now groups `InputState` and `DisplayState`; prompt tracking lives in `prompt.rs`, ready for completion and macro work. |
@@ -39,6 +39,9 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-037 | Input macros | queued | P2 | B-030 | Expand configured macros before compound splitting and engine submission. |
 | B-038 | Configurable keymaps | queued | P2 | B-031 | Data-driven bindings for edit, history, submit, and navigation actions. |
 | B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |
+| B-040 | GMCP disable lifecycle | queued | P2 | B-028 | Handle `WONT GMCP`: clear engine readiness/timers and stop no-op liveness sends. |
+| B-041 | Ping placeholder | queued | P2 | B-027 | Show a `ping --` placeholder once GMCP is ready, before the first reply. |
+| B-042 | MMapper GMCP relay compatibility | blocked | P2 | — | Local MMapper proxy accepts negotiation and handshake but does not relay `Core.Ping`; direct MUME works. Needs an MMapper fix or a direct-connection mode. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |

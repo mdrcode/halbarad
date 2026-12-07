@@ -10,7 +10,7 @@ use halbarad_renderer::{
 
 use super::stream::StreamBuffer;
 
-use halbarad_engine::{PromptEchoPolicy, ShellAction};
+use halbarad_engine::{CharVitals, PromptEchoPolicy, ShellAction, StatusEvent};
 
 use super::config::{ShellConfig, expand_template};
 use super::keymap::InputAction;
@@ -44,6 +44,8 @@ pub(super) struct DisplayState {
     ready: bool,
     busy_frame: usize,
     busy_ticks: u8,
+    ping_rtt: Option<u64>,
+    vitals: Option<CharVitals>,
     last_transcript_blank: bool,
 }
 
@@ -52,6 +54,7 @@ pub(super) struct ShellState {
     config: ShellConfig,
     pub(super) input: InputState,
     pub(super) display: DisplayState,
+    pub(super) pending_gmcp: Vec<String>,
 }
 
 impl ShellState {
@@ -75,8 +78,11 @@ impl ShellState {
                 ready: true,
                 busy_frame: 0,
                 busy_ticks: 0,
+                ping_rtt: None,
+                vitals: None,
                 last_transcript_blank: false,
             },
+            pending_gmcp: Vec::new(),
             config,
         })
     }
@@ -128,7 +134,14 @@ impl ShellState {
                     self.push_history_lines(remaining)?;
                 }
             }
+            ShellAction::Status(StatusEvent::Ping(rtt)) => {
+                self.display.ping_rtt = Some(rtt);
+            }
+            ShellAction::Vitals(vitals) => {
+                self.display.vitals = Some(vitals);
+            }
             ShellAction::Status(status) => self.display.status = format_status(status),
+            ShellAction::SendGmcp(message) => self.pending_gmcp.push(message),
             ShellAction::SubmitInput(_) | ShellAction::SubmitSecret => {}
             ShellAction::Quit => return Ok(false),
         }
@@ -360,6 +373,23 @@ impl ShellState {
         self.expand(&self.config.input_leader)
     }
 
+    pub(super) fn take_gmcp(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_gmcp)
+    }
+
+    fn ping_text(&self) -> Option<String> {
+        self.display
+            .ping_rtt
+            .map(|rtt| ping_label(&self.config.ping_template, rtt))
+    }
+
+    fn vitals_text(&self) -> Option<String> {
+        self.display
+            .vitals
+            .as_ref()
+            .map(|vitals| vitals_label(&self.config.vitals_template, vitals))
+    }
+
     pub(super) fn split_input(&self, line: &str) -> Vec<String> {
         split_compound_input(line, self.config.compound_delimiter)
     }
@@ -403,14 +433,29 @@ impl ShellState {
         let completion = self.input.completion.as_ref().map(completion_line);
         let status = self.status_text();
         let top = &self.config.chrome.top;
+        let top_center = self.expand(&top.center);
+        let mut top_right = self.expand(&top.right);
+        if let Some(ping) = self.ping_text().filter(|ping| !ping.is_empty()) {
+            if !top_right.is_empty() {
+                top_right.push(' ');
+            }
+            top_right.push_str(&ping);
+        }
         let top = RuleChrome {
             fill: top.fill.clone(),
             left: self.expand(&top.left),
-            center: self.expand(&top.center),
-            right: self.expand(&top.right),
+            center: top_center,
+            right: top_right,
             style: top.style.clone(),
         };
         let bottom = self.config.chrome.bottom.as_ref().map(|bottom| {
+            let mut left = self.expand(&bottom.left);
+            if let Some(vitals) = self.vitals_text().filter(|vitals| !vitals.is_empty()) {
+                if !left.is_empty() {
+                    left.push(' ');
+                }
+                left.push_str(&vitals);
+            }
             let mut right = self.expand(&bottom.right);
             if let Some(indicator) = self.busy_indicator() {
                 if !right.is_empty() {
@@ -420,7 +465,7 @@ impl ShellState {
             }
             RuleChrome {
                 fill: bottom.fill.clone(),
-                left: self.expand(&bottom.left),
+                left,
                 center: self.expand(&bottom.center),
                 right,
                 style: bottom.style.clone(),
@@ -457,6 +502,27 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     }
     line.push_str(input);
     line
+}
+
+fn vitals_label(template: &str, vitals: &CharVitals) -> String {
+    let hp = stat(vitals.hp, vitals.maxhp, vitals.hp_text.as_deref());
+    let mana = stat(vitals.mana, vitals.maxmana, vitals.mana_text.as_deref());
+    let mp = stat(vitals.mp, vitals.maxmp, vitals.mp_text.as_deref());
+    expand_template(template, &[("hp", &hp), ("mana", &mana), ("mp", &mp)])
+}
+
+fn stat(value: Option<u32>, max: Option<u32>, text: Option<&str>) -> String {
+    if let Some(text) = text {
+        return text.to_owned();
+    }
+    let value = value.map_or_else(|| "?".to_owned(), |value| value.to_string());
+    let max = max.map_or_else(|| "?".to_owned(), |max| max.to_string());
+    format!("{value}/{max}")
+}
+
+fn ping_label(template: &str, rtt: u64) -> String {
+    let ping = format!("ping {rtt} ms");
+    expand_template(template, &[("ping", &ping)])
 }
 
 fn completion_line(completion: &Completion) -> String {
@@ -525,6 +591,30 @@ mod tests {
         );
         assert_eq!(split_compound_input("say hi", ';'), ["say hi"]);
         assert!(split_compound_input(" ; ", ';').is_empty());
+    }
+
+    #[test]
+    fn vitals_labels_use_inexact_fallbacks() {
+        let vitals = CharVitals {
+            hp: Some(71),
+            maxhp: Some(100),
+            mana_text: Some("fine".to_owned()),
+            mp: Some(121),
+            maxmp: Some(121),
+            ..CharVitals::default()
+        };
+        assert_eq!(
+            vitals_label("HP {hp}  Mana {mana}  MV {mp}", &vitals),
+            "HP 71/100  Mana fine  MV 121/121"
+        );
+    }
+
+    #[test]
+    fn ping_labels_use_the_configured_template() {
+        assert_eq!(
+            ping_label("\x1b[2m{ping}\x1b[0m", 42),
+            "\x1b[2mping 42 ms\x1b[0m"
+        );
     }
 
     #[test]

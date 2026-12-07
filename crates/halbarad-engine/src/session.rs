@@ -6,6 +6,14 @@ use halbarad_connection::telnet::gmcp;
 use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
 use crate::events::{EngineEvent, PromptEchoPolicy};
+use crate::gmcp::{
+    CHAR_STATUS_VARS, CHAR_VITALS, CharStatusVars, CharVitals, parse_char_status_vars,
+    parse_char_vitals,
+};
+
+const KEEPALIVE_INTERVAL_MS: u64 = 60_000;
+const PING_INITIAL_DELAY_MS: u64 = 1_000;
+const PING_INTERVAL_MS: u64 = 10_000;
 
 /// Stateful connection/session engine.
 ///
@@ -20,6 +28,14 @@ pub struct SessionEngine {
     secret_from_prompt: bool,
     character_mode: bool,
     gmcp_package: Option<String>,
+    gmcp_ready: bool,
+    now_ms: u64,
+    keepalive_at: Option<u64>,
+    ping_at: Option<u64>,
+    ping_sent_at: Option<u64>,
+    last_ping_ms: Option<u64>,
+    vitals: Option<CharVitals>,
+    status_vars: Option<CharStatusVars>,
     msdp: Option<msdp::Msdp>,
     mssp: Option<mssp::Mssp>,
     last_option: Option<TelnetOption>,
@@ -46,6 +62,18 @@ impl SessionEngine {
 
     pub fn gmcp_package(&self) -> Option<&str> {
         self.gmcp_package.as_deref()
+    }
+
+    pub fn last_ping_ms(&self) -> Option<u64> {
+        self.last_ping_ms
+    }
+
+    pub fn vitals(&self) -> Option<&CharVitals> {
+        self.vitals.as_ref()
+    }
+
+    pub fn status_vars(&self) -> Option<&CharStatusVars> {
+        self.status_vars.as_ref()
     }
 
     pub fn msdp(&self) -> Option<&msdp::Msdp> {
@@ -75,6 +103,7 @@ impl MudEngine for SessionEngine {
                 self.ready = false;
                 vec![ShellAction::Readiness(false), ShellAction::SubmitSecret]
             }
+            EngineEvent::Tick(now) => self.tick(now),
         }
     }
 }
@@ -131,10 +160,7 @@ impl SessionEngine {
             }
             ConnectionEvent::Ready => {
                 self.ready = true;
-                vec![
-                    ShellAction::Readiness(true),
-                    ShellAction::Status(StatusEvent::ServerReady),
-                ]
+                vec![ShellAction::Readiness(true)]
             }
             ConnectionEvent::Echo { enabled, sga } => {
                 self.echo = Some(EchoMode { enabled, sga });
@@ -176,13 +202,40 @@ impl SessionEngine {
                     ]
                 }
             }
+            ConnectionEvent::GmcpReady => {
+                self.gmcp_ready = true;
+                self.keepalive_at = None;
+                self.ping_at = None;
+                self.ping_sent_at = None;
+                vec![ShellAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
+            }
             ConnectionEvent::Subnegotiation { option, payload } => {
                 self.last_option = Some(option);
                 if option == TelnetOption::Gmcp
                     && let Some(message) = gmcp::parse(&payload)
                 {
                     self.gmcp_package = Some(message.package.to_owned());
-                    if message.package == gmcp::core::GOODBYE {
+                    if message.package.eq_ignore_ascii_case(gmcp::core::PING) {
+                        let Some(sent_at) = self.ping_sent_at.take() else {
+                            return Vec::new();
+                        };
+                        let rtt = self.now_ms.saturating_sub(sent_at);
+                        self.last_ping_ms = Some(rtt);
+                        return vec![ShellAction::Status(StatusEvent::Ping(rtt))];
+                    }
+                    if message.package.eq_ignore_ascii_case(CHAR_VITALS)
+                        && let Some(vitals) = parse_char_vitals(message.json)
+                    {
+                        self.vitals = Some(vitals.clone());
+                        return vec![ShellAction::Vitals(vitals)];
+                    }
+                    if message.package.eq_ignore_ascii_case(CHAR_STATUS_VARS)
+                        && let Some(status_vars) = parse_char_status_vars(message.json)
+                    {
+                        self.status_vars = Some(status_vars);
+                        return Vec::new();
+                    }
+                    if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
                         let reason = gmcp::core::goodbye_reason(message.json)
                             .unwrap_or_else(|| message.json.trim_matches('"').to_owned());
                         let mut actions = Vec::new();
@@ -226,6 +279,37 @@ impl SessionEngine {
         }
     }
 
+    fn tick(&mut self, now: u64) -> Vec<ShellAction> {
+        self.now_ms = now;
+        if !self.gmcp_ready {
+            return Vec::new();
+        }
+
+        let mut actions = Vec::new();
+        match self.keepalive_at {
+            None => {
+                self.keepalive_at = Some(now.saturating_add(KEEPALIVE_INTERVAL_MS));
+            }
+            Some(at) if now >= at => {
+                actions.push(ShellAction::SendGmcp(gmcp::core::keepalive()));
+                self.keepalive_at = Some(now.saturating_add(KEEPALIVE_INTERVAL_MS));
+            }
+            Some(_) => {}
+        }
+        match self.ping_at {
+            None => {
+                self.ping_at = Some(now.saturating_add(PING_INITIAL_DELAY_MS));
+            }
+            Some(at) if now >= at => {
+                actions.push(ShellAction::SendGmcp(gmcp::core::ping(self.last_ping_ms)));
+                self.ping_sent_at = Some(now);
+                self.ping_at = Some(now.saturating_add(PING_INTERVAL_MS));
+            }
+            Some(_) => {}
+        }
+        actions
+    }
+
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
         if line == "/prompt-echo" {
             return vec![ShellAction::Status(StatusEvent::PromptEchoUsage)];
@@ -255,7 +339,6 @@ impl SessionEngine {
         self.ready = false;
         vec![
             ShellAction::Readiness(false),
-            ShellAction::Status(StatusEvent::WaitingForServer),
             ShellAction::SubmitInput(line.to_owned()),
         ]
     }
@@ -370,10 +453,7 @@ mod tests {
         assert!(!engine.is_ready());
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Ready),
-            [
-                ShellAction::Readiness(true),
-                ShellAction::Status(StatusEvent::ServerReady)
-            ]
+            [ShellAction::Readiness(true)]
         );
         assert!(engine.is_ready());
         assert_eq!(
@@ -463,13 +543,13 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Subnegotiation {
                 option: TelnetOption::Gmcp,
-                payload: b"Char.Vitals {\"hp\":100}".to_vec(),
+                payload: b"Room.Info {}".to_vec(),
             }),
             [ShellAction::Status(StatusEvent::Gmcp(
-                "Char.Vitals".to_owned()
+                "Room.Info".to_owned()
             ))]
         );
-        assert_eq!(engine.gmcp_package(), Some("Char.Vitals"));
+        assert_eq!(engine.gmcp_package(), Some("Room.Info"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
     }
 
@@ -487,6 +567,85 @@ mod tests {
             ]
         );
         assert_eq!(engine.gmcp_package(), Some("Core.Goodbye"));
+    }
+
+    #[test]
+    fn schedules_gmcp_liveness_after_ready() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady)),
+            [ShellAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
+        );
+        assert!(engine.apply(EngineEvent::Tick(0)).is_empty());
+        assert_eq!(
+            engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS)),
+            [ShellAction::SendGmcp("Core.Ping".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS + PING_INTERVAL_MS)),
+            [ShellAction::SendGmcp("Core.Ping".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS)),
+            [
+                ShellAction::SendGmcp("Core.KeepAlive".to_owned()),
+                ShellAction::SendGmcp("Core.Ping".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_ping_rtt_from_core_ping_reply() {
+        let mut engine = SessionEngine::new();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Tick(0));
+        engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS));
+        engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS + 25));
+
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: b"Core.Ping".to_vec(),
+            }),
+            [ShellAction::Status(StatusEvent::Ping(25))]
+        );
+        assert_eq!(engine.last_ping_ms(), Some(25));
+        assert_eq!(
+            engine.apply(EngineEvent::Tick(PING_INITIAL_DELAY_MS + PING_INTERVAL_MS)),
+            [ShellAction::SendGmcp("Core.Ping 25".to_owned())]
+        );
+    }
+
+    #[test]
+    fn parses_char_vitals_and_status_vars() {
+        let mut engine = SessionEngine::new();
+        let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: b"Char.Vitals {\"hp\":71,\"maxhp\":100,\"mana-string\":\"fine\",\"mp\":121}"
+                .to_vec(),
+        });
+        let [ShellAction::Vitals(vitals)] = actions.as_slice() else {
+            panic!("expected vitals");
+        };
+        assert_eq!(vitals.hp, Some(71));
+        assert_eq!(vitals.mana_text.as_deref(), Some("fine"));
+        assert_eq!(engine.vitals().and_then(|vitals| vitals.hp), Some(71));
+
+        assert!(
+            engine
+                .apply_connection(ConnectionEvent::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                    payload: b"Char.StatusVars {\"race\":\"Troll\",\"level\":12}".to_vec(),
+                })
+                .is_empty()
+        );
+        assert_eq!(
+            engine
+                .status_vars()
+                .and_then(|vars| vars.get("race"))
+                .map(String::as_str),
+            Some("Troll")
+        );
     }
 
     #[test]
@@ -532,7 +691,6 @@ mod tests {
             engine.apply(EngineEvent::Input("hello".to_owned())),
             [
                 ShellAction::Readiness(false),
-                ShellAction::Status(StatusEvent::WaitingForServer),
                 ShellAction::SubmitInput("hello".to_owned())
             ]
         );

@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::io;
 
-use super::codec::TelnetEvent;
-use super::protocol::TelnetCommand;
+use super::codec::{TelnetEvent, encode_subnegotiation};
+use super::protocol::{TelnetCommand, TelnetOption};
 use super::session::{SessionConfig, TelnetSession};
 use super::{CharacterEncoding, MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine};
 use crate::events::{ConnectionEvent, Prompt, PromptLine};
@@ -80,12 +80,18 @@ impl TelnetConnection {
                     self.events.push_back(ConnectionEvent::Ready);
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
+                    if option == TelnetOption::Gmcp {
+                        super::gmcp::trace::inbound(&payload);
+                    }
                     self.events
                         .push_back(ConnectionEvent::Subnegotiation { option, payload });
                 }
                 TelnetEvent::EchoMode { enabled, sga } => {
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
+                }
+                TelnetEvent::GmcpReady => {
+                    self.events.push_back(ConnectionEvent::GmcpReady);
                 }
                 TelnetEvent::Charset { encoding } => {
                     self.encoding = encoding;
@@ -182,6 +188,19 @@ impl MudConnection for TelnetConnection {
     async fn send_secret(&mut self, line: &str) -> Result<(), Self::Error> {
         self.prompt.clear();
         self.send_wire(line).await
+    }
+
+    async fn send_gmcp(&mut self, message: &str) -> Result<(), Self::Error> {
+        let enabled = self.session.remote_enabled().contains(&TelnetOption::Gmcp);
+        if !enabled {
+            return Ok(());
+        }
+        super::gmcp::trace::outbound(message);
+        let mut bytes = Vec::new();
+        encode_subnegotiation(TelnetOption::Gmcp, message.as_bytes(), &mut bytes);
+        let result = self.write_outgoing(&bytes).await;
+        bytes.zeroize();
+        result
     }
 
     async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {

@@ -7,3 +7,4 @@ publish = false
 
 [dependencies]
 halbarad-connection = { path = "../halbarad-connection" }
+serde_json.workspace = true

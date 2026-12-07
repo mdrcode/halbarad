@@ -46,4 +46,6 @@ pub enum EngineEvent {
     Input(String),
     /// A submitted secret was produced; the contents stay in the shell.
     SecretInput,
+    /// Monotonic shell time in milliseconds.
+    Tick(u64),
 }

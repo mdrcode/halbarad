@@ -1,7 +1,7 @@
 # Seams
 
 **Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
-editing/history/paste/undo, grapheme-aware display/editing, input completion, character-at-a-time mode, stream buffering,
+editing/history/paste/undo, grapheme-aware display/editing, input completion, GMCP liveness/ping chrome, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic Telnet shell implemented
 **Last updated:** 2026-12-07
 **Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
@@ -229,7 +229,9 @@ Implemented:
 - `halbarad-engine` owns `SessionEngine`, `ShellAction`, engine events, and the
   `MudEngine` port. `SessionEngine` owns readiness, ECHO/SGA mode, password-prompt
   policy, GMCP/MSDP/MSSP state, and real local input/submit policy (`/password`,
-  `/prompt-echo`, `/quit`). Room/chat/game semantics remain future work.
+  `/prompt-echo`, `/quit`). It sends GMCP `Core.KeepAlive` every 60s and
+  `Core.Ping` every 10s after negotiation, tracks ping RTT, and exposes it
+  through typed status actions. Room/chat/game semantics remain future work.
 - `halbarad-connection` owns `MudConnection` and `TelnetConnection`. Its `telnet` submodule contains the protocol core:
   fragmented IAC parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers,
   MCCP2/3, CHARSET, prompt assembly, and raw extension delivery.
@@ -488,5 +490,9 @@ deferred until the simple spike proves where it breaks.
   selectors, skin tones, ZWJ families, and flags.
 - **2026-12-07** — Added input completion: local commands and history words,
   Tab cycling, Esc cancellation, and a dock candidate row.
+- **2026-12-07** — Added GMCP Core liveness: negotiation-ready event, outbound
+  GMCP, KeepAlive/Ping timers, RTT tracking, and a dim chrome ping label.
+- **2026-12-07** — Added a GMCP package registry advertising `Core 1` + `Char 1`,
+  typed `Char.Vitals`/`Char.StatusVars` decoding, and a configurable vitals HUD.
 - **2026-12-07** — Added readline word-editing aliases: Alt/Ctrl-Backspace,
   Alt-D, Alt/Ctrl-Delete, Alt-B/F, and Alt-Left/Right.

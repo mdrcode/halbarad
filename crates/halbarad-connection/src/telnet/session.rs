@@ -65,6 +65,7 @@ pub struct TelnetSession {
     outgoing_mccp3: bool,
     charset: CharacterEncoding,
     charset_pending: bool,
+    gmcp: gmcp::Registry,
 }
 
 impl TelnetSession {
@@ -82,6 +83,7 @@ impl TelnetSession {
             outgoing_mccp3: false,
             charset: CharacterEncoding::Utf8,
             charset_pending: false,
+            gmcp: gmcp::Registry::default(),
         }
     }
 
@@ -232,6 +234,9 @@ impl TelnetSession {
         option: TelnetOption,
         events: &mut Vec<TelnetEvent>,
     ) {
+        if option == TelnetOption::Gmcp {
+            gmcp::trace::negotiation("IN", &format!("{command:?} {}", option.name()));
+        }
         if option == TelnetOption::Echo {
             self.handle_echo(command, events);
             return;
@@ -277,12 +282,15 @@ impl TelnetSession {
             Negotiation::Will => {
                 if self.config.offer_remote.contains(&option) {
                     let newly_enabled = self.remote_enabled.insert(option);
-                    if newly_enabled && !self.remote_offered.contains(&option) {
-                        self.remote_offered.insert(option);
-                        send_negotiation(Negotiation::Do, option, events);
-                    }
-                    if newly_enabled && option == TelnetOption::Gmcp {
-                        send_gmcp_handshake(events);
+                    // A proxy can reset its user-side Telnet state after our initial
+                    // offer, so acknowledge every WILL rather than only the first.
+                    self.remote_offered.insert(option);
+                    send_negotiation(Negotiation::Do, option, events);
+                    if option == TelnetOption::Gmcp {
+                        send_gmcp_handshake(&self.gmcp, events);
+                        if newly_enabled {
+                            events.push(TelnetEvent::GmcpReady);
+                        }
                     }
                     if newly_enabled && option == TelnetOption::SuppressGoAhead {
                         self.emit_echo_mode(events);
@@ -500,19 +508,25 @@ impl TelnetSession {
 }
 
 fn send_negotiation(command: Negotiation, option: TelnetOption, events: &mut Vec<TelnetEvent>) {
+    if option == TelnetOption::Gmcp {
+        gmcp::trace::negotiation("OUT", &format!("{command:?} {}", option.name()));
+    }
     let mut bytes = Vec::new();
     encode_negotiation(command, option, &mut bytes);
     events.push(TelnetEvent::Send(bytes));
 }
 
 fn send_subnegotiation(option: TelnetOption, payload: &[u8], events: &mut Vec<TelnetEvent>) {
+    if option == TelnetOption::Gmcp {
+        gmcp::trace::outbound(&String::from_utf8_lossy(payload));
+    }
     let mut bytes = Vec::new();
     encode_subnegotiation(option, payload, &mut bytes);
     events.push(TelnetEvent::Send(bytes));
 }
 
-fn send_gmcp_handshake(events: &mut Vec<TelnetEvent>) {
-    for payload in gmcp::core::handshake(env!("CARGO_PKG_VERSION")) {
+fn send_gmcp_handshake(registry: &gmcp::Registry, events: &mut Vec<TelnetEvent>) {
+    for payload in gmcp::core::handshake(env!("CARGO_PKG_VERSION"), registry) {
         send_subnegotiation(TelnetOption::Gmcp, payload.as_bytes(), events);
     }
 }
@@ -662,6 +676,7 @@ mod tests {
         let mut session = TelnetSession::new(SessionConfig::default());
         let events = session.feed(&[255, 251, 201]); // IAC WILL GMCP
         assert!(session.remote_enabled().contains(&TelnetOption::Gmcp));
+        assert!(events.contains(&TelnetEvent::GmcpReady));
 
         let mut codec = TelnetCodec::new();
         let mut decoded = Vec::new();
@@ -691,8 +706,47 @@ mod tests {
                     env!("CARGO_PKG_VERSION")
                 )
                 .as_bytes(),
-                b"Core.Supports.Set [\"Core 1\"]"
+                b"Core.Supports.Set [\"Core 1\",\"Char 1\"]"
             ]
+        );
+    }
+
+    #[test]
+    fn acknowledges_repeated_gmcp_wills_and_resends_supports() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        session.start();
+        let first = session.feed(&[255, 251, 201]); // IAC WILL GMCP
+        let second = session.feed(&[255, 251, 201]); // duplicate WILL after proxy reset
+
+        let mut codec = TelnetCodec::new();
+        let mut decoded = Vec::new();
+        codec.feed(&sent_bytes(&first), &mut decoded);
+        codec.feed(&sent_bytes(&second), &mut decoded);
+        assert_eq!(
+            decoded
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    TelnetEvent::Negotiation {
+                        command: Negotiation::Do,
+                        option: TelnetOption::Gmcp
+                    }
+                ))
+                .count(),
+            2
+        );
+        assert_eq!(
+            decoded
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    TelnetEvent::Subnegotiation {
+                        option: TelnetOption::Gmcp,
+                        payload,
+                    } if payload.starts_with(b"Core.Supports.Set")
+                ))
+                .count(),
+            2
         );
     }
 

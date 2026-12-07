@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::io::{self, Write};
 use std::marker::PhantomData;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use halbarad_renderer::TerminalGuard;
@@ -98,6 +98,7 @@ where
     let mut dirty = true;
     let mut running = true;
     let mut reported_size = None;
+    let started = Instant::now();
     let mut ticker = interval(Duration::from_millis(25));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
@@ -135,9 +136,22 @@ where
                     }
                     dirty = true;
                 }
+                flush_gmcp(state, connection).await?;
             }
             Wake::Connection(None) => running = false,
             Wake::Tick => {
+                let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                for action in engine.apply(EngineEvent::Tick(elapsed_ms)) {
+                    if !state.apply(action)? {
+                        running = false;
+                        break;
+                    }
+                    dirty = true;
+                }
+                flush_gmcp(state, connection).await?;
+                if !running {
+                    break;
+                }
                 if state.tick_busy() {
                     dirty = true;
                 }
@@ -238,10 +252,22 @@ where
                     line.zeroize();
                     result?;
                 }
+                flush_gmcp(state, connection).await?;
             }
         }
     }
 
+    Ok(())
+}
+
+async fn flush_gmcp<C>(state: &mut ShellState, connection: &mut C) -> Result<(), Box<dyn Error>>
+where
+    C: MudConnection<Event = ConnectionEvent>,
+    C::Error: Error + 'static,
+{
+    for message in state.take_gmcp() {
+        connection.send_gmcp(&message).await?;
+    }
     Ok(())
 }
 

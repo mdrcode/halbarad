@@ -24,6 +24,10 @@ impl MudConnection for MockConnection {
         Ok(())
     }
 
+    async fn send_gmcp(&mut self, _message: &str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     async fn next_event(&mut self) -> Option<Self::Event> {
         None
     }

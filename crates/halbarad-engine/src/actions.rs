@@ -2,17 +2,17 @@ use halbarad_connection::telnet::{CharacterEncoding, TelnetOption};
 use halbarad_connection::{Prompt, PromptLine};
 
 use crate::events::PromptEchoPolicy;
+use crate::gmcp::CharVitals;
 
 /// Typed engine status. The shell owns the user-facing wording.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusEvent {
-    ServerReady,
-    WaitingForServer,
     ServerClosing,
     EchoMasked,
     EchoCharacter,
     EchoClient,
     Gmcp(String),
+    Ping(u64),
     Msdp { variables: usize },
     MsdpMalformed,
     Mssp { variables: usize },
@@ -45,6 +45,10 @@ pub enum ShellAction {
     SubmitInput(String),
     /// Send the shell's current secret input.
     SubmitSecret,
+    /// Send a GMCP package message.
+    SendGmcp(String),
+    /// Updated character vitals from GMCP.
+    Vitals(CharVitals),
     Status(StatusEvent),
     Quit,
 }

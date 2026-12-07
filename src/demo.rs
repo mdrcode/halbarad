@@ -46,6 +46,10 @@ impl MudConnection for InMemoryConnection {
         Ok(())
     }
 
+    async fn send_gmcp(&mut self, _message: &str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     async fn next_event(&mut self) -> Option<Self::Event> {
         if let Some(event) = self.events.pop_front() {
             Some(event)

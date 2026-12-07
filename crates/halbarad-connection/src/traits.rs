@@ -32,6 +32,10 @@ pub trait MudConnection {
     /// escaping and any outgoing compression.
     fn send_bytes(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
+    /// Send a GMCP package message. The connection owns Telnet framing and
+    /// outgoing compression.
+    fn send_gmcp(&mut self, message: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
     /// Send a line that must not be echoed back by the adapter.
     ///
     /// A connection may still transmit it; this exists so local/demo adapters

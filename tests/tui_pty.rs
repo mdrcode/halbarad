@@ -111,6 +111,73 @@ fn tab_completes_local_commands() -> termlens::Result<()> {
 }
 
 #[test]
+fn gmcp_ping_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(&[255, 251, 201]).unwrap(); // WILL GMCP
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 512];
+        let deadline = Instant::now() + StdDuration::from_secs(5);
+        while Instant::now() < deadline {
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    bytes.extend_from_slice(&buffer[..read]);
+                    if bytes.windows(b"Core.Ping".len()).any(|w| w == b"Core.Ping") {
+                        let vitals = b"Char.Vitals {\"hp\":71,\"maxhp\":100,\"mana\":90,\"maxmana\":100,\"mp\":121,\"maxmp\":121}";
+                        socket.write_all(&[255, 250, 201]).unwrap();
+                        socket.write_all(vitals).unwrap();
+                        socket.write_all(&[255, 240]).unwrap();
+                        socket
+                            .write_all(&[
+                                255, 250, 201, b'C', b'o', b'r', b'e', b'.', b'P', b'i', b'n',
+                                b'g', 255, 240,
+                            ])
+                            .unwrap();
+                        thread::sleep(StdDuration::from_millis(500));
+                        break;
+                    }
+                }
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+    });
+
+    let endpoint = address.to_string();
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("ping "))?;
+    terminal.wait_until(|screen| screen.contains("HP 71/100"))?;
+    let text = terminal.screen().full_text();
+    assert!(text.contains("ping "));
+    assert!(text.contains("Mana 90/100"));
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
+    Ok(())
+}
+
+#[test]
 fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
