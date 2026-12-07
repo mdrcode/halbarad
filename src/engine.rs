@@ -18,6 +18,7 @@ const MAX_BULK_LINES: usize = 100_000;
 pub struct SessionEngine {
     ready: bool,
     echo: Option<EchoMode>,
+    secret: bool,
     gmcp_package: Option<String>,
     msdp: Option<msdp::Msdp>,
     mssp: Option<mssp::Mssp>,
@@ -68,7 +69,10 @@ impl MudEngine for SessionEngine {
         match event {
             EngineEvent::Connection(event) => self.apply_connection(event),
             EngineEvent::Input(line) => self.apply_input(&line),
-            EngineEvent::SecretInput => vec![ShellAction::SubmitSecret],
+            EngineEvent::SecretInput => {
+                self.secret = false;
+                vec![ShellAction::SubmitSecret]
+            }
         }
     }
 }
@@ -79,7 +83,8 @@ impl SessionEngine {
             ConnectionEvent::Line(line) => {
                 self.ready = false;
                 let mut actions = vec![ShellAction::ClearPrompt, ShellAction::Print(line.clone())];
-                if is_secret_prompt(&line) {
+                if is_secret_prompt(&line) && !self.secret {
+                    self.secret = true;
                     actions.push(ShellAction::Secret(true));
                 }
                 actions
@@ -87,7 +92,13 @@ impl SessionEngine {
             ConnectionEvent::Prompt(prompt) => {
                 let mut actions = vec![ShellAction::Prompt(prompt.clone())];
                 if is_secret_prompt(&prompt) {
-                    actions.push(ShellAction::Secret(true));
+                    if !self.secret {
+                        self.secret = true;
+                        actions.push(ShellAction::Secret(true));
+                    }
+                } else if self.secret {
+                    self.secret = false;
+                    actions.push(ShellAction::Secret(false));
                 }
                 actions
             }
@@ -98,18 +109,21 @@ impl SessionEngine {
             ConnectionEvent::Echo { enabled, sga } => {
                 self.echo = Some(EchoMode { enabled, sga });
                 if enabled && !sga {
+                    self.secret = true;
                     vec![
                         ShellAction::Secret(true),
                         ShellAction::CharacterMode(false),
                         ShellAction::Status("server controls echo: masked input".to_owned()),
                     ]
                 } else if enabled {
+                    self.secret = false;
                     vec![
                         ShellAction::Secret(false),
                         ShellAction::CharacterMode(true),
                         ShellAction::Status("server controls echo (character mode)".to_owned()),
                     ]
                 } else {
+                    self.secret = false;
                     vec![
                         ShellAction::Secret(false),
                         ShellAction::CharacterMode(false),
@@ -151,13 +165,15 @@ impl SessionEngine {
         }
     }
 
-    fn apply_input(&self, line: &str) -> Vec<ShellAction> {
+    fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
         if line == "/password" {
-            return vec![
-                ShellAction::ClearPrompt,
-                ShellAction::Secret(true),
-                ShellAction::Status("password input (masked)".to_owned()),
-            ];
+            let mut actions = vec![ShellAction::ClearPrompt];
+            if !self.secret {
+                self.secret = true;
+                actions.push(ShellAction::Secret(true));
+            }
+            actions.push(ShellAction::Status("password input (masked)".to_owned()));
+            return actions;
         }
         if line == "/quit" {
             return vec![ShellAction::Quit];
@@ -217,6 +233,50 @@ fn is_secret_prompt(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_prompt_is_idempotent_until_a_normal_prompt() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
+            [
+                ShellAction::Prompt("Account password:".to_owned()),
+                ShellAction::Secret(true)
+            ]
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
+            [ShellAction::Prompt("Account password:".to_owned())]
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Prompt("Account>".to_owned())),
+            [
+                ShellAction::Prompt("Account>".to_owned()),
+                ShellAction::Secret(false)
+            ]
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Prompt("Account>".to_owned())),
+            [ShellAction::Prompt("Account>".to_owned())]
+        );
+    }
+
+    #[test]
+    fn secret_submission_leaves_secret_mode() {
+        let mut engine = SessionEngine::new();
+        engine.apply_connection(ConnectionEvent::Prompt("Password:".to_owned()));
+        assert_eq!(
+            engine.apply(EngineEvent::SecretInput),
+            [ShellAction::SubmitSecret]
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Prompt("Password:".to_owned())),
+            [
+                ShellAction::Prompt("Password:".to_owned()),
+                ShellAction::Secret(true)
+            ]
+        );
+    }
 
     #[test]
     fn tracks_ready_and_prompts() {

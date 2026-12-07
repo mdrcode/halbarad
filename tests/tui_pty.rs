@@ -108,7 +108,6 @@ fn character_mode_sends_raw_keys() -> termlens::Result<()> {
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration as StdDuration, Instant};
-
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let (sender, received) = mpsc::channel();
@@ -151,6 +150,52 @@ fn character_mode_sends_raw_keys() -> termlens::Result<()> {
     terminal.send_str("abc")?;
     let bytes = received.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(bytes.windows(3).any(|window| window == b"abc"));
+    assert!(terminal.wait_exit()?.success());
+    server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::Result<()> {
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration as StdDuration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (advance, wait_for_input) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let prompt = b"By what name do you wish to be known? Account password:";
+        socket.write_all(prompt).unwrap();
+        socket.write_all(&[255, 249]).unwrap(); // IAC GA
+        thread::sleep(StdDuration::from_millis(100));
+        socket.write_all(prompt).unwrap();
+        socket.write_all(&[255, 249]).unwrap(); // repaint prompt
+        let _ = wait_for_input.recv_timeout(StdDuration::from_secs(5));
+        socket.write_all(b"\r\nAccount>").unwrap();
+        socket.write_all(&[255, 249]).unwrap();
+        thread::sleep(StdDuration::from_millis(500));
+    });
+
+    let endpoint = address.to_string();
+    let mut terminal = Terminal::builder()
+        .size(100, 30)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("password>"))?;
+    terminal.send_str("abc")?;
+    terminal.wait_until(|screen| screen.contains("password> ***"))?;
+    advance.send(()).unwrap();
+    terminal.wait_until(|screen| screen.contains("Account>") && !screen.contains("password>"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
     server.join().unwrap();
     Ok(())

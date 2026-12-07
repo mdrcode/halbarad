@@ -197,6 +197,9 @@ impl ShellState {
             ShellAction::Prompt(prompt) => self.server_prompt = Some(prompt),
             ShellAction::ClearPrompt => self.server_prompt = None,
             ShellAction::Secret(enabled) => {
+                if self.secret == enabled {
+                    return Ok(true);
+                }
                 self.secret = enabled;
                 self.composer.set_sensitive(enabled);
                 self.status = if enabled {

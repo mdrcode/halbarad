@@ -415,3 +415,6 @@ deferred until the simple spike proves where it breaks.
   Telnet test that captures raw client keys.
 - **2026-12-06** — Added `runbook/compatibility-matrix.md` with the terminal
   matrix/runbook; termlens vt100 baseline passes, native rows remain manual.
+- **2026-12-06** — Fixed password state regression: repeated password prompts no
+  longer re-enter secret mode or clear typed input, and a subsequent normal
+  prompt exits masked mode. Added an auto-prompt local-Telnet regression test.
