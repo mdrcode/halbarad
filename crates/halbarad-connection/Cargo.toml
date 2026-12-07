@@ -3,10 +3,12 @@ name = "halbarad-connection"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 
 [dependencies]
 bytes = "1"
 flate2.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
 unicode-width.workspace = true
+unicode-segmentation.workspace = true
 zeroize.workspace = true

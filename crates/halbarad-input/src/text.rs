@@ -1,4 +1,5 @@
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 const RESET_STYLE: &str = "\x1b[0m";
 
@@ -12,8 +13,8 @@ pub fn display_width(text: &str) -> usize {
 
     while index < text.len() {
         let (token, end) = next_token(text, index);
-        if let Token::Char(ch) = token {
-            width += ch.width().unwrap_or(0);
+        if let Token::Text(run) = token {
+            width += run.width();
         }
         index = end;
     }
@@ -32,12 +33,14 @@ pub fn truncate_to_width(text: &str, max: usize) -> &str {
 
     while index < text.len() {
         let (token, end) = next_token(text, index);
-        if let Token::Char(ch) = token {
-            let char_width = ch.width().unwrap_or(0);
-            if width + char_width > max {
-                return &text[..index];
+        if let Token::Text(run) = token {
+            for (offset, grapheme) in run.grapheme_indices(true) {
+                let grapheme_width = grapheme.width();
+                if width + grapheme_width > max {
+                    return &text[..index + offset];
+                }
+                width += grapheme_width;
             }
-            width += char_width;
         }
         index = end;
     }
@@ -77,14 +80,18 @@ pub fn wrap_to_width(text: &str, max: usize) -> Vec<String> {
     while index < text.len() {
         let (token, end) = next_token(text, index);
         match token {
-            Token::Char(ch) => {
-                let char_width = ch.width().unwrap_or(0);
-                if width > 0 && width + char_width > max {
-                    rows.push(String::new());
-                    width = 0;
+            Token::Text(run) => {
+                for grapheme in run.graphemes(true) {
+                    let grapheme_width = grapheme.width();
+                    if width > 0 && width + grapheme_width > max {
+                        rows.push(String::new());
+                        width = 0;
+                    }
+                    rows.last_mut()
+                        .expect("rows is never empty")
+                        .push_str(grapheme);
+                    width += grapheme_width;
                 }
-                rows.last_mut().expect("rows is never empty").push(ch);
-                width += char_width;
             }
             Token::Sgr(sequence) => {
                 rows.last_mut()
@@ -113,7 +120,7 @@ pub fn wrap_to_width(text: &str, max: usize) -> Vec<String> {
 }
 
 enum Token<'a> {
-    Char(char),
+    Text(&'a str),
     Sgr(&'a str),
     Osc8(&'a str),
     Control,
@@ -122,15 +129,22 @@ enum Token<'a> {
 fn next_token(text: &str, index: usize) -> (Token<'_>, usize) {
     let bytes = text.as_bytes();
     if bytes[index] != 0x1b {
-        let ch = text[index..]
-            .chars()
-            .next()
-            .expect("valid character boundary");
-        let end = index + ch.len_utf8();
-        if ch.is_control() {
-            (Token::Control, end)
+        let mut end = index;
+        for (offset, ch) in text[index..].char_indices() {
+            if ch == '\x1b' || ch.is_control() {
+                end = index + offset;
+                break;
+            }
+            end = index + offset + ch.len_utf8();
+        }
+        if end == index {
+            let ch = text[index..]
+                .chars()
+                .next()
+                .expect("valid character boundary");
+            (Token::Control, index + ch.len_utf8())
         } else {
-            (Token::Char(ch), end)
+            (Token::Text(&text[index..end]), end)
         }
     } else if index + 1 >= bytes.len() {
         (Token::Control, bytes.len())
@@ -200,6 +214,28 @@ mod tests {
     #[test]
     fn measures_wide_characters() {
         assert_eq!(display_width("a界"), 3);
+    }
+
+    #[test]
+    fn measures_grapheme_clusters_as_single_cells() {
+        for emoji in ["👍🏽", "👨‍👩‍👧‍👦", "🇺🇸", "❤️"] {
+            assert_eq!(display_width(emoji), 2, "{emoji:?}");
+        }
+        assert_eq!(display_width("a👨‍👩‍👧‍👦b"), 4);
+    }
+
+    #[test]
+    fn truncation_and_wrapping_keep_graphemes_intact() {
+        let family = "👨‍👩‍👧‍👦";
+        assert_eq!(truncate_to_width(&format!("a{family}b"), 2), "a");
+        assert_eq!(
+            truncate_to_width(&format!("a{family}b"), 3),
+            format!("a{family}")
+        );
+        assert_eq!(
+            wrap_to_width(&format!("a{family}b"), 3),
+            vec![format!("a{family}"), "b".to_owned()]
+        );
     }
 
     #[test]

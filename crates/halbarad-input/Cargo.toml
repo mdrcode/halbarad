@@ -3,7 +3,9 @@ name = "halbarad-input"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 
 [dependencies]
 unicode-width.workspace = true
+unicode-segmentation.workspace = true
 zeroize.workspace = true

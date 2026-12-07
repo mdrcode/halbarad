@@ -3,6 +3,7 @@ name = "halbarad-renderer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 
 [dependencies]
 crossterm = { workspace = true, features = ["events", "bracketed-paste"] }

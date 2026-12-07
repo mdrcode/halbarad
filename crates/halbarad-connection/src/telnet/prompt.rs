@@ -1,4 +1,5 @@
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Line assembly with common MUD prompt replacement semantics.
 ///
@@ -287,12 +288,17 @@ impl PromptBuffer {
     }
 
     fn write_char(&mut self, ch: char) {
-        let width = ch.width().unwrap_or(0);
-
-        if width == 0 {
-            if let Some(cell) = self.previous_primary() {
-                cell.text.push(ch);
+        if let Some(index) = self.previous_primary_index() {
+            let mut candidate = self.cells[index].text.clone();
+            candidate.push(ch);
+            if candidate.graphemes(true).count() == 1 {
+                self.replace_primary(index, candidate);
+                return;
             }
+        }
+
+        let width = ch.width().unwrap_or(0);
+        if width == 0 {
             return;
         }
 
@@ -327,7 +333,7 @@ impl PromptBuffer {
         self.cursor += width;
     }
 
-    fn previous_primary(&mut self) -> Option<&mut Cell> {
+    fn previous_primary_index(&self) -> Option<usize> {
         if self.cursor == 0 {
             return None;
         }
@@ -335,7 +341,54 @@ impl PromptBuffer {
         if self.cells.get(index).is_some_and(|cell| cell.continuation) {
             index = index.saturating_sub(1);
         }
-        self.cells.get_mut(index)
+        self.cells.get(index).map(|_| index)
+    }
+
+    fn replace_primary(&mut self, index: usize, text: String) {
+        let old_width = self.cells[index].width.max(1) as usize;
+        let new_width = text.width().max(1);
+        let style = self.cells[index].style.clone();
+        let cursor_at_end = self.cursor == index + old_width;
+
+        if new_width > old_width {
+            let delta = new_width - old_width;
+            let insert_at = index + old_width;
+            for _ in 0..delta {
+                self.cells.insert(
+                    insert_at,
+                    Cell {
+                        text: String::new(),
+                        width: 0,
+                        continuation: true,
+                        style: style.clone(),
+                    },
+                );
+            }
+            if cursor_at_end {
+                self.cursor += delta;
+            }
+        } else if new_width < old_width {
+            let delta = old_width - new_width;
+            self.cells.drain(index + new_width..index + old_width);
+            if cursor_at_end {
+                self.cursor -= delta;
+            }
+        }
+
+        self.cells[index] = Cell {
+            text,
+            width: new_width as u8,
+            continuation: false,
+            style: style.clone(),
+        };
+        for offset in 1..new_width {
+            self.cells[index + offset] = Cell {
+                text: String::new(),
+                width: 0,
+                continuation: true,
+                style: style.clone(),
+            };
+        }
     }
 
     fn pad_to_cursor(&mut self) {
@@ -569,6 +622,27 @@ mod tests {
         assert_eq!(buffer.snapshot().as_deref(), Some("AXC"));
         feed(&mut buffer, b"\x1b[1GZ");
         assert_eq!(buffer.snapshot().as_deref(), Some("ZXC"));
+    }
+
+    #[test]
+    fn handles_grapheme_clusters() {
+        let family = "👨‍👩‍👧‍👦";
+        let mut buffer = PromptBuffer::new();
+        let bytes = format!("{family}b").into_bytes();
+        feed(&mut buffer, &bytes[..4]);
+        feed(&mut buffer, &bytes[4..]);
+        assert_eq!(buffer.current(), format!("{family}b"));
+
+        feed(&mut buffer, b"\x08");
+        assert_eq!(buffer.current(), family);
+        feed(&mut buffer, b"\x08");
+        assert!(buffer.is_empty());
+
+        buffer.clear();
+        feed(&mut buffer, "❤️".as_bytes());
+        assert_eq!(buffer.current(), "❤️");
+        feed(&mut buffer, b"\x08");
+        assert!(buffer.is_empty());
     }
 
     #[test]

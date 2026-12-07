@@ -47,6 +47,24 @@ fn alt_backspace_deletes_a_word() -> termlens::Result<()> {
 }
 
 #[test]
+fn grapheme_emoji_edits_as_a_unit() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("echo a👨‍👩‍👧‍👦b")?;
+    terminal.send(Key::Backspace)?;
+    terminal.send(Key::Backspace)?;
+    terminal.wait_until(|screen| screen.contains("echo a") && !screen.contains("👨"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: echo a"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

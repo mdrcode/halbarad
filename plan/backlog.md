@@ -41,7 +41,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
-| B-023 | Grapheme-aware display and editing | queued | P1 | — | Use grapheme clusters for width, wrapping, cursor, selection, and prompt cells; fixes emoji variation selectors, skin tones, ZWJ sequences, and flags. Current per-`char` width overcounts complex emoji. |
+| B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
 | B-024 | Renderer dock/view abstraction | done | P2 | — | `halbarad_renderer::DockContent` / `render_dock` own stream, help, chrome rule, composer, status, wrapping, row reservation, and cursor placement; `DockChrome` renders configurable labels. |
 | B-025 | Extract `halbarad-shell` crate | done | P2 | B-024 | `TerminalShell`, shell state, prompt tracking, input loop, and terminal wiring now live in `crates/halbarad-shell`; app injects `ShellConfig` for prompt, status, banner, and help templates. |
 | B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` owns readiness, ECHO/SGA, password prompts, GMCP/MSDP/MSSP, and local input/submit policy; room/chat/game semantics remain. |
@@ -54,10 +54,9 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 ## Near-term order
 
-1. B-023 grapheme-aware display and editing.
-2. B-036 input completion.
-3. B-007 engine continuation.
-4. B-037/B-038 macros and configurable keymaps.
-5. B-006 extension layers when needed.
-6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+1. B-036 input completion.
+2. B-007 engine continuation.
+3. B-037/B-038 macros and configurable keymaps.
+4. B-006 extension layers when needed.
+5. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.

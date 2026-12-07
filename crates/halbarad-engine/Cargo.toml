@@ -3,6 +3,7 @@ name = "halbarad-engine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 
 [dependencies]
 halbarad-connection = { path = "../halbarad-connection" }

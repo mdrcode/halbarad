@@ -3,6 +3,7 @@ name = "halbarad"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 
 [dependencies]
 halbarad-engine = { path = "crates/halbarad-engine" }
@@ -11,7 +12,7 @@ halbarad-connection = { path = "crates/halbarad-connection" }
 halbarad-shell = { path = "crates/halbarad-shell" }
 
 [dev-dependencies]
-termlens = "=0.11.12"
+termlens = "0.11"
 tokio = { version = "1", features = ["rt", "macros"] }
 
 [workspace]
@@ -24,9 +25,10 @@ edition = "2024"
 rust-version = "1.94"
 
 [workspace.dependencies]
-crossterm = { version = "0.29.0", default-features = false }
+crossterm = { version = "0.29.0", default-features = false, features = ["windows"] }
 flate2 = "1"
 unicode-width = "0.2.3"
+unicode-segmentation = "1"
 zeroize = "1"
 
 [profile.release]

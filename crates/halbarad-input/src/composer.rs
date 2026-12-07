@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroize;
 
 use crate::LiveCursor;
@@ -10,7 +11,7 @@ const UNDO_LIMIT: usize = 100;
 const REVERSE_ON: &str = "\x1b[7m";
 const REVERSE_OFF: &str = "\x1b[27m";
 
-/// Editable composer state with a byte cursor at char boundaries.
+/// Editable composer state with a byte cursor at grapheme boundaries.
 #[derive(Debug, Default)]
 pub struct Composer {
     text: String,
@@ -432,7 +433,7 @@ impl Composer {
     fn move_line(&mut self, delta: isize) -> bool {
         let start = self.line_start(self.cursor);
         let end = self.line_end(self.cursor);
-        let column = self.text[start..self.cursor].chars().count();
+        let column = self.text[start..self.cursor].graphemes(true).count();
 
         let (target_start, target_end) = if delta < 0 {
             if start == 0 {
@@ -456,12 +457,11 @@ impl Composer {
             (next_start, next_end)
         };
 
-        self.cursor = target_start
-            + self.text[target_start..target_end]
-                .char_indices()
-                .nth(column)
-                .map(|(index, _)| index)
-                .unwrap_or(target_end - target_start);
+        self.cursor = self.text[target_start..target_end]
+            .grapheme_indices(true)
+            .nth(column)
+            .map(|(index, _)| target_start + index)
+            .unwrap_or(target_end);
         true
     }
 
@@ -475,13 +475,19 @@ impl Composer {
     pub fn render_masked(&self, leader: &str, width: usize, mask: char) -> ComposerView {
         let visible = self
             .text
-            .chars()
-            .map(|ch| if ch == '\n' { '\n' } else { mask })
+            .graphemes(true)
+            .map(|grapheme| {
+                if grapheme == "\n" {
+                    "\n".to_owned()
+                } else {
+                    mask.to_string()
+                }
+            })
             .collect::<String>();
-        let cursor_chars = self.text[..self.cursor].chars().count();
+        let cursor_graphemes = self.text[..self.cursor].graphemes(true).count();
         let cursor = visible
-            .char_indices()
-            .nth(cursor_chars)
+            .grapheme_indices(true)
+            .nth(cursor_graphemes)
             .map(|(index, _)| index)
             .unwrap_or(visible.len());
         self.render_text(leader, width, &visible, cursor)
@@ -561,31 +567,29 @@ impl Composer {
 
     fn previous_boundary(&self, index: usize) -> Option<usize> {
         self.text[..index]
-            .chars()
+            .graphemes(true)
             .next_back()
-            .map(|ch| index - ch.len_utf8())
+            .map(|grapheme| index - grapheme.len())
     }
     fn next_boundary(&self, index: usize) -> Option<usize> {
         self.text[index..]
-            .chars()
+            .graphemes(true)
             .next()
-            .map(|ch| index + ch.len_utf8())
+            .map(|grapheme| index + grapheme.len())
     }
 
     fn word_left_target(&self) -> usize {
         let mut index = self.cursor;
 
         while let Some(previous) = self.previous_boundary(index) {
-            let ch = self.text[previous..index].chars().next().expect("char");
-            if !ch.is_whitespace() {
+            if !grapheme_is_whitespace(&self.text[previous..index]) {
                 break;
             }
             index = previous;
         }
 
         while let Some(previous) = self.previous_boundary(index) {
-            let ch = self.text[previous..index].chars().next().expect("char");
-            if ch.is_whitespace() {
+            if grapheme_is_whitespace(&self.text[previous..index]) {
                 break;
             }
             index = previous;
@@ -598,24 +602,21 @@ impl Composer {
         let mut index = self.cursor;
 
         while let Some(next) = self.next_boundary(index) {
-            let ch = self.text[index..next].chars().next().expect("char");
-            if !ch.is_whitespace() {
+            if !grapheme_is_whitespace(&self.text[index..next]) {
                 break;
             }
             index = next;
         }
 
         while let Some(next) = self.next_boundary(index) {
-            let ch = self.text[index..next].chars().next().expect("char");
-            if ch.is_whitespace() {
+            if grapheme_is_whitespace(&self.text[index..next]) {
                 break;
             }
             index = next;
         }
 
         while let Some(next) = self.next_boundary(index) {
-            let ch = self.text[index..next].chars().next().expect("char");
-            if !ch.is_whitespace() {
+            if !grapheme_is_whitespace(&self.text[index..next]) {
                 break;
             }
             index = next;
@@ -623,6 +624,10 @@ impl Composer {
 
         index
     }
+}
+
+fn grapheme_is_whitespace(grapheme: &str) -> bool {
+    grapheme.chars().all(char::is_whitespace)
 }
 
 impl Drop for Composer {
@@ -742,6 +747,25 @@ mod tests {
         composer.insert_paste("one\r\ntwo\tthree\u{7}four");
         assert_eq!(composer.text(), "one\ntwo threefour");
         assert_eq!(composer.cursor(), composer.text().len());
+    }
+
+    #[test]
+    fn edits_grapheme_clusters_as_units() {
+        let family = "👨‍👩‍👧‍👦";
+        let mut composer = make_composer(&format!("a{family}b"), 1 + family.len() + 1);
+        composer.move_left();
+        assert_eq!(composer.cursor(), 1 + family.len());
+        composer.backspace();
+        assert_eq!(composer.text(), "ab");
+        assert_eq!(composer.cursor(), 1);
+
+        let view = make_composer(family, family.len()).render("> ", 10);
+        assert_eq!(view.lines, [format!("> {family}")]);
+        assert_eq!(view.cursor, LiveCursor { row: 0, col: 4 });
+
+        let view = make_composer(family, family.len()).render_masked("> ", 10, '*');
+        assert_eq!(view.lines, ["> *"]);
+        assert_eq!(view.cursor, LiveCursor { row: 0, col: 3 });
     }
 
     #[test]
