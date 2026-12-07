@@ -53,7 +53,7 @@ fn default_help() -> Vec<String> {
         "Backspace/Delete delete before/at cursor".to_owned(),
         "Ctrl-W/U/K      delete word/start/end".to_owned(),
         "Ctrl-Z/Y        undo/redo".to_owned(),
-        "Up/Down         input history".to_owned(),
+        "Up/Down Ctrl-P/N input history".to_owned(),
         "PageUp/PageDown scroll this pane".to_owned(),
         "F1              close help".to_owned(),
         "Ctrl-C          quit".to_owned(),

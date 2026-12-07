@@ -12,7 +12,9 @@ use halbarad_connection::{ConnectionEvent, MudConnection, TerminalSize};
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
 
 use super::config::ShellConfig;
-use super::state::{ShellState, echo_plan};
+use super::keymap::{KeyContext, input_action};
+use super::state::{InputOutcome, ShellState};
+use super::submit::{SubmitOutcome, submit};
 
 /// Main-screen shell backed by the pinned renderer.
 pub struct TerminalShell<C, E> {
@@ -145,8 +147,6 @@ where
                         Event::Key(key) if key.kind == KeyEventKind::Press => {
                             dirty = true;
                             let control = key.modifiers.contains(KeyModifiers::CONTROL);
-                            let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-                            let alt = key.modifiers.contains(KeyModifiers::ALT);
 
                             if state.character_mode {
                                 if control
@@ -178,176 +178,35 @@ where
                                 continue;
                             }
 
-                            match key.code {
-                                KeyCode::Char('c') if control => running = false,
-                                KeyCode::Char('a' | 'A') if control => state.composer.move_home(),
-                                KeyCode::Char('e' | 'E') if control => state.composer.move_end(),
-                                KeyCode::Char('w') if control => {
-                                    state.composer.delete_word_left();
-                                }
-                                KeyCode::Char('u') if control => {
-                                    state.composer.delete_to_start();
-                                }
-                                KeyCode::Char('k') if control => {
-                                    state.composer.delete_to_end();
-                                }
-                                KeyCode::Char('z') if control => {
-                                    state.composer.undo();
-                                }
-                                KeyCode::Char('y') if control => {
-                                    state.composer.redo();
-                                }
-                                KeyCode::Char('j' | 'J') if control => {
-                                    state.composer.insert_char('\n');
-                                }
-                                KeyCode::Char('\n') => state.composer.insert_char('\n'),
-                                KeyCode::Enter if shift || alt => {
-                                    state.composer.insert_char('\n');
-                                }
-                                KeyCode::Char(ch) if !alt && !control => {
-                                    state.composer.insert_char(ch);
-                                }
-                                KeyCode::Backspace => {
-                                    state.composer.backspace();
-                                }
-                                KeyCode::Delete => {
-                                    state.composer.delete();
-                                }
-                                KeyCode::Left if control && shift => {
-                                    state.composer.move_word_left_selecting()
-                                }
-                                KeyCode::Left if control => state.composer.move_word_left(),
-                                KeyCode::Left if shift => {
-                                    state.composer.move_left_selecting();
-                                }
-                                KeyCode::Left => {
-                                    state.composer.move_left();
-                                }
-                                KeyCode::Right if control && shift => {
-                                    state.composer.move_word_right_selecting()
-                                }
-                                KeyCode::Right if control => state.composer.move_word_right(),
-                                KeyCode::Right if shift => {
-                                    state.composer.move_right_selecting();
-                                }
-                                KeyCode::Right => {
-                                    state.composer.move_right();
-                                }
-                                KeyCode::Home if shift => state.composer.move_home_selecting(),
-                                KeyCode::Home => state.composer.move_home(),
-                                KeyCode::End if shift => state.composer.move_end_selecting(),
-                                KeyCode::End => state.composer.move_end(),
-                                KeyCode::Up if !state.secret => {
-                                    if shift {
-                                        state.composer.move_up_selecting();
-                                    } else if !state.composer.move_up()
-                                        && let Some(text) =
-                                            state.history.previous_entry(state.composer.text())
-                                    {
-                                        state.composer.set_text(&text);
-                                    }
-                                }
-                                KeyCode::Down if !state.secret => {
-                                    if shift {
-                                        state.composer.move_down_selecting();
-                                    } else if !state.composer.move_down()
-                                        && let Some(text) = state.history.next_entry()
-                                    {
-                                        state.composer.set_text(&text);
-                                    }
-                                }
-                                KeyCode::PageUp if state.help.is_open() => {
-                                    state.help.scroll_up(5);
-                                }
-                                KeyCode::PageDown if state.help.is_open() => {
-                                    state.help.scroll_down(5);
-                                }
-                                KeyCode::F(1) => state.help.toggle(),
-                                KeyCode::Esc => {
-                                    if state.secret {
-                                        state.secret = false;
-                                        state.composer.set_sensitive(false);
-                                        state.status = "password input cancelled".to_owned();
-                                    } else if state.composer.selection_range().is_some() {
-                                        state.composer.clear_selection();
-                                    } else {
-                                        state.composer.clear();
-                                    }
-                                }
-                                KeyCode::Enter => {
-                                    if state.secret {
-                                        let mut password = state.composer.take();
-                                        state.composer.set_sensitive(false);
-                                        state.secret = false;
-
-                                        if let Some(prompt) = state.take_echo_prompt() {
-                                            state.echo_prompt(&prompt)?;
-                                        }
-                                        let mut send_secret = false;
-                                        for action in engine.apply(EngineEvent::SecretInput) {
-                                            match action {
-                                                ShellAction::SubmitSecret => send_secret = true,
-                                                ShellAction::SubmitInput(_) => {}
-                                                other => {
-                                                    if !state.apply(other)? {
-                                                        running = false;
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if running && send_secret {
-                                            state.status = "password sent".to_owned();
-                                            submitted_secret = Some(password);
-                                        } else {
-                                            password.zeroize();
-                                        }
+                            let context = KeyContext {
+                                secret: state.secret,
+                                help_open: state.help.is_open(),
+                            };
+                            if let Some(action) = input_action(key.code, key.modifiers, context) {
+                                match state.apply_input_action(action) {
+                                    InputOutcome::Continue => {}
+                                    InputOutcome::Quit => {
+                                        running = false;
                                         break;
                                     }
-
-                                    let line = state.composer.take();
-                                    let prompt = state.take_echo_prompt();
-                                    if line.is_empty() {
-                                        if let Some(prompt) = &prompt {
-                                            state.echo_prompt(prompt)?;
-                                        }
-                                        submitted_lines.push(String::new());
-                                        break;
-                                    }
-
-                                    state.history.record(&line);
-                                    let (prompt_echo, input_echo) =
-                                        echo_plan(state.prompt_echo, prompt.as_ref(), &line);
-                                    if let Some(prompt_echo) = prompt_echo {
-                                        state.push_text(&prompt_echo)?;
-                                    }
-                                    state.push_text(&input_echo)?;
-
-                                    for command in state.split_input(&line) {
-                                        for action in engine.apply(EngineEvent::Input(command)) {
-                                            match action {
-                                                ShellAction::SubmitInput(text) => {
-                                                    submitted_lines.push(text);
-                                                }
-                                                ShellAction::SubmitSecret => {}
-                                                other => {
-                                                    if !state.apply(other)? {
-                                                        running = false;
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if !running {
+                                    InputOutcome::Submit => match submit(state, engine)? {
+                                        SubmitOutcome::None => {}
+                                        SubmitOutcome::Quit => {
+                                            running = false;
                                             break;
                                         }
-                                    }
-                                    if !running {
-                                        break;
-                                    }
-                                    continue;
+                                        SubmitOutcome::Secret(secret) => {
+                                            submitted_secret = Some(secret);
+                                            break;
+                                        }
+                                        SubmitOutcome::Lines(lines) => {
+                                            if !lines.is_empty() {
+                                                submitted_lines.extend(lines);
+                                                break;
+                                            }
+                                        }
+                                    },
                                 }
-                                _ => {}
                             }
                         }
                         Event::Paste(text) => {

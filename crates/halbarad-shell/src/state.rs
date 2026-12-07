@@ -9,8 +9,16 @@ use halbarad_connection::Prompt;
 use halbarad_engine::{PromptEchoPolicy, ShellAction};
 
 use super::config::{ShellConfig, expand_template};
+use super::keymap::InputAction;
 
 const BUSY_TICKS_PER_FRAME: u8 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InputOutcome {
+    Continue,
+    Quit,
+    Submit,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LivePrompt {
@@ -145,6 +153,103 @@ impl ShellState {
             ShellAction::Quit => return Ok(false),
         }
         Ok(true)
+    }
+
+    pub(super) fn apply_input_action(&mut self, action: InputAction) -> InputOutcome {
+        use InputAction::*;
+
+        match action {
+            Quit => return InputOutcome::Quit,
+            Submit => return InputOutcome::Submit,
+            ToggleHelp => self.help.toggle(),
+            HelpPageUp => self.help.scroll_up(5),
+            HelpPageDown => self.help.scroll_down(5),
+            MoveHome => self.composer.move_home(),
+            MoveHomeSelecting => self.composer.move_home_selecting(),
+            MoveEnd => self.composer.move_end(),
+            MoveEndSelecting => self.composer.move_end_selecting(),
+            MoveLeft => {
+                self.composer.move_left();
+            }
+            MoveLeftSelecting => {
+                self.composer.move_left_selecting();
+            }
+            MoveRight => {
+                self.composer.move_right();
+            }
+            MoveRightSelecting => {
+                self.composer.move_right_selecting();
+            }
+            MoveWordLeft => self.composer.move_word_left(),
+            MoveWordLeftSelecting => self.composer.move_word_left_selecting(),
+            MoveWordRight => self.composer.move_word_right(),
+            MoveWordRightSelecting => self.composer.move_word_right_selecting(),
+            MoveUp => {
+                if !self.composer.move_up()
+                    && let Some(text) = self.history.previous_entry(self.composer.text())
+                {
+                    self.composer.set_text(&text);
+                }
+            }
+            MoveUpSelecting => {
+                self.composer.move_up_selecting();
+            }
+            MoveDown => {
+                if !self.composer.move_down()
+                    && let Some(text) = self.history.next_entry()
+                {
+                    self.composer.set_text(&text);
+                }
+            }
+            MoveDownSelecting => {
+                self.composer.move_down_selecting();
+            }
+            HistoryPrevious => {
+                if let Some(text) = self.history.previous_entry(self.composer.text()) {
+                    self.composer.set_text(&text);
+                }
+            }
+            HistoryNext => {
+                if let Some(text) = self.history.next_entry() {
+                    self.composer.set_text(&text);
+                }
+            }
+            DeleteWordLeft => {
+                self.composer.delete_word_left();
+            }
+            DeleteToStart => {
+                self.composer.delete_to_start();
+            }
+            DeleteToEnd => {
+                self.composer.delete_to_end();
+            }
+            Undo => {
+                self.composer.undo();
+            }
+            Redo => {
+                self.composer.redo();
+            }
+            InsertNewline => self.composer.insert_char('\n'),
+            InsertChar(ch) => self.composer.insert_char(ch),
+            Backspace => {
+                self.composer.backspace();
+            }
+            Delete => {
+                self.composer.delete();
+            }
+            Escape => {
+                if self.secret {
+                    self.secret = false;
+                    self.composer.set_sensitive(false);
+                    self.status = "password input cancelled".to_owned();
+                } else if self.composer.selection_range().is_some() {
+                    self.composer.clear_selection();
+                } else {
+                    self.composer.clear();
+                }
+            }
+        }
+        InputOutcome::Continue
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {
