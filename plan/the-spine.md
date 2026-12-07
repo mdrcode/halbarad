@@ -1,0 +1,100 @@
+# The Spine — Component Contracts
+
+**Status:** living architecture index
+**Last updated:** 2026-12-06
+**Canonical source:** `src/component_traits.rs`
+**Related:** `plan/architecture-iter1.md`
+
+The Spine is the one file a newcomer should read to derive a useful mental model
+of Halbarad. It contains the high-level component shapes and the tiny shared
+domain vocabulary. Implementations, adapters, protocol details, and policy live
+elsewhere.
+
+## Source layout
+
+```
+src/
+  component_traits.rs   ← The Spine: canonical contracts
+  lib.rs                ← re-exports the contracts
+  main.rs               ← future shell composition; intentionally empty for now
+tests/
+  contracts.rs          ← compile-check mock implementations of every trait
+```
+
+The crate starts as one package. If components later become separate crates,
+extract this file into a contracts crate; do not create that crate before it is
+needed.
+
+## Initial contracts
+
+| Contract | Owns | Must not know about |
+|---|---|---|
+| `MudConnection` | transport, telnet negotiation, byte-to-event decoding, line endings, resize | UI, game semantics, AI, persistence |
+| `MudEngine` | pure semantic state machine: apply events, produce actions | I/O, async, terminal, storage, providers |
+| `UserInterface` | terminal, input, rendering, run loop, composition | protocol internals, game rules, persistence schema |
+
+Data flow:
+
+```mermaid
+flowchart LR
+  UI[UserInterface] -->|events| Engine[MudEngine]
+  Engine -->|actions| UI
+  Conn[MudConnection] -->|decoded events| UI
+  UI -->|send_line / resize| Conn
+```
+
+`TelnetConnection` is deliberately **not** a top-level contract. Telnet is a
+protocol adapter behind `MudConnection`. If raw transport needs a seam, it lives
+internally as a `Transport`/`AsyncRead + AsyncWrite` detail, not in The Spine.
+
+## Rules for adding a trait
+
+A trait belongs in The Spine only if it has at least one of:
+
+- a test double,
+- a second meaningful implementation,
+- a process/thread boundary,
+- an irreversible dependency inversion.
+
+Otherwise use a concrete type.
+
+Also:
+
+- No framework types: no `ratatui`, `crossterm`, `tokio`, `reqwest`, SeaORM, or
+  telnet parser types in signatures.
+- Prefer associated types or small domain types over `String` soup.
+- Document ownership, invariants, and failure semantics for every trait.
+- Keep async at the connection/UI boundary. The engine stays synchronous.
+- `impl Future + Send` methods are not dyn-compatible; use generics until dynamic
+  dispatch actually earns its cost.
+- Keep the file small enough to read in one sitting. If it needs sections, split
+  carefully while preserving this file as the index.
+- Every trait must remain implementable by a no-I/O mock in
+  `tests/contracts.rs`.
+
+## What does not go here
+
+- Telnet state machine and negotiation code
+- ANSI/UTF-8 parsing
+- ratatui widgets, layouts, event streams
+- SeaORM entities, SQL, migrations
+- HTTP/SSE model providers
+- prompt text, model policy, Oracle behavior
+- application configuration
+
+Those are implementations and adapters. They may depend on The Spine; The Spine
+must not depend on them.
+
+## Evolution process
+
+1. Add or change the contract in `src/component_traits.rs`.
+2. Update the mock implementations in `tests/contracts.rs`.
+3. Update this document if ownership or data flow changed.
+4. Get the contract compiling before writing an implementation.
+5. Only then build the adapter/component behind it.
+
+## Relationship to the AQ list
+
+The Spine defines component boundaries. It does not settle open architecture
+questions such as AQ-1 (thread budget) or AQ-3 (SQLite scheduling). Those remain
+in `plan/architecture-iter1.md`.
