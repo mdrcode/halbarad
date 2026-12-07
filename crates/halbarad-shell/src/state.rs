@@ -10,7 +10,7 @@ use halbarad_renderer::{
 
 use super::stream::StreamBuffer;
 
-use halbarad_engine::{CharVitals, PromptEchoPolicy, ShellAction, StatusEvent};
+use halbarad_engine::{CharVitals, PromptEchoPolicy, ShellAction, VITALS_FIELDS};
 
 use super::config::{ShellConfig, expand_template};
 use super::keymap::InputAction;
@@ -44,7 +44,7 @@ pub(super) struct DisplayState {
     ready: bool,
     busy_frame: usize,
     busy_ticks: u8,
-    ping_rtt: Option<u64>,
+    char_name: Option<String>,
     vitals: Option<CharVitals>,
     last_transcript_blank: bool,
 }
@@ -78,7 +78,7 @@ impl ShellState {
                 ready: true,
                 busy_frame: 0,
                 busy_ticks: 0,
-                ping_rtt: None,
+                char_name: None,
                 vitals: None,
                 last_transcript_blank: false,
             },
@@ -134,8 +134,8 @@ impl ShellState {
                     self.push_history_lines(remaining)?;
                 }
             }
-            ShellAction::Status(StatusEvent::Ping(rtt)) => {
-                self.display.ping_rtt = Some(rtt);
+            ShellAction::CharName(name) => {
+                self.display.char_name = name.label().map(str::to_owned);
             }
             ShellAction::Vitals(vitals) => {
                 self.display.vitals = Some(vitals);
@@ -377,10 +377,12 @@ impl ShellState {
         std::mem::take(&mut self.pending_gmcp)
     }
 
-    fn ping_text(&self) -> Option<String> {
+    fn name_text(&self) -> Option<String> {
         self.display
-            .ping_rtt
-            .map(|rtt| ping_label(&self.config.ping_template, rtt))
+            .char_name
+            .as_deref()
+            .map(|name| name_label(&self.config.name_template, name))
+            .filter(|name| !name.is_empty())
     }
 
     fn vitals_text(&self) -> Option<String> {
@@ -435,11 +437,11 @@ impl ShellState {
         let top = &self.config.chrome.top;
         let top_center = self.expand(&top.center);
         let mut top_right = self.expand(&top.right);
-        if let Some(ping) = self.ping_text().filter(|ping| !ping.is_empty()) {
+        if let Some(name) = self.name_text() {
             if !top_right.is_empty() {
                 top_right.push(' ');
             }
-            top_right.push_str(&ping);
+            top_right.push_str(&name);
         }
         let top = RuleChrome {
             fill: top.fill.clone(),
@@ -448,14 +450,8 @@ impl ShellState {
             right: top_right,
             style: top.style.clone(),
         };
+        let vitals = self.vitals_text().filter(|vitals| !vitals.is_empty());
         let bottom = self.config.chrome.bottom.as_ref().map(|bottom| {
-            let mut left = self.expand(&bottom.left);
-            if let Some(vitals) = self.vitals_text().filter(|vitals| !vitals.is_empty()) {
-                if !left.is_empty() {
-                    left.push(' ');
-                }
-                left.push_str(&vitals);
-            }
             let mut right = self.expand(&bottom.right);
             if let Some(indicator) = self.busy_indicator() {
                 if !right.is_empty() {
@@ -465,7 +461,7 @@ impl ShellState {
             }
             RuleChrome {
                 fill: bottom.fill.clone(),
-                left,
+                left: self.expand(&bottom.left),
                 center: self.expand(&bottom.center),
                 right,
                 style: bottom.style.clone(),
@@ -487,6 +483,7 @@ impl ShellState {
                 help: &mut self.display.help,
                 completion: completion.as_deref(),
                 composer,
+                status_left: vitals.as_deref().unwrap_or_default(),
                 status: &status,
                 character_mode: self.input.character_mode,
                 chrome,
@@ -504,25 +501,27 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     line
 }
 
+fn name_label(template: &str, name: &str) -> String {
+    expand_template(template, &[("name", name)])
+}
+
 fn vitals_label(template: &str, vitals: &CharVitals) -> String {
-    let hp = stat(vitals.hp, vitals.maxhp, vitals.hp_text.as_deref());
-    let mana = stat(vitals.mana, vitals.maxmana, vitals.mana_text.as_deref());
-    let mp = stat(vitals.mp, vitals.maxmp, vitals.mp_text.as_deref());
-    expand_template(template, &[("hp", &hp), ("mana", &mana), ("mp", &mp)])
-}
-
-fn stat(value: Option<u32>, max: Option<u32>, text: Option<&str>) -> String {
-    if let Some(text) = text {
-        return text.to_owned();
+    let mut values = VITALS_FIELDS
+        .iter()
+        .map(|key| ((*key).to_owned(), String::new()))
+        .collect::<Vec<_>>();
+    for (key, value) in vitals.iter() {
+        if let Some((_, slot)) = values.iter_mut().find(|(name, _)| name == key) {
+            *slot = value.to_string();
+        } else {
+            values.push((key.to_owned(), value.to_string()));
+        }
     }
-    let value = value.map_or_else(|| "?".to_owned(), |value| value.to_string());
-    let max = max.map_or_else(|| "?".to_owned(), |max| max.to_string());
-    format!("{value}/{max}")
-}
-
-fn ping_label(template: &str, rtt: u64) -> String {
-    let ping = format!("ping {rtt} ms");
-    expand_template(template, &[("ping", &ping)])
+    let variables = values
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
+    expand_template(template, &variables)
 }
 
 fn completion_line(completion: &Completion) -> String {
@@ -594,26 +593,25 @@ mod tests {
     }
 
     #[test]
-    fn vitals_labels_use_inexact_fallbacks() {
-        let vitals = CharVitals {
-            hp: Some(71),
-            maxhp: Some(100),
-            mana_text: Some("fine".to_owned()),
-            mp: Some(121),
-            maxmp: Some(121),
-            ..CharVitals::default()
-        };
+    fn name_labels_use_the_configured_template() {
         assert_eq!(
-            vitals_label("HP {hp}  Mana {mana}  MV {mp}", &vitals),
-            "HP 71/100  Mana fine  MV 121/121"
+            name_label("\x1b[2m{name}\x1b[0m", "Helfric"),
+            "\x1b[2mHelfric\x1b[0m"
         );
     }
 
     #[test]
-    fn ping_labels_use_the_configured_template() {
+    fn vitals_labels_expose_every_field() {
+        let vitals = halbarad_engine::gmcp::parse_char_vitals(
+            r#"{"hp":71,"maxhp":100,"mana-string":"fine","mp":121,"maxmp":121,"xp":937072,"position":"standing","weather":null}"#,
+        )
+        .unwrap();
         assert_eq!(
-            ping_label("\x1b[2m{ping}\x1b[0m", 42),
-            "\x1b[2mping 42 ms\x1b[0m"
+            vitals_label(
+                "HP {hp}/{maxhp}  Mana {mana-string}  MV {mp}/{maxmp}  XP {xp}  {position}{weather}",
+                &vitals
+            ),
+            "HP 71/100  Mana fine  MV 121/121  XP 937072  standing"
         );
     }
 

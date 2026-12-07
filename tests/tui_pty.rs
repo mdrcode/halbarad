@@ -111,7 +111,7 @@ fn tab_completes_local_commands() -> termlens::Result<()> {
 }
 
 #[test]
-fn gmcp_ping_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
+fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
     use std::io::{ErrorKind, Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -134,7 +134,12 @@ fn gmcp_ping_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
                 Ok(read) => {
                     bytes.extend_from_slice(&buffer[..read]);
                     if bytes.windows(b"Core.Ping".len()).any(|w| w == b"Core.Ping") {
-                        let vitals = b"Char.Vitals {\"hp\":71,\"maxhp\":100,\"mana\":90,\"maxmana\":100,\"mp\":121,\"maxmp\":121}";
+                        let name =
+                            b"Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}";
+                        socket.write_all(&[255, 250, 201]).unwrap();
+                        socket.write_all(name).unwrap();
+                        socket.write_all(&[255, 240]).unwrap();
+                        let vitals = b"Char.Vitals {\"hp\":71,\"maxhp\":100,\"mana\":90,\"maxmana\":100,\"mp\":121,\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}";
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(vitals).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
@@ -144,7 +149,7 @@ fn gmcp_ping_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
                                 b'g', 255, 240,
                             ])
                             .unwrap();
-                        thread::sleep(StdDuration::from_millis(500));
+                        thread::sleep(StdDuration::from_millis(1500));
                         break;
                     }
                 }
@@ -164,11 +169,14 @@ fn gmcp_ping_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.wait_until(|screen| screen.contains("ping "))?;
-    terminal.wait_until(|screen| screen.contains("HP 71/100"))?;
+    terminal.wait_until(|screen| screen.contains("Helfric"))?;
+    terminal.wait_until(|screen| screen.row_text(23).contains("wimpy"))?;
     let text = terminal.screen().full_text();
-    assert!(text.contains("ping "));
-    assert!(text.contains("Mana 90/100"));
+    let status_row = terminal.screen().row_text(23);
+    assert!(text.contains("Helfric"));
+    assert!(text.contains("standing"));
+    assert!(status_row.starts_with("wimpy"));
+    assert!(!terminal.screen().row_text(22).contains("wimpy"));
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;

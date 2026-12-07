@@ -7,8 +7,8 @@ use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
 use crate::events::{EngineEvent, PromptEchoPolicy};
 use crate::gmcp::{
-    CHAR_STATUS_VARS, CHAR_VITALS, CharStatusVars, CharVitals, parse_char_status_vars,
-    parse_char_vitals,
+    CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, CharName, CharStatusVars, CharVitals,
+    parse_char_name, parse_char_status_vars, parse_char_vitals,
 };
 
 const KEEPALIVE_INTERVAL_MS: u64 = 60_000;
@@ -34,6 +34,7 @@ pub struct SessionEngine {
     ping_at: Option<u64>,
     ping_sent_at: Option<u64>,
     last_ping_ms: Option<u64>,
+    char_name: Option<CharName>,
     vitals: Option<CharVitals>,
     status_vars: Option<CharStatusVars>,
     msdp: Option<msdp::Msdp>,
@@ -66,6 +67,10 @@ impl SessionEngine {
 
     pub fn last_ping_ms(&self) -> Option<u64> {
         self.last_ping_ms
+    }
+
+    pub fn char_name(&self) -> Option<&CharName> {
+        self.char_name.as_ref()
     }
 
     pub fn vitals(&self) -> Option<&CharVitals> {
@@ -223,6 +228,12 @@ impl SessionEngine {
                         self.last_ping_ms = Some(rtt);
                         return vec![ShellAction::Status(StatusEvent::Ping(rtt))];
                     }
+                    if message.package.eq_ignore_ascii_case(CHAR_NAME)
+                        && let Some(name) = parse_char_name(message.json)
+                    {
+                        self.char_name = Some(name.clone());
+                        return vec![ShellAction::CharName(name)];
+                    }
                     if message.package.eq_ignore_ascii_case(CHAR_VITALS)
                         && let Some(update) = parse_char_vitals(message.json)
                     {
@@ -357,6 +368,7 @@ fn is_secret_prompt(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::VitalsValue;
     use halbarad_connection::Prompt;
     use halbarad_connection::telnet::CharacterEncoding;
 
@@ -618,8 +630,21 @@ mod tests {
     }
 
     #[test]
-    fn parses_char_vitals_and_status_vars() {
+    fn parses_char_name_vitals_and_status_vars() {
         let mut engine = SessionEngine::new();
+        let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: b"Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}".to_vec(),
+        });
+        let [ShellAction::CharName(name)] = actions.as_slice() else {
+            panic!("expected character name");
+        };
+        assert_eq!(name.label(), Some("Helfric"));
+        assert_eq!(
+            engine.char_name().and_then(|name| name.label()),
+            Some("Helfric")
+        );
+
         let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
             option: TelnetOption::Gmcp,
             payload: b"Char.Vitals {\"hp\":71,\"maxhp\":100,\"mana-string\":\"fine\",\"mp\":121}"
@@ -628,9 +653,15 @@ mod tests {
         let [ShellAction::Vitals(vitals)] = actions.as_slice() else {
             panic!("expected vitals");
         };
-        assert_eq!(vitals.hp, Some(71));
-        assert_eq!(vitals.mana_text.as_deref(), Some("fine"));
-        assert_eq!(engine.vitals().and_then(|vitals| vitals.hp), Some(71));
+        assert_eq!(vitals.get("hp"), Some(&VitalsValue::Number(71)));
+        assert_eq!(
+            vitals.get("mana-string"),
+            Some(&VitalsValue::Text("fine".to_owned()))
+        );
+        assert_eq!(
+            engine.vitals().and_then(|vitals| vitals.get("hp")).cloned(),
+            Some(VitalsValue::Number(71))
+        );
 
         let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
             option: TelnetOption::Gmcp,
@@ -639,8 +670,8 @@ mod tests {
         let [ShellAction::Vitals(vitals)] = actions.as_slice() else {
             panic!("expected merged vitals");
         };
-        assert_eq!(vitals.hp, Some(71));
-        assert_eq!(vitals.mana, Some(80));
+        assert_eq!(vitals.get("hp"), Some(&VitalsValue::Number(71)));
+        assert_eq!(vitals.get("mana"), Some(&VitalsValue::Number(80)));
 
         assert!(
             engine

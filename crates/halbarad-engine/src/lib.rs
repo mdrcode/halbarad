@@ -11,6 +11,6 @@ pub mod traits;
 
 pub use actions::{ShellAction, StatusEvent};
 pub use events::{EngineEvent, PromptEchoPolicy};
-pub use gmcp::{CharStatusVars, CharVitals};
+pub use gmcp::{CharName, CharStatusVars, CharVitals, VITALS_FIELDS, VitalsValue};
 pub use session::{EchoMode, SessionEngine};
 pub use traits::MudEngine;

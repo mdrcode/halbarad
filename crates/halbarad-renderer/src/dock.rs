@@ -1,6 +1,8 @@
 //! Live dock composition: stream tail, chrome rule, composer, help, and status.
 
-use halbarad_input::{ComposerView, LiveCursor, display_width, right_align, wrap_to_width};
+use halbarad_input::{
+    ComposerView, LiveCursor, display_width, right_align, truncate_to_width, wrap_to_width,
+};
 
 use crate::help::HelpPane;
 
@@ -51,6 +53,7 @@ pub struct DockContent<'a> {
     pub help: &'a mut HelpPane,
     pub completion: Option<&'a str>,
     pub composer: ComposerView,
+    pub status_left: &'a str,
     pub status: &'a str,
     pub character_mode: bool,
     pub chrome: DockChrome,
@@ -121,7 +124,7 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
     if let Some(bottom_rule) = bottom_rule {
         lines.push(bottom_rule);
     }
-    lines.push(right_align(content.status, width));
+    lines.push(status_line(width, content.status_left, content.status));
 
     DockView {
         lines,
@@ -130,6 +133,24 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
             col: cursor_col as u16,
         },
     }
+}
+
+fn status_line(width: usize, left: &str, right: &str) -> String {
+    let left = left.trim_end();
+    let right = right.trim_end();
+    if left.is_empty() {
+        return right_align(right, width);
+    }
+    if right.is_empty() {
+        return left.to_owned();
+    }
+
+    let left = truncate_to_width(left, width);
+    let left_width = display_width(left);
+    let right = truncate_to_width(right, width.saturating_sub(left_width + 1));
+    let right_width = display_width(right);
+    let gap = width.saturating_sub(left_width + right_width);
+    format!("{left}{}{right}", " ".repeat(gap))
 }
 
 fn render_rule(width: usize, chrome: &RuleChrome) -> String {
@@ -229,6 +250,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                status_left: "",
                 status: "ready",
                 character_mode: false,
                 chrome: chrome("server>"),
@@ -257,6 +279,7 @@ mod tests {
                 help: &mut help,
                 completion: Some("look  loot"),
                 composer: composer(),
+                status_left: "",
                 status: "ready",
                 character_mode: false,
                 chrome: chrome("server>"),
@@ -279,6 +302,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                status_left: "",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -298,6 +322,25 @@ mod tests {
     }
 
     #[test]
+    fn status_left_and_right_share_a_row() {
+        let view = render_dock(
+            20,
+            6,
+            DockContent {
+                stream_partial: "",
+                help: &mut HelpPane::new(Vec::new()),
+                completion: None,
+                composer: composer(),
+                status_left: "HP 71/100",
+                status: "connected",
+                character_mode: false,
+                chrome: chrome(""),
+            },
+        );
+        assert_eq!(view.lines.last().unwrap(), "HP 71/100  connected");
+    }
+
+    #[test]
     fn bottom_rule_sits_between_input_and_status() {
         let mut help = HelpPane::new(Vec::new());
         let view = render_dock(
@@ -308,6 +351,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                status_left: "",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -341,6 +385,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                status_left: "",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -373,6 +418,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                status_left: "",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -404,6 +450,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                status_left: "",
                 status: "ready",
                 character_mode: false,
                 chrome: chrome("a very long prompt"),
@@ -426,6 +473,7 @@ mod tests {
                     lines: Vec::new(),
                     cursor: LiveCursor { row: 0, col: 0 },
                 },
+                status_left: "",
                 status: "ready",
                 character_mode: true,
                 chrome: chrome("server>"),
