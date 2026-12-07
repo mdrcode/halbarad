@@ -771,6 +771,11 @@ mod tests {
         let mut moved = make_composer("hello world", 11);
         moved.move_word_left();
         assert_eq!(moved.cursor(), 6);
+
+        let mut right = make_composer("hello world", 5);
+        assert!(right.delete_word_right());
+        assert_eq!(right.text(), "hello");
+        assert_eq!(right.cursor(), 5);
     }
 
     #[test]

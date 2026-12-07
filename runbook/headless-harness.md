@@ -2,7 +2,7 @@
 
 **Status:** active
 **Related:** B-002, B-003, B-012; `../plan/backlog.md`,
-`../plan/the-stream.md`, `compatibility-matrix.md`
+`../plan/seams.md`, `compatibility-matrix.md`
 
 ## Purpose
 

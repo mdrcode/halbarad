@@ -27,6 +27,7 @@ pub(super) enum InputAction {
     HistoryNext,
     Tab,
     DeleteWordLeft,
+    DeleteWordRight,
     DeleteToStart,
     DeleteToEnd,
     Undo,
@@ -73,6 +74,9 @@ pub(super) fn input_action(
         KeyCode::Char('z' | 'Z') if control => InputAction::Undo,
         KeyCode::Char('y' | 'Y') if control => InputAction::Redo,
         KeyCode::Char('j' | 'J') if control => InputAction::InsertNewline,
+        KeyCode::Char('b' | 'B') if alt => InputAction::MoveWordLeft,
+        KeyCode::Char('f' | 'F') if alt => InputAction::MoveWordRight,
+        KeyCode::Char('d' | 'D') if alt => InputAction::DeleteWordRight,
         KeyCode::Char('p' | 'P') if control && !context.secret => InputAction::HistoryPrevious,
         KeyCode::Char('n' | 'N') if control && !context.secret => InputAction::HistoryNext,
         KeyCode::Tab if context.secret => return None,
@@ -81,14 +85,16 @@ pub(super) fn input_action(
         KeyCode::Enter if shift || alt => InputAction::InsertNewline,
         KeyCode::Enter => InputAction::Submit,
         KeyCode::Char(ch) if !alt && !control => InputAction::InsertChar(ch),
+        KeyCode::Backspace if control || alt => InputAction::DeleteWordLeft,
         KeyCode::Backspace => InputAction::Backspace,
+        KeyCode::Delete if control || alt => InputAction::DeleteWordRight,
         KeyCode::Delete => InputAction::Delete,
-        KeyCode::Left if control && shift => InputAction::MoveWordLeftSelecting,
-        KeyCode::Left if control => InputAction::MoveWordLeft,
+        KeyCode::Left if (control || alt) && shift => InputAction::MoveWordLeftSelecting,
+        KeyCode::Left if control || alt => InputAction::MoveWordLeft,
         KeyCode::Left if shift => InputAction::MoveLeftSelecting,
         KeyCode::Left => InputAction::MoveLeft,
-        KeyCode::Right if control && shift => InputAction::MoveWordRightSelecting,
-        KeyCode::Right if control => InputAction::MoveWordRight,
+        KeyCode::Right if (control || alt) && shift => InputAction::MoveWordRightSelecting,
+        KeyCode::Right if control || alt => InputAction::MoveWordRight,
         KeyCode::Right if shift => InputAction::MoveRightSelecting,
         KeyCode::Right => InputAction::MoveRight,
         KeyCode::Home if shift => InputAction::MoveHomeSelecting,
@@ -172,6 +178,40 @@ mod tests {
                 }
             ),
             Some(InputAction::HelpPageUp)
+        );
+    }
+
+    #[test]
+    fn maps_readline_word_editing_aliases() {
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            assert_eq!(
+                input_action(KeyCode::Backspace, modifiers, context()),
+                Some(InputAction::DeleteWordLeft)
+            );
+            assert_eq!(
+                input_action(KeyCode::Delete, modifiers, context()),
+                Some(InputAction::DeleteWordRight)
+            );
+        }
+        assert_eq!(
+            input_action(KeyCode::Char('b'), KeyModifiers::ALT, context()),
+            Some(InputAction::MoveWordLeft)
+        );
+        assert_eq!(
+            input_action(KeyCode::Char('f'), KeyModifiers::ALT, context()),
+            Some(InputAction::MoveWordRight)
+        );
+        assert_eq!(
+            input_action(KeyCode::Char('d'), KeyModifiers::ALT, context()),
+            Some(InputAction::DeleteWordRight)
+        );
+        assert_eq!(
+            input_action(KeyCode::Left, KeyModifiers::ALT, context()),
+            Some(InputAction::MoveWordLeft)
+        );
+        assert_eq!(
+            input_action(KeyCode::Right, KeyModifiers::ALT, context()),
+            Some(InputAction::MoveWordRight)
         );
     }
 

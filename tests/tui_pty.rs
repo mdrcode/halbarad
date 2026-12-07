@@ -30,6 +30,23 @@ fn interactive_smoke_uses_the_rendered_screen() -> termlens::Result<()> {
 }
 
 #[test]
+fn alt_backspace_deletes_a_word() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("echo one two")?;
+    terminal.send_str("\x1b\x7f")?;
+    terminal.wait_until(|screen| screen.contains("echo one") && !screen.contains("two"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: echo one"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

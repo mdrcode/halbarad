@@ -5,7 +5,7 @@
 **Canonical sources:** `crates/halbarad-engine/src/lib.rs` for the engine port;
 `src/connection.rs` for the connection port.
 **Related:** `plan/architecture-iter1.md`
-**Renderer design:** `plan/the-stream.md`
+**Renderer design:** `plan/seams.md`
 
 The Spine is a short index to the component seams. The multi-crate layout keeps
 each seam local: the engine port lives with the engine, the connection port lives

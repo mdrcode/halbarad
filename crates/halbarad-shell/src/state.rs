@@ -208,6 +208,9 @@ impl ShellState {
             DeleteWordLeft => {
                 self.input.composer.delete_word_left();
             }
+            DeleteWordRight => {
+                self.input.composer.delete_word_right();
+            }
             DeleteToStart => {
                 self.input.composer.delete_to_start();
             }

@@ -2,7 +2,7 @@
 
 **Status:** active source of truth for planned implementation work
 **Last updated:** 2026-12-07
-**Related:** `plan/archive/the-spine.md`, `plan/the-stream.md`,
+**Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/architecture-iter1.md`
 
 This is the consolidated work list. Design documents remain authoritative for
@@ -34,9 +34,14 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-032 | Split ShellState by responsibility | done | P2 | B-031 | `ShellState` now groups `InputState` and `DisplayState`; prompt tracking lives in `prompt.rs`, ready for completion and macro work. |
 | B-033 | Type engine-to-shell presentation actions | done | P2 | — | `ShellAction::Status` carries `StatusEvent`; shell formats protocol/transport statuses and owns user-facing wording. |
 | B-034 | Decide legacy Renderer and StreamBuffer ownership | done | P2 | B-030 | Retired the unused `Renderer` and moved `StreamBuffer` into shell; renderer now owns only production drawing primitives. |
+| B-035 | Compound input and history recall | done | P2 | B-030 | Semicolon-delimited commands preserve joined history; Tab plus Ctrl-P/N provide backward recall. |
+| B-036 | Input completion | queued | P1 | B-023 | Shell-supplied completion sources with candidate rendering and accept/cancel behavior in the input layer. |
+| B-037 | Input macros | queued | P2 | B-030 | Expand configured macros before compound splitting and engine submission. |
+| B-038 | Configurable keymaps | queued | P2 | B-031 | Data-driven bindings for edit, history, submit, and navigation actions. |
+| B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
-| B-023 | Grapheme-aware display and editing | queued | P2 | — | Use grapheme clusters for width, wrapping, cursor, selection, and prompt cells; fixes emoji variation selectors, skin tones, ZWJ sequences, and flags. Current per-`char` width overcounts complex emoji. |
+| B-023 | Grapheme-aware display and editing | queued | P1 | — | Use grapheme clusters for width, wrapping, cursor, selection, and prompt cells; fixes emoji variation selectors, skin tones, ZWJ sequences, and flags. Current per-`char` width overcounts complex emoji. |
 | B-024 | Renderer dock/view abstraction | done | P2 | — | `halbarad_renderer::DockContent` / `render_dock` own stream, help, chrome rule, composer, status, wrapping, row reservation, and cursor placement; `DockChrome` renders configurable labels. |
 | B-025 | Extract `halbarad-shell` crate | done | P2 | B-024 | `TerminalShell`, shell state, prompt tracking, input loop, and terminal wiring now live in `crates/halbarad-shell`; app injects `ShellConfig` for prompt, status, banner, and help templates. |
 | B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` owns readiness, ECHO/SGA, password prompts, GMCP/MSDP/MSSP, and local input/submit policy; room/chat/game semantics remain. |
@@ -50,7 +55,9 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 ## Near-term order
 
 1. B-023 grapheme-aware display and editing.
-2. B-007 engine continuation.
-3. B-006 extension layers when needed.
-4. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+2. B-036 input completion.
+3. B-007 engine continuation.
+4. B-037/B-038 macros and configurable keymaps.
+5. B-006 extension layers when needed.
+6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.

@@ -1,8 +1,8 @@
-# The Stream — Main-Screen Renderer
+# Seams
 
 **Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
 editing/history/paste/undo, character-at-a-time mode, stream buffering,
-scrollable help, resize redraw, generic TCP/Telnet shell implemented
+scrollable help, resize redraw, generic Telnet shell implemented
 **Last updated:** 2026-12-07
 **Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
 `crates/halbarad-renderer`, `crates/halbarad-connection`
@@ -160,7 +160,7 @@ The two are related, not identical.
 - A plus temporary alternate-screen layers for large help/search.
 - Likely final shape.
 
-## Renderer crate boundary
+## Input and renderer boundaries
 
 `crates/halbarad-input` owns editable input state and text metrics without
 depending on the app, engine, connection, or renderer.
@@ -175,6 +175,9 @@ Implemented:
   a cursor relative to the wrapped rows.
 - `InputHistory` with Up/Down and Ctrl-P/Ctrl-N recall, Tab recall for an empty
   draft, draft preservation, and reset-on-record.
+- Readline-compatible word editing: Ctrl-W and Alt/Ctrl-Backspace delete left,
+  Alt-D and Alt/Ctrl-Delete delete right, and Ctrl/Alt-B/F move by word. Ctrl-Z/Y
+  remain undo/redo rather than readline suspend/yank.
 - Bracketed-paste insertion that preserves line breaks, normalizes carriage
   returns, converts tabs to spaces, and drops other control characters.
 - Bounded composer undo/redo with cursor and selection restoration.
@@ -220,8 +223,7 @@ Implemented:
   `MudEngine` port. `SessionEngine` owns readiness, ECHO/SGA mode, password-prompt
   policy, GMCP/MSDP/MSSP state, and real local input/submit policy (`/password`,
   `/prompt-echo`, `/quit`). Room/chat/game semantics remain future work.
-- `halbarad-connection` owns `MudConnection`, `TcpConnection`, and
-  `TelnetConnection`. Its `telnet` submodule contains the protocol core:
+- `halbarad-connection` owns `MudConnection` and `TelnetConnection`. Its `telnet` submodule contains the protocol core:
   fragmented IAC parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers,
   MCCP2/3, CHARSET, prompt assembly, and raw extension delivery.
 - `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
@@ -229,8 +231,8 @@ Implemented:
   sequences survive. A cell grid supports ANSI cursor movement/overwrite,
   erase-in-line/display, wide characters, and fragmented sequences. Each prompt
   generation is tagged on live prompts and completed lines.
-- Root `TelnetConnection` adapts it to async TCP and is the default non-memory
-  endpoint; `tcp://` opts into the raw line adapter.
+- Root `TelnetConnection` adapts the protocol to async TCP and is the default
+  non-memory endpoint.
 - `ConnectionEvent` is typed: `Line`, live `Prompt`, generation-tagged
   `PromptLine`, `Charset`, `Ready` from IAC GA, and `Subnegotiation`. GA flushes the partial
   prompt into the live dock above the composer. On submit the live prompt is
@@ -285,6 +287,8 @@ Terminal.app, tmux/screen, and ConPTY cells remain manual.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
+- B-023 grapheme-aware display and editing.
+- B-036 input completion.
 - B-007 stateful engine; room/chat/game semantics still open.
 - B-006 extension layers.
 - Native compatibility runs tracked in `runbook/compatibility-matrix.md`.
@@ -383,9 +387,10 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Added the `halbarad-telnet` crate: fragmented codec,
   negotiation state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers, raw extension events,
   and option vocabulary for common MUD extensions. Added async root
-  `TelnetConnection`; Telnet is now the default CLI endpoint, `tcp://` selects
-  raw lines. PTY checks passed for NAWS, TTYPE IS, GMCP negotiation, split
-  packets, line echo, and shutdown.
+  `TelnetConnection`; at that point Telnet was the default CLI endpoint and
+  `tcp://` selected raw lines. PTY checks passed for NAWS, TTYPE IS, GMCP
+  negotiation, split packets, line echo, and shutdown. (The raw TCP adapter was
+  later removed when the engine became mandatory.)
 - **2026-12-06** — Introduced typed `ConnectionEvent`s and IAC GA handling:
   GA flushes a partial MUD prompt into a live dock line and marks the server
   ready; the next complete line clears the prompt. Subnegotiation events now
@@ -473,3 +478,5 @@ deferred until the simple spike proves where it breaks.
   the local prompt buffer, so MUME/MMapper text appended to the old prompt
   (`Account password:`) gets a fresh generation and renders instead of being
   suppressed as a committed prompt update.
+- **2026-12-07** — Added readline word-editing aliases: Alt/Ctrl-Backspace,
+  Alt-D, Alt/Ctrl-Delete, Alt-B/F, and Alt-Left/Right.

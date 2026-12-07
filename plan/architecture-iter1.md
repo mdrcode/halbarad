@@ -1,24 +1,24 @@
 # Architecture — Iteration 1
 
-**Status:** living document for the clean rebuild
-**Last updated:** 2026-12-06
+**Status:** historical v1 topology and deferred design space
+**Last updated:** 2026-12-07
 **Related:** `plan/rapid-exploration-iter1-learnings.md`
 **Interface index:** `plan/archive/the-spine.md`
 **Model roles:** `plan/ai-model-thinking.md` (advisory; not tracked as an AQ)
 **Implementation archive:** v1 code is preserved on `rapid-exploration`; `main`
 is the clean rebuild.
 
-This is the decision space for iteration 1 and the substrate for iteration 2. It
-records the current execution model, provisional architecture decisions, and the
-big questions we have not settled. Update this file when a question is answered
-or a new structural risk appears.
+This is the retained decision space for iteration 1. It records the archived v1
+execution model, provisional decisions, and deferred questions for future
+iterations. Current implementation boundaries live in `plan/seams.md`;
+current priority and status live in `plan/backlog.md`.
 
 > Behaviour described below refers to the v1 implementation archived on
 > `rapid-exploration` unless marked otherwise.
 
 ---
 
-## 1. Current topology
+## 1. V1 topology (archived)
 
 ```mermaid
 flowchart TB
@@ -41,7 +41,7 @@ know about the UI. All cross-component communication in the app goes through an
 
 ---
 
-## 2. Current execution model
+## 2. V1 execution model (archived)
 
 | Unit | What it does | OS thread? |
 |---|---|---|
@@ -311,14 +311,17 @@ with a live dock, implemented directly on crossterm in
 screen is reserved for temporary fullscreen overlays.
 
 Full research, terminology, architecture, options, invariants, and spike plan:
-`plan/the-stream.md`.
+`plan/seams.md`.
 
 Remaining decision: resize policy and the exact diff/history protocol after the
 renderer spike.
 
 ---
 
-## 5. Near-term architecture actions
+## 5. V1 near-term actions (historical)
+
+These actions belonged to the v1 implementation. New work is tracked in
+`plan/backlog.md`.
 
 1. Instrument thread count and CPU in idle/connected/streaming states.
 2. Decide whether to cap Tokio workers for the client runtime.
@@ -326,7 +329,7 @@ renderer spike.
 4. Add redraw coalescing only if measured streaming frames cause pressure.
 5. Spike the main-screen crossterm renderer: native scrollback, dynamic dock,
    help pane, streaming live tail, and resize behavior. See
-   `plan/the-stream.md`. No alternate screen for normal play.
+   `plan/seams.md`. No alternate screen for normal play.
 6. Keep AI/model work and world identity out of v0.1.0; see the deferred AQs and
    `plan/ai-model-thinking.md`.
 
@@ -347,5 +350,5 @@ renderer spike.
   Active register is now AQ-1, AQ-3, AQ-4, AQ-6, AQ-9, and AQ-11.
 - **2026-12-06** — AQ-11 revised after pi/oh-my-pi research: main screen with
   native scrollback and a live dock, custom crossterm renderer, ratatui not
-  primary. Detailed research moved to `plan/the-stream.md`; renderer crate
+  primary. Detailed research moved to `plan/seams.md`; renderer crate
   scaffolded at `crates/halbarad-renderer`.
