@@ -315,6 +315,27 @@ impl Composer {
         self.selection_anchor = None;
     }
 
+    /// Replace a byte range, placing the cursor after the replacement.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str) -> bool {
+        if range.start > range.end
+            || range.end > self.text.len()
+            || !self.text.is_char_boundary(range.start)
+            || !self.text.is_char_boundary(range.end)
+        {
+            return false;
+        }
+        if &self.text[range.clone()] == text {
+            self.cursor = range.start + text.len();
+            self.selection_anchor = None;
+            return true;
+        }
+        self.checkpoint();
+        self.text.replace_range(range.clone(), text);
+        self.cursor = range.start + text.len();
+        self.selection_anchor = None;
+        true
+    }
+
     pub fn set_text(&mut self, text: &str) {
         if self.text == text {
             self.cursor = text.len();
@@ -747,6 +768,14 @@ mod tests {
         composer.insert_paste("one\r\ntwo\tthree\u{7}four");
         assert_eq!(composer.text(), "one\ntwo threefour");
         assert_eq!(composer.cursor(), composer.text().len());
+    }
+
+    #[test]
+    fn replaces_byte_ranges_at_the_cursor() {
+        let mut composer = make_composer("say he now", 6);
+        assert!(composer.replace_range(4..6, "hello"));
+        assert_eq!(composer.text(), "say hello now");
+        assert_eq!(composer.cursor(), 9);
     }
 
     #[test]

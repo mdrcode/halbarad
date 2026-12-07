@@ -1,7 +1,7 @@
 # Seams
 
 **Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
-editing/history/paste/undo, grapheme-aware display/editing, character-at-a-time mode, stream buffering,
+editing/history/paste/undo, grapheme-aware display/editing, input completion, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic Telnet shell implemented
 **Last updated:** 2026-12-07
 **Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
@@ -178,6 +178,10 @@ Implemented:
 - Readline-compatible word editing: Ctrl-W and Alt/Ctrl-Backspace delete left,
   Alt-D and Alt/Ctrl-Delete delete right, and Ctrl/Alt-B/F move by word. Ctrl-Z/Y
   remain undo/redo rather than readline suspend/yank.
+- Input completion: shell-supplied local commands plus history words; history
+  candidates require two token graphemes, while local commands start at `/`.
+  Tab starts/cycles, Esc cancels, and candidates render above the composer.
+  Secret and character modes do not complete.
 - Grapheme-aware editing and display: cursor movement, deletion, selection,
   masking, width, truncation, and wrapping operate on extended grapheme
   clusters; prompt cells store emoji sequences as one cell.
@@ -290,7 +294,6 @@ Terminal.app, tmux/screen, and ConPTY cells remain manual.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
-- B-036 input completion.
 - B-007 stateful engine; room/chat/game semantics still open.
 - B-006 extension layers.
 - Native compatibility runs tracked in `runbook/compatibility-matrix.md`.
@@ -483,5 +486,7 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-07** — Made display, composer editing, masking, and prompt cells
   grapheme-aware; whole-cluster width fixes emoji sequences, variation
   selectors, skin tones, ZWJ families, and flags.
+- **2026-12-07** — Added input completion: local commands and history words,
+  Tab cycling, Esc cancellation, and a dock candidate row.
 - **2026-12-07** — Added readline word-editing aliases: Alt/Ctrl-Backspace,
   Alt-D, Alt/Ctrl-Delete, Alt-B/F, and Alt-Left/Right.

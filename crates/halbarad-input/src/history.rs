@@ -59,6 +59,10 @@ impl InputHistory {
         self.index.is_some()
     }
 
+    pub fn entries(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(String::as_str)
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

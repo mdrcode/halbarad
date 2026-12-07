@@ -215,6 +215,7 @@ where
                             if state.input.character_mode {
                                 connection.send_bytes(text.as_bytes()).await?;
                             } else {
+                                state.input.completion = None;
                                 state.input.composer.insert_paste(&text);
                             }
                             dirty = true;

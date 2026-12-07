@@ -14,6 +14,8 @@ pub struct ShellConfig {
     pub busy_frames: Vec<String>,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
+    /// Command names offered as local completion candidates.
+    pub completions: Vec<String>,
     pub status: String,
     pub banner: String,
     pub help: Vec<String>,
@@ -30,6 +32,10 @@ impl Default for ShellConfig {
                 .map(str::to_owned)
                 .collect(),
             compound_delimiter: ';',
+            completions: ["/password", "/prompt-echo", "/quit"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
             help: default_help(),
@@ -57,7 +63,7 @@ fn default_help() -> Vec<String> {
         "Alt-D Ctrl-Delete delete word right".to_owned(),
         "Ctrl-Z/Y        undo/redo".to_owned(),
         "Up/Down Ctrl-P/N input history".to_owned(),
-        "Tab             empty input: previous history".to_owned(),
+        "Tab             empty: history; else complete".to_owned(),
         "PageUp/PageDown scroll this pane".to_owned(),
         "F1              close help".to_owned(),
         "Ctrl-C          quit".to_owned(),

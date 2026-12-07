@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use halbarad_input::{Composer, ComposerView, InputHistory, LiveCursor, display_width};
+use halbarad_input::{Completion, Composer, ComposerView, InputHistory, LiveCursor, display_width};
 use halbarad_renderer::{
     CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane, PinnedRenderer, RuleChrome,
     render_dock,
@@ -31,6 +31,7 @@ pub(super) struct InputState {
     pub(super) prompt_echo: PromptEchoPolicy,
     pub(super) secret: bool,
     pub(super) character_mode: bool,
+    pub(super) completion: Option<Completion>,
 }
 
 pub(super) struct DisplayState {
@@ -62,6 +63,7 @@ impl ShellState {
                 prompt_echo: PromptEchoPolicy::default(),
                 secret: false,
                 character_mode: false,
+                completion: None,
             },
             display: DisplayState {
                 renderer: PinnedRenderer::new(CrosstermTerminal::new())?,
@@ -100,6 +102,7 @@ impl ShellState {
                     return Ok(true);
                 }
                 self.input.secret = enabled;
+                self.input.completion = None;
                 self.input.composer.set_sensitive(enabled);
                 self.display.status = if enabled {
                     "password input (masked)".to_owned()
@@ -109,6 +112,7 @@ impl ShellState {
             }
             ShellAction::CharacterMode(enabled) => {
                 self.input.character_mode = enabled;
+                self.input.completion = None;
                 if enabled {
                     self.input.secret = false;
                     self.input.composer.set_sensitive(false);
@@ -129,8 +133,32 @@ impl ShellState {
         Ok(true)
     }
 
+    fn complete(&mut self) {
+        if let Some(completion) = self.input.completion.as_mut() {
+            let (range, candidate) = completion.select_next();
+            self.input.composer.replace_range(range, &candidate);
+            return;
+        }
+
+        let Some(mut completion) = Completion::from_sources(
+            self.input.composer.text(),
+            self.input.composer.cursor(),
+            self.config.completions.iter().map(String::as_str),
+            self.input.history.entries(),
+        ) else {
+            return;
+        };
+        let (range, candidate) = completion.select_next();
+        self.input.composer.replace_range(range, &candidate);
+        self.input.completion = Some(completion);
+    }
+
     pub(super) fn apply_input_action(&mut self, action: InputAction) -> InputOutcome {
         use InputAction::*;
+
+        if !matches!(action, Tab | Escape) {
+            self.input.completion = None;
+        }
 
         match action {
             Quit => return InputOutcome::Quit,
@@ -196,13 +224,17 @@ impl ShellState {
                 }
             }
             Tab => {
-                if (self.input.composer.is_empty() || self.input.history.is_navigating())
-                    && let Some(text) = self
+                if self.input.composer.is_empty() || self.input.history.is_navigating() {
+                    self.input.completion = None;
+                    if let Some(text) = self
                         .input
                         .history
                         .previous_entry(self.input.composer.text())
-                {
-                    self.input.composer.set_text(&text);
+                    {
+                        self.input.composer.set_text(&text);
+                    }
+                } else {
+                    self.complete();
                 }
             }
             DeleteWordLeft => {
@@ -232,7 +264,8 @@ impl ShellState {
                 self.input.composer.delete();
             }
             Escape => {
-                if self.input.secret {
+                if self.input.completion.take().is_some() {
+                } else if self.input.secret {
                     self.input.secret = false;
                     self.input.composer.set_sensitive(false);
                     self.display.status = "password input cancelled".to_owned();
@@ -365,6 +398,7 @@ impl ShellState {
         } else {
             self.input.composer.render(&leader, width)
         };
+        let completion = self.input.completion.as_ref().map(completion_line);
         let status = self.status_text();
         let top = &self.config.chrome.top;
         let mut right = self.expand(&top.right);
@@ -402,6 +436,7 @@ impl ShellState {
             DockContent {
                 stream_partial: self.display.stream.partial(),
                 help: &mut self.display.help,
+                completion: completion.as_deref(),
                 composer,
                 status: &status,
                 character_mode: self.input.character_mode,
@@ -417,6 +452,23 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
         line.push(' ');
     }
     line.push_str(input);
+    line
+}
+
+fn completion_line(completion: &Completion) -> String {
+    let mut line = String::new();
+    for (index, candidate) in completion.candidates().iter().enumerate() {
+        if index > 0 {
+            line.push_str("  ");
+        }
+        if index == completion.selected() {
+            line.push_str("\x1b[7m");
+            line.push_str(candidate);
+            line.push_str("\x1b[27m");
+        } else {
+            line.push_str(candidate);
+        }
+    }
     line
 }
 

@@ -1,9 +1,11 @@
 //! Editable input state, history, and text measurement.
 
+mod completion;
 mod composer;
 mod history;
 mod text;
 
+pub use completion::Completion;
 pub use composer::{Composer, ComposerView};
 pub use history::InputHistory;
 pub use text::{display_width, right_align, truncate_to_width, wrap_to_width};

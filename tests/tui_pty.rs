@@ -65,6 +65,52 @@ fn grapheme_emoji_edits_as_a_unit() -> termlens::Result<()> {
 }
 
 #[test]
+fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("look")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: look"))?;
+    terminal.send_str("loot")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: loot"))?;
+
+    terminal.send_str("loo")?;
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| screen.row_text(21).contains("look"))?;
+    assert!(terminal.screen().row_text(20).contains("look"));
+    assert!(terminal.screen().row_text(20).contains("loot"));
+
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| screen.row_text(21).contains("loot"))?;
+
+    terminal.send(Key::Esc)?;
+    terminal.wait_until(|screen| !screen.row_text(20).contains("look"))?;
+    assert_eq!(terminal.screen().row_text(21).trim(), "❯ loot");
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn tab_completes_local_commands() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("/pro")?;
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("/prompt-echo") && screen.row_text(21).contains("/prompt-echo")
+    })?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
