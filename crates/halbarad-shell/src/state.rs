@@ -122,9 +122,7 @@ impl ShellState {
             ShellAction::EndStream => {
                 let remaining = self.stream.finish();
                 if !remaining.is_empty() {
-                    self.renderer.push_history(&remaining)?;
-                    self.last_transcript_blank =
-                        remaining.last().is_some_and(|line| is_blank_line(line));
+                    self.push_history_lines(remaining)?;
                 }
             }
             ShellAction::Status(status) => self.status = status,
@@ -138,8 +136,7 @@ impl ShellState {
         self.stream.push_chunk(chunk);
         let complete = self.stream.take_complete();
         if !complete.is_empty() {
-            self.renderer.push_history(&complete)?;
-            self.last_transcript_blank = complete.last().is_some_and(|line| is_blank_line(line));
+            self.push_history_lines(complete)?;
         }
         Ok(())
     }
@@ -149,10 +146,18 @@ impl ShellState {
             .split('\n')
             .map(|line| line.trim_end_matches('\r').to_owned())
             .collect::<Vec<_>>();
-        self.renderer.push_history(&lines)?;
-        if let Some(last) = lines.last() {
-            self.last_transcript_blank = is_blank_line(last);
+        self.push_history_lines(lines)?;
+        Ok(())
+    }
+
+    fn push_history_lines(&mut self, lines: Vec<String>) -> Result<(), Box<dyn Error>> {
+        if lines.is_empty() {
+            return Ok(());
         }
+        self.last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line));
+        let dock = self.compose();
+        self.renderer
+            .push_history_with_live(&lines, dock.lines, Some(dock.cursor))?;
         Ok(())
     }
 

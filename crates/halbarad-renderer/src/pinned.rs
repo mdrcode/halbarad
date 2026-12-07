@@ -151,14 +151,71 @@ impl<T: Terminal> PinnedRenderer<T> {
             return Err(PinnedError::NoHistorySpace);
         }
 
+        let rows = self.wrap_lines(lines);
+        self.begin_frame()?;
+        self.clear_dock()?;
+        self.append_history_rows(&rows, limit)?;
+        self.draw_dock()?;
+        self.end_frame()
+    }
+
+    /// Append final lines and replace the live dock in one synchronized frame.
+    ///
+    /// The incoming dock determines the history limit before any history is
+    /// written, so a shrinking dock cannot scroll a trailing blank into the old
+    /// dock footprint.
+    pub fn push_history_with_live(
+        &mut self,
+        lines: &[String],
+        live: Vec<String>,
+        cursor: Option<LiveCursor>,
+    ) -> Result<(), PinnedError<T::Error>> {
         let width = self.size.cols as usize;
-        let rows = lines
-            .iter()
-            .flat_map(|line| wrap_to_width(line, width))
-            .collect::<Vec<_>>();
+        let height = dock_height(&live, width);
+
+        if height > 0 && height >= self.size.rows as usize {
+            return Err(PinnedError::DockTooTall {
+                rows: height.min(u16::MAX as usize) as u16,
+                terminal_rows: self.size.rows,
+            });
+        }
+
+        let limit = self.size.rows.saturating_sub(height as u16);
+        let rows = self.wrap_lines(lines);
+        if !rows.is_empty() && limit == 0 {
+            return Err(PinnedError::NoHistorySpace);
+        }
 
         self.begin_frame()?;
         self.clear_dock()?;
+        self.scroll_for_dock(height)?;
+        self.append_history_rows(&rows, limit)?;
+        self.live = live;
+        self.dock_rows = height as u16;
+        self.dock_cursor = cursor;
+        self.draw_dock()?;
+        self.end_frame()
+    }
+
+    fn wrap_lines(&self, lines: &[String]) -> Vec<String> {
+        let width = self.size.cols as usize;
+        lines
+            .iter()
+            .flat_map(|line| wrap_to_width(line, width))
+            .collect()
+    }
+
+    fn append_history_rows(
+        &mut self,
+        rows: &[String],
+        limit: u16,
+    ) -> Result<(), PinnedError<T::Error>> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        if limit == 0 {
+            return Err(PinnedError::NoHistorySpace);
+        }
 
         let mut offset = 0;
         while offset < rows.len() {
@@ -179,8 +236,19 @@ impl<T: Terminal> PinnedRenderer<T> {
             offset += chunk_len;
         }
 
-        self.draw_dock()?;
-        self.end_frame()
+        Ok(())
+    }
+
+    fn scroll_for_dock(&mut self, height: usize) -> Result<(), PinnedError<T::Error>> {
+        if height > self.dock_rows as usize {
+            let new_start = self.size.rows - height as u16 + 1;
+            let delta = self.history_end.saturating_sub(new_start - 1);
+            if delta > 0 {
+                self.scroll_screen(delta)?;
+                self.history_end -= delta;
+            }
+        }
+        Ok(())
     }
 
     /// Replace the live dock and redraw it at the bottom.
@@ -219,15 +287,7 @@ impl<T: Terminal> PinnedRenderer<T> {
 
         self.begin_frame()?;
         self.clear_dock()?;
-
-        if height > self.dock_rows as usize {
-            let new_start = self.size.rows - height as u16 + 1;
-            let delta = self.history_end.saturating_sub(new_start - 1);
-            if delta > 0 {
-                self.scroll_screen(delta)?;
-                self.history_end -= delta;
-            }
-        }
+        self.scroll_for_dock(height)?;
 
         self.live = lines;
         self.dock_rows = height as u16;
@@ -568,5 +628,27 @@ mod tests {
                 terminal_rows: 2
             }
         ));
+    }
+
+    #[test]
+    fn shrinking_dock_appends_blank_without_scrolling_history() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let history = (0..8).map(|index| format!("h{index}")).collect::<Vec<_>>();
+        renderer.push_history(&history).unwrap();
+        renderer
+            .set_live(vec![String::new(), "rule".to_owned()])
+            .unwrap();
+        renderer.terminal.take();
+
+        renderer
+            .push_history_with_live(&[String::new()], vec!["rule".to_owned()], None)
+            .unwrap();
+
+        assert_eq!(renderer.history_end, 9);
+        assert_eq!(renderer.dock_rows, 1);
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[9;1H\x1b[0J\x1b[9;1H\x1b[10;1H\x1b[0Jrule")
+        );
     }
 }
