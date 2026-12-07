@@ -2,7 +2,7 @@
 
 **Status:** living architecture index
 **Last updated:** 2026-12-06
-**Canonical source:** `src/component_traits.rs`
+**Canonical source:** `src/component_traits.rs` and `crates/halbarad-engine/src/lib.rs`
 **Related:** `plan/architecture-iter1.md`
 **Renderer design:** `plan/the-stream.md`
 
@@ -18,11 +18,22 @@ src/
   component_traits.rs   ← The Spine: canonical contracts
   lib.rs                ← re-exports contracts, shell, events, and adapters
   main.rs               ← in-memory demo, Telnet default, tcp:// raw mode
-  shell.rs              ← generic UserInterface implementation and render loop
+  demo.rs               ← InMemoryConnection and DemoEngine
+  shell/
+    mod.rs
+    actions.rs          ← engine action vocabulary re-export
+    state.rs            ← shell state, prompt tracking, compose
+    run.rs              ← UserInterface implementation and render loop
   tcp.rs                ← plain-text TCP line connection
   telnet.rs             ← async Telnet adapter over TcpStream
-  events.rs             ← typed connection events: Line, Prompt, Ready, Subnegotiation
+  engine.rs             ← compatibility re-export of halbarad-engine
+  events.rs             ← compatibility re-export of engine events
 crates/
+  halbarad-engine/      ← stateful MUD session engine and action/event vocabulary
+    src/lib.rs
+    src/session.rs
+    src/events.rs
+    src/actions.rs
   halbarad-renderer/    ← main-screen terminal renderer implementation
     src/lib.rs
     src/pinned.rs
@@ -49,8 +60,10 @@ The root package holds The Spine and the shell composition. `halbarad-renderer`
 is an implementation crate behind `UserInterface`; it must not depend on the app,
 contracts, MUD protocol, AI, or persistence. It is not a contract in The Spine.
 
-`TerminalShell<C, E>` currently composes `PinnedRenderer`, `Composer`,
-`HelpPane`, and `StreamBuffer` over a generic `MudConnection`/`MudEngine` pair.
+`halbarad-engine` owns `SessionEngine`, the engine action/event vocabulary, and
+the `MudEngine` port. `TerminalShell<C, E>` composes `PinnedRenderer`,
+`Composer`, `HelpPane`, and `StreamBuffer` over a generic
+`MudConnection`/`MudEngine` pair.
 Connections emit typed `ConnectionEvent`s: completed lines, live GA prompts,
 ready-for-input signals, and raw extension subnegotiations.
 
@@ -63,8 +76,9 @@ uses the `halbarad-telnet` codec/session for negotiation, NAWS, terminal type,
 MCCP2 decompression, and MCCP3 client-to-server compression. Telnet extensions
 beyond the current crate scope remain raw subnegotiation events.
 
-If the contracts later need to be shared by multiple crates, extract this file
-into a contracts crate then; do not create that crate before it is needed.
+`MudEngine` now lives with the engine implementation because the engine is a
+substantial subsystem. The remaining connection/UI ports stay in the root
+contracts file until a second shell or connection crate needs them.
 
 ## Initial contracts
 

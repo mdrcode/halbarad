@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 bytes = "1"
 crossterm = { workspace = true, features = ["events", "bracketed-paste"] }
+halbarad-engine = { path = "crates/halbarad-engine" }
 halbarad-renderer = { path = "crates/halbarad-renderer" }
 halbarad-telnet = { path = "crates/halbarad-telnet" }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
@@ -16,7 +17,7 @@ zeroize.workspace = true
 termlens = "=0.11.12"
 
 [workspace]
-members = ["crates/halbarad-renderer", "crates/halbarad-telnet"]
+members = ["crates/halbarad-engine", "crates/halbarad-renderer", "crates/halbarad-telnet"]
 resolver = "3"
 
 [workspace.package]

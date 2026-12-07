@@ -4,8 +4,8 @@
 editing/history/paste/undo, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic TCP/Telnet shell implemented
 **Last updated:** 2026-12-06
-**Implementation:** `crates/halbarad-renderer`, `crates/halbarad-telnet`,
-`src/shell.rs`, `src/tcp.rs`, `src/telnet.rs`
+**Implementation:** `crates/halbarad-engine`, `crates/halbarad-renderer`,
+`crates/halbarad-telnet`, `src/shell/`, `src/tcp.rs`, `src/telnet.rs`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/the-spine.md`
 
@@ -204,10 +204,10 @@ Implemented:
   the engine-action vocabulary.
 - `InMemoryConnection` and `DemoEngine` live in `src/demo.rs`; the demo engine
   owns `/stream` and otherwise delegates to `SessionEngine`.
-- `SessionEngine` is the stateful session/action engine: it owns readiness,
-  ECHO/SGA mode, password-prompt policy, GMCP/MSDP/MSSP state, and real local
-  input/submit policy (`/password`, `/prompt-echo`, `/quit`), and emits
-  `ShellAction`s. Room/chat/game semantics remain future work.
+- `halbarad-engine` owns `SessionEngine`, `ShellAction`, engine events, and the
+  `MudEngine` port. `SessionEngine` owns readiness, ECHO/SGA mode, password-prompt
+  policy, GMCP/MSDP/MSSP state, and real local input/submit policy (`/password`,
+  `/prompt-echo`, `/quit`). Room/chat/game semantics remain future work.
 - `TcpConnection` is a plain-text CRLF line adapter.
 - `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
   parsing, IAC escaping, option state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers,

@@ -1,7 +1,7 @@
 //! Canonical component contracts for Halbarad.
 //!
-//! This file is the architectural spine. Read it first. Every important
-//! cross-component boundary belongs here; implementations do not.
+//! This file is the connection/user-interface architectural spine. Read it
+//! first. The engine port lives in `halbarad-engine` and is re-exported here.
 //!
 //! Rules:
 //! - Contracts use domain types or associated types, never framework types
@@ -13,6 +13,8 @@
 //!   implementation details belong elsewhere.
 //! - These are ports, not a framework. `impl Future` methods are not
 //!   dyn-compatible; prefer generics until dynamic dispatch is required.
+
+pub use halbarad_engine::MudEngine;
 
 /// Terminal dimensions used by the connection for resize negotiation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,18 +60,6 @@ pub trait MudConnection {
 
     /// Close and release the connection.
     fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send;
-}
-
-/// The pure semantic state machine for the client.
-///
-/// No I/O, no async, no terminal access. Feed it connection/UI events and receive
-/// actions for the shell to apply. It should be trivially testable.
-pub trait MudEngine {
-    type Event;
-    type Action;
-
-    /// Apply one event and return the actions it produced.
-    fn apply(&mut self, event: Self::Event) -> Vec<Self::Action>;
 }
 
 /// The user-facing shell.

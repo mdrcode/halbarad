@@ -161,11 +161,19 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "crossterm",
+ "halbarad-engine",
  "halbarad-renderer",
  "halbarad-telnet",
  "termlens",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "halbarad-engine"
+version = "0.1.0"
+dependencies = [
+ "halbarad-telnet",
 ]
 
 [[package]]
