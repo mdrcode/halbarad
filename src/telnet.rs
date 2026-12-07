@@ -75,6 +75,12 @@ impl TelnetConnection {
             self.events.push_back(ConnectionEvent::Line(line));
         }
     }
+
+    fn flush_pending_prompt(&mut self) {
+        if let Some(prompt) = self.prompt.take() {
+            self.events.push_back(ConnectionEvent::Line(prompt));
+        }
+    }
 }
 
 impl Default for TelnetConnection {
@@ -100,6 +106,10 @@ impl MudConnection for TelnetConnection {
     }
 
     async fn send_line(&mut self, line: &str) -> Result<(), Self::Error> {
+        if line.is_empty() {
+            self.flush_pending_prompt();
+        }
+
         let mut bytes = self.session.encode_client_data(line.as_bytes());
         bytes.extend_from_slice(b"\r\n");
         self.write_bytes(&bytes).await
@@ -189,5 +199,17 @@ mod tests {
         connection.push_data(b"HP: 100> \rHP: 90> ");
         assert!(connection.events.is_empty());
         assert_eq!(connection.prompt.current(), "HP: 90> ");
+    }
+
+    #[test]
+    fn blank_submit_flushes_pending_prompt() {
+        let mut connection = TelnetConnection::new();
+        connection.push_data(b"trailing text");
+        connection.flush_pending_prompt();
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ConnectionEvent::Line("trailing text".to_owned()))
+        );
+        assert!(connection.prompt.is_empty());
     }
 }

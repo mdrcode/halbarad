@@ -15,6 +15,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 |---|---|---|---|---|---|
 | B-001 | Common MUD prompt replacement | done | P0 | — | `\r`, CRLF, backspace, ANSI erase, SGR, fragmented sequences. |
 | B-013 | ANSI cursor-position prompt redraw | done | P1 | B-001 | Cell grid, CSI A/B/C/D/G/H/f, overwrite, erase, wide chars. |
+| B-014 | Bare-enter flush of trailing partial line | done | P0 | — | Empty submit commits the pending prompt line before sending CRLF. |
 | B-002 | Headless real-terminal test harness | blocked | P0 | — | User investigating a real terminal emulator/PTY harness. |
 | B-003 | Renderer resize policy and cursor anchoring | blocked | P1 | B-002 | Avoid guessing terminal reflow behavior; currently renderer captures initial size. |
 | B-004 | MCCP2/MCCP3 decompression | queued | P1 | — | Add streaming zlib decompression around the Telnet byte stream. |

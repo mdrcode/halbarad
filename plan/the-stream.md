@@ -348,3 +348,7 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Completed cursor-position prompt redraw with a cell grid:
   CSI A/B/C/D/G/H/f, overwrite, erase-in-line/display, SGR cells, wide chars,
   and UTF-8 fragmentation. PTY check edited `ABC` to `AXC` to `ZXC` in place.
+- **2026-12-06** — Fixed paging with a bare Enter: submitting an empty line now
+  flushes the pending trailing prompt/partial line to history before sending
+  CRLF, so the next server chunk starts on a fresh line. PTY check kept
+  `trailing text` and `next chunk` separate.
