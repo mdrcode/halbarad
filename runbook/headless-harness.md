@@ -2,7 +2,7 @@
 
 **Status:** active
 **Related:** B-002, B-003, B-012; `../plan/backlog.md`,
-`../plan/the-stream.md`, `../plan/compatibility-matrix.md`
+`../plan/the-stream.md`, `compatibility-matrix.md`
 
 ## Purpose
 
@@ -149,7 +149,7 @@ Test the same short flows as tier 1 plus:
 - color/SGR survival
 - synchronized-update frames
 
-Record results in `../plan/compatibility-matrix.md` before release.
+Record results in `compatibility-matrix.md` before release.
 
 ## Tier 4 — manual native terminal smoke
 

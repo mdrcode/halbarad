@@ -254,7 +254,7 @@ input masks and zeroizes locally; a server that
 ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
 line list. Verification is termlens PTY integration plus optional tmux/termless
 and manual native-terminal checks as documented in
-`runbook/headless-harness.md` and `plan/compatibility-matrix.md`; native iTerm2,
+`runbook/headless-harness.md` and `runbook/compatibility-matrix.md`; native iTerm2,
 Terminal.app, tmux/screen, and ConPTY cells remain manual. The unpinned
 `Renderer` remains available but is not the production dock path.
 
@@ -262,7 +262,7 @@ Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
 - B-007 stateful engine; room/chat/game semantics still open.
 - B-006 extension layers.
-- Native compatibility runs tracked in `plan/compatibility-matrix.md`.
+- Native compatibility runs tracked in `runbook/compatibility-matrix.md`.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
 deferred until the simple spike proves where it breaks.
@@ -413,5 +413,5 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Implemented character-at-a-time ECHO+SGA mode with raw
   `send_bytes`, key/arrow/paste encoding, composer hiding, and an end-to-end
   Telnet test that captures raw client keys.
-- **2026-12-06** — Added `plan/compatibility-matrix.md` with the terminal
+- **2026-12-06** — Added `runbook/compatibility-matrix.md` with the terminal
   matrix/runbook; termlens vt100 baseline passes, native rows remain manual.

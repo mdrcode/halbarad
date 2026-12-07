@@ -2,7 +2,7 @@
 
 **Status:** active; automated baseline complete, native cells pending manual runs
 **Last updated:** 2026-12-06
-**Harness plan:** `runbook/headless-harness.md`
+**Harness plan:** `headless-harness.md`
 **Backlog:** B-012
 
 ## Agent command environment
@@ -70,7 +70,7 @@ cargo test --test tui_pty
 ```
 
 tmux, termless, and native GUI procedures are in
-[`runbook/headless-harness.md`](../runbook/headless-harness.md). Record each run by changing
+[`headless-harness.md`](headless-harness.md). Record each run by changing
 the row status and appending a dated note below.
 
 ## Result log
@@ -81,7 +81,7 @@ the row status and appending a dated note below.
 - **2026-12-06** — `bunx termless backends` could not determine an executable
   for the `termless` package; native/termless rows remain unverified.
 - **2026-12-06** — `tmux` is not installed in this environment; manual command
-  plan remains in `runbook/headless-harness.md`.
+  plan remains in `headless-harness.md`.
 - **2026-12-06** — kitty 0.51.1 passed headless startup, `/stream 2`, and masked
   `/password` using `--start-as=hidden` and `kitten @` remote control.
 - **2026-12-06** — tmux 3.8 passed headless startup and `/stream 2` via an
