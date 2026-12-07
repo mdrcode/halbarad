@@ -20,7 +20,7 @@ pub(super) fn submit<E>(
 where
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
-    if state.secret {
+    if state.input.secret {
         return submit_secret(state, engine);
     }
     submit_line(state, engine)
@@ -30,9 +30,9 @@ fn submit_secret<E>(state: &mut ShellState, engine: &mut E) -> Result<SubmitOutc
 where
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
-    let mut password = state.composer.take();
-    state.composer.set_sensitive(false);
-    state.secret = false;
+    let mut password = state.input.composer.take();
+    state.input.composer.set_sensitive(false);
+    state.input.secret = false;
 
     if let Some(prompt) = state.take_echo_prompt() {
         state.echo_prompt(&prompt)?;
@@ -51,7 +51,7 @@ where
         }
     }
     if send_secret {
-        state.status = "password sent".to_owned();
+        state.display.status = "password sent".to_owned();
         Ok(SubmitOutcome::Secret(password))
     } else {
         password.zeroize();
@@ -63,7 +63,7 @@ fn submit_line<E>(state: &mut ShellState, engine: &mut E) -> Result<SubmitOutcom
 where
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
-    let line = state.composer.take();
+    let line = state.input.composer.take();
     let prompt = state.take_echo_prompt();
     if line.is_empty() {
         if let Some(prompt) = &prompt {
@@ -72,8 +72,8 @@ where
         return Ok(SubmitOutcome::Lines(vec![String::new()]));
     }
 
-    state.history.record(&line);
-    let (prompt_echo, input_echo) = echo_plan(state.prompt_echo, prompt.as_ref(), &line);
+    state.input.history.record(&line);
+    let (prompt_echo, input_echo) = echo_plan(state.input.prompt_echo, prompt.as_ref(), &line);
     if let Some(prompt_echo) = prompt_echo {
         state.push_text(&prompt_echo)?;
     }

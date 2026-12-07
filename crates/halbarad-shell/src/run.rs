@@ -62,11 +62,11 @@ where
 
             let result = run_loop(&mut state, &mut engine, &mut connection).await;
 
-            let remaining = state.stream.finish();
+            let remaining = state.display.stream.finish();
             if !remaining.is_empty() {
-                let _ = state.renderer.push_history(&remaining);
+                let _ = state.display.renderer.push_history(&remaining);
             }
-            let _ = state.renderer.clear_live();
+            let _ = state.display.renderer.clear_live();
             let _ = connection.close().await;
 
             result
@@ -104,7 +104,7 @@ where
     while running {
         if dirty {
             let dock = state.compose();
-            let size = state.renderer.size();
+            let size = state.display.renderer.size();
             let content_size = TerminalSize {
                 cols: size.cols,
                 rows: content_rows(size.rows, dock.lines.len()),
@@ -114,6 +114,7 @@ where
                 reported_size = Some(content_size);
             }
             state
+                .display
                 .renderer
                 .set_live_with_cursor(dock.lines, dock.cursor)?;
             dirty = false;
@@ -149,7 +150,7 @@ where
                             dirty = true;
                             let control = key.modifiers.contains(KeyModifiers::CONTROL);
 
-                            if state.character_mode {
+                            if state.input.character_mode {
                                 if control
                                     && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
                                 {
@@ -157,17 +158,17 @@ where
                                     break;
                                 }
                                 if key.code == KeyCode::F(1) {
-                                    state.help.toggle();
+                                    state.display.help.toggle();
                                     continue;
                                 }
-                                if state.help.is_open() {
+                                if state.display.help.is_open() {
                                     match key.code {
                                         KeyCode::PageUp => {
-                                            state.help.scroll_up(5);
+                                            state.display.help.scroll_up(5);
                                             continue;
                                         }
                                         KeyCode::PageDown => {
-                                            state.help.scroll_down(5);
+                                            state.display.help.scroll_down(5);
                                             continue;
                                         }
                                         _ => {}
@@ -180,8 +181,8 @@ where
                             }
 
                             let context = KeyContext {
-                                secret: state.secret,
-                                help_open: state.help.is_open(),
+                                secret: state.input.secret,
+                                help_open: state.display.help.is_open(),
                             };
                             if let Some(action) = input_action(key.code, key.modifiers, context) {
                                 match state.apply_input_action(action) {
@@ -211,15 +212,15 @@ where
                             }
                         }
                         Event::Paste(text) => {
-                            if state.character_mode {
+                            if state.input.character_mode {
                                 connection.send_bytes(text.as_bytes()).await?;
                             } else {
-                                state.composer.insert_paste(&text);
+                                state.input.composer.insert_paste(&text);
                             }
                             dirty = true;
                         }
                         Event::Resize(_, _) => {
-                            state.renderer.resize()?;
+                            state.display.renderer.resize()?;
                             dirty = true;
                         }
                         _ => {}

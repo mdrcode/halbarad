@@ -23,18 +23,19 @@ pub(super) enum InputOutcome {
     Submit,
 }
 
-pub(super) struct ShellState {
-    endpoint: String,
-    config: ShellConfig,
-    pub(super) renderer: PinnedRenderer<CrosstermTerminal>,
+pub(super) struct InputState {
     pub(super) composer: Composer,
     pub(super) history: InputHistory,
-    pub(super) help: HelpPane,
-    pub(super) stream: StreamBuffer,
     prompt: PromptTracker,
     pub(super) prompt_echo: PromptEchoPolicy,
     pub(super) secret: bool,
     pub(super) character_mode: bool,
+}
+
+pub(super) struct DisplayState {
+    pub(super) renderer: PinnedRenderer<CrosstermTerminal>,
+    pub(super) help: HelpPane,
+    pub(super) stream: StreamBuffer,
     pub(super) status: String,
     ready: bool,
     busy_frame: usize,
@@ -42,74 +43,85 @@ pub(super) struct ShellState {
     last_transcript_blank: bool,
 }
 
+pub(super) struct ShellState {
+    endpoint: String,
+    config: ShellConfig,
+    pub(super) input: InputState,
+    pub(super) display: DisplayState,
+}
+
 impl ShellState {
     pub(super) fn new(endpoint: &str, config: ShellConfig) -> Result<Self, Box<dyn Error>> {
         Ok(Self {
             endpoint: endpoint.to_owned(),
-            help: HelpPane::new(config.help.clone()),
+            input: InputState {
+                composer: Composer::new(),
+                history: InputHistory::new(),
+                prompt: PromptTracker::default(),
+                prompt_echo: PromptEchoPolicy::default(),
+                secret: false,
+                character_mode: false,
+            },
+            display: DisplayState {
+                renderer: PinnedRenderer::new(CrosstermTerminal::new())?,
+                help: HelpPane::new(config.help.clone()),
+                stream: StreamBuffer::new(),
+                status: format!("connected: {endpoint}"),
+                ready: true,
+                busy_frame: 0,
+                busy_ticks: 0,
+                last_transcript_blank: false,
+            },
             config,
-            renderer: PinnedRenderer::new(CrosstermTerminal::new())?,
-            composer: Composer::new(),
-            history: InputHistory::new(),
-            stream: StreamBuffer::new(),
-            prompt: PromptTracker::default(),
-            prompt_echo: PromptEchoPolicy::default(),
-            secret: false,
-            character_mode: false,
-            status: format!("connected: {endpoint}"),
-            ready: true,
-            busy_frame: 0,
-            busy_ticks: 0,
-            last_transcript_blank: false,
         })
     }
 
     pub(super) fn apply(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
         match action {
             ShellAction::Print(text) => self.push_text(&text)?,
-            ShellAction::Prompt(prompt) => self.prompt.receive(prompt),
+            ShellAction::Prompt(prompt) => self.input.prompt.receive(prompt),
             ShellAction::PromptLine(line) => {
-                if !self.prompt.is_committed(line.generation) {
+                if !self.input.prompt.is_committed(line.generation) {
                     self.push_text(&line.text)?;
                 }
             }
-            ShellAction::ClearPrompt => self.prompt.clear(),
+            ShellAction::ClearPrompt => self.input.prompt.clear(),
             ShellAction::Readiness(ready) => {
-                if self.ready != ready {
-                    self.ready = ready;
-                    self.busy_frame = 0;
-                    self.busy_ticks = 0;
+                if self.display.ready != ready {
+                    self.display.ready = ready;
+                    self.display.busy_frame = 0;
+                    self.display.busy_ticks = 0;
                 }
             }
-            ShellAction::SetPromptEcho(policy) => self.prompt_echo = policy,
+            ShellAction::SetPromptEcho(policy) => self.input.prompt_echo = policy,
             ShellAction::Secret(enabled) => {
-                if self.secret == enabled {
+                if self.input.secret == enabled {
                     return Ok(true);
                 }
-                self.secret = enabled;
-                self.composer.set_sensitive(enabled);
-                self.status = if enabled {
+                self.input.secret = enabled;
+                self.input.composer.set_sensitive(enabled);
+                self.display.status = if enabled {
                     "password input (masked)".to_owned()
                 } else {
                     "secret input ended".to_owned()
                 };
             }
             ShellAction::CharacterMode(enabled) => {
-                self.character_mode = enabled;
+                self.input.character_mode = enabled;
                 if enabled {
-                    self.secret = false;
-                    self.composer.set_sensitive(false);
-                    self.composer.clear();
+                    self.input.secret = false;
+                    self.input.composer.set_sensitive(false);
+                    self.input.composer.clear();
                 }
             }
             ShellAction::StreamChunk(chunk) => self.apply_stream_chunk(&chunk)?,
             ShellAction::EndStream => {
-                let remaining = self.stream.finish();
+                let remaining = self.display.stream.finish();
                 if !remaining.is_empty() {
                     self.push_history_lines(remaining)?;
                 }
             }
-            ShellAction::Status(status) => self.status = status,
+            ShellAction::Status(status) => self.display.status = status,
             ShellAction::SubmitInput(_) | ShellAction::SubmitSecret => {}
             ShellAction::Quit => return Ok(false),
         }
@@ -122,98 +134,108 @@ impl ShellState {
         match action {
             Quit => return InputOutcome::Quit,
             Submit => return InputOutcome::Submit,
-            ToggleHelp => self.help.toggle(),
-            HelpPageUp => self.help.scroll_up(5),
-            HelpPageDown => self.help.scroll_down(5),
-            MoveHome => self.composer.move_home(),
-            MoveHomeSelecting => self.composer.move_home_selecting(),
-            MoveEnd => self.composer.move_end(),
-            MoveEndSelecting => self.composer.move_end_selecting(),
+            ToggleHelp => self.display.help.toggle(),
+            HelpPageUp => self.display.help.scroll_up(5),
+            HelpPageDown => self.display.help.scroll_down(5),
+            MoveHome => self.input.composer.move_home(),
+            MoveHomeSelecting => self.input.composer.move_home_selecting(),
+            MoveEnd => self.input.composer.move_end(),
+            MoveEndSelecting => self.input.composer.move_end_selecting(),
             MoveLeft => {
-                self.composer.move_left();
+                self.input.composer.move_left();
             }
             MoveLeftSelecting => {
-                self.composer.move_left_selecting();
+                self.input.composer.move_left_selecting();
             }
             MoveRight => {
-                self.composer.move_right();
+                self.input.composer.move_right();
             }
             MoveRightSelecting => {
-                self.composer.move_right_selecting();
+                self.input.composer.move_right_selecting();
             }
-            MoveWordLeft => self.composer.move_word_left(),
-            MoveWordLeftSelecting => self.composer.move_word_left_selecting(),
-            MoveWordRight => self.composer.move_word_right(),
-            MoveWordRightSelecting => self.composer.move_word_right_selecting(),
+            MoveWordLeft => self.input.composer.move_word_left(),
+            MoveWordLeftSelecting => self.input.composer.move_word_left_selecting(),
+            MoveWordRight => self.input.composer.move_word_right(),
+            MoveWordRightSelecting => self.input.composer.move_word_right_selecting(),
             MoveUp => {
-                if !self.composer.move_up()
-                    && let Some(text) = self.history.previous_entry(self.composer.text())
+                if !self.input.composer.move_up()
+                    && let Some(text) = self
+                        .input
+                        .history
+                        .previous_entry(self.input.composer.text())
                 {
-                    self.composer.set_text(&text);
+                    self.input.composer.set_text(&text);
                 }
             }
             MoveUpSelecting => {
-                self.composer.move_up_selecting();
+                self.input.composer.move_up_selecting();
             }
             MoveDown => {
-                if !self.composer.move_down()
-                    && let Some(text) = self.history.next_entry()
+                if !self.input.composer.move_down()
+                    && let Some(text) = self.input.history.next_entry()
                 {
-                    self.composer.set_text(&text);
+                    self.input.composer.set_text(&text);
                 }
             }
             MoveDownSelecting => {
-                self.composer.move_down_selecting();
+                self.input.composer.move_down_selecting();
             }
             HistoryPrevious => {
-                if let Some(text) = self.history.previous_entry(self.composer.text()) {
-                    self.composer.set_text(&text);
+                if let Some(text) = self
+                    .input
+                    .history
+                    .previous_entry(self.input.composer.text())
+                {
+                    self.input.composer.set_text(&text);
                 }
             }
             HistoryNext => {
-                if let Some(text) = self.history.next_entry() {
-                    self.composer.set_text(&text);
+                if let Some(text) = self.input.history.next_entry() {
+                    self.input.composer.set_text(&text);
                 }
             }
             Tab => {
-                if (self.composer.is_empty() || self.history.is_navigating())
-                    && let Some(text) = self.history.previous_entry(self.composer.text())
+                if (self.input.composer.is_empty() || self.input.history.is_navigating())
+                    && let Some(text) = self
+                        .input
+                        .history
+                        .previous_entry(self.input.composer.text())
                 {
-                    self.composer.set_text(&text);
+                    self.input.composer.set_text(&text);
                 }
             }
             DeleteWordLeft => {
-                self.composer.delete_word_left();
+                self.input.composer.delete_word_left();
             }
             DeleteToStart => {
-                self.composer.delete_to_start();
+                self.input.composer.delete_to_start();
             }
             DeleteToEnd => {
-                self.composer.delete_to_end();
+                self.input.composer.delete_to_end();
             }
             Undo => {
-                self.composer.undo();
+                self.input.composer.undo();
             }
             Redo => {
-                self.composer.redo();
+                self.input.composer.redo();
             }
-            InsertNewline => self.composer.insert_char('\n'),
-            InsertChar(ch) => self.composer.insert_char(ch),
+            InsertNewline => self.input.composer.insert_char('\n'),
+            InsertChar(ch) => self.input.composer.insert_char(ch),
             Backspace => {
-                self.composer.backspace();
+                self.input.composer.backspace();
             }
             Delete => {
-                self.composer.delete();
+                self.input.composer.delete();
             }
             Escape => {
-                if self.secret {
-                    self.secret = false;
-                    self.composer.set_sensitive(false);
-                    self.status = "password input cancelled".to_owned();
-                } else if self.composer.selection_range().is_some() {
-                    self.composer.clear_selection();
+                if self.input.secret {
+                    self.input.secret = false;
+                    self.input.composer.set_sensitive(false);
+                    self.display.status = "password input cancelled".to_owned();
+                } else if self.input.composer.selection_range().is_some() {
+                    self.input.composer.clear_selection();
                 } else {
-                    self.composer.clear();
+                    self.input.composer.clear();
                 }
             }
         }
@@ -221,20 +243,20 @@ impl ShellState {
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {
-        if self.ready || self.config.busy_frames.len() <= 1 {
+        if self.display.ready || self.config.busy_frames.len() <= 1 {
             return false;
         }
-        self.busy_ticks = (self.busy_ticks + 1) % BUSY_TICKS_PER_FRAME;
-        if self.busy_ticks != 0 {
+        self.display.busy_ticks = (self.display.busy_ticks + 1) % BUSY_TICKS_PER_FRAME;
+        if self.display.busy_ticks != 0 {
             return false;
         }
-        self.busy_frame = self.busy_frame.wrapping_add(1);
+        self.display.busy_frame = self.display.busy_frame.wrapping_add(1);
         true
     }
 
     pub(super) fn apply_stream_chunk(&mut self, chunk: &str) -> Result<(), Box<dyn Error>> {
-        self.stream.push_chunk(chunk);
-        let complete = self.stream.take_complete();
+        self.display.stream.push_chunk(chunk);
+        let complete = self.display.stream.take_complete();
         if !complete.is_empty() {
             self.push_history_lines(complete)?;
         }
@@ -254,28 +276,29 @@ impl ShellState {
         if lines.is_empty() {
             return Ok(());
         }
-        self.last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line));
+        self.display.last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line));
         let dock = self.compose();
-        self.renderer
+        self.display
+            .renderer
             .push_history_with_live(&lines, dock.lines, Some(dock.cursor))?;
         Ok(())
     }
 
     pub(super) fn take_echo_prompt(&mut self) -> Option<LivePrompt> {
-        self.prompt.take()
+        self.input.prompt.take()
     }
 
     pub(super) fn echo_prompt(&mut self, prompt: &LivePrompt) -> Result<(), Box<dyn Error>> {
-        if self.prompt_echo != PromptEchoPolicy::Off {
+        if self.input.prompt_echo != PromptEchoPolicy::Off {
             self.push_text(&prompt.text)?;
         }
         Ok(())
     }
 
     fn mode(&self) -> &'static str {
-        if self.character_mode {
+        if self.input.character_mode {
             "character"
-        } else if self.secret {
+        } else if self.input.secret {
             "secret"
         } else {
             "line"
@@ -287,9 +310,9 @@ impl ShellState {
             template,
             &[
                 ("endpoint", &self.endpoint),
-                ("status", &self.status),
+                ("status", &self.display.status),
                 ("mode", self.mode()),
-                ("prompt", self.prompt.text().unwrap_or("")),
+                ("prompt", self.input.prompt.text().unwrap_or("")),
             ],
         )
     }
@@ -311,32 +334,32 @@ impl ShellState {
     }
 
     fn busy_indicator(&self) -> Option<&str> {
-        if self.ready {
+        if self.display.ready {
             return None;
         }
         let frames = &self.config.busy_frames;
         frames
-            .get(self.busy_frame % frames.len().max(1))
+            .get(self.display.busy_frame % frames.len().max(1))
             .map(String::as_str)
     }
 
     pub(super) fn compose(&mut self) -> DockView {
-        let size = self.renderer.size();
+        let size = self.display.renderer.size();
         let width = size.cols as usize;
-        let leader = if self.secret {
+        let leader = if self.input.secret {
             self.expand(&self.config.secret_leader)
         } else {
             self.input_leader_text()
         };
-        let composer = if self.character_mode {
+        let composer = if self.input.character_mode {
             ComposerView {
                 lines: Vec::new(),
                 cursor: LiveCursor { row: 0, col: 0 },
             }
-        } else if self.secret {
-            self.composer.render_masked(&leader, width, '*')
+        } else if self.input.secret {
+            self.input.composer.render_masked(&leader, width, '*')
         } else {
-            self.composer.render(&leader, width)
+            self.input.composer.render(&leader, width)
         };
         let status = self.status_text();
         let top = &self.config.chrome.top;
@@ -362,7 +385,10 @@ impl ShellState {
             style: bottom.style.clone(),
         });
         let chrome = DockChrome {
-            blank_before: blank_leader(self.config.chrome.blank_before, self.last_transcript_blank),
+            blank_before: blank_leader(
+                self.config.chrome.blank_before,
+                self.display.last_transcript_blank,
+            ),
             top,
             bottom,
         };
@@ -370,11 +396,11 @@ impl ShellState {
             width,
             size.rows as usize,
             DockContent {
-                stream_partial: self.stream.partial(),
-                help: &mut self.help,
+                stream_partial: self.display.stream.partial(),
+                help: &mut self.display.help,
                 composer,
                 status: &status,
-                character_mode: self.character_mode,
+                character_mode: self.input.character_mode,
                 chrome,
             },
         )
