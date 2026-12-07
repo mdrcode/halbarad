@@ -6,7 +6,9 @@
 pub mod component_traits;
 pub mod shell;
 pub mod tcp;
+pub mod telnet;
 
 pub use component_traits::*;
 pub use shell::{EchoEngine, InMemoryConnection, ShellAction, TerminalShell};
 pub use tcp::TcpConnection;
+pub use telnet::TelnetConnection;

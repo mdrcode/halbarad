@@ -1,10 +1,11 @@
 # The Stream — Main-Screen Renderer
 
 **Status:** design accepted; pinned dock, ANSI SGR, composer editing/history/paste/
-undo, stream buffering, scrollable help, and generic TCP shell implemented;
-Telnet/resize pending
+undo, stream buffering, scrollable help, generic TCP/Telnet shell implemented;
+resize pending
 **Last updated:** 2026-12-06
-**Implementation:** `crates/halbarad-renderer`, `src/shell.rs`, `src/tcp.rs`
+**Implementation:** `crates/halbarad-renderer`, `crates/halbarad-telnet`,
+`src/shell.rs`, `src/tcp.rs`, `src/telnet.rs`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
 
 ## Verdict
@@ -198,8 +199,12 @@ Implemented:
   It is generic over `MudConnection`/`MudEngine` with `ShellAction` as the
   engine-action vocabulary.
 - `InMemoryConnection`/`EchoEngine` remain the local demo.
-- `TcpConnection` is a plain-text CRLF line adapter with a cancellation-safe
-  read buffer. Telnet negotiation is intentionally not implemented yet.
+- `TcpConnection` is a plain-text CRLF line adapter.
+- `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
+  parsing, IAC escaping, option state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers, and
+  raw extension subnegotiation delivery.
+- Root `TelnetConnection` adapts it to async TCP and is the default non-memory
+  endpoint; `tcp://` opts into the raw line adapter.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -213,16 +218,18 @@ Implemented:
 Current limitations: terminal resize handling is not implemented; the renderer
 captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
 spans, and markdown styling are not implemented. The composer is single-line
-(logically), without selection or multiline editing. The TCP adapter is plain
-CRLF text: Telnet negotiation and NAWS resize are not implemented. Help is a
-generic scrolling line list, not the final tabbed/HUD help. Verification is
-PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY checks remain. The
-unpinned `Renderer` remains available but is not the production dock path.
+(logically), without selection or multiline editing. Telnet covers core
+negotiation, NAWS, TTYPE, and raw extension events; MCCP decompression, MXP/MSP/
+ZMP, CHARSET, LINEMODE, and prompt replacement semantics are not implemented.
+Help is a generic scrolling line list. Verification is PTY-based; real iTerm2,
+Terminal.app, tmux/screen, and ConPTY checks remain. The unpinned `Renderer`
+remains available but is not the production dock path.
 
 Next implementation work:
 
-- Telnet negotiation, NAWS resize, and MUD-specific decoding.
 - Resize policy and cursor anchoring.
+- MCCP decompression, MSDP/MSSP decoding, and prompt replacement semantics.
+- MXP/MSP/ZMP/CHARSET/LINEMODE extension layers.
 - Multiline composer and selection.
 - Markdown/OSC hyperlink rendering.
 - Production tabbed/HUD help and temporary alternate-screen layers.
@@ -318,3 +325,9 @@ deferred until the simple spike proves where it breaks.
   cancellation-safe read buffer. Root CLI selects in-memory or `host:port` TCP.
   PTY checks passed for TCP echo, split-packet reads, local `/stream` bulk mode,
   and shutdown.
+- **2026-12-06** — Added the `halbarad-telnet` crate: fragmented codec,
+  negotiation state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers, raw extension events,
+  and option vocabulary for common MUD extensions. Added async root
+  `TelnetConnection`; Telnet is now the default CLI endpoint, `tcp://` selects
+  raw lines. PTY checks passed for NAWS, TTYPE IS, GMCP negotiation, split
+  packets, line echo, and shutdown.

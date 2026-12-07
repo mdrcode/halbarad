@@ -58,8 +58,10 @@ dependencies = [
 name = "halbarad"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "crossterm",
  "halbarad-renderer",
+ "halbarad-telnet",
  "tokio",
 ]
 
@@ -70,6 +72,10 @@ dependencies = [
  "crossterm",
  "unicode-width",
 ]
+
+[[package]]
+name = "halbarad-telnet"
+version = "0.1.0"
 
 [[package]]
 name = "libc"

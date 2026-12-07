@@ -146,6 +146,13 @@ where
                 stream: StreamBuffer::new(),
                 status: format!("connected: {endpoint}"),
             };
+            let size = state.renderer.size();
+            connection
+                .resize(TerminalSize {
+                    cols: size.cols,
+                    rows: size.rows,
+                })
+                .await?;
             state.push_text(&format!(
                 "Halbarad shell\nConnection: {endpoint}\nType /stream [count]; F1 help; Ctrl-C quits.\n"
             ))?;
@@ -418,7 +425,9 @@ where
                             state.composer.insert_paste(&text);
                             dirty = true;
                         }
-                        Event::Resize(_, _) => {}
+                        Event::Resize(cols, rows) => {
+                            connection.resize(TerminalSize { cols, rows }).await?;
+                        }
                         _ => {}
                     }
                 }

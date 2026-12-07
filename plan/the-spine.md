@@ -16,10 +16,11 @@ elsewhere.
 ```
 src/
   component_traits.rs   ← The Spine: canonical contracts
-  lib.rs                ← re-exports contracts, shell, and TCP adapter
-  main.rs               ← launches in-memory demo or TCP endpoint
+  lib.rs                ← re-exports contracts, shell, TCP, and Telnet adapters
+  main.rs               ← in-memory demo, Telnet default, tcp:// raw mode
   shell.rs              ← generic UserInterface implementation and render loop
   tcp.rs                ← plain-text TCP line connection
+  telnet.rs             ← async Telnet adapter over TcpStream
 crates/
   halbarad-renderer/    ← main-screen terminal renderer implementation
     src/lib.rs
@@ -32,6 +33,12 @@ crates/
     src/terminal.rs
     src/text.rs
     examples/           ← PTY smoke/demo binaries
+  halbarad-telnet/      ← transport-free Telnet codec/negotiation crate
+    src/lib.rs
+    src/codec.rs
+    src/session.rs
+    src/protocol.rs
+    src/extensions.rs
 tests/
   contracts.rs          ← compile-check mock implementations of every trait
 ```
@@ -42,8 +49,10 @@ contracts, MUD protocol, AI, or persistence. It is not a contract in The Spine.
 
 `TerminalShell<C, E>` currently composes `PinnedRenderer`, `Composer`,
 `HelpPane`, and `StreamBuffer` over a generic `MudConnection`/`MudEngine` pair.
-`InMemoryConnection`/`EchoEngine` are the local demo; `TcpConnection` is the
-plain-text network adapter. Telnet negotiation is not implemented yet.
+`InMemoryConnection`/`EchoEngine` are the local demo. `TcpConnection` is raw
+CRLF text; `TelnetConnection` uses the `halbarad-telnet` codec/session for
+negotiation, NAWS, and terminal type. Telnet extensions beyond the current
+crate scope remain raw subnegotiation events.
 
 If the contracts later need to be shared by multiple crates, extract this file
 into a contracts crate then; do not create that crate before it is needed.
