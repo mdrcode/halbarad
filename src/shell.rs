@@ -143,6 +143,7 @@ where
                 help: HelpPane::new(help_lines()),
                 stream: StreamBuffer::new(),
                 server_prompt: None,
+                last_echoed_prompt: None,
                 secret: false,
                 character_mode: false,
                 status: format!("connected: {endpoint}"),
@@ -185,6 +186,7 @@ struct ShellState {
     help: HelpPane,
     stream: StreamBuffer,
     server_prompt: Option<String>,
+    last_echoed_prompt: Option<String>,
     secret: bool,
     character_mode: bool,
     status: String,
@@ -193,9 +195,29 @@ struct ShellState {
 impl ShellState {
     fn apply(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
         match action {
-            ShellAction::Print(text) => self.push_text(&text)?,
-            ShellAction::Prompt(prompt) => self.server_prompt = Some(prompt),
-            ShellAction::ClearPrompt => self.server_prompt = None,
+            ShellAction::Print(text) => {
+                if let Some(previous) = self.last_echoed_prompt.take()
+                    && text.trim_end() == previous.trim_end()
+                {
+                    return Ok(true);
+                }
+                self.push_text(&text)?;
+            }
+            ShellAction::Prompt(prompt) => {
+                if let Some(previous) = self.last_echoed_prompt.take() {
+                    if let Some(suffix) = prompt.strip_prefix(&previous) {
+                        let suffix = suffix.trim_start();
+                        self.server_prompt = (!suffix.is_empty()).then(|| suffix.to_owned());
+                    } else {
+                        self.server_prompt = Some(prompt);
+                    }
+                } else {
+                    self.server_prompt = Some(prompt);
+                }
+            }
+            ShellAction::ClearPrompt => {
+                self.server_prompt = None;
+            }
             ShellAction::Secret(enabled) => {
                 if self.secret == enabled {
                     return Ok(true);
@@ -249,10 +271,15 @@ impl ShellState {
     }
 
     fn echo_server_prompt(&mut self) -> Result<(), Box<dyn Error>> {
-        if let Some(prompt) = self.server_prompt.take()
-            && !prompt.trim().is_empty()
-        {
+        let Some(prompt) = self.server_prompt.take() else {
+            self.last_echoed_prompt = None;
+            return Ok(());
+        };
+        if prompt.trim().is_empty() {
+            self.last_echoed_prompt = None;
+        } else {
             self.push_text(&prompt)?;
+            self.last_echoed_prompt = Some(prompt);
         }
         Ok(())
     }

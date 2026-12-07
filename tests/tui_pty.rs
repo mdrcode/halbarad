@@ -207,3 +207,48 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
     server.join().unwrap();
     Ok(())
 }
+
+#[test]
+fn credential_prompt_after_submit_is_not_duplicated() -> termlens::Result<()> {
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration as StdDuration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (advance, wait_for_name) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .write_all(b"By what name do you wish to be known?")
+            .unwrap();
+        socket.write_all(&[255, 249]).unwrap();
+        let _ = wait_for_name.recv_timeout(StdDuration::from_secs(5));
+        socket.write_all(b"\r\n").unwrap();
+        socket.write_all(b"\r\nAccount password:").unwrap();
+        socket.write_all(&[255, 249]).unwrap();
+        thread::sleep(StdDuration::from_millis(300));
+    });
+
+    let endpoint = address.to_string();
+    let mut terminal = Terminal::builder()
+        .size(100, 30)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("By what name"))?;
+    terminal.send_str("mdrcode")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("> mdrcode"))?;
+    advance.send(()).unwrap();
+    terminal.wait_until(|screen| screen.contains("Account password:"))?;
+
+    let text = terminal.screen().full_text();
+    assert_eq!(text.matches("By what name").count(), 1);
+    let _ = server.join();
+    Ok(())
+}

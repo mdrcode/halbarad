@@ -429,3 +429,6 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Overrode prompt-arrival persistence: the current live prompt
   is echoed into history on submit instead. This applies to normal and secret
   submissions.
+- **2026-12-06** — Deduplicated an immediately re-sent prompt after submit:
+  suppress an exact repeat, trim a repeated prefix, and suppress a completed
+  prompt line that duplicates the just-echoed live prompt.
