@@ -53,6 +53,7 @@ pub struct DockContent<'a> {
     pub help: &'a mut HelpPane,
     pub completion: Option<&'a str>,
     pub composer: ComposerView,
+    pub status2: Option<&'a str>,
     pub status_left: &'a str,
     pub status: &'a str,
     pub character_mode: bool,
@@ -89,12 +90,14 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
     let chrome_rows = usize::from(content.chrome.blank_before) + 1;
     let bottom_rows = usize::from(bottom_rule.is_some());
 
+    let status2_rows = usize::from(content.status2.is_some());
     let reserved = stream_rows.len()
         + chrome_rows
         + completion_rows.len()
         + content.composer.lines.len()
         + bottom_rows
-        + 1;
+        + 1
+        + status2_rows;
     let max_help = height.saturating_sub(reserved + 1);
     let help_rows = content.help.render(width, max_help);
 
@@ -125,6 +128,9 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
         lines.push(bottom_rule);
     }
     lines.push(status_line(width, content.status_left, content.status));
+    if let Some(status2) = content.status2 {
+        lines.push(truncate_to_width(status2, width).to_owned());
+    }
 
     DockView {
         lines,
@@ -251,6 +257,7 @@ mod tests {
                 completion: None,
                 composer: composer(),
                 status_left: "",
+                status2: None,
                 status: "ready",
                 character_mode: false,
                 chrome: chrome("server>"),
@@ -280,6 +287,7 @@ mod tests {
                 completion: Some("look  loot"),
                 composer: composer(),
                 status_left: "",
+                status2: None,
                 status: "ready",
                 character_mode: false,
                 chrome: chrome("server>"),
@@ -303,6 +311,7 @@ mod tests {
                 completion: None,
                 composer: composer(),
                 status_left: "",
+                status2: None,
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -332,12 +341,55 @@ mod tests {
                 completion: None,
                 composer: composer(),
                 status_left: "HP 71/100",
+                status2: None,
                 status: "connected",
                 character_mode: false,
                 chrome: chrome(""),
             },
         );
         assert_eq!(view.lines.last().unwrap(), "HP 71/100  connected");
+    }
+
+    #[test]
+    fn empty_status2_keeps_a_reserved_row() {
+        let view = render_dock(
+            20,
+            7,
+            DockContent {
+                stream_partial: "",
+                help: &mut HelpPane::new(Vec::new()),
+                completion: None,
+                composer: composer(),
+                status_left: "poison",
+                status2: Some(""),
+                status: "ready",
+                character_mode: false,
+                chrome: chrome(""),
+            },
+        );
+        assert_eq!(view.lines.last().unwrap(), "");
+        assert_eq!(view.lines[view.lines.len() - 2], "poison         ready");
+    }
+
+    #[test]
+    fn status2_sits_below_primary_status() {
+        let view = render_dock(
+            20,
+            7,
+            DockContent {
+                stream_partial: "",
+                help: &mut HelpPane::new(Vec::new()),
+                completion: None,
+                composer: composer(),
+                status_left: "poison",
+                status2: Some("Here: Guard"),
+                status: "ready",
+                character_mode: false,
+                chrome: chrome(""),
+            },
+        );
+        assert_eq!(view.lines.last().unwrap(), "Here: Guard");
+        assert_eq!(view.lines[view.lines.len() - 2], "poison         ready");
     }
 
     #[test]
@@ -352,6 +404,7 @@ mod tests {
                 completion: None,
                 composer: composer(),
                 status_left: "",
+                status2: None,
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -386,6 +439,7 @@ mod tests {
                 completion: None,
                 composer: composer(),
                 status_left: "",
+                status2: None,
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -419,6 +473,7 @@ mod tests {
                 completion: None,
                 composer: composer(),
                 status_left: "",
+                status2: None,
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -451,6 +506,7 @@ mod tests {
                 completion: None,
                 composer: composer(),
                 status_left: "",
+                status2: None,
                 status: "ready",
                 character_mode: false,
                 chrome: chrome("a very long prompt"),
@@ -474,6 +530,7 @@ mod tests {
                     cursor: LiveCursor { row: 0, col: 0 },
                 },
                 status_left: "",
+                status2: None,
                 status: "ready",
                 character_mode: true,
                 chrome: chrome("server>"),

@@ -78,16 +78,16 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
 
     terminal.send_str("loo")?;
     terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(21).contains("look"))?;
-    assert!(terminal.screen().row_text(20).contains("look"));
-    assert!(terminal.screen().row_text(20).contains("loot"));
+    terminal.wait_until(|screen| screen.row_text(20).contains("look"))?;
+    assert!(terminal.screen().row_text(19).contains("look"));
+    assert!(terminal.screen().row_text(19).contains("loot"));
 
     terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(21).contains("loot"))?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("loot"))?;
 
     terminal.send(Key::Esc)?;
-    terminal.wait_until(|screen| !screen.row_text(20).contains("look"))?;
-    assert_eq!(terminal.screen().row_text(21).trim(), "❯ loot");
+    terminal.wait_until(|screen| !screen.row_text(19).contains("look"))?;
+    assert_eq!(terminal.screen().row_text(20).trim(), "❯ loot");
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());
@@ -104,11 +104,11 @@ fn tab_completes_after_history_navigation_with_input() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("echo: look"))?;
 
     terminal.send(Key::Up)?;
-    terminal.wait_until(|screen| screen.row_text(21).contains("look"))?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("look"))?;
     terminal.send(Key::Ctrl('u'))?;
     terminal.send_str("/pro")?;
     terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(21).contains("/prompt-echo"))?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("/prompt-echo"))?;
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());
@@ -123,7 +123,7 @@ fn tab_completes_local_commands() -> termlens::Result<()> {
     terminal.send_str("/pro")?;
     terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| {
-        screen.row_text(20).contains("/prompt-echo") && screen.row_text(21).contains("/prompt-echo")
+        screen.row_text(19).contains("/prompt-echo") && screen.row_text(20).contains("/prompt-echo")
     })?;
 
     terminal.send(Key::Ctrl('c'))?;
@@ -167,6 +167,11 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(group).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
+                        let room_chars =
+                            b"Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]}]";
+                        socket.write_all(&[255, 250, 201]).unwrap();
+                        socket.write_all(room_chars).unwrap();
+                        socket.write_all(&[255, 240]).unwrap();
                         let vitals = b"Char.Vitals {\"hp\":71,\"maxhp\":100,\"mana\":90,\"maxmana\":100,\"mp\":121,\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}";
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(vitals).unwrap();
@@ -198,15 +203,21 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("Helfric"))?;
-    terminal.wait_until(|screen| screen.row_text(23).contains("wimpy"))?;
-    terminal.wait_until(|screen| screen.row_text(23).contains("poison"))?;
+    terminal.wait_until(|screen| screen.contains("Here: Guard [hidden]"))?;
+    terminal.wait_until(|screen| screen.row_text(22).contains("wimpy"))?;
+    terminal.wait_until(|screen| screen.row_text(22).contains("poison"))?;
     let text = terminal.screen().full_text();
-    let status_row = terminal.screen().row_text(23);
+    let status_row = terminal.screen().row_text(22);
     assert!(text.contains("Helfric"));
     assert!(text.contains("standing"));
     assert!(status_row.starts_with("wimpy"));
     assert!(status_row.contains("wimpy standing poison"));
-    assert!(!terminal.screen().row_text(22).contains("wimpy"));
+    assert!(
+        terminal
+            .screen()
+            .row_text(23)
+            .contains("Here: Guard [hidden]")
+    );
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
@@ -252,7 +263,8 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
 
     let screen = terminal.screen();
     assert_eq!(screen.size(), (120, 40));
-    assert!(screen.row_text(39).contains("bulk stream: 3 lines"));
+    assert!(screen.row_text(39).trim().is_empty());
+    assert!(screen.full_text().contains("bulk stream: 3 lines"));
     assert!(screen.full_text().contains("stream 00009"));
 
     terminal.resize_and_wait(80, 24, |screen| screen.size() == (80, 24))?;
@@ -261,7 +273,8 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("bulk stream: 2 lines"))?;
     let screen = terminal.screen();
     assert_eq!(screen.size(), (80, 24));
-    assert!(screen.row_text(23).contains("bulk stream: 2 lines"));
+    assert!(screen.row_text(23).trim().is_empty());
+    assert!(screen.full_text().contains("bulk stream: 2 lines"));
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
@@ -541,7 +554,7 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     terminal.wait_until(busy)?;
     let first = spinner(&terminal.screen()).unwrap();
-    assert!(terminal.screen().row_text(22).contains(first));
+    assert!(terminal.screen().row_text(21).contains(first));
     assert!(!terminal.screen().row_text(20).contains(first));
     terminal.wait_until(|screen| spinner(screen) != Some(first))?;
 

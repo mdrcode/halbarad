@@ -20,6 +20,8 @@ pub struct ShellConfig {
     pub vitals_template: String,
     /// Template for active Group conditions. Empty hides them.
     pub conditions_template: String,
+    /// Template for the current room occupants. Empty hides the row.
+    pub room_chars_template: String,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
     /// Command names offered as local completion candidates.
@@ -43,6 +45,7 @@ impl Default for ShellConfig {
             name_template: "\x1b[2m{name}\x1b[0m".to_owned(),
             vitals_template: "\x1b[2m{mood} {position}\x1b[0m".to_owned(),
             conditions_template: "\x1b[2m{conditions}\x1b[0m".to_owned(),
+            room_chars_template: "\x1b[2mHere: {chars}\x1b[0m".to_owned(),
             compound_delimiter: ';',
             completions: ["/password", "/prompt-echo", "/quit"]
                 .into_iter()
@@ -118,5 +121,6 @@ mod tests {
         assert!(config.banner.contains("{endpoint}"));
         assert!(config.name_template.contains("{name}"));
         assert!(config.conditions_template.contains("{conditions}"));
+        assert!(config.room_chars_template.contains("{chars}"));
     }
 }

@@ -10,7 +10,9 @@ use halbarad_renderer::{
 
 use super::stream::StreamBuffer;
 
-use halbarad_engine::{CharVitals, Conditions, PromptEchoPolicy, ShellAction, VITALS_FIELDS};
+use halbarad_engine::{
+    CharVitals, Conditions, PromptEchoPolicy, RoomChars, RoomValue, ShellAction, VITALS_FIELDS,
+};
 
 use super::config::{ShellConfig, expand_template};
 use super::keymap::InputAction;
@@ -47,6 +49,7 @@ pub(super) struct DisplayState {
     char_name: Option<String>,
     vitals: Option<CharVitals>,
     conditions: Conditions,
+    room_chars: Option<RoomChars>,
     last_transcript_blank: bool,
 }
 
@@ -82,6 +85,7 @@ impl ShellState {
                 char_name: None,
                 vitals: None,
                 conditions: Conditions::default(),
+                room_chars: None,
                 last_transcript_blank: false,
             },
             pending_gmcp: Vec::new(),
@@ -144,6 +148,9 @@ impl ShellState {
             }
             ShellAction::Conditions(conditions) => {
                 self.display.conditions = conditions;
+            }
+            ShellAction::RoomChars(chars) => {
+                self.display.room_chars = Some(chars);
             }
             ShellAction::Status(status) => self.display.status = format_status(status),
             ShellAction::SendGmcp(message) => self.pending_gmcp.push(message),
@@ -402,6 +409,14 @@ impl ShellState {
             .filter(|name| !name.is_empty())
     }
 
+    fn room_chars_text(&self) -> Option<String> {
+        let text = room_chars_label(
+            &self.config.room_chars_template,
+            self.display.room_chars.as_ref()?,
+        );
+        (!text.is_empty()).then_some(text)
+    }
+
     fn conditions_text(&self) -> Option<String> {
         if self.display.conditions.is_empty() {
             return None;
@@ -512,6 +527,7 @@ impl ShellState {
             top,
             bottom,
         };
+        let status2 = self.room_chars_text().unwrap_or_default();
         render_dock(
             width,
             size.rows as usize,
@@ -520,6 +536,7 @@ impl ShellState {
                 help: &mut self.display.help,
                 completion: completion.as_deref(),
                 composer,
+                status2: Some(&status2),
                 status_left: &status_left,
                 status: &status,
                 character_mode: self.input.character_mode,
@@ -536,6 +553,37 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     }
     line.push_str(input);
     line
+}
+
+fn room_chars_label(template: &str, chars: &RoomChars) -> String {
+    let mut names = Vec::new();
+    for (_, character) in chars.iter() {
+        let Some(RoomValue::Text(name)) = character.get("name") else {
+            continue;
+        };
+        let mut label = name.clone();
+        if has_flag(character, "hidden") {
+            label.push_str(" [hidden]");
+        }
+        if has_flag(character, "opponent") {
+            label.push_str(" [opponent]");
+        }
+        if matches!(character.get("fighting"), Some(RoomValue::Text(target)) if target == "you") {
+            label.push_str(" [fighting you]");
+        }
+        names.push(label);
+    }
+    if names.is_empty() {
+        return String::new();
+    }
+    expand_template(template, &[("chars", &names.join(", "))])
+}
+
+fn has_flag(character: &halbarad_engine::RoomChar, flag: &str) -> bool {
+    matches!(
+        character.get("flags"),
+        Some(RoomValue::Array(flags)) if flags.iter().any(|value| value == flag)
+    )
 }
 
 fn name_label(template: &str, name: &str) -> String {
@@ -634,6 +682,18 @@ mod tests {
         assert_eq!(
             name_label("\x1b[2m{name}\x1b[0m", "Helfric"),
             "\x1b[2mHelfric\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn room_chars_label_marks_hidden_and_opponents() {
+        let chars = halbarad_engine::gmcp::parse_room_chars_set(
+            r#"[{"id":2,"name":"Guard","flags":["hidden"]},{"id":3,"name":"snake","flags":["opponent"],"fighting":"you"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            room_chars_label("Here: {chars}", &chars),
+            "Here: Guard [hidden], snake [opponent] [fighting you]"
         );
     }
 

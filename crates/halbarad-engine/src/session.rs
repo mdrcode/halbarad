@@ -245,25 +245,25 @@ impl SessionEngine {
                         && let Some(chars) = parse_room_chars_set(message.json)
                     {
                         self.room_chars.replace(chars);
-                        return Vec::new();
+                        return vec![ShellAction::RoomChars(self.room_chars.clone())];
                     }
                     if message.package.eq_ignore_ascii_case(ROOM_CHARS_ADD)
                         && let Some((id, character)) = parse_room_char_update(message.json)
                     {
                         self.room_chars.insert(id, character);
-                        return Vec::new();
+                        return vec![ShellAction::RoomChars(self.room_chars.clone())];
                     }
                     if message.package.eq_ignore_ascii_case(ROOM_CHARS_UPDATE)
                         && let Some((id, update)) = parse_room_char_update(message.json)
                     {
                         self.room_chars.update(id, update);
-                        return Vec::new();
+                        return vec![ShellAction::RoomChars(self.room_chars.clone())];
                     }
                     if message.package.eq_ignore_ascii_case(ROOM_CHARS_REMOVE)
                         && let Some(id) = parse_room_char_id(message.json)
                     {
                         self.room_chars.remove(id);
-                        return Vec::new();
+                        return vec![ShellAction::RoomChars(self.room_chars.clone())];
                     }
                     if message.package.eq_ignore_ascii_case(GROUP_SET)
                         && let Some(group) = parse_group_set(message.json)
@@ -689,14 +689,14 @@ mod tests {
     #[test]
     fn tracks_room_chars_set_add_update_remove() {
         let mut engine = SessionEngine::new();
-        assert!(
-            engine
-                .apply_connection(ConnectionEvent::Subnegotiation {
-                    option: TelnetOption::Gmcp,
-                    payload: br#"Room.Chars.Set [{"id":7,"name":"Helfric","flags":["snared"]},{"id":9,"name":"a root"}]"#.to_vec(),
-                })
-                .is_empty()
-        );
+        let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Room.Chars.Set [{"id":7,"name":"Helfric","flags":["snared"]},{"id":9,"name":"a root"}]"#.to_vec(),
+        });
+        let [ShellAction::RoomChars(chars)] = actions.as_slice() else {
+            panic!("expected room chars");
+        };
+        assert_eq!(chars.len(), 2);
         assert_eq!(engine.room_chars().len(), 2);
         assert_eq!(
             engine
@@ -728,15 +728,25 @@ mod tests {
             Some(&crate::RoomValue::Array(vec!["unable to quit".to_owned()]))
         );
 
-        engine.apply_connection(ConnectionEvent::Subnegotiation {
-            option: TelnetOption::Gmcp,
-            payload: br#"Room.Chars.Add {"id":11,"name":"a bee"}"#.to_vec(),
-        });
+        assert!(matches!(
+            engine
+                .apply_connection(ConnectionEvent::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                    payload: br#"Room.Chars.Add {"id":11,"name":"a bee"}"#.to_vec(),
+                })
+                .as_slice(),
+            [ShellAction::RoomChars(_)]
+        ));
         assert_eq!(engine.room_chars().len(), 3);
-        engine.apply_connection(ConnectionEvent::Subnegotiation {
-            option: TelnetOption::Gmcp,
-            payload: b"Room.Chars.Remove 9".to_vec(),
-        });
+        assert!(matches!(
+            engine
+                .apply_connection(ConnectionEvent::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                    payload: b"Room.Chars.Remove 9".to_vec(),
+                })
+                .as_slice(),
+            [ShellAction::RoomChars(_)]
+        ));
         assert_eq!(engine.room_chars().len(), 2);
         assert!(engine.room_chars().get(9).is_none());
     }

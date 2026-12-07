@@ -500,6 +500,8 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-07** — Added Group condition HUD: poison, snared, bashed, blind,
   slept, wound, hungry, and thirsty render on the status row; `waiting` is
   intentionally omitted.
+- **2026-12-07** — Added a compact Room.Chars “Here:” second status row with
+  hidden, opponent, and fighting-you annotations.
 - **2026-12-07** — Added a GMCP package registry advertising `Core 1` + `Char 1`,
   typed `Char.Vitals`/`Char.StatusVars` decoding, and a configurable vitals HUD.
 - **2026-12-07** — Added readline word-editing aliases: Alt/Ctrl-Backspace,

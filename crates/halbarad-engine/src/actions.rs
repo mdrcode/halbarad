@@ -2,7 +2,7 @@ use halbarad_connection::telnet::{CharacterEncoding, TelnetOption};
 use halbarad_connection::{Prompt, PromptLine};
 
 use crate::events::PromptEchoPolicy;
-use crate::gmcp::{CharName, CharVitals, Conditions};
+use crate::gmcp::{CharName, CharVitals, Conditions, RoomChars};
 
 /// Typed engine status. The shell owns the user-facing wording.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +50,8 @@ pub enum ShellAction {
     CharName(CharName),
     /// Active condition flags from the Group module.
     Conditions(Conditions),
+    /// Current room occupants.
+    RoomChars(RoomChars),
     /// Updated character vitals from GMCP.
     Vitals(CharVitals),
     Status(StatusEvent),
