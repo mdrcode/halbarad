@@ -2,7 +2,7 @@ use std::error::Error;
 
 use halbarad_renderer::{
     Composer, ComposerView, CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane,
-    InputHistory, LiveCursor, PinnedRenderer, StreamBuffer, render_dock,
+    InputHistory, LiveCursor, PinnedRenderer, StreamBuffer, display_width, render_dock,
 };
 
 use halbarad_connection::Prompt;
@@ -123,7 +123,8 @@ impl ShellState {
                 let remaining = self.stream.finish();
                 if !remaining.is_empty() {
                     self.renderer.push_history(&remaining)?;
-                    self.last_transcript_blank = remaining.last().is_some_and(String::is_empty);
+                    self.last_transcript_blank =
+                        remaining.last().is_some_and(|line| is_blank_line(line));
                 }
             }
             ShellAction::Status(status) => self.status = status,
@@ -138,7 +139,7 @@ impl ShellState {
         let complete = self.stream.take_complete();
         if !complete.is_empty() {
             self.renderer.push_history(&complete)?;
-            self.last_transcript_blank = complete.last().is_some_and(String::is_empty);
+            self.last_transcript_blank = complete.last().is_some_and(|line| is_blank_line(line));
         }
         Ok(())
     }
@@ -150,7 +151,7 @@ impl ShellState {
             .collect::<Vec<_>>();
         self.renderer.push_history(&lines)?;
         if let Some(last) = lines.last() {
-            self.last_transcript_blank = last.is_empty();
+            self.last_transcript_blank = is_blank_line(last);
         }
         Ok(())
     }
@@ -256,6 +257,10 @@ fn blank_leader(configured: bool, transcript_ends_blank: bool) -> bool {
     configured && !transcript_ends_blank
 }
 
+fn is_blank_line(line: &str) -> bool {
+    display_width(line) == 0
+}
+
 /// Fixed transcript marker. The configurable dock prompt must not leak into history.
 const TRANSCRIPT_PROMPT: &str = "\x1b[36m>\x1b[0m ";
 
@@ -306,6 +311,9 @@ mod tests {
         assert!(blank_leader(true, false));
         assert!(!blank_leader(true, true));
         assert!(!blank_leader(false, false));
+        assert!(is_blank_line(""));
+        assert!(is_blank_line("\x1b[0m"));
+        assert!(!is_blank_line("text"));
     }
 
     #[test]
