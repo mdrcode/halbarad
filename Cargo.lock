@@ -159,13 +159,12 @@ dependencies = [
 name = "halbarad"
 version = "0.1.0"
 dependencies = [
- "crossterm",
  "halbarad-connection",
  "halbarad-engine",
  "halbarad-renderer",
+ "halbarad-shell",
  "termlens",
  "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -192,6 +191,18 @@ version = "0.1.0"
 dependencies = [
  "crossterm",
  "unicode-width",
+ "zeroize",
+]
+
+[[package]]
+name = "halbarad-shell"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "halbarad-connection",
+ "halbarad-engine",
+ "halbarad-renderer",
+ "tokio",
  "zeroize",
 ]
 

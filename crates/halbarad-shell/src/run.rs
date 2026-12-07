@@ -11,18 +11,25 @@ use zeroize::Zeroize;
 use halbarad_connection::{ConnectionEvent, MudConnection, TerminalSize};
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
 
+use super::config::ShellConfig;
 use super::state::{ShellState, echo_plan};
 
 /// Main-screen shell backed by the pinned renderer.
 pub struct TerminalShell<C, E> {
     endpoint: String,
+    config: ShellConfig,
     marker: PhantomData<(C, E)>,
 }
 
 impl<C, E> TerminalShell<C, E> {
     pub fn new(endpoint: impl Into<String>) -> Self {
+        Self::with_config(endpoint, ShellConfig::default())
+    }
+
+    pub fn with_config(endpoint: impl Into<String>, config: ShellConfig) -> Self {
         Self {
             endpoint: endpoint.into(),
+            config,
             marker: PhantomData,
         }
     }
@@ -41,11 +48,12 @@ where
             .enable_all()
             .build()?;
         let endpoint = self.endpoint.clone();
+        let config = self.config.clone();
 
         let result = runtime.block_on(async move {
             connection.connect(&endpoint).await?;
 
-            let mut state = ShellState::new(&endpoint, help_lines())?;
+            let mut state = ShellState::new(&endpoint, config)?;
             let size = state.renderer.size();
             connection
                 .resize(TerminalSize {
@@ -53,9 +61,8 @@ where
                     rows: size.rows,
                 })
                 .await?;
-            state.push_text(&format!(
-                "Halbarad shell\nConnection: {endpoint}\nType /stream [count], /prompt-echo; F1 help; Ctrl-C quits.\n"
-            ))?;
+            let banner = state.banner_text();
+            state.push_text(&banner)?;
 
             let result = run_loop(&mut state, &mut engine, &mut connection).await;
 
@@ -302,8 +309,12 @@ where
                                     }
 
                                     state.history.record(&line);
-                                    let (prompt_echo, input_echo) =
-                                        echo_plan(state.prompt_echo, prompt.as_ref(), &line);
+                                    let (prompt_echo, input_echo) = echo_plan(
+                                        state.prompt_echo,
+                                        prompt.as_ref(),
+                                        &line,
+                                        &state.prompt_text(),
+                                    );
                                     if let Some(prompt_echo) = prompt_echo {
                                         state.push_text(&prompt_echo)?;
                                     }
@@ -367,28 +378,4 @@ where
     }
 
     Ok(())
-}
-
-fn help_lines() -> Vec<String> {
-    vec![
-        "\x1b[1mKey bindings\x1b[0m".to_owned(),
-        "Enter           submit; blank line; /stream [count]".to_owned(),
-        "/prompt-echo    inline|separate|off".to_owned(),
-        "Shift/Alt-Enter newline; Ctrl-J newline".to_owned(),
-        "Shift-arrows    extend selection".to_owned(),
-        "Shift-Home/End  extend selection".to_owned(),
-        "/password       masked secret input".to_owned(),
-        "Left/Right      move cursor".to_owned(),
-        "Ctrl-Left/Right move by word".to_owned(),
-        "Home/End Ctrl-A/E line start/end".to_owned(),
-        "Backspace/Delete delete before/at cursor".to_owned(),
-        "Ctrl-W/U/K      delete word/start/end".to_owned(),
-        "Ctrl-Z/Y        undo/redo".to_owned(),
-        "Up/Down         input history".to_owned(),
-        "PageUp/PageDown scroll this pane".to_owned(),
-        "F1              close help".to_owned(),
-        "Ctrl-C          quit".to_owned(),
-        "Paste           bracketed paste".to_owned(),
-        "Stream chunks settle into native scrollback.".to_owned(),
-    ]
 }

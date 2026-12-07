@@ -1,15 +1,14 @@
 use std::error::Error;
 
 use halbarad_renderer::{
-    Composer, ComposerView, CrosstermTerminal, HelpPane, InputHistory, LiveCursor, PinnedRenderer,
-    StreamBuffer, display_width, wrap_to_width,
+    Composer, ComposerView, CrosstermTerminal, DockContent, HelpPane, InputHistory, LiveCursor,
+    PinnedRenderer, StreamBuffer, render_dock,
 };
 
 use halbarad_connection::Prompt;
 use halbarad_engine::{PromptEchoPolicy, ShellAction};
 
-const PROMPT: &str = "\x1b[36m>\x1b[0m ";
-const SECRET_PROMPT: &str = "\x1b[35mpassword>\x1b[0m ";
+use super::config::{ShellConfig, expand_template};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LivePrompt {
@@ -54,6 +53,8 @@ impl PromptTracker {
 }
 
 pub(super) struct ShellState {
+    endpoint: String,
+    config: ShellConfig,
     pub(super) renderer: PinnedRenderer<CrosstermTerminal>,
     pub(super) composer: Composer,
     pub(super) history: InputHistory,
@@ -67,12 +68,14 @@ pub(super) struct ShellState {
 }
 
 impl ShellState {
-    pub(super) fn new(endpoint: &str, help: Vec<String>) -> Result<Self, Box<dyn Error>> {
+    pub(super) fn new(endpoint: &str, config: ShellConfig) -> Result<Self, Box<dyn Error>> {
         Ok(Self {
+            endpoint: endpoint.to_owned(),
+            help: HelpPane::new(config.help.clone()),
+            config,
             renderer: PinnedRenderer::new(CrosstermTerminal::new())?,
             composer: Composer::new(),
             history: InputHistory::new(),
-            help: HelpPane::new(help),
             stream: StreamBuffer::new(),
             prompt: PromptTracker::default(),
             prompt_echo: PromptEchoPolicy::default(),
@@ -156,71 +159,72 @@ impl ShellState {
         Ok(())
     }
 
+    fn mode(&self) -> &'static str {
+        if self.character_mode {
+            "character"
+        } else if self.secret {
+            "secret"
+        } else {
+            "line"
+        }
+    }
+
+    fn expand(&self, template: &str) -> String {
+        expand_template(
+            template,
+            &[
+                ("endpoint", &self.endpoint),
+                ("status", &self.status),
+                ("mode", self.mode()),
+            ],
+        )
+    }
+
+    pub(super) fn prompt_text(&self) -> String {
+        self.expand(&self.config.prompt)
+    }
+
+    fn status_text(&self) -> String {
+        self.expand(&self.config.status)
+    }
+
+    pub(super) fn banner_text(&self) -> String {
+        self.expand(&self.config.banner)
+    }
+
     pub(super) fn compose(&mut self) -> (Vec<String>, LiveCursor) {
-        let width = self.renderer.size().cols as usize;
-        let prompt = if self.secret { SECRET_PROMPT } else { PROMPT };
-        let view = if self.character_mode {
+        let size = self.renderer.size();
+        let width = size.cols as usize;
+        let prompt = if self.secret {
+            self.expand(&self.config.secret_prompt)
+        } else {
+            self.prompt_text()
+        };
+        let composer = if self.character_mode {
             ComposerView {
                 lines: Vec::new(),
                 cursor: LiveCursor { row: 0, col: 0 },
             }
         } else if self.secret {
-            self.composer.render_masked(prompt, width, '*')
+            self.composer.render_masked(&prompt, width, '*')
         } else {
-            self.composer.render(prompt, width)
+            self.composer.render(&prompt, width)
         };
-
-        let partial = self.stream.partial();
-        let stream_rows = if partial.is_empty() {
-            Vec::new()
-        } else {
-            wrap_to_width(partial, width)
-        };
-        let prompt_rows = self
-            .prompt
-            .text()
-            .map(|prompt| wrap_to_width(prompt, width))
-            .unwrap_or_default();
-
-        let reserved = stream_rows.len() + prompt_rows.len() + view.lines.len() + 1;
-        let max_help = (self.renderer.size().rows as usize).saturating_sub(reserved + 1);
-        let help_rows = self.help.render(width, max_help);
-        let (cursor_row, cursor_col) = if self.character_mode {
-            if let Some(last) = prompt_rows.last() {
-                (
-                    stream_rows.len() + prompt_rows.len().saturating_sub(1),
-                    display_width(last),
-                )
-            } else if let Some(last) = stream_rows.last() {
-                (stream_rows.len().saturating_sub(1), display_width(last))
-            } else if let Some(last) = help_rows.last() {
-                (
-                    stream_rows.len() + prompt_rows.len() + help_rows.len().saturating_sub(1),
-                    display_width(last),
-                )
-            } else {
-                (0, 0)
-            }
-        } else {
-            (
-                stream_rows.len() + prompt_rows.len() + help_rows.len() + view.cursor.row as usize,
-                view.cursor.col as usize,
-            )
-        };
-
-        let mut live = stream_rows;
-        live.extend(prompt_rows);
-        live.extend(help_rows);
-        live.extend(view.lines);
-        live.push(format!("\x1b[2m{}\x1b[0m", self.status));
-
-        (
-            live,
-            LiveCursor {
-                row: cursor_row as u16,
-                col: cursor_col as u16,
+        let server_prompt = self.prompt.text();
+        let status = self.status_text();
+        let dock = render_dock(
+            width,
+            size.rows as usize,
+            DockContent {
+                stream_partial: self.stream.partial(),
+                prompt: server_prompt,
+                help: &mut self.help,
+                composer,
+                status: &status,
+                character_mode: self.character_mode,
             },
-        )
+        );
+        (dock.lines, dock.cursor)
     }
 }
 
@@ -237,8 +241,9 @@ pub(super) fn echo_plan(
     policy: PromptEchoPolicy,
     prompt: Option<&LivePrompt>,
     input: &str,
+    local_prompt: &str,
 ) -> (Option<String>, String) {
-    let local = format!("{PROMPT}{input}");
+    let local = format!("{local_prompt}{input}");
     match (policy, prompt) {
         (PromptEchoPolicy::Inline, Some(prompt)) => {
             (None, combine_prompt_input(&prompt.text, input))
@@ -282,16 +287,16 @@ mod tests {
             generation: 1,
         };
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Inline, Some(&prompt), "look"),
+            echo_plan(PromptEchoPolicy::Inline, Some(&prompt), "look", "> "),
             (None, "HP: 100> look".to_owned())
         );
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Separate, Some(&prompt), "look"),
-            (Some("HP: 100>".to_owned()), format!("{PROMPT}look"))
+            echo_plan(PromptEchoPolicy::Separate, Some(&prompt), "look", "> "),
+            (Some("HP: 100>".to_owned()), "> look".to_owned())
         );
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Off, Some(&prompt), "look"),
-            (None, format!("{PROMPT}look"))
+            echo_plan(PromptEchoPolicy::Off, Some(&prompt), "look", "> "),
+            (None, "> look".to_owned())
         );
     }
 }

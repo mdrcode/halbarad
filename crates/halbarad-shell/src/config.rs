@@ -1,0 +1,84 @@
+//! Shell prompt, status, banner, and help configuration.
+
+/// Text templates and help content for a shell instance.
+///
+/// Templates support `{endpoint}`, `{status}`, and `{mode}` placeholders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellConfig {
+    pub prompt: String,
+    pub secret_prompt: String,
+    pub status: String,
+    pub banner: String,
+    pub help: Vec<String>,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            prompt: "\x1b[36m>\x1b[0m ".to_owned(),
+            secret_prompt: "\x1b[35mpassword>\x1b[0m ".to_owned(),
+            status: "\x1b[2m{status}\x1b[0m".to_owned(),
+            banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
+            help: default_help(),
+        }
+    }
+}
+
+fn default_help() -> Vec<String> {
+    vec![
+        "\x1b[1mKey bindings\x1b[0m".to_owned(),
+        "Enter           submit; blank line".to_owned(),
+        "/prompt-echo    inline|separate|off".to_owned(),
+        "Shift/Alt-Enter newline; Ctrl-J newline".to_owned(),
+        "Shift-arrows    extend selection".to_owned(),
+        "Shift-Home/End  extend selection".to_owned(),
+        "/password       masked secret input".to_owned(),
+        "Left/Right      move cursor".to_owned(),
+        "Ctrl-Left/Right move by word".to_owned(),
+        "Home/End Ctrl-A/E line start/end".to_owned(),
+        "Backspace/Delete delete before/at cursor".to_owned(),
+        "Ctrl-W/U/K      delete word/start/end".to_owned(),
+        "Ctrl-Z/Y        undo/redo".to_owned(),
+        "Up/Down         input history".to_owned(),
+        "PageUp/PageDown scroll this pane".to_owned(),
+        "F1              close help".to_owned(),
+        "Ctrl-C          quit".to_owned(),
+        "Paste           bracketed paste".to_owned(),
+    ]
+}
+
+/// Expand `{name}` placeholders in a shell template.
+pub fn expand_template(template: &str, variables: &[(&str, &str)]) -> String {
+    let mut output = template.to_owned();
+    for (name, value) in variables {
+        output = output.replace(&format!("{{{name}}}"), value);
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_known_placeholders_and_leaves_unknowns() {
+        assert_eq!(
+            expand_template(
+                "{mode}: {status} @ {endpoint} {unknown}",
+                &[
+                    ("mode", "line"),
+                    ("status", "ready"),
+                    ("endpoint", "host:1")
+                ]
+            ),
+            "line: ready @ host:1 {unknown}"
+        );
+    }
+
+    #[test]
+    fn default_config_has_templates() {
+        let config = ShellConfig::default();
+        assert!(config.status.contains("{status}"));
+        assert!(config.banner.contains("{endpoint}"));
+    }
+}

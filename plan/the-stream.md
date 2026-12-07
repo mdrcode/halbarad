@@ -4,8 +4,8 @@
 editing/history/paste/undo, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic TCP/Telnet shell implemented
 **Last updated:** 2026-12-07
-**Implementation:** `crates/halbarad-engine`, `crates/halbarad-renderer`,
-`crates/halbarad-connection`, `src/shell/`
+**Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
+`crates/halbarad-renderer`, `crates/halbarad-connection`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/archive/the-spine.md`
 
@@ -196,15 +196,20 @@ Implemented:
 - `HelpPane` with wrapping, open/close, viewport scrolling, and scroll clamping;
   the compose path reserves rows for the composer and status before handing the
   remaining height to help.
-- `TerminalShell` is a concrete shell with a direct `run` method; it owns the
-  render/input loop, dock composition, and a tokio-driven connection loop.
-  The shell is split into `state` and `run`; engine actions come directly from
-  `halbarad-engine`, and terminal lifecycle/character-key encoding live in
-  `halbarad-renderer`.
-- The shell is generic over `MudConnection`/`MudEngine` with `ShellAction` as
+- `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking, the
+  render/input loop, and the tokio-driven connection loop. `ShellConfig`
+  injects prompt, secret prompt, status, banner, and help templates; the app
+  supplies MUD/demo-specific content.
+- `halbarad-renderer::DockContent` composes stream, prompt, help, composer, and
+  status rows, including wrapping, reservation, and cursor placement.
+- The shell is generic over `MudConnection`/`MudEngine`, with `ShellAction` as
   the engine-action vocabulary.
 - `InMemoryConnection` and `DemoEngine` live in `src/demo.rs`; the demo engine
   owns `/stream` and otherwise delegates to `SessionEngine`.
+- The root app supplies `ShellConfig` help/banner text, including `/stream`.
+- **2026-12-07** — Split the dock layout into `halbarad-renderer` and extracted
+  the shell into `halbarad-shell`; prompt, status, banner, and help are now
+  injected via `ShellConfig`.
 - `halbarad-engine` owns `SessionEngine`, `ShellAction`, engine events, and the
   `MudEngine` port. `SessionEngine` owns readiness, ECHO/SGA mode, password-prompt
   policy, GMCP/MSDP/MSSP state, and real local input/submit policy (`/password`,

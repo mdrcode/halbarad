@@ -5,7 +5,6 @@
 //! plumbing lives in `halbarad-renderer`.
 
 pub mod demo;
-pub mod shell;
 
 pub use demo::{DemoEngine, InMemoryConnection};
 pub use halbarad_connection::{
@@ -15,4 +14,4 @@ pub use halbarad_connection::{
 pub use halbarad_engine::{
     EchoMode, EngineEvent, MudEngine, PromptEchoPolicy, SessionEngine, ShellAction,
 };
-pub use shell::TerminalShell;
+pub use halbarad_shell::{ShellConfig, TerminalShell};

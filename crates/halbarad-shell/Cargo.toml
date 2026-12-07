@@ -1,0 +1,13 @@
+[package]
+name = "halbarad-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+crossterm = { workspace = true, features = ["events", "bracketed-paste"] }
+halbarad-connection = { path = "../halbarad-connection" }
+halbarad-engine = { path = "../halbarad-engine" }
+halbarad-renderer = { path = "../halbarad-renderer" }
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
+zeroize.workspace = true
