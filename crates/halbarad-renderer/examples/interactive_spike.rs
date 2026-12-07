@@ -1,6 +1,8 @@
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
-use halbarad_renderer::{Composer, CrosstermTerminal, LiveCursor, PinnedRenderer, wrap_to_width};
+use halbarad_renderer::{
+    Composer, CrosstermTerminal, InputHistory, LiveCursor, PinnedRenderer, wrap_to_width,
+};
 
 type AppResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -23,9 +25,10 @@ fn run() -> AppResult {
     ])?;
 
     let mut composer = Composer::new();
+    let mut history = InputHistory::new();
     let mut help = false;
 
-    let result = interactive(&mut renderer, &mut composer, &mut help);
+    let result = interactive(&mut renderer, &mut composer, &mut history, &mut help);
 
     let _ = renderer.clear_live();
     result
@@ -34,6 +37,7 @@ fn run() -> AppResult {
 fn interactive(
     renderer: &mut PinnedRenderer<CrosstermTerminal>,
     composer: &mut Composer,
+    history: &mut InputHistory,
     help: &mut bool,
 ) -> AppResult {
     loop {
@@ -85,12 +89,23 @@ fn interactive(
                 if submitted.is_empty() {
                     continue;
                 }
+                history.record(&submitted);
 
                 renderer.push_history(&[
                     format!("\x1b[36m>\x1b[0m {submitted}"),
                     format!("echo: {submitted}"),
                     String::new(),
                 ])?;
+            }
+            KeyCode::Up => {
+                if let Some(text) = history.previous_entry(composer.text()) {
+                    composer.set_text(&text);
+                }
+            }
+            KeyCode::Down => {
+                if let Some(text) = history.next_entry() {
+                    composer.set_text(&text);
+                }
             }
             KeyCode::F(1) => {
                 *help = !*help;
@@ -111,7 +126,7 @@ fn compose(
 
     if help {
         live.push("\x1b[1mHelp\x1b[0m".to_owned());
-        live.push("Enter submit | Backspace delete | F1 close | Ctrl-C quit".to_owned());
+        live.push("Enter submit | F1 help | Up/Down history | Ctrl-C quit".to_owned());
     }
 
     let rows_before_composer = live
