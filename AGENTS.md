@@ -1,4 +1,5 @@
 # Vision
+
 We are building a hyper-modern and aggressively experimental MUD client. We do
 NOT intend to pursue feature parity with the legacy MUD experience. Instead, we
 are pushing the boundaries of what a text-based gaming experience can be.
@@ -7,27 +8,28 @@ Our ultimate goal is to explore how modern AI and ML techniques can enhance the
 MUD experience.
 
 # Philosophy
-Our coding philosophy has inherent tension:
- - Be simple, idiomatic, robust, and flexible in all things.
- - But aggressively experiment with new ideas and technologies.
 
-We will work together to navigate this tension.
+Our coding philosophy:
 
-Additionally, this project will be an experiment in vibe coding and new
-"software factory" paradigms. 
+- Be simple, idiomatic, robust, and flexible in all things.
+- Favor velocity over perfection, and iteration over planning.
+- Experiment aggressively with new ideas and technologies.
+
+Additionally, this project will be an experiment in vibe coding and leveraging
+new "software factory" paradigms. We should architect for testability and
+modularity.
 
 # Architecture
 
-Given the aggressive "vibe" nature of our methology, we should architect for
-testability and modularity. Our system should be composed of independent,
-loosely coupled components with simple interfaces. Any particular "instance" of
-our system should be a simple, intuitive composition of these components.
+Our system should be composed of independent, loosely coupled components with
+simple interfaces. Any particular "instance" or deployment of our system should
+be a simple, intuitive composition of these components. A human should be able
+to read through the components and their interfaces, and derive a useful mental
+model of our architecture as a whole.
 
-# Work Style
-- **Velocity First:** Rapidly explore new ideas and product features. Favor
-  speed and iteration of polish and production hardening.
-- 
+# Hard technology dependencies
 
-Hard technology dependencies:
- - Rust
- - SeaORM
+- Rust
+- Tokio
+- SeaORM
+- anyhow
