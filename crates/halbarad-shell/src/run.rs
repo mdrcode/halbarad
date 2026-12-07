@@ -309,12 +309,8 @@ where
                                     }
 
                                     state.history.record(&line);
-                                    let (prompt_echo, input_echo) = echo_plan(
-                                        state.prompt_echo,
-                                        prompt.as_ref(),
-                                        &line,
-                                        &state.prompt_text(),
-                                    );
+                                    let (prompt_echo, input_echo) =
+                                        echo_plan(state.prompt_echo, prompt.as_ref(), &line);
                                     if let Some(prompt_echo) = prompt_echo {
                                         state.push_text(&prompt_echo)?;
                                     }

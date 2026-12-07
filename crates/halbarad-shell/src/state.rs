@@ -237,13 +237,15 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     line
 }
 
+/// Fixed transcript marker. The configurable dock prompt must not leak into history.
+const TRANSCRIPT_PROMPT: &str = "\x1b[36m>\x1b[0m ";
+
 pub(super) fn echo_plan(
     policy: PromptEchoPolicy,
     prompt: Option<&LivePrompt>,
     input: &str,
-    local_prompt: &str,
 ) -> (Option<String>, String) {
-    let local = format!("{local_prompt}{input}");
+    let local = format!("{TRANSCRIPT_PROMPT}{input}");
     match (policy, prompt) {
         (PromptEchoPolicy::Inline, Some(prompt)) => {
             (None, combine_prompt_input(&prompt.text, input))
@@ -287,16 +289,23 @@ mod tests {
             generation: 1,
         };
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Inline, Some(&prompt), "look", "> "),
+            echo_plan(PromptEchoPolicy::Inline, Some(&prompt), "look"),
             (None, "HP: 100> look".to_owned())
         );
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Separate, Some(&prompt), "look", "> "),
-            (Some("HP: 100>".to_owned()), "> look".to_owned())
+            echo_plan(PromptEchoPolicy::Separate, Some(&prompt), "look"),
+            (
+                Some("HP: 100>".to_owned()),
+                format!("{TRANSCRIPT_PROMPT}look")
+            )
         );
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Off, Some(&prompt), "look", "> "),
-            (None, "> look".to_owned())
+            echo_plan(PromptEchoPolicy::Off, Some(&prompt), "look"),
+            (None, format!("{TRANSCRIPT_PROMPT}look"))
+        );
+        assert_eq!(
+            echo_plan(PromptEchoPolicy::Inline, None, "look"),
+            (None, format!("{TRANSCRIPT_PROMPT}look"))
         );
     }
 }
