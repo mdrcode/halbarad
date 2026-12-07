@@ -243,7 +243,8 @@ fn credential_prompt_after_submit_is_not_duplicated() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("By what name"))?;
     terminal.send_str("mdrcode")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("> mdrcode"))?;
+    terminal
+        .wait_until(|screen| screen.contains("By what name do you wish to be known? mdrcode"))?;
     advance.send(()).unwrap();
     terminal.wait_until(|screen| screen.contains("Account password:"))?;
 

@@ -270,18 +270,13 @@ impl ShellState {
         Ok(())
     }
 
-    fn echo_server_prompt(&mut self) -> Result<(), Box<dyn Error>> {
-        let Some(prompt) = self.server_prompt.take() else {
-            self.last_echoed_prompt = None;
-            return Ok(());
-        };
-        if prompt.trim().is_empty() {
-            self.last_echoed_prompt = None;
-        } else {
-            self.push_text(&prompt)?;
-            self.last_echoed_prompt = Some(prompt);
-        }
-        Ok(())
+    fn take_echo_prompt(&mut self) -> Option<String> {
+        let prompt = self.server_prompt.take();
+        self.last_echoed_prompt = prompt
+            .as_ref()
+            .filter(|prompt| !prompt.trim().is_empty())
+            .cloned();
+        prompt.filter(|prompt| !prompt.trim().is_empty())
     }
 
     fn compose(&mut self) -> (Vec<String>, LiveCursor) {
@@ -540,7 +535,9 @@ where
                                         state.composer.set_sensitive(false);
                                         state.secret = false;
 
-                                        state.echo_server_prompt()?;
+                                        if let Some(prompt) = state.take_echo_prompt() {
+                                            state.push_text(&prompt)?;
+                                        }
                                         let mut send_secret = false;
                                         for action in engine.apply(EngineEvent::SecretInput) {
                                             match action {
@@ -565,14 +562,21 @@ where
                                     }
 
                                     let line = state.composer.take();
-                                    state.echo_server_prompt()?;
+                                    let prompt = state.take_echo_prompt();
                                     if line.is_empty() {
+                                        if let Some(prompt) = prompt {
+                                            state.push_text(&prompt)?;
+                                        }
                                         submitted = Some(String::new());
                                         break;
                                     }
 
                                     state.history.record(&line);
-                                    state.push_text(&format!("\x1b[36m>\x1b[0m {line}"))?;
+                                    let echo = match prompt {
+                                        Some(prompt) => combine_prompt_input(&prompt, &line),
+                                        None => format!("\x1b[36m>\x1b[0m {line}"),
+                                    };
+                                    state.push_text(&echo)?;
 
                                     let mut send_input = None;
                                     for action in engine.apply(EngineEvent::Input(line)) {
@@ -632,6 +636,15 @@ where
     }
 
     Ok(())
+}
+
+fn combine_prompt_input(prompt: &str, input: &str) -> String {
+    let mut line = prompt.to_owned();
+    if !line.chars().next_back().is_some_and(char::is_whitespace) {
+        line.push(' ');
+    }
+    line.push_str(input);
+    line
 }
 
 fn character_input(code: KeyCode, modifiers: KeyModifiers) -> Option<Vec<u8>> {

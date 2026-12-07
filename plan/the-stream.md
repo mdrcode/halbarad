@@ -219,8 +219,10 @@ Implemented:
 - `ConnectionEvent` is typed: `Line`, live `Prompt`, `Ready` from IAC GA, and
   `Subnegotiation`. GA flushes the partial prompt into the live dock above the
   composer; when the user submits input, the current live prompt is copied into
-  history before the input/secret is sent. Ordinary status prompts otherwise
-  stay live in the dock. Subnegotiations reach the engine.
+  history with the submitted input on one line (or alone for a secret); if no
+  prompt is live, the composer falls back to the `> input` transcript style.
+  Ordinary status prompts otherwise stay live in the dock. Subnegotiations reach
+  the engine.
 - Secure password input: password-shaped prompts or `/password` enter a masked
   composer; Telnet `WILL ECHO` (without SGA) also enters masked mode, and
   `WONT ECHO` restores echo. Submissions bypass transcript, history, undo, and
@@ -432,3 +434,6 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Deduplicated an immediately re-sent prompt after submit:
   suppress an exact repeat, trim a repeated prefix, and suppress a completed
   prompt line that duplicates the just-echoed live prompt.
+- **2026-12-06** — Changed prompt echo to one line: the live prompt and submitted
+  input are joined (`Prompt input`); no-prompt submissions keep `> input`.
+  Secret submissions echo the prompt alone.
