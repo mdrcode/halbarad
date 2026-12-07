@@ -1,12 +1,18 @@
 use std::fmt;
 
-use flate2::{Decompress, FlushDecompress, Status};
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 
 /// Incremental zlib decoder for MCCP streams.
 #[derive(Debug)]
 pub struct MccpDecoder {
     decompress: Decompress,
     finished: bool,
+}
+
+/// Incremental zlib encoder for MCCP3 client-to-server streams.
+#[derive(Debug)]
+pub struct MccpEncoder {
+    compress: Compress,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +81,78 @@ impl Default for MccpDecoder {
     }
 }
 
+impl MccpEncoder {
+    pub fn new() -> Self {
+        Self {
+            compress: Compress::new(Compression::default(), true),
+        }
+    }
+
+    /// Compress one or more bytes and flush the zlib stream for transmission.
+    pub fn encode(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), MccpError> {
+        self.write(input, FlushCompress::Sync, out)
+    }
+
+    /// Finish the zlib stream and append its trailer.
+    pub fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), MccpError> {
+        loop {
+            let before_in = self.compress.total_in();
+            let before_out = self.compress.total_out();
+            let mut scratch = [0u8; 8192];
+            let status = self
+                .compress
+                .compress(&[], &mut scratch, FlushCompress::Finish)
+                .map_err(|error| MccpError(error.to_string()))?;
+            let consumed = (self.compress.total_in() - before_in) as usize;
+            let produced = (self.compress.total_out() - before_out) as usize;
+            out.extend_from_slice(&scratch[..produced]);
+            if status == Status::StreamEnd {
+                return Ok(());
+            }
+            if consumed == 0 && produced == 0 {
+                return Err(MccpError("compressed stream made no progress".to_owned()));
+            }
+        }
+    }
+
+    fn write(
+        &mut self,
+        input: &[u8],
+        flush: FlushCompress,
+        out: &mut Vec<u8>,
+    ) -> Result<(), MccpError> {
+        let mut remaining = input;
+        loop {
+            let before_in = self.compress.total_in();
+            let before_out = self.compress.total_out();
+            let mut scratch = [0u8; 8192];
+            let status = self
+                .compress
+                .compress(remaining, &mut scratch, flush)
+                .map_err(|error| MccpError(error.to_string()))?;
+            let consumed = (self.compress.total_in() - before_in) as usize;
+            let produced = (self.compress.total_out() - before_out) as usize;
+            out.extend_from_slice(&scratch[..produced]);
+            remaining = &remaining[consumed..];
+            if status == Status::StreamEnd {
+                return Ok(());
+            }
+            if remaining.is_empty() {
+                return Ok(());
+            }
+            if consumed == 0 && produced == 0 {
+                return Err(MccpError("compressed stream made no progress".to_owned()));
+            }
+        }
+    }
+}
+
+impl Default for MccpEncoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -117,5 +195,20 @@ mod tests {
         let mut decoder = MccpDecoder::new();
         let mut output = Vec::new();
         assert!(decoder.feed(b"not zlib", &mut output).is_err());
+    }
+
+    #[test]
+    fn encoder_round_trips_through_decoder() {
+        let mut encoder = MccpEncoder::new();
+        let mut encoded = Vec::new();
+        encoder
+            .encode(b"hello from mccp3\r\n", &mut encoded)
+            .unwrap();
+        encoder.finish(&mut encoded).unwrap();
+
+        let mut decoder = MccpDecoder::new();
+        let mut decoded = Vec::new();
+        decoder.feed(&encoded, &mut decoded).unwrap();
+        assert_eq!(decoded, b"hello from mccp3\r\n");
     }
 }

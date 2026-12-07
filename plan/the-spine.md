@@ -60,8 +60,8 @@ MSDP/MSSP, and local input/submit policy. The shell wraps connection events as
 `EngineEvent::Connection` and feeds submitted input as `EngineEvent::Input` or
 `EngineEvent::SecretInput`. `TcpConnection` is raw CRLF text; `TelnetConnection`
 uses the `halbarad-telnet` codec/session for negotiation, NAWS, terminal type,
-and MCCP2 decompression. Telnet extensions beyond the current crate scope remain
-raw subnegotiation events.
+MCCP2 decompression, and MCCP3 client-to-server compression. Telnet extensions
+beyond the current crate scope remain raw subnegotiation events.
 
 If the contracts later need to be shared by multiple crates, extract this file
 into a contracts crate then; do not create that crate before it is needed.

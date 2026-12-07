@@ -34,6 +34,7 @@ impl Default for SessionConfig {
                 TelnetOption::Msdp,
                 TelnetOption::Mssp,
                 TelnetOption::Mccp2,
+                TelnetOption::Mccp3,
             ]
             .into_iter()
             .collect(),
@@ -55,6 +56,7 @@ pub struct TelnetSession {
     remote_offered: BTreeSet<TelnetOption>,
     compression: Option<MccpDecoder>,
     compression_option: Option<TelnetOption>,
+    outgoing_mccp3: bool,
 }
 
 impl TelnetSession {
@@ -69,11 +71,16 @@ impl TelnetSession {
             remote_offered: BTreeSet::new(),
             compression: None,
             compression_option: None,
+            outgoing_mccp3: false,
         }
     }
 
     pub fn compression_active(&self) -> bool {
         self.compression.is_some()
+    }
+
+    pub fn outgoing_mccp3_active(&self) -> bool {
+        self.outgoing_mccp3
     }
 
     pub fn config(&self) -> &SessionConfig {
@@ -215,6 +222,10 @@ impl TelnetSession {
             self.handle_echo(command, events);
             return;
         }
+        if option == TelnetOption::Mccp3 {
+            self.handle_mccp3(command, events);
+            return;
+        }
 
         match command {
             Negotiation::Do => {
@@ -270,6 +281,50 @@ impl TelnetSession {
                 if matches!(option, TelnetOption::Mccp2 | TelnetOption::Mccp3) {
                     self.stop_compression(option, events);
                 }
+            }
+        }
+    }
+
+    fn handle_mccp3(&mut self, command: Negotiation, events: &mut Vec<TelnetEvent>) {
+        match command {
+            Negotiation::Will => {
+                if !self.config.offer_remote.contains(&TelnetOption::Mccp3) {
+                    send_negotiation(Negotiation::Dont, TelnetOption::Mccp3, events);
+                    return;
+                }
+                self.remote_enabled.insert(TelnetOption::Mccp3);
+                let mut bytes = Vec::new();
+                if !self.remote_offered.contains(&TelnetOption::Mccp3) {
+                    self.remote_offered.insert(TelnetOption::Mccp3);
+                    encode_negotiation(Negotiation::Do, TelnetOption::Mccp3, &mut bytes);
+                }
+                if !self.outgoing_mccp3 {
+                    self.outgoing_mccp3 = true;
+                    encode_subnegotiation(TelnetOption::Mccp3, &[], &mut bytes);
+                    if !bytes.is_empty() {
+                        events.push(TelnetEvent::Send(bytes));
+                    }
+                    events.push(TelnetEvent::Compression {
+                        enabled: true,
+                        option: TelnetOption::Mccp3,
+                    });
+                } else if !bytes.is_empty() {
+                    events.push(TelnetEvent::Send(bytes));
+                }
+            }
+            Negotiation::Wont => {
+                self.remote_enabled.remove(&TelnetOption::Mccp3);
+                self.remote_offered.remove(&TelnetOption::Mccp3);
+                if self.outgoing_mccp3 {
+                    self.outgoing_mccp3 = false;
+                    events.push(TelnetEvent::Compression {
+                        enabled: false,
+                        option: TelnetOption::Mccp3,
+                    });
+                }
+            }
+            Negotiation::Do | Negotiation::Dont => {
+                send_negotiation(Negotiation::Wont, TelnetOption::Mccp3, events);
             }
         }
     }
@@ -560,13 +615,28 @@ mod tests {
     }
 
     #[test]
-    fn rejects_mccp3_because_outgoing_compression_is_unsupported() {
+    fn accepts_mccp3_and_emits_start_and_stop() {
         let mut session = TelnetSession::new(SessionConfig::default());
         let events = session.feed(&[255, 251, 87]); // IAC WILL MCCP3
         assert_eq!(
             sent_bytes(&events),
-            [255, 254, 87] // IAC DONT MCCP3
+            [
+                255, 253, 87, // IAC DO MCCP3
+                255, 250, 87, 255, 240 // IAC SB MCCP3 IAC SE
+            ]
         );
+        assert!(events.contains(&TelnetEvent::Compression {
+            enabled: true,
+            option: TelnetOption::Mccp3
+        }));
+        assert!(session.outgoing_mccp3_active());
+
+        let events = session.feed(&[255, 252, 87]); // IAC WONT MCCP3
+        assert!(events.contains(&TelnetEvent::Compression {
+            enabled: false,
+            option: TelnetOption::Mccp3
+        }));
+        assert!(!session.outgoing_mccp3_active());
         assert!(!session.remote_enabled().contains(&TelnetOption::Mccp3));
     }
 

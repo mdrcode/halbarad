@@ -207,8 +207,8 @@ Implemented:
 - `TcpConnection` is a plain-text CRLF line adapter.
 - `halbarad-telnet` is a transport-free codec/negotiation crate: fragmented IAC
   parsing, IAC escaping, option state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers,
-  typed MSDP/MSSP decoding, MCCP2 decompression, and raw extension
-  subnegotiation delivery.
+  typed MSDP/MSSP decoding, MCCP2 decompression, MCCP3 compression, and raw
+  extension subnegotiation delivery.
 - `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
   sequences survive. A cell grid supports ANSI cursor movement/overwrite,
@@ -241,9 +241,9 @@ spans, and markdown styling are not implemented. The composer is single-line
 (logically), without selection or multiline editing. Telnet covers core
 negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt replacement with
 cursor positioning, wide cells, ECHO/SGA state, MCCP2 server-to-client
-decompression, typed MSDP/MSSP, and raw extension events; MCCP3 client-to-server
-compression, MXP/MSP/ZMP, CHARSET, LINEMODE, and character-at-a-time ECHO+SGA are
-not implemented. Secure input masks and zeroizes locally; a server that
+decompression, MCCP3 client-to-server compression, typed MSDP/MSSP, and raw
+extension events; MXP/MSP/ZMP, CHARSET, LINEMODE, and character-at-a-time
+ECHO+SGA are not implemented. Secure input masks and zeroizes locally; a server that
 ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
 line list. Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen,
 and ConPTY checks remain. The unpinned `Renderer` remains available but is not
@@ -252,7 +252,7 @@ the production dock path.
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
 - B-007 stateful engine; room/chat/game semantics still open.
-- B-019 MCCP3 outgoing compression and B-006 extension layers.
+- B-006 extension layers and B-017 character-at-a-time mode.
 - B-002/B-003 terminal harness and renderer resize.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
@@ -386,3 +386,6 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Moved local input policy into `SessionEngine`: `/password`,
   `/stream`, `/quit`, normal submissions, and secret submission are engine
   actions. PTY check confirmed echo, stream, masked secret, and quit paths.
+- **2026-12-06** — Added MCCP3 client-to-server compression: handshake, outgoing
+  zlib encoder, compressed negotiation/app bytes, and server-requested stop.
+  End-to-end TCP test decoded compressed client data on the server side.

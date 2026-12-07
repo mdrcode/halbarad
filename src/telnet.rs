@@ -2,10 +2,10 @@ use std::collections::VecDeque;
 use std::io;
 
 use bytes::BytesMut;
-use halbarad_telnet::PromptBuffer;
 use halbarad_telnet::codec::TelnetEvent;
 use halbarad_telnet::protocol::TelnetCommand;
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
+use halbarad_telnet::{MccpEncoder, PromptBuffer};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zeroize::Zeroize;
@@ -23,6 +23,7 @@ pub struct TelnetConnection {
     input: BytesMut,
     prompt: PromptBuffer,
     events: VecDeque<ConnectionEvent>,
+    mccp3: Option<MccpEncoder>,
 }
 
 impl TelnetConnection {
@@ -33,6 +34,7 @@ impl TelnetConnection {
             input: BytesMut::new(),
             prompt: PromptBuffer::new(),
             events: VecDeque::new(),
+            mccp3: None,
         }
     }
 
@@ -48,11 +50,25 @@ impl TelnetConnection {
         Ok(())
     }
 
+    async fn write_outgoing(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if let Some(encoder) = self.mccp3.as_mut() {
+            let mut encoded = Vec::new();
+            encoder
+                .encode(bytes, &mut encoded)
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            let result = self.write_bytes(&encoded).await;
+            encoded.zeroize();
+            result
+        } else {
+            self.write_bytes(bytes).await
+        }
+    }
+
     async fn handle_events(&mut self, events: Vec<TelnetEvent>) -> io::Result<()> {
         for event in events {
             match event {
                 TelnetEvent::Data(bytes) => self.push_data(&bytes),
-                TelnetEvent::Send(bytes) => self.write_bytes(&bytes).await?,
+                TelnetEvent::Send(bytes) => self.write_outgoing(&bytes).await?,
                 TelnetEvent::Command(TelnetCommand::GoAhead) => {
                     if let Some(prompt) = self.prompt.snapshot() {
                         self.events.push_back(ConnectionEvent::Prompt(prompt));
@@ -68,6 +84,9 @@ impl TelnetConnection {
                         .push_back(ConnectionEvent::Echo { enabled, sga });
                 }
                 TelnetEvent::Compression { enabled, option } => {
+                    if option == halbarad_telnet::TelnetOption::Mccp3 {
+                        self.mccp3 = enabled.then(MccpEncoder::new);
+                    }
                     let state = if enabled { "enabled" } else { "disabled" };
                     self.events.push_back(ConnectionEvent::Status(format!(
                         "{} compression {state}",
@@ -101,7 +120,7 @@ impl TelnetConnection {
     async fn send_wire(&mut self, line: &str) -> io::Result<()> {
         let mut bytes = self.session.encode_client_data(line.as_bytes());
         bytes.extend_from_slice(b"\r\n");
-        let result = self.write_bytes(&bytes).await;
+        let result = self.write_outgoing(&bytes).await;
         bytes.zeroize();
         result
     }
@@ -246,5 +265,97 @@ mod tests {
         assert!(!connection.prompt.is_empty());
         let _ = connection.send_secret("hunter2").await;
         assert!(connection.prompt.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tracks_mccp3_encoder_state() {
+        let mut connection = TelnetConnection::new();
+        connection
+            .handle_events(vec![TelnetEvent::Compression {
+                enabled: true,
+                option: halbarad_telnet::TelnetOption::Mccp3,
+            }])
+            .await
+            .unwrap();
+        assert!(connection.mccp3.is_some());
+        connection
+            .handle_events(vec![TelnetEvent::Compression {
+                enabled: false,
+                option: halbarad_telnet::TelnetOption::Mccp3,
+            }])
+            .await
+            .unwrap();
+        assert!(connection.mccp3.is_none());
+    }
+
+    #[tokio::test]
+    async fn mccp3_compresses_client_data() {
+        use halbarad_telnet::MccpDecoder;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use tokio::time::{Duration, timeout};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(&[255, 251, 87]).await.unwrap(); // IAC WILL MCCP3
+
+            let mut raw = Vec::new();
+            let mut buffer = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut buffer).await.unwrap();
+                assert!(read > 0);
+                raw.extend_from_slice(&buffer[..read]);
+                if let Some(position) = raw
+                    .windows(5)
+                    .position(|window| window == [255, 250, 87, 255, 240])
+                {
+                    raw.drain(..position + 5);
+                    break;
+                }
+            }
+
+            let mut decoder = MccpDecoder::new();
+            let mut decoded = Vec::new();
+            loop {
+                if !raw.is_empty() {
+                    decoder.feed(&raw, &mut decoded).unwrap();
+                    raw.clear();
+                }
+                if decoded.windows(7).any(|window| window == b"hello\r\n") {
+                    break;
+                }
+                let read = socket.read(&mut buffer).await.unwrap();
+                assert!(read > 0);
+                raw.extend_from_slice(&buffer[..read]);
+            }
+            decoded
+        });
+
+        let mut connection = TelnetConnection::new();
+        connection.connect(&address.to_string()).await.unwrap();
+
+        let mut enabled = false;
+        for _ in 0..10 {
+            match connection.next_event().await {
+                Some(ConnectionEvent::Status(status))
+                    if status.contains("MCCP3 compression enabled") =>
+                {
+                    enabled = true;
+                    break;
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        assert!(enabled);
+        connection.send_line("hello").await.unwrap();
+
+        let decoded = timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(decoded.windows(7).any(|window| window == b"hello\r\n"));
     }
 }
