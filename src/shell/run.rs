@@ -10,7 +10,7 @@ use zeroize::Zeroize;
 
 use halbarad_engine::{ConnectionEvent, EngineEvent, MudEngine, ShellAction};
 
-use crate::connection::{MudConnection, TerminalSize};
+use crate::traits::{MudConnection, TerminalSize};
 
 use super::state::{ShellState, echo_plan};
 

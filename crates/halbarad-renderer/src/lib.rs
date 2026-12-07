@@ -16,6 +16,7 @@ pub mod renderer;
 pub mod stream;
 pub mod terminal;
 pub mod text;
+pub mod traits;
 
 pub use composer::{Composer, ComposerView};
 pub use help::HelpPane;
@@ -25,8 +26,9 @@ pub use lifecycle::TerminalGuard;
 pub use pinned::{PinnedError, PinnedRenderer};
 pub use renderer::{LiveCursor, Renderer};
 pub use stream::StreamBuffer;
-pub use terminal::{CrosstermTerminal, Size, Terminal};
+pub use terminal::{CrosstermTerminal, Size};
 pub use text::{display_width, truncate_to_width, wrap_to_width};
+pub use traits::Terminal;
 
 /// Begin an atomic synchronized-output frame (`CSI ?2026h`).
 pub const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";

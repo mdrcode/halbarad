@@ -5,7 +5,7 @@ use std::future::pending;
 
 use halbarad_engine::MudEngine;
 
-use crate::connection::{MudConnection, TerminalSize};
+use crate::traits::{MudConnection, TerminalSize};
 use halbarad_engine::{ConnectionEvent, EngineEvent, SessionEngine, ShellAction};
 
 const MAX_BULK_LINES: usize = 100_000;

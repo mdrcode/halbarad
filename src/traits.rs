@@ -1,4 +1,4 @@
-//! Connection port and terminal size for Halbarad adapters.
+//! Important connection/trait vocabulary for the Halbarad app.
 //!
 //! This is the seam between the shell and a transport. Implementations may be
 //! TCP/telnet, an in-memory test double, or a future transport.

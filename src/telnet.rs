@@ -12,7 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zeroize::Zeroize;
 
-use crate::connection::{MudConnection, TerminalSize};
+use crate::traits::{MudConnection, TerminalSize};
 use halbarad_engine::{ConnectionEvent, Prompt, PromptLine};
 
 /// Telnet-aware TCP connection.

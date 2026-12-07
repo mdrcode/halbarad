@@ -4,13 +4,12 @@
 //! implemented by `halbarad-engine`; terminal plumbing lives in
 //! `halbarad-renderer` and Telnet protocol handling in `halbarad-telnet`.
 
-pub mod connection;
 pub mod demo;
 pub mod shell;
 pub mod tcp;
 pub mod telnet;
+pub mod traits;
 
-pub use connection::{MudConnection, TerminalSize};
 pub use demo::{DemoEngine, InMemoryConnection};
 pub use halbarad_engine::{
     ConnectionEvent, EchoMode, EngineEvent, MudEngine, Prompt, PromptEchoPolicy, PromptLine,
@@ -19,3 +18,4 @@ pub use halbarad_engine::{
 pub use shell::TerminalShell;
 pub use tcp::TcpConnection;
 pub use telnet::TelnetConnection;
+pub use traits::{MudConnection, TerminalSize};

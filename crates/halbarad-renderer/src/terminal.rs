@@ -1,22 +1,12 @@
 use std::io::{self, Stdout, Write};
 
+use crate::traits::Terminal;
+
 /// Terminal dimensions in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
-}
-
-/// Minimal terminal sink used by the renderer.
-///
-/// The application owns terminal lifecycle (raw mode, alternate-screen
-/// overlays); the renderer only writes frames and queries size.
-pub trait Terminal {
-    type Error: std::error::Error + Send + Sync + 'static;
-
-    fn size(&mut self) -> Result<Size, Self::Error>;
-    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error>;
-    fn flush(&mut self) -> Result<(), Self::Error>;
 }
 
 /// Crossterm/stdout terminal backend.

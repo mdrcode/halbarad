@@ -1,5 +1,6 @@
-use crate::terminal::{Size, Terminal};
+use crate::terminal::Size;
 use crate::text::wrap_to_width;
+use crate::traits::Terminal;
 use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
 
 /// Cursor position relative to the rendered live tail.

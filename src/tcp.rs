@@ -3,7 +3,7 @@ use std::io;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
-use crate::connection::{MudConnection, TerminalSize};
+use crate::traits::{MudConnection, TerminalSize};
 use halbarad_engine::ConnectionEvent;
 
 /// Plain-text TCP line connection.
