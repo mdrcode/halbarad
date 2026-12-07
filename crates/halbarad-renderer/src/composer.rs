@@ -1,0 +1,331 @@
+use crate::renderer::LiveCursor;
+use crate::text::{display_width, wrap_to_width};
+
+/// Editable single-line composer state with a byte cursor at char boundaries.
+#[derive(Debug, Default)]
+pub struct Composer {
+    text: String,
+    cursor: usize,
+}
+
+/// Rendered composer lines and the cursor position relative to those lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposerView {
+    pub lines: Vec<String>,
+    pub cursor: LiveCursor,
+}
+
+impl Composer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub fn insert_char(&mut self, ch: char) {
+        self.text.insert(self.cursor, ch);
+        self.cursor += ch.len_utf8();
+    }
+
+    pub fn insert_str(&mut self, text: &str) {
+        self.text.insert_str(self.cursor, text);
+        self.cursor += text.len();
+    }
+
+    pub fn backspace(&mut self) -> bool {
+        let Some(previous) = self.previous_boundary(self.cursor) else {
+            return false;
+        };
+        self.text.drain(previous..self.cursor);
+        self.cursor = previous;
+        true
+    }
+
+    pub fn delete(&mut self) -> bool {
+        let Some(next) = self.next_boundary(self.cursor) else {
+            return false;
+        };
+        self.text.drain(self.cursor..next);
+        true
+    }
+
+    pub fn move_left(&mut self) -> bool {
+        let Some(previous) = self.previous_boundary(self.cursor) else {
+            return false;
+        };
+        self.cursor = previous;
+        true
+    }
+
+    pub fn move_right(&mut self) -> bool {
+        let Some(next) = self.next_boundary(self.cursor) else {
+            return false;
+        };
+        self.cursor = next;
+        true
+    }
+
+    pub fn move_home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn move_end(&mut self) {
+        self.cursor = self.text.len();
+    }
+
+    pub fn move_word_left(&mut self) {
+        self.cursor = self.word_left_target();
+    }
+
+    pub fn move_word_right(&mut self) {
+        self.cursor = self.word_right_target();
+    }
+
+    pub fn delete_word_left(&mut self) -> bool {
+        let start = self.word_left_target();
+        if start == self.cursor {
+            return false;
+        }
+        self.text.drain(start..self.cursor);
+        self.cursor = start;
+        true
+    }
+
+    pub fn delete_word_right(&mut self) -> bool {
+        let end = self.word_right_target();
+        if end == self.cursor {
+            return false;
+        }
+        self.text.drain(self.cursor..end);
+        true
+    }
+
+    pub fn delete_to_start(&mut self) -> bool {
+        if self.cursor == 0 {
+            return false;
+        }
+        self.text.drain(..self.cursor);
+        self.cursor = 0;
+        true
+    }
+
+    pub fn delete_to_end(&mut self) -> bool {
+        if self.cursor == self.text.len() {
+            return false;
+        }
+        self.text.truncate(self.cursor);
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.cursor = 0;
+    }
+
+    pub fn take(&mut self) -> String {
+        self.cursor = 0;
+        std::mem::take(&mut self.text)
+    }
+
+    /// Render the prompt and composer text, returning wrapped lines and the
+    /// cursor relative to those lines.
+    pub fn render(&self, prompt: &str, width: usize) -> ComposerView {
+        let full = format!("{prompt}{}", self.text);
+        let before = format!("{prompt}{}", &self.text[..self.cursor]);
+        let mut lines = wrap_to_width(&full, width);
+        let before_rows = wrap_to_width(&before, width);
+
+        let mut row = before_rows.len().saturating_sub(1);
+        let mut col = display_width(before_rows.last().map(String::as_str).unwrap_or(""));
+        if width > 0 && col >= width {
+            row += 1;
+            col = 0;
+        }
+
+        while row >= lines.len() {
+            lines.push(String::new());
+        }
+
+        ComposerView {
+            lines,
+            cursor: LiveCursor {
+                row: row.min(u16::MAX as usize) as u16,
+                col: col.min(u16::MAX as usize) as u16,
+            },
+        }
+    }
+
+    fn previous_boundary(&self, index: usize) -> Option<usize> {
+        self.text[..index]
+            .chars()
+            .next_back()
+            .map(|ch| index - ch.len_utf8())
+    }
+
+    fn next_boundary(&self, index: usize) -> Option<usize> {
+        self.text[index..]
+            .chars()
+            .next()
+            .map(|ch| index + ch.len_utf8())
+    }
+
+    fn word_left_target(&self) -> usize {
+        let mut index = self.cursor;
+
+        while let Some(previous) = self.previous_boundary(index) {
+            let ch = self.text[previous..index].chars().next().expect("char");
+            if !ch.is_whitespace() {
+                break;
+            }
+            index = previous;
+        }
+
+        while let Some(previous) = self.previous_boundary(index) {
+            let ch = self.text[previous..index].chars().next().expect("char");
+            if ch.is_whitespace() {
+                break;
+            }
+            index = previous;
+        }
+
+        index
+    }
+
+    fn word_right_target(&self) -> usize {
+        let mut index = self.cursor;
+
+        while let Some(next) = self.next_boundary(index) {
+            let ch = self.text[index..next].chars().next().expect("char");
+            if !ch.is_whitespace() {
+                break;
+            }
+            index = next;
+        }
+
+        while let Some(next) = self.next_boundary(index) {
+            let ch = self.text[index..next].chars().next().expect("char");
+            if ch.is_whitespace() {
+                break;
+            }
+            index = next;
+        }
+
+        while let Some(next) = self.next_boundary(index) {
+            let ch = self.text[index..next].chars().next().expect("char");
+            if !ch.is_whitespace() {
+                break;
+            }
+            index = next;
+        }
+
+        index
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_composer(text: &str, cursor: usize) -> Composer {
+        let mut composer = Composer::new();
+        composer.insert_str(text);
+        composer.cursor = cursor;
+        composer
+    }
+
+    #[test]
+    fn edits_at_cursor() {
+        let mut composer = Composer::new();
+        composer.insert_str("abc");
+        composer.move_left();
+        composer.backspace();
+        assert_eq!(composer.text(), "ac");
+        assert_eq!(composer.cursor(), 1);
+
+        composer.insert_char('X');
+        assert_eq!(composer.text(), "aXc");
+        composer.move_left();
+        composer.delete();
+        assert_eq!(composer.text(), "ac");
+    }
+
+    #[test]
+    fn edits_unicode_boundaries() {
+        let mut composer = make_composer("a界b", 5);
+        composer.move_left();
+        assert_eq!(composer.cursor(), 4);
+        composer.backspace();
+        assert_eq!(composer.text(), "ab");
+        assert_eq!(composer.cursor(), 1);
+
+        composer.insert_str("界");
+        assert_eq!(composer.text(), "a界b");
+    }
+
+    #[test]
+    fn moves_and_deletes_words() {
+        let mut composer = make_composer("hello world", 11);
+        composer.delete_word_left();
+        assert_eq!(composer.text(), "hello ");
+        assert_eq!(composer.cursor(), 6);
+
+        composer.move_home();
+        composer.move_word_right();
+        assert_eq!(composer.cursor(), 6);
+
+        let mut moved = make_composer("hello world", 11);
+        moved.move_word_left();
+        assert_eq!(moved.cursor(), 6);
+    }
+
+    #[test]
+    fn deletes_to_boundaries() {
+        let mut composer = make_composer("abcdef", 3);
+        composer.delete_to_end();
+        assert_eq!(composer.text(), "abc");
+        composer.delete_to_start();
+        assert_eq!(composer.text(), "");
+    }
+
+    #[test]
+    fn renders_cursor_at_end() {
+        let composer = make_composer("abc", 3);
+        let view = composer.render("> ", 6);
+        assert_eq!(view.lines, ["> abc"]);
+        assert_eq!(view.cursor, LiveCursor { row: 0, col: 5 });
+    }
+
+    #[test]
+    fn renders_wrapped_cursor() {
+        let composer = make_composer("abcdef", 6);
+        let view = composer.render("> ", 5);
+        assert_eq!(view.lines, ["> abc", "def"]);
+        assert_eq!(view.cursor, LiveCursor { row: 1, col: 3 });
+    }
+
+    #[test]
+    fn renders_after_full_width_boundary() {
+        let composer = make_composer("abc", 3);
+        let view = composer.render("> ", 5);
+        assert_eq!(view.lines, ["> abc", ""]);
+        assert_eq!(view.cursor, LiveCursor { row: 1, col: 0 });
+    }
+
+    #[test]
+    fn ignores_ansi_in_prompt_width() {
+        let composer = make_composer("abc", 3);
+        let view = composer.render("\x1b[36m>\x1b[0m ", 20);
+        assert_eq!(view.cursor, LiveCursor { row: 0, col: 5 });
+        assert_eq!(display_width(&view.lines[0]), 5);
+    }
+}

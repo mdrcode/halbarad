@@ -6,11 +6,13 @@
 //!
 //! It must not depend on the application, MUD protocol, AI, or persistence.
 
+pub mod composer;
 pub mod pinned;
 pub mod renderer;
 pub mod terminal;
 pub mod text;
 
+pub use composer::{Composer, ComposerView};
 pub use pinned::{PinnedError, PinnedRenderer};
 pub use renderer::{LiveCursor, Renderer};
 pub use terminal::{CrosstermTerminal, Size, Terminal};
