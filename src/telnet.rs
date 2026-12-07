@@ -53,7 +53,7 @@ impl TelnetConnection {
                 TelnetEvent::Data(bytes) => self.push_data(&bytes),
                 TelnetEvent::Send(bytes) => self.write_bytes(&bytes).await?,
                 TelnetEvent::Command(TelnetCommand::GoAhead) => {
-                    if let Some(prompt) = self.prompt.take() {
+                    if let Some(prompt) = self.prompt.snapshot() {
                         self.events.push_back(ConnectionEvent::Prompt(prompt));
                     }
                     self.events.push_back(ConnectionEvent::Ready);
@@ -179,7 +179,7 @@ mod tests {
             connection.events.pop_front(),
             Some(ConnectionEvent::Line("hello".to_owned()))
         );
-        assert_eq!(connection.prompt.current(), b"world");
+        assert_eq!(connection.prompt.current(), "world");
         assert_eq!(connection.prompt.take().as_deref(), Some("world"));
     }
 
@@ -188,6 +188,6 @@ mod tests {
         let mut connection = TelnetConnection::new();
         connection.push_data(b"HP: 100> \rHP: 90> ");
         assert!(connection.events.is_empty());
-        assert_eq!(connection.prompt.current(), b"HP: 90> ");
+        assert_eq!(connection.prompt.current(), "HP: 90> ");
     }
 }

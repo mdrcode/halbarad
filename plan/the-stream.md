@@ -206,7 +206,8 @@ Implemented:
   raw extension subnegotiation delivery.
 - `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
-  sequences survive while other ANSI controls are stripped.
+  sequences survive. A cell grid supports ANSI cursor movement/overwrite,
+  erase-in-line/display, wide characters, and fragmented sequences.
 - Root `TelnetConnection` adapts it to async TCP and is the default non-memory
   endpoint; `tcp://` opts into the raw line adapter.
 - `ConnectionEvent` is typed: `Line`, live `Prompt`, `Ready` from IAC GA, and
@@ -226,18 +227,17 @@ Current limitations: terminal resize handling is not implemented; the renderer
 captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
 spans, and markdown styling are not implemented. The composer is single-line
 (logically), without selection or multiline editing. Telnet covers core
-negotiation, NAWS, TTYPE, GA prompt flushing, common CR/ANSI erase/backspace
-prompt replacement, and raw extension events; ANSI cursor-position redraw, MCCP
-decompression, MXP/MSP/ZMP, CHARSET, and LINEMODE are not implemented. Help is a
-generic scrolling line list. Verification is PTY-based; real iTerm2,
-Terminal.app, tmux/screen, and ConPTY checks remain. The unpinned `Renderer`
-remains available but is not the production dock path.
+negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt replacement with
+cursor positioning, wide cells, and raw extension events; MCCP decompression,
+MXP/MSP/ZMP, CHARSET, and LINEMODE are not implemented. Help is a generic
+scrolling line list. Verification is PTY-based; real iTerm2, Terminal.app,
+tmux/screen, and ConPTY checks remain. The unpinned `Renderer` remains available
+but is not the production dock path.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
 - B-007 real MUD engine/action policy.
 - B-004/B-005 MCCP and typed MSDP/MSSP.
-- B-013 ANSI cursor-position prompt redraw.
 - B-002/B-003 terminal harness and renderer resize.
 
 The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
@@ -345,3 +345,6 @@ deferred until the simple spike proves where it breaks.
   CRLF completes, backspace edits, ANSI erase clears, and SGR is preserved
   across fragmented input. PTY check replaced `HP: 100>` with `HP: 80>` and
   dropped erased prompt garbage.
+- **2026-12-06** — Completed cursor-position prompt redraw with a cell grid:
+  CSI A/B/C/D/G/H/f, overwrite, erase-in-line/display, SGR cells, wide chars,
+  and UTF-8 fragmentation. PTY check edited `ABC` to `AXC` to `ZXC` in place.

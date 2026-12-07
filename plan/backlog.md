@@ -14,7 +14,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | ID | Item | Status | Priority | Depends on | Notes |
 |---|---|---|---|---|---|
 | B-001 | Common MUD prompt replacement | done | P0 | — | `\r`, CRLF, backspace, ANSI erase, SGR, fragmented sequences. |
-| B-013 | ANSI cursor-position prompt redraw | queued | P1 | B-001 | `CSI A/B/C/D/G/H/f`, styled cell overwrite/editing. |
+| B-013 | ANSI cursor-position prompt redraw | done | P1 | B-001 | Cell grid, CSI A/B/C/D/G/H/f, overwrite, erase, wide chars. |
 | B-002 | Headless real-terminal test harness | blocked | P0 | — | User investigating a real terminal emulator/PTY harness. |
 | B-003 | Renderer resize policy and cursor anchoring | blocked | P1 | B-002 | Avoid guessing terminal reflow behavior; currently renderer captures initial size. |
 | B-004 | MCCP2/MCCP3 decompression | queued | P1 | — | Add streaming zlib decompression around the Telnet byte stream. |
@@ -31,6 +31,5 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 1. B-007 real engine/action policy.
 2. B-004 and B-005 Telnet/MUD extensions.
-3. B-013 cursor-position prompt redraw.
-4. B-002/B-003 resize once the terminal harness exists.
-5. B-008/B-009 UI depth.
+3. B-002/B-003 resize once the terminal harness exists.
+4. B-008/B-009 UI depth.

@@ -1,16 +1,28 @@
+use unicode_width::UnicodeWidthChar;
+
 /// Line assembly with common MUD prompt replacement semantics.
 ///
 /// Completed lines are emitted on LF. The current partial line stays available
 /// as a prompt. A bare CR clears the prompt before the next character; CRLF
-/// completes the existing line. Backspace and ANSI erase-in-line clear/edit the
-/// prompt. SGR sequences are preserved; other ANSI controls are stripped.
-///
-/// Cursor-position redraw (`CSI A/B/C/D/G/H`) is not modeled yet.
+/// completes the existing line. Backspace and ANSI erase/edit controls modify
+/// the prompt. SGR sequences are preserved per cell; other ANSI controls are
+/// consumed. Cursor movement supports CSI A/B/C/D/G/H/f.
 #[derive(Debug, Default)]
 pub struct PromptBuffer {
-    current: Vec<u8>,
+    cells: Vec<Cell>,
+    cursor: usize,
+    style: String,
     state: State,
     csi: Vec<u8>,
+    utf8: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Cell {
+    text: String,
+    width: u8,
+    continuation: bool,
+    style: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,11 +42,21 @@ impl PromptBuffer {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.current.is_empty()
+        self.cells.is_empty()
     }
 
-    pub fn current(&self) -> &[u8] {
-        &self.current
+    pub fn current(&self) -> String {
+        self.render()
+    }
+
+    /// Snapshot the prompt without consuming its cells, so later ANSI redraw can
+    /// still edit the same line.
+    pub fn snapshot(&self) -> Option<String> {
+        if self.cells.is_empty() {
+            None
+        } else {
+            Some(self.render())
+        }
     }
 
     pub fn feed(&mut self, bytes: &[u8], lines: &mut Vec<String>) {
@@ -54,15 +76,22 @@ impl PromptBuffer {
                         index += 1;
                     }
                     0x08 => {
-                        self.pop_char();
+                        self.backspace();
                         index += 1;
                     }
                     0x1b => {
+                        self.flush_utf8();
                         self.state = State::Escape;
                         index += 1;
                     }
+                    0x00..=0x1f | 0x7f => index += 1,
+                    0x80..=0xff => {
+                        self.utf8.push(byte);
+                        self.decode_utf8();
+                        index += 1;
+                    }
                     _ => {
-                        self.current.push(byte);
+                        self.write_char(byte as char);
                         index += 1;
                     }
                 },
@@ -72,7 +101,8 @@ impl PromptBuffer {
                         self.state = State::Normal;
                         index += 1;
                     } else {
-                        self.current.clear();
+                        self.cells.clear();
+                        self.cursor = 0;
                         self.state = State::Normal;
                     }
                 }
@@ -122,49 +152,278 @@ impl PromptBuffer {
 
     /// Take the current prompt line, if any.
     pub fn take(&mut self) -> Option<String> {
-        if self.current.is_empty() {
+        if self.cells.is_empty() {
             return None;
         }
-        let text = String::from_utf8_lossy(&self.current);
-        let text = text.trim_end_matches(['\r', '\n']).to_owned();
-        self.current.clear();
+        let text = self.render();
+        self.cells.clear();
+        self.cursor = 0;
+        self.style.clear();
         Some(text)
     }
 
     pub fn clear(&mut self) {
-        self.current.clear();
+        self.cells.clear();
+        self.cursor = 0;
+        self.style.clear();
         self.state = State::Normal;
         self.csi.clear();
+        self.utf8.clear();
     }
 
     fn emit_line(&mut self, lines: &mut Vec<String>) {
-        let text = String::from_utf8_lossy(&self.current);
-        lines.push(text.trim_end_matches(['\r', '\n']).to_owned());
-        self.current.clear();
+        lines.push(self.render());
+        self.cells.clear();
+        self.cursor = 0;
+        self.style.clear();
     }
 
-    fn pop_char(&mut self) {
-        if let Some((index, _)) = self.current.iter().enumerate().next_back() {
-            let mut end = index;
-            while end > 0 && (self.current[end] & 0b1100_0000) == 0b1000_0000 {
-                end -= 1;
+    fn render(&self) -> String {
+        let mut output = String::new();
+        let mut active_style = String::new();
+
+        for cell in &self.cells {
+            if cell.continuation {
+                continue;
             }
-            self.current.truncate(end);
+
+            let text = if cell.text.is_empty() {
+                " "
+            } else {
+                cell.text.as_str()
+            };
+
+            if cell.style != active_style {
+                if !active_style.is_empty() {
+                    output.push_str("\x1b[0m");
+                }
+                output.push_str(&cell.style);
+                active_style.clone_from(&cell.style);
+            }
+            output.push_str(text);
         }
+
+        if !active_style.is_empty() {
+            output.push_str("\x1b[0m");
+        }
+        output
+    }
+
+    fn decode_utf8(&mut self) {
+        if self.utf8.is_empty() {
+            return;
+        }
+        match std::str::from_utf8(&self.utf8) {
+            Ok(_) => {
+                let bytes = std::mem::take(&mut self.utf8);
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                for ch in text.chars() {
+                    self.write_char(ch);
+                }
+            }
+            Err(error) if error.error_len().is_none() => {}
+            Err(_) => {
+                let bytes = std::mem::take(&mut self.utf8);
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                for ch in text.chars() {
+                    self.write_char(ch);
+                }
+            }
+        }
+    }
+
+    fn flush_utf8(&mut self) {
+        if self.utf8.is_empty() {
+            return;
+        }
+        let text = String::from_utf8_lossy(&self.utf8).into_owned();
+        for ch in text.chars() {
+            self.write_char(ch);
+        }
+        self.utf8.clear();
+    }
+
+    fn write_char(&mut self, ch: char) {
+        let width = ch.width().unwrap_or(0);
+
+        if width == 0 {
+            if let Some(cell) = self.previous_primary() {
+                cell.text.push(ch);
+            }
+            return;
+        }
+
+        self.pad_to_cursor();
+        for index in self.cursor..self.cursor + width {
+            self.clear_glyph_at(index);
+        }
+        while self.cells.len() < self.cursor + width {
+            self.cells.push(Cell {
+                text: " ".to_owned(),
+                width: 1,
+                continuation: false,
+                style: String::new(),
+            });
+        }
+
+        let style = self.style.clone();
+        self.cells[self.cursor] = Cell {
+            text: ch.to_string(),
+            width: width as u8,
+            continuation: false,
+            style: style.clone(),
+        };
+        for offset in 1..width {
+            self.cells[self.cursor + offset] = Cell {
+                text: String::new(),
+                width: 0,
+                continuation: true,
+                style: style.clone(),
+            };
+        }
+        self.cursor += width;
+    }
+
+    fn previous_primary(&mut self) -> Option<&mut Cell> {
+        if self.cursor == 0 {
+            return None;
+        }
+        let mut index = self.cursor - 1;
+        if self.cells.get(index).is_some_and(|cell| cell.continuation) {
+            index = index.saturating_sub(1);
+        }
+        self.cells.get_mut(index)
+    }
+
+    fn pad_to_cursor(&mut self) {
+        while self.cells.len() < self.cursor {
+            self.cells.push(Cell {
+                text: " ".to_owned(),
+                width: 1,
+                continuation: false,
+                style: String::new(),
+            });
+        }
+    }
+
+    fn clear_glyph_at(&mut self, index: usize) {
+        if index >= self.cells.len() {
+            return;
+        }
+        let start = if self.cells[index].continuation {
+            index.saturating_sub(1)
+        } else {
+            index
+        };
+        let width = self.cells[start].width.max(1) as usize;
+        let end = (start + width).min(self.cells.len());
+        for cell in &mut self.cells[start..end] {
+            cell.text = " ".to_owned();
+            cell.width = 1;
+            cell.continuation = false;
+            cell.style.clear();
+        }
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let mut start = self.cursor - 1;
+        if self.cells.get(start).is_some_and(|cell| cell.continuation) {
+            start = start.saturating_sub(1);
+        }
+        let width = self.cells[start].width.max(1) as usize;
+        let end = (start + width).min(self.cells.len());
+        self.cells.drain(start..end);
+        self.cursor = start;
     }
 
     fn finish_csi(&mut self, final_byte: u8) {
         match final_byte {
-            b'm' => {
-                self.current.push(0x1b);
-                self.current.push(b'[');
-                self.current.extend_from_slice(&self.csi);
-                self.current.push(b'm');
+            b'm' => self.apply_sgr(),
+            b'K' => self.erase_in_line(self.first_param(0)),
+            b'J' => self.erase_in_display(self.first_param(0)),
+            b'C' => {
+                self.cursor += self.first_param(1);
             }
-            b'K' => self.current.clear(),
+            b'D' => {
+                self.cursor = self.cursor.saturating_sub(self.first_param(1));
+            }
+            b'G' => {
+                self.cursor = self.first_param(1).saturating_sub(1);
+            }
+            b'H' | b'f' => {
+                let column = self.param(1, 1);
+                self.cursor = column.saturating_sub(1);
+            }
+            b'A' | b'B' => {}
             _ => {}
         }
         self.csi.clear();
+    }
+
+    fn apply_sgr(&mut self) {
+        let params = self.csi_string();
+        if params.is_empty() || params == "0" || params == "00" {
+            self.style.clear();
+            return;
+        }
+        let sequence = format!("\x1b[{params}m");
+        if params.starts_with("0;") {
+            self.style.clone_from(&sequence);
+        } else {
+            self.style.push_str(&sequence);
+        }
+    }
+
+    fn erase_in_line(&mut self, mode: usize) {
+        match mode {
+            0 => {
+                self.cells.truncate(self.cursor);
+            }
+            1 => {
+                let end = self.cursor.min(self.cells.len());
+                for cell in &mut self.cells[..end] {
+                    cell.text = " ".to_owned();
+                    cell.width = 1;
+                    cell.continuation = false;
+                    cell.style.clear();
+                }
+                self.cursor = 0;
+            }
+            _ => {
+                self.cells.clear();
+                self.cursor = 0;
+            }
+        }
+    }
+
+    fn erase_in_display(&mut self, mode: usize) {
+        match mode {
+            0 => self.cells.truncate(self.cursor),
+            _ => {
+                self.cells.clear();
+                self.cursor = 0;
+            }
+        }
+    }
+
+    fn csi_string(&self) -> String {
+        String::from_utf8_lossy(&self.csi).into_owned()
+    }
+
+    fn first_param(&self, default: usize) -> usize {
+        self.param(0, default)
+    }
+
+    fn param(&self, index: usize, default: usize) -> usize {
+        let params = self.csi_string();
+        params
+            .split(';')
+            .nth(index)
+            .and_then(|part| part.parse().ok())
+            .unwrap_or(default)
     }
 }
 
@@ -182,7 +441,7 @@ mod tests {
     fn completes_lines_and_keeps_prompt() {
         let mut buffer = PromptBuffer::new();
         assert_eq!(feed(&mut buffer, b"hello\nwor"), ["hello"]);
-        assert_eq!(buffer.current(), b"wor");
+        assert_eq!(buffer.current(), "wor");
         assert_eq!(buffer.take().as_deref(), Some("wor"));
     }
 
@@ -190,7 +449,7 @@ mod tests {
     fn cr_replaces_prompt_but_crlf_completes() {
         let mut buffer = PromptBuffer::new();
         assert_eq!(feed(&mut buffer, b"old\rnew"), Vec::<String>::new());
-        assert_eq!(buffer.current(), b"new");
+        assert_eq!(buffer.current(), "new");
 
         assert_eq!(feed(&mut buffer, b"\r\n"), ["new"]);
         assert!(buffer.is_empty());
@@ -199,19 +458,20 @@ mod tests {
     #[test]
     fn ansi_erase_and_sgr_are_handled() {
         let mut buffer = PromptBuffer::new();
-        feed(&mut buffer, b"old\x1b[Knew");
-        assert_eq!(buffer.current(), b"new");
+        feed(&mut buffer, b"old\x1b[2Knew");
+        assert_eq!(buffer.current(), "new");
 
         buffer.clear();
         feed(&mut buffer, b"\x1b[31mred\x1b[0m");
-        assert_eq!(buffer.take().as_deref(), Some("\x1b[31mred\x1b[0m"));
+        assert!(buffer.current().contains("\x1b[31mred"));
+        assert!(buffer.current().ends_with("\x1b[0m"));
     }
 
     #[test]
     fn backspace_removes_last_character() {
         let mut buffer = PromptBuffer::new();
         feed(&mut buffer, b"abc\x08d");
-        assert_eq!(buffer.current(), b"abd");
+        assert_eq!(buffer.current(), "abd");
     }
 
     #[test]
@@ -220,7 +480,47 @@ mod tests {
         assert_eq!(feed(&mut buffer, b"old\r"), Vec::<String>::new());
         assert_eq!(feed(&mut buffer, b"\n"), ["old"]);
         assert_eq!(feed(&mut buffer, b"new\x1b["), Vec::<String>::new());
-        feed(&mut buffer, b"Knext");
-        assert_eq!(buffer.current(), b"next");
+        feed(&mut buffer, b"2Knext");
+        assert_eq!(buffer.current(), "next");
+    }
+
+    #[test]
+    fn moves_cursor_and_overwrites() {
+        let mut buffer = PromptBuffer::new();
+        feed(&mut buffer, b"abc\x1b[2DX");
+        assert_eq!(buffer.current(), "aXc");
+
+        feed(&mut buffer, b"\x1b[6GZ");
+        assert_eq!(buffer.current(), "aXc  Z");
+
+        feed(&mut buffer, b"\x1b[1;2HQ");
+        assert_eq!(buffer.current(), "aQc  Z");
+    }
+
+    #[test]
+    fn erases_from_cursor_to_end() {
+        let mut buffer = PromptBuffer::new();
+        feed(&mut buffer, b"abcdef\x1b[4G\x1b[0K");
+        assert_eq!(buffer.current(), "abc");
+    }
+
+    #[test]
+    fn cursor_redraw_preserves_previous_prompt() {
+        let mut buffer = PromptBuffer::new();
+        feed(&mut buffer, b"ABC");
+        assert_eq!(buffer.snapshot().as_deref(), Some("ABC"));
+        feed(&mut buffer, b"\x1b[2GX");
+        assert_eq!(buffer.snapshot().as_deref(), Some("AXC"));
+        feed(&mut buffer, b"\x1b[1GZ");
+        assert_eq!(buffer.snapshot().as_deref(), Some("ZXC"));
+    }
+
+    #[test]
+    fn handles_wide_characters() {
+        let mut buffer = PromptBuffer::new();
+        feed(&mut buffer, "a界b".as_bytes());
+        assert_eq!(buffer.current(), "a界b");
+        feed(&mut buffer, b"\x1b[2G\x1b[0K");
+        assert_eq!(buffer.current(), "a");
     }
 }
