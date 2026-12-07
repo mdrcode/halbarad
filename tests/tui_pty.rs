@@ -192,6 +192,8 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
     terminal.wait_until(|screen| screen.contains("password>"))?;
     terminal.send_str("abc")?;
     terminal.wait_until(|screen| screen.contains("password> ***"))?;
+    assert!(terminal.screen().full_text().contains("By what name"));
+    assert!(terminal.screen().full_text().contains("Account password:"));
     advance.send(()).unwrap();
     terminal.wait_until(|screen| screen.contains("Account>") && !screen.contains("password>"))?;
 
