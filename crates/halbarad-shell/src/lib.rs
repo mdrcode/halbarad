@@ -3,6 +3,7 @@ mod keymap;
 mod raw_input;
 mod run;
 mod state;
+mod stream;
 mod submit;
 
 pub use config::ShellConfig;

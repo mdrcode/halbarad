@@ -3,8 +3,10 @@ use std::error::Error;
 use halbarad_input::{Composer, ComposerView, InputHistory, LiveCursor, display_width};
 use halbarad_renderer::{
     CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane, PinnedRenderer, RuleChrome,
-    StreamBuffer, render_dock,
+    render_dock,
 };
+
+use super::stream::StreamBuffer;
 
 use halbarad_connection::Prompt;
 use halbarad_engine::{PromptEchoPolicy, ShellAction};

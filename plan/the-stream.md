@@ -162,44 +162,48 @@ The two are related, not identical.
 
 ## Renderer crate boundary
 
+`crates/halbarad-input` owns editable input state and text metrics without
+depending on the app, engine, connection, or renderer.
+
+Implemented:
+
+- `Composer` state with Unicode-safe cursor movement, backspace/delete,
+  home/end (Home/End and Ctrl-A/Ctrl-E), word movement/deletion,
+  delete-to-start/end, clear, and take. It supports logical multiline text,
+  line-based up/down, and shift-arrow selection with replacement. Rendering
+  wraps each line, preserves the input leader only on the first row, and returns
+  a cursor relative to the wrapped rows.
+- `InputHistory` with Up/Down and Ctrl-P/Ctrl-N recall, Tab recall for an empty
+  draft, draft preservation, and reset-on-record.
+- Bracketed-paste insertion that preserves line breaks, normalizes carriage
+  returns, converts tabs to spaces, and drops other control characters.
+- Bounded composer undo/redo with cursor and selection restoration.
+- ANSI SGR-aware width, truncation, and wrapping. SGR sequences are zero-width
+  and are not split; non-SGR control/escape sequences are stripped. Styled lines
+  are reset at their end so color cannot bleed across lines.
+
 `crates/halbarad-renderer` provides rendering primitives behind the concrete
-shell. It does not depend on the app, engine, or connection adapters.
+shell. It depends on `halbarad-input` for composer views, cursor geometry, and
+text metrics, but not on the app, engine, or connection adapters.
 
 Implemented:
 
 - `Terminal` trait: size, write bytes, flush.
 - `CrosstermTerminal` backend using stdout.
-- Width helpers backed by `unicode-width`.
 - Synchronized-output constants.
 - `PinnedRenderer`: fixed bottom dock, row-accounted history, full-screen
   scrolling into native scrollback, dock growth/shrink, explicit resize redraw,
   and absolute cursor placement inside the dock.
-- `Renderer`: unpinned inline history/live-tail path retained as a fallback and
-  comparison point.
 - History lines are wrapped into physical rows before accounting, so long
   history lines cannot silently consume dock rows.
-- ANSI SGR-aware width, truncation, and wrapping. SGR sequences are zero-width
-  and are not split; non-SGR control/escape sequences are stripped. Styled lines
-  are reset at their end so color cannot bleed across lines.
-- `Composer` state with Unicode-safe cursor movement, backspace/delete,
-  home/end (Home/End and Ctrl-A/Ctrl-E), word movement/deletion,
-  delete-to-start/end, clear, and take. It supports logical multiline text,
-  line-based up/down, and shift-arrow selection with replacement. Rendering
-  wraps each line, preserves the prompt only on the first row, and returns a
-  cursor relative to the wrapped rows.
-- `InputHistory` with Up/Down recall, draft preservation, and reset-on-record.
-- Bracketed-paste insertion that preserves line breaks, normalizes carriage
-  returns, converts tabs to spaces, and drops other control characters.
-- Bounded composer undo/redo with cursor and selection restoration.
-- `StreamBuffer` that splits arbitrary chunks into complete lines and a partial
-  tail; complete lines can settle into history while the tail stays live.
 - `HelpPane` with wrapping, open/close, viewport scrolling, and scroll clamping;
   the compose path reserves rows for the composer and status before handing the
   remaining height to help.
-- `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking, the
+- `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking, keymap,
+  raw character-mode encoding, submission policy, `StreamBuffer`, the
   render/input loop, and the tokio-driven connection loop. `ShellConfig`
-  injects prompt, secret prompt, status, banner, and help templates; the app
-  supplies MUD/demo-specific content.
+  injects input leaders, status, banner, and help templates; the app supplies
+  MUD/demo-specific content.
 - `halbarad-renderer::DockContent` composes stream, help, chrome rule, composer,
   and status rows, including wrapping, reservation, and cursor placement.
 - `DockChrome` renders a configurable horizontal rule with left/center/right
@@ -216,7 +220,6 @@ Implemented:
   `MudEngine` port. `SessionEngine` owns readiness, ECHO/SGA mode, password-prompt
   policy, GMCP/MSDP/MSSP state, and real local input/submit policy (`/password`,
   `/prompt-echo`, `/quit`). Room/chat/game semantics remain future work.
-- `TcpConnection` is a plain-text CRLF line adapter.
 - `halbarad-connection` owns `MudConnection`, `TcpConnection`, and
   `TelnetConnection`. Its `telnet` submodule contains the protocol core:
   fragmented IAC parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers,
@@ -278,8 +281,7 @@ ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
 line list. Verification is termlens PTY integration plus optional tmux/termless
 and manual native-terminal checks as documented in
 `runbook/headless-harness.md` and `runbook/compatibility-matrix.md`; native iTerm2,
-Terminal.app, tmux/screen, and ConPTY cells remain manual. The unpinned
-`Renderer` remains available but is not the production dock path.
+Terminal.app, tmux/screen, and ConPTY cells remain manual.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 

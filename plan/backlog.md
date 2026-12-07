@@ -33,7 +33,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-031 | Move raw key encoding into shell | done | P2 | B-030 | `character_input` now lives beside `keymap`; renderer no longer exports terminal key bytes. |
 | B-032 | Split ShellState by responsibility | queued | P2 | B-031 | Separate render/composition state from session/input state before completion and macros grow `ShellState`. |
 | B-033 | Type engine-to-shell presentation actions | queued | P2 | — | Replace display strings in `ShellAction::Status` and similar paths with typed events so shell owns wording and presentation. |
-| B-034 | Decide legacy Renderer and StreamBuffer ownership | queued | P2 | B-030 | Retire or explicitly support the fallback `Renderer`, and decide whether `StreamBuffer` belongs to renderer, shell, or a stream/text layer. |
+| B-034 | Decide legacy Renderer and StreamBuffer ownership | done | P2 | B-030 | Retired the unused `Renderer` and moved `StreamBuffer` into shell; renderer now owns only production drawing primitives. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | queued | P2 | — | Use grapheme clusters for width, wrapping, cursor, selection, and prompt cells; fixes emoji variation selectors, skin tones, ZWJ sequences, and flags. Current per-`char` width overcounts complex emoji. |

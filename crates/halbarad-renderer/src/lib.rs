@@ -10,8 +10,6 @@ pub mod dock;
 pub mod help;
 pub mod lifecycle;
 pub mod pinned;
-pub mod renderer;
-pub mod stream;
 pub mod terminal;
 pub mod traits;
 
@@ -19,8 +17,6 @@ pub use dock::{DockChrome, DockContent, DockView, RuleChrome, render_dock};
 pub use help::HelpPane;
 pub use lifecycle::TerminalGuard;
 pub use pinned::{PinnedError, PinnedRenderer};
-pub use renderer::Renderer;
-pub use stream::StreamBuffer;
 pub use terminal::{CrosstermTerminal, Size};
 pub use traits::Terminal;
 

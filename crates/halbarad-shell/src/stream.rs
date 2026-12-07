@@ -33,11 +33,6 @@ impl StreamBuffer {
         self.partial.push_str(&chunk[start..]);
     }
 
-    /// Current complete lines waiting to be committed.
-    pub fn complete(&self) -> &[String] {
-        &self.complete
-    }
-
     /// Drain complete lines for insertion into history.
     pub fn take_complete(&mut self) -> Vec<String> {
         std::mem::take(&mut self.complete)
@@ -46,15 +41,6 @@ impl StreamBuffer {
     /// The incomplete tail of the stream.
     pub fn partial(&self) -> &str {
         &self.partial
-    }
-
-    /// Live lines for the dock: pending complete lines plus the partial tail.
-    pub fn lines(&self) -> Vec<String> {
-        let mut lines = self.complete.clone();
-        if !self.partial.is_empty() {
-            lines.push(self.partial.clone());
-        }
-        lines
     }
 
     /// Finish the stream, returning any remaining partial line as complete.
@@ -68,11 +54,6 @@ impl StreamBuffer {
         }
         self.take_complete()
     }
-
-    pub fn clear(&mut self) {
-        self.complete.clear();
-        self.partial.clear();
-    }
 }
 
 #[cfg(test)]
@@ -84,13 +65,9 @@ mod tests {
         let mut stream = StreamBuffer::new();
         stream.push_chunk("hel");
         stream.push_chunk("lo\nwor");
-        assert_eq!(stream.complete(), ["hello"]);
         assert_eq!(stream.partial(), "wor");
-        assert_eq!(stream.lines(), ["hello", "wor"]);
-
-        let complete = stream.take_complete();
-        assert_eq!(complete, ["hello"]);
-        assert_eq!(stream.lines(), ["wor"]);
+        assert_eq!(stream.take_complete(), ["hello"]);
+        assert_eq!(stream.partial(), "wor");
     }
 
     #[test]
@@ -107,7 +84,7 @@ mod tests {
         stream.push_chunk("one\ntwo");
         assert_eq!(stream.finish(), ["one", "two"]);
         assert_eq!(stream.partial(), "");
-        assert!(stream.complete().is_empty());
+        assert!(stream.take_complete().is_empty());
     }
 
     #[test]
