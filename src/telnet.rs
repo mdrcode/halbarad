@@ -3,11 +3,13 @@ use std::io;
 
 use bytes::BytesMut;
 use halbarad_telnet::codec::TelnetEvent;
+use halbarad_telnet::protocol::TelnetCommand;
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::component_traits::{MudConnection, TerminalSize};
+use crate::events::ConnectionEvent;
 
 /// Telnet-aware TCP connection.
 ///
@@ -18,7 +20,7 @@ pub struct TelnetConnection {
     session: TelnetSession,
     input: BytesMut,
     line_buffer: Vec<u8>,
-    lines: VecDeque<String>,
+    events: VecDeque<ConnectionEvent>,
 }
 
 impl TelnetConnection {
@@ -28,7 +30,7 @@ impl TelnetConnection {
             session: TelnetSession::new(SessionConfig::default()),
             input: BytesMut::new(),
             line_buffer: Vec::new(),
-            lines: VecDeque::new(),
+            events: VecDeque::new(),
         }
     }
 
@@ -49,9 +51,17 @@ impl TelnetConnection {
             match event {
                 TelnetEvent::Data(bytes) => self.push_data(&bytes),
                 TelnetEvent::Send(bytes) => self.write_bytes(&bytes).await?,
-                TelnetEvent::Subnegotiation { .. }
-                | TelnetEvent::Command(_)
-                | TelnetEvent::Negotiation { .. } => {}
+                TelnetEvent::Command(TelnetCommand::GoAhead) => {
+                    if let Some(prompt) = self.take_partial() {
+                        self.events.push_back(ConnectionEvent::Prompt(prompt));
+                    }
+                    self.events.push_back(ConnectionEvent::Ready);
+                }
+                TelnetEvent::Subnegotiation { option, payload } => {
+                    self.events
+                        .push_back(ConnectionEvent::Subnegotiation { option, payload });
+                }
+                TelnetEvent::Command(_) | TelnetEvent::Negotiation { .. } => {}
             }
         }
         Ok(())
@@ -63,8 +73,9 @@ impl TelnetConnection {
         while let Some(newline) = self.line_buffer.iter().position(|byte| *byte == b'\n') {
             let line = self.line_buffer.drain(..=newline).collect::<Vec<_>>();
             let text = String::from_utf8_lossy(&line);
-            self.lines
-                .push_back(text.trim_end_matches(['\r', '\n']).to_owned());
+            self.events.push_back(ConnectionEvent::Line(
+                text.trim_end_matches(['\r', '\n']).to_owned(),
+            ));
         }
     }
 
@@ -85,7 +96,7 @@ impl Default for TelnetConnection {
 }
 
 impl MudConnection for TelnetConnection {
-    type Event = String;
+    type Event = ConnectionEvent;
     type Error = io::Error;
 
     async fn connect(&mut self, endpoint: &str) -> Result<(), Self::Error> {
@@ -93,7 +104,7 @@ impl MudConnection for TelnetConnection {
         self.stream = Some(stream);
         self.input.clear();
         self.line_buffer.clear();
-        self.lines.clear();
+        self.events.clear();
 
         let events = self.session.start();
         self.handle_events(events).await?;
@@ -108,8 +119,8 @@ impl MudConnection for TelnetConnection {
 
     async fn next_event(&mut self) -> Option<Self::Event> {
         loop {
-            if let Some(line) = self.lines.pop_front() {
-                return Some(line);
+            if let Some(event) = self.events.pop_front() {
+                return Some(event);
             }
 
             if !self.input.is_empty() {
@@ -118,8 +129,8 @@ impl MudConnection for TelnetConnection {
                 if self.handle_events(events).await.is_err() {
                     return None;
                 }
-                if let Some(line) = self.lines.pop_front() {
-                    return Some(line);
+                if let Some(event) = self.events.pop_front() {
+                    return Some(event);
                 }
                 continue;
             }
@@ -127,7 +138,7 @@ impl MudConnection for TelnetConnection {
             let Self { stream, input, .. } = self;
             let stream = stream.as_mut()?;
             match stream.read_buf(input).await {
-                Ok(0) => return self.take_partial(),
+                Ok(0) => return self.take_partial().map(ConnectionEvent::Line),
                 Ok(_) => {}
                 Err(_) => return None,
             }
@@ -145,7 +156,7 @@ impl MudConnection for TelnetConnection {
         }
         self.input.clear();
         self.line_buffer.clear();
-        self.lines.clear();
+        self.events.clear();
         Ok(())
     }
 }
@@ -154,13 +165,32 @@ impl MudConnection for TelnetConnection {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn ga_flushes_partial_line_and_emits_ready() {
+        let mut connection = TelnetConnection::new();
+        connection.push_data(b"prompt> ");
+        connection
+            .handle_events(vec![TelnetEvent::Command(TelnetCommand::GoAhead)])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ConnectionEvent::Prompt("prompt> ".to_owned()))
+        );
+        assert_eq!(connection.events.pop_front(), Some(ConnectionEvent::Ready));
+    }
+
     #[test]
     fn assembles_lines_from_fragmented_data() {
         let mut connection = TelnetConnection::new();
         connection.push_data(b"hel");
         connection.push_data(b"lo\r");
         connection.push_data(b"\nworld");
-        assert_eq!(connection.lines.pop_front().as_deref(), Some("hello"));
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ConnectionEvent::Line("hello".to_owned()))
+        );
         assert_eq!(connection.line_buffer, b"world");
         assert_eq!(connection.take_partial().as_deref(), Some("world"));
     }

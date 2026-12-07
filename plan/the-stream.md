@@ -205,6 +205,9 @@ Implemented:
   raw extension subnegotiation delivery.
 - Root `TelnetConnection` adapts it to async TCP and is the default non-memory
   endpoint; `tcp://` opts into the raw line adapter.
+- `ConnectionEvent` is typed: `Line`, live `Prompt`, `Ready` from IAC GA, and
+  `Subnegotiation`. GA flushes the partial prompt into the live dock above the
+  composer; the next complete line clears it. Subnegotiations reach the engine.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -219,11 +222,12 @@ Current limitations: terminal resize handling is not implemented; the renderer
 captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
 spans, and markdown styling are not implemented. The composer is single-line
 (logically), without selection or multiline editing. Telnet covers core
-negotiation, NAWS, TTYPE, and raw extension events; MCCP decompression, MXP/MSP/
-ZMP, CHARSET, LINEMODE, and prompt replacement semantics are not implemented.
-Help is a generic scrolling line list. Verification is PTY-based; real iTerm2,
-Terminal.app, tmux/screen, and ConPTY checks remain. The unpinned `Renderer`
-remains available but is not the production dock path.
+negotiation, NAWS, TTYPE, GA prompt flushing, and raw extension events; MCCP
+decompression, MXP/MSP/ZMP, CHARSET, LINEMODE, and general CR/ANSI prompt
+replacement are not implemented. Help is a generic scrolling line list.
+Verification is PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY
+checks remain. The unpinned `Renderer` remains available but is not the
+production dock path.
 
 Next implementation work:
 
@@ -331,3 +335,7 @@ deferred until the simple spike proves where it breaks.
   `TelnetConnection`; Telnet is now the default CLI endpoint, `tcp://` selects
   raw lines. PTY checks passed for NAWS, TTYPE IS, GMCP negotiation, split
   packets, line echo, and shutdown.
+- **2026-12-06** — Introduced typed `ConnectionEvent`s and IAC GA handling:
+  GA flushes a partial MUD prompt into a live dock line and marks the server
+  ready; the next complete line clears the prompt. Subnegotiation events now
+  reach the engine. PTY check confirmed the prompt stayed out of history.

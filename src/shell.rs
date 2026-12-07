@@ -18,6 +18,7 @@ use halbarad_renderer::{
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
+use crate::events::ConnectionEvent;
 
 const PROMPT: &str = "\x1b[36m>\x1b[0m ";
 const MAX_BULK_LINES: usize = 100_000;
@@ -26,6 +27,8 @@ const MAX_BULK_LINES: usize = 100_000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellAction {
     Print(String),
+    Prompt(String),
+    ClearPrompt,
     StreamChunk(String),
     EndStream,
     Status(String),
@@ -37,18 +40,21 @@ pub enum ShellAction {
 pub struct EchoEngine;
 
 impl MudEngine for EchoEngine {
-    type Event = String;
+    type Event = ConnectionEvent;
     type Action = ShellAction;
 
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
-        if event == "stream-end" {
-            vec![ShellAction::EndStream]
-        } else if let Some(chunk) = event.strip_prefix("stream:") {
-            vec![ShellAction::StreamChunk(chunk.to_owned())]
-        } else if let Some(status) = event.strip_prefix("status:") {
-            vec![ShellAction::Status(status.to_owned())]
-        } else {
-            vec![ShellAction::Print(event)]
+        match event {
+            ConnectionEvent::Line(line) => {
+                vec![ShellAction::ClearPrompt, ShellAction::Print(line)]
+            }
+            ConnectionEvent::Prompt(prompt) => vec![ShellAction::Prompt(prompt)],
+            ConnectionEvent::Ready => {
+                vec![ShellAction::Status("server ready for input".to_owned())]
+            }
+            ConnectionEvent::Subnegotiation { option, payload } => vec![ShellAction::Status(
+                format!("telnet {}: {} bytes", option.name(), payload.len()),
+            )],
         }
     }
 }
@@ -56,7 +62,7 @@ impl MudEngine for EchoEngine {
 /// In-memory connection used to exercise the shell without a server.
 #[derive(Debug, Default)]
 pub struct InMemoryConnection {
-    events: VecDeque<String>,
+    events: VecDeque<ConnectionEvent>,
     closed: bool,
 }
 
@@ -67,7 +73,7 @@ impl InMemoryConnection {
 }
 
 impl MudConnection for InMemoryConnection {
-    type Event = String;
+    type Event = ConnectionEvent;
     type Error = Infallible;
 
     async fn connect(&mut self, _endpoint: &str) -> Result<(), Self::Error> {
@@ -75,7 +81,8 @@ impl MudConnection for InMemoryConnection {
     }
 
     async fn send_line(&mut self, line: &str) -> Result<(), Self::Error> {
-        self.events.push_back(format!("echo: {line}"));
+        self.events
+            .push_back(ConnectionEvent::Line(format!("echo: {line}")));
         Ok(())
     }
 
@@ -144,6 +151,7 @@ where
                 history: InputHistory::new(),
                 help: HelpPane::new(help_lines()),
                 stream: StreamBuffer::new(),
+                server_prompt: None,
                 status: format!("connected: {endpoint}"),
             };
             let size = state.renderer.size();
@@ -183,6 +191,7 @@ struct ShellState {
     history: InputHistory,
     help: HelpPane,
     stream: StreamBuffer,
+    server_prompt: Option<String>,
     status: String,
 }
 
@@ -190,6 +199,8 @@ impl ShellState {
     fn apply(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
         match action {
             ShellAction::Print(text) => self.push_text(&text)?,
+            ShellAction::Prompt(prompt) => self.server_prompt = Some(prompt),
+            ShellAction::ClearPrompt => self.server_prompt = None,
             ShellAction::StreamChunk(chunk) => self.apply_stream_chunk(&chunk)?,
             ShellAction::EndStream => {
                 let remaining = self.stream.finish();
@@ -264,13 +275,20 @@ impl ShellState {
         } else {
             wrap_to_width(partial, width)
         };
+        let prompt_rows = self
+            .server_prompt
+            .as_deref()
+            .map(|prompt| wrap_to_width(prompt, width))
+            .unwrap_or_default();
 
-        let reserved = stream_rows.len() + view.lines.len() + 1;
+        let reserved = stream_rows.len() + prompt_rows.len() + view.lines.len() + 1;
         let max_help = (self.renderer.size().rows as usize).saturating_sub(reserved + 1);
         let help_rows = self.help.render(width, max_help);
-        let cursor_row = stream_rows.len() + help_rows.len() + view.cursor.row as usize;
+        let cursor_row =
+            stream_rows.len() + prompt_rows.len() + help_rows.len() + view.cursor.row as usize;
 
         let mut live = stream_rows;
+        live.extend(prompt_rows);
         live.extend(help_rows);
         live.extend(view.lines);
         live.push(format!("\x1b[2m{}\x1b[0m", self.status));
@@ -497,16 +515,26 @@ mod tests {
     fn echo_engine_routes_events() {
         let mut engine = EchoEngine;
         assert_eq!(
-            engine.apply("echo: hi".to_owned()),
-            [ShellAction::Print("echo: hi".to_owned())]
+            engine.apply(ConnectionEvent::Line("echo: hi".to_owned())),
+            [
+                ShellAction::ClearPrompt,
+                ShellAction::Print("echo: hi".to_owned())
+            ]
         );
         assert_eq!(
-            engine.apply("stream:hello".to_owned()),
-            [ShellAction::StreamChunk("hello".to_owned())]
+            engine.apply(ConnectionEvent::Prompt("HP: 100>".to_owned())),
+            [ShellAction::Prompt("HP: 100>".to_owned())]
         );
         assert_eq!(
-            engine.apply("stream-end".to_owned()),
-            [ShellAction::EndStream]
+            engine.apply(ConnectionEvent::Ready),
+            [ShellAction::Status("server ready for input".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(ConnectionEvent::Subnegotiation {
+                option: halbarad_telnet::TelnetOption::Gmcp,
+                payload: b"Core.Hello {}".to_vec(),
+            }),
+            [ShellAction::Status("telnet GMCP: 13 bytes".to_owned())]
         );
     }
 
@@ -524,8 +552,8 @@ mod tests {
         connection.connect("memory").await.unwrap();
         connection.send_line("hello").await.unwrap();
         assert_eq!(
-            connection.next_event().await.as_deref(),
-            Some("echo: hello")
+            connection.next_event().await,
+            Some(ConnectionEvent::Line("echo: hello".to_owned()))
         );
         connection.close().await.unwrap();
         assert_eq!(connection.next_event().await, None);

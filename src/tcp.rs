@@ -4,6 +4,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 use crate::component_traits::{MudConnection, TerminalSize};
+use crate::events::ConnectionEvent;
 
 /// Plain-text TCP line connection.
 ///
@@ -22,7 +23,7 @@ impl TcpConnection {
 }
 
 impl MudConnection for TcpConnection {
-    type Event = String;
+    type Event = ConnectionEvent;
     type Error = io::Error;
 
     async fn connect(&mut self, endpoint: &str) -> Result<(), Self::Error> {
@@ -49,7 +50,7 @@ impl MudConnection for TcpConnection {
 
     async fn next_event(&mut self) -> Option<Self::Event> {
         if let Some(line) = take_line(&mut self.pending) {
-            return Some(line);
+            return Some(ConnectionEvent::Line(line));
         }
 
         let Self { stream, pending } = self;
@@ -57,7 +58,7 @@ impl MudConnection for TcpConnection {
 
         match reader.read_until(b'\n', pending).await {
             Ok(0) => None,
-            Ok(_) => take_line(pending),
+            Ok(_) => take_line(pending).map(ConnectionEvent::Line),
             Err(_) => None,
         }
     }
@@ -109,7 +110,10 @@ mod tests {
         let mut connection = TcpConnection::new();
         connection.connect(&address.to_string()).await.unwrap();
         connection.send_line("hello").await.unwrap();
-        assert_eq!(connection.next_event().await.as_deref(), Some("world"));
+        assert_eq!(
+            connection.next_event().await,
+            Some(ConnectionEvent::Line("world".to_owned()))
+        );
         assert_eq!(connection.next_event().await, None);
         connection.close().await.unwrap();
         server.await.unwrap();

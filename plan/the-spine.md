@@ -16,11 +16,12 @@ elsewhere.
 ```
 src/
   component_traits.rs   ← The Spine: canonical contracts
-  lib.rs                ← re-exports contracts, shell, TCP, and Telnet adapters
+  lib.rs                ← re-exports contracts, shell, events, and adapters
   main.rs               ← in-memory demo, Telnet default, tcp:// raw mode
   shell.rs              ← generic UserInterface implementation and render loop
   tcp.rs                ← plain-text TCP line connection
   telnet.rs             ← async Telnet adapter over TcpStream
+  events.rs             ← typed connection events: Line, Prompt, Ready, Subnegotiation
 crates/
   halbarad-renderer/    ← main-screen terminal renderer implementation
     src/lib.rs
@@ -49,6 +50,9 @@ contracts, MUD protocol, AI, or persistence. It is not a contract in The Spine.
 
 `TerminalShell<C, E>` currently composes `PinnedRenderer`, `Composer`,
 `HelpPane`, and `StreamBuffer` over a generic `MudConnection`/`MudEngine` pair.
+Connections emit typed `ConnectionEvent`s: completed lines, live GA prompts,
+ready-for-input signals, and raw extension subnegotiations.
+
 `InMemoryConnection`/`EchoEngine` are the local demo. `TcpConnection` is raw
 CRLF text; `TelnetConnection` uses the `halbarad-telnet` codec/session for
 negotiation, NAWS, and terminal type. Telnet extensions beyond the current
