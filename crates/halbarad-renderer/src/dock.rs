@@ -94,10 +94,6 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
 
 fn render_rule(width: usize, chrome: &DockChrome) -> String {
     let fill = chrome.fill.chars().next().unwrap_or('─').to_string();
-    let fill_count = |cells: usize| fill.repeat(cells);
-    let left = chrome.left.trim_end();
-    let center = chrome.center.trim_end();
-    let right = chrome.right.trim_end();
     let style = if chrome.style.is_empty() {
         String::new()
     } else {
@@ -108,9 +104,19 @@ fn render_rule(width: usize, chrome: &DockChrome) -> String {
     } else {
         "\x1b[0m".to_owned()
     };
+    let fill_segment = |cells: usize| {
+        if cells == 0 {
+            String::new()
+        } else {
+            format!("{style}{}{reset}", fill.repeat(cells))
+        }
+    };
+    let left = chrome.left.trim_end();
+    let center = chrome.center.trim_end();
+    let right = chrome.right.trim_end();
 
     if left.is_empty() && center.is_empty() && right.is_empty() {
-        return format!("{style}{}{reset}", fill_count(width));
+        return fill_segment(width);
     }
 
     let left_width = display_width(left);
@@ -122,7 +128,7 @@ fn render_rule(width: usize, chrome: &DockChrome) -> String {
         + usize::from(!right.is_empty());
     let minimum_fill = usize::from(!center.is_empty());
     if label_width + spaces + minimum_fill > width {
-        return format!("{style}{}{reset}", fill_count(width));
+        return fill_segment(width);
     }
 
     let remaining = width - label_width - spaces;
@@ -132,20 +138,20 @@ fn render_rule(width: usize, chrome: &DockChrome) -> String {
         line.push(' ');
     }
     if center.is_empty() {
-        line.push_str(&fill_count(remaining));
+        line.push_str(&fill_segment(remaining));
     } else {
         let left_fill = remaining / 2;
-        line.push_str(&fill_count(left_fill));
+        line.push_str(&fill_segment(left_fill));
         line.push(' ');
         line.push_str(center);
         line.push(' ');
-        line.push_str(&fill_count(remaining - left_fill));
+        line.push_str(&fill_segment(remaining - left_fill));
     }
     if !right.is_empty() {
         line.push(' ');
         line.push_str(right);
     }
-    format!("{style}{line}{reset}")
+    line
 }
 
 #[cfg(test)]
@@ -195,6 +201,31 @@ mod tests {
         );
         assert_eq!(view.lines.last().map(String::len), Some(40));
         assert_eq!(view.cursor, LiveCursor { row: 2, col: 5 });
+    }
+
+    #[test]
+    fn rule_style_applies_to_fill_not_labels() {
+        let mut help = HelpPane::new(Vec::new());
+        let view = render_dock(
+            40,
+            10,
+            DockContent {
+                stream_partial: "",
+                help: &mut help,
+                composer: composer(),
+                status: "ready",
+                character_mode: false,
+                chrome: DockChrome {
+                    style: "\x1b[2m".to_owned(),
+                    left: "server>".to_owned(),
+                    ..DockChrome::default()
+                },
+            },
+        );
+        let rule = view.lines.iter().find(|line| line.contains('─')).unwrap();
+        assert!(rule.starts_with("server> "));
+        assert!(!rule.starts_with("\x1b[2m"));
+        assert!(rule.contains("\x1b[2m"));
     }
 
     #[test]
