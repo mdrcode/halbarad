@@ -214,6 +214,13 @@ impl ShellState {
                     self.composer.set_text(&text);
                 }
             }
+            Tab => {
+                if (self.composer.is_empty() || self.history.is_navigating())
+                    && let Some(text) = self.history.previous_entry(self.composer.text())
+                {
+                    self.composer.set_text(&text);
+                }
+            }
             DeleteWordLeft => {
                 self.composer.delete_word_left();
             }

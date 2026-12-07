@@ -55,6 +55,10 @@ impl InputHistory {
         self.draft = None;
     }
 
+    pub fn is_navigating(&self) -> bool {
+        self.index.is_some()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -80,6 +84,17 @@ mod tests {
         assert_eq!(history.next_entry().as_deref(), Some("two"));
         assert_eq!(history.next_entry().as_deref(), Some("draft"));
         assert_eq!(history.next_entry(), None);
+    }
+
+    #[test]
+    fn reports_navigation_state() {
+        let mut history = InputHistory::new();
+        history.record("one");
+        assert!(!history.is_navigating());
+        let _ = history.previous_entry("draft");
+        assert!(history.is_navigating());
+        assert_eq!(history.next_entry().as_deref(), Some("draft"));
+        assert!(!history.is_navigating());
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub(super) enum InputAction {
     MoveDownSelecting,
     HistoryPrevious,
     HistoryNext,
+    Tab,
     DeleteWordLeft,
     DeleteToStart,
     DeleteToEnd,
@@ -74,6 +75,8 @@ pub(super) fn input_action(
         KeyCode::Char('j' | 'J') if control => InputAction::InsertNewline,
         KeyCode::Char('p' | 'P') if control && !context.secret => InputAction::HistoryPrevious,
         KeyCode::Char('n' | 'N') if control && !context.secret => InputAction::HistoryNext,
+        KeyCode::Tab if context.secret => return None,
+        KeyCode::Tab => InputAction::Tab,
         KeyCode::Char('\n') => InputAction::InsertNewline,
         KeyCode::Enter if shift || alt => InputAction::InsertNewline,
         KeyCode::Enter => InputAction::Submit,
@@ -133,6 +136,10 @@ mod tests {
             input_action(KeyCode::Char('n'), KeyModifiers::CONTROL, context()),
             Some(InputAction::HistoryNext)
         );
+        assert_eq!(
+            input_action(KeyCode::Tab, KeyModifiers::NONE, context()),
+            Some(InputAction::Tab)
+        );
     }
 
     #[test]
@@ -146,6 +153,7 @@ mod tests {
             input_action(KeyCode::Char('p'), KeyModifiers::CONTROL, secret),
             None
         );
+        assert_eq!(input_action(KeyCode::Tab, KeyModifiers::NONE, secret), None);
     }
 
     #[test]
