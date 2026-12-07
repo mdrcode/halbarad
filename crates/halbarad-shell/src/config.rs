@@ -18,6 +18,8 @@ pub struct ShellConfig {
     pub name_template: String,
     /// Template for the GMCP vitals HUD. Empty hides it.
     pub vitals_template: String,
+    /// Template for active Group conditions. Empty hides them.
+    pub conditions_template: String,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
     /// Command names offered as local completion candidates.
@@ -39,7 +41,8 @@ impl Default for ShellConfig {
                 .collect(),
             busy_width: 4,
             name_template: "\x1b[2m{name}\x1b[0m".to_owned(),
-            vitals_template: "\x1b[2m{mood}  {position}\x1b[0m".to_owned(),
+            vitals_template: "\x1b[2m{mood} {position}\x1b[0m".to_owned(),
+            conditions_template: "\x1b[2m{conditions}\x1b[0m".to_owned(),
             compound_delimiter: ';',
             completions: ["/password", "/prompt-echo", "/quit"]
                 .into_iter()
@@ -114,5 +117,6 @@ mod tests {
         assert!(config.status.contains("{status}"));
         assert!(config.banner.contains("{endpoint}"));
         assert!(config.name_template.contains("{name}"));
+        assert!(config.conditions_template.contains("{conditions}"));
     }
 }

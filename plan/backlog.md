@@ -11,6 +11,16 @@ architecture and rationale; this file owns priority, status, and dependencies.
 Status values: `next`, `active`, `blocked`, `queued`, `done`, `deferred`.
 Priority: `P0` immediate, `P1` near-term, `P2` later.
 
+## Scope boundaries
+
+- **Full mapping is out of scope for the initial Halbarad release.** No room
+  graph, pathfinding, map rendering, or map-data ownership. MMapper remains the
+  external mapper through its proxy connection.
+- GMCP `Room`, `Room.Chars`, and `Room.Known` may still be decoded where they
+  provide textual/status utility (room name, area, terrain, exits, occupants,
+  door state); they are not a mandate to build a mapper.
+- `Client.Map` is not a Halbarad mapping feature.
+
 | ID | Item | Status | Priority | Depends on | Notes |
 |---|---|---|---|---|---|
 | B-001 | Common MUD prompt replacement | done | P0 | — | `\r`, CRLF, backspace, ANSI erase, SGR, fragmented sequences. |
@@ -28,7 +38,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-026 | GMCP Core handshake and Goodbye | done | P1 | — | Client sends spec-shaped `Core.Hello` and `Core.Supports.Set ["Core 1"]`; server `Core.Goodbye` is decoded and shown. |
 | B-027 | GMCP Core liveness | done | P2 | B-026 | Engine sends `Core.KeepAlive` every 60s. GMCP RTT ping was removed: MUME replies on its game-loop tick, so app RTT is not network latency. |
 | B-028 | GMCP dynamic support lists | queued | P2 | B-026 | Package/version registry and settable `Core.Supports.Set` list are in place. Runtime `Core.Supports.Add` / `Remove` wire changes and module lifecycle remain. |
-| B-029 | GMCP gameplay packages | active | P1 | B-028 | `Char` state and chrome work. `Room.Chars` and `Group` state decode Set/Add/Update/Remove; Group exposes the self member and `snared`. `Room.Info` and `Comm` remain. |
+| B-029 | GMCP gameplay packages | active | P1 | B-028 | `Char`, `Room.Chars`, and `Group` state are decoded. The status row shows Group self conditions (`snared`, `poison`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`), excluding `waiting`. `Room.Info` and `Comm` remain. |
 | B-030 | Extract input model from renderer | done | P2 | — | `halbarad-input` owns `Composer`, `ComposerView`, `InputHistory`, `LiveCursor`, and text metrics; renderer and shell consume it without a cycle. |
 | B-031 | Move raw key encoding into shell | done | P2 | B-030 | `character_input` now lives beside `keymap`; renderer no longer exports terminal key bytes. |
 | B-032 | Split ShellState by responsibility | done | P2 | B-031 | `ShellState` now groups `InputState` and `DisplayState`; prompt tracking lives in `prompt.rs`, ready for completion and macro work. |

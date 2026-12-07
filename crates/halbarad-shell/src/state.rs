@@ -10,7 +10,7 @@ use halbarad_renderer::{
 
 use super::stream::StreamBuffer;
 
-use halbarad_engine::{CharVitals, PromptEchoPolicy, ShellAction, VITALS_FIELDS};
+use halbarad_engine::{CharVitals, Conditions, PromptEchoPolicy, ShellAction, VITALS_FIELDS};
 
 use super::config::{ShellConfig, expand_template};
 use super::keymap::InputAction;
@@ -46,6 +46,7 @@ pub(super) struct DisplayState {
     busy_ticks: u8,
     char_name: Option<String>,
     vitals: Option<CharVitals>,
+    conditions: Conditions,
     last_transcript_blank: bool,
 }
 
@@ -80,6 +81,7 @@ impl ShellState {
                 busy_ticks: 0,
                 char_name: None,
                 vitals: None,
+                conditions: Conditions::default(),
                 last_transcript_blank: false,
             },
             pending_gmcp: Vec::new(),
@@ -139,6 +141,9 @@ impl ShellState {
             }
             ShellAction::Vitals(vitals) => {
                 self.display.vitals = Some(vitals);
+            }
+            ShellAction::Conditions(conditions) => {
+                self.display.conditions = conditions;
             }
             ShellAction::Status(status) => self.display.status = format_status(status),
             ShellAction::SendGmcp(message) => self.pending_gmcp.push(message),
@@ -397,6 +402,17 @@ impl ShellState {
             .filter(|name| !name.is_empty())
     }
 
+    fn conditions_text(&self) -> Option<String> {
+        if self.display.conditions.is_empty() {
+            return None;
+        }
+        let labels = self.display.conditions.labels().join(" ");
+        Some(expand_template(
+            &self.config.conditions_template,
+            &[("conditions", &labels)],
+        ))
+    }
+
     fn vitals_text(&self) -> Option<String> {
         self.display
             .vitals
@@ -462,7 +478,16 @@ impl ShellState {
             right: top_right,
             style: top.style.clone(),
         };
-        let vitals = self.vitals_text().filter(|vitals| !vitals.is_empty());
+        let mut status_left = self.vitals_text().unwrap_or_default();
+        if let Some(conditions) = self
+            .conditions_text()
+            .filter(|conditions| !conditions.is_empty())
+        {
+            if !status_left.is_empty() {
+                status_left.push(' ');
+            }
+            status_left.push_str(&conditions);
+        }
         let bottom = self.config.chrome.bottom.as_ref().map(|bottom| {
             let mut right = self.expand(&bottom.right);
             if let Some(indicator) = self.busy_indicator() {
@@ -495,7 +520,7 @@ impl ShellState {
                 help: &mut self.display.help,
                 completion: completion.as_deref(),
                 composer,
-                status_left: vitals.as_deref().unwrap_or_default(),
+                status_left: &status_left,
                 status: &status,
                 character_mode: self.input.character_mode,
                 chrome,
@@ -609,6 +634,23 @@ mod tests {
         assert_eq!(
             name_label("\x1b[2m{name}\x1b[0m", "Helfric"),
             "\x1b[2mHelfric\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn conditions_labels_use_template() {
+        let conditions = Conditions {
+            poison: true,
+            snared: true,
+            hungry: true,
+            ..Conditions::default()
+        };
+        assert_eq!(
+            expand_template(
+                "\x1b[2m{conditions}\x1b[0m",
+                &[("conditions", &conditions.labels().join(" "))]
+            ),
+            "\x1b[2msnared poison hungry\x1b[0m"
         );
     }
 

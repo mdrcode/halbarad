@@ -7,8 +7,8 @@ use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
 use crate::events::{EngineEvent, PromptEchoPolicy};
 use crate::gmcp::{
-    CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, CharName, CharStatusVars, CharVitals, GROUP_ADD,
-    GROUP_REMOVE, GROUP_SET, GROUP_UPDATE, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE,
+    CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, CharName, CharStatusVars, CharVitals, Conditions,
+    GROUP_ADD, GROUP_REMOVE, GROUP_SET, GROUP_UPDATE, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE,
     ROOM_CHARS_SET, ROOM_CHARS_UPDATE, RoomChars, parse_char_name, parse_char_status_vars,
     parse_char_vitals, parse_group_id, parse_group_set, parse_group_update, parse_room_char_id,
     parse_room_char_update, parse_room_chars_set,
@@ -36,6 +36,7 @@ pub struct SessionEngine {
     status_vars: Option<CharStatusVars>,
     room_chars: RoomChars,
     group: Group,
+    conditions: Conditions,
     msdp: Option<msdp::Msdp>,
     mssp: Option<mssp::Mssp>,
     last_option: Option<TelnetOption>,
@@ -268,25 +269,25 @@ impl SessionEngine {
                         && let Some(group) = parse_group_set(message.json)
                     {
                         self.group.replace(group);
-                        return Vec::new();
+                        return self.group_actions();
                     }
                     if message.package.eq_ignore_ascii_case(GROUP_ADD)
                         && let Some((id, character)) = parse_group_update(message.json)
                     {
                         self.group.insert(id, character);
-                        return Vec::new();
+                        return self.group_actions();
                     }
                     if message.package.eq_ignore_ascii_case(GROUP_UPDATE)
                         && let Some((id, update)) = parse_group_update(message.json)
                     {
                         self.group.update(id, update);
-                        return Vec::new();
+                        return self.group_actions();
                     }
                     if message.package.eq_ignore_ascii_case(GROUP_REMOVE)
                         && let Some(id) = parse_group_id(message.json)
                     {
                         self.group.remove(id);
-                        return Vec::new();
+                        return self.group_actions();
                     }
                     if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
                         let reason = gmcp::core::goodbye_reason(message.json)
@@ -349,6 +350,15 @@ impl SessionEngine {
             Some(_) => {}
         }
         actions
+    }
+
+    fn group_actions(&mut self) -> Vec<ShellAction> {
+        let conditions = Conditions::from_group(&self.group);
+        if conditions == self.conditions {
+            return Vec::new();
+        }
+        self.conditions = conditions.clone();
+        vec![ShellAction::Conditions(conditions)]
     }
 
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
@@ -637,14 +647,17 @@ mod tests {
     #[test]
     fn tracks_group_and_self_snared() {
         let mut engine = SessionEngine::new();
-        assert!(
-            engine
-                .apply_connection(ConnectionEvent::Subnegotiation {
-                    option: TelnetOption::Gmcp,
-                    payload: br#"Group.Set [{"id":1,"name":"Helfric","type":"you","snared":true}]"#
-                        .to_vec(),
-                })
-                .is_empty()
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: br#"Group.Set [{"id":1,"name":"Helfric","type":"you","snared":true,"poison":true}]"#
+                    .to_vec(),
+            }),
+            [ShellAction::Conditions(crate::Conditions {
+                snared: true,
+                poison: true,
+                ..crate::Conditions::default()
+            })]
         );
         assert!(
             engine
@@ -654,15 +667,22 @@ mod tests {
         );
         assert_eq!(engine.group().len(), 1);
 
-        engine.apply_connection(ConnectionEvent::Subnegotiation {
-            option: TelnetOption::Gmcp,
-            payload: br#"Group.Update {"id":1,"snared":false}"#.to_vec(),
-        });
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: br#"Group.Update {"id":1,"snared":false,"poison":false}"#.to_vec(),
+            }),
+            [ShellAction::Conditions(crate::Conditions::default())]
+        );
         assert!(!engine.group().self_char().unwrap().is_snared());
-        engine.apply_connection(ConnectionEvent::Subnegotiation {
-            option: TelnetOption::Gmcp,
-            payload: b"Group.Remove 1".to_vec(),
-        });
+        assert!(
+            engine
+                .apply_connection(ConnectionEvent::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                    payload: b"Group.Remove 1".to_vec(),
+                })
+                .is_empty()
+        );
         assert!(engine.group().is_empty());
     }
 

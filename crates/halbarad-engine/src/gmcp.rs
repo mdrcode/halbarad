@@ -106,8 +106,12 @@ impl GroupChar {
         self.fields.extend(update.fields);
     }
 
+    pub fn flag(&self, key: &str) -> bool {
+        matches!(self.get(key), Some(RoomValue::Bool(true)))
+    }
+
     pub fn is_snared(&self) -> bool {
-        matches!(self.get("snared"), Some(RoomValue::Bool(true)))
+        self.flag("snared")
     }
 }
 
@@ -157,6 +161,77 @@ impl Group {
                 Some(RoomValue::Text(kind)) if kind == "you"
             )
         })
+    }
+}
+
+/// Active self conditions from the Group module.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Conditions {
+    pub snared: bool,
+    pub poison: bool,
+    pub bashed: bool,
+    pub blind: bool,
+    pub slept: bool,
+    pub wound: bool,
+    pub hungry: bool,
+    pub thirsty: bool,
+}
+
+impl Conditions {
+    pub fn from_group(group: &Group) -> Self {
+        group
+            .self_char()
+            .map(|character| Self {
+                snared: character.flag("snared"),
+                poison: character.flag("poison"),
+                bashed: character.flag("bashed"),
+                blind: character.flag("blind"),
+                slept: character.flag("slept"),
+                wound: character.flag("wound"),
+                hungry: character.flag("hungry"),
+                thirsty: character.flag("thirsty"),
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn labels(&self) -> Vec<&'static str> {
+        let mut labels = Vec::new();
+        if self.snared {
+            labels.push("snared");
+        }
+        if self.poison {
+            labels.push("poison");
+        }
+        if self.bashed {
+            labels.push("bashed");
+        }
+        if self.blind {
+            labels.push("blind");
+        }
+        if self.slept {
+            labels.push("slept");
+        }
+        if self.wound {
+            labels.push("wound");
+        }
+        if self.hungry {
+            labels.push("hungry");
+        }
+        if self.thirsty {
+            labels.push("thirsty");
+        }
+        labels
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.snared
+            && !self.poison
+            && !self.bashed
+            && !self.blind
+            && !self.slept
+            && !self.wound
+            && !self.hungry
+            && !self.thirsty
     }
 }
 

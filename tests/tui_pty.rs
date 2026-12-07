@@ -163,6 +163,10 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(name).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
+                        let group = b"Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true}]";
+                        socket.write_all(&[255, 250, 201]).unwrap();
+                        socket.write_all(group).unwrap();
+                        socket.write_all(&[255, 240]).unwrap();
                         let vitals = b"Char.Vitals {\"hp\":71,\"maxhp\":100,\"mana\":90,\"maxmana\":100,\"mp\":121,\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}";
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(vitals).unwrap();
@@ -195,11 +199,13 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("Helfric"))?;
     terminal.wait_until(|screen| screen.row_text(23).contains("wimpy"))?;
+    terminal.wait_until(|screen| screen.row_text(23).contains("poison"))?;
     let text = terminal.screen().full_text();
     let status_row = terminal.screen().row_text(23);
     assert!(text.contains("Helfric"));
     assert!(text.contains("standing"));
     assert!(status_row.starts_with("wimpy"));
+    assert!(status_row.contains("wimpy standing poison"));
     assert!(!terminal.screen().row_text(22).contains("wimpy"));
 
     terminal.send_str("/quit")?;
