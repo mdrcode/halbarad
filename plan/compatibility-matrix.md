@@ -5,13 +5,21 @@
 **Harness plan:** `plan/headless-harness.md`
 **Backlog:** B-012
 
-## Current environment
+## Agent command environment
+
+This is the non-interactive shell used by the coding agent. It is **not** the
+user's iTerm2/Terminal.app session and says nothing about their terminal.
 
 - Darwin 24.6.0 arm64
-- `TERM=dumb`; no GUI terminal session
+- tool shell reports `TERM=dumb`; `TERM_PROGRAM` unset; no GUI terminal session
 - no `tmux`
 - Bun/Node available
 - termless CLI not usable directly via `bunx termless` in this environment
+
+`TERM=dumb` here means the command runner inherited a minimal terminfo entry
+with no color/cursor capabilities. Termlens is unaffected: it creates its own
+PTY and spawns the app with `TERM=xterm-256color`. Run native checks from a real
+interactive terminal and record the actual `TERM`/`TERM_PROGRAM` values.
 
 ## Matrix
 
