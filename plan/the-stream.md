@@ -180,9 +180,9 @@ Implemented:
   and are not split; non-SGR control/escape sequences are stripped. Styled lines
   are reset at their end so color cannot bleed across lines.
 - `Composer` state with Unicode-safe cursor movement, backspace/delete,
-  home/end, word movement/deletion, delete-to-start/end, clear, and take.
-  Rendering wraps the prompt and text and returns a cursor relative to the
-  composer's wrapped rows.
+  home/end (Home/End and Ctrl-A/Ctrl-E), word movement/deletion,
+  delete-to-start/end, clear, and take. Rendering wraps the prompt and text and
+  returns a cursor relative to the composer's wrapped rows.
 - `InputHistory` with Up/Down recall, draft preservation, and reset-on-record.
 - Bracketed-paste insertion that normalizes newlines/tabs to spaces and drops
   other control characters.

@@ -350,6 +350,15 @@ mod tests {
     }
 
     #[test]
+    fn moves_home_and_end() {
+        let mut composer = make_composer("abcdef", 3);
+        composer.move_home();
+        assert_eq!(composer.cursor(), 0);
+        composer.move_end();
+        assert_eq!(composer.cursor(), 6);
+    }
+
+    #[test]
     fn edits_at_cursor() {
         let mut composer = Composer::new();
         composer.insert_str("abc");

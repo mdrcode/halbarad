@@ -66,8 +66,8 @@ fn interactive(
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('c') if control => return Ok(()),
-            KeyCode::Char('a') if control => composer.move_home(),
-            KeyCode::Char('e') if control => composer.move_end(),
+            KeyCode::Char('a' | 'A') if control => composer.move_home(),
+            KeyCode::Char('e' | 'E') if control => composer.move_end(),
             KeyCode::Char('w') if control => {
                 composer.delete_word_left();
             }
@@ -174,7 +174,7 @@ fn help_lines() -> Vec<String> {
         "Enter           submit".to_owned(),
         "Left/Right      move cursor".to_owned(),
         "Ctrl-Left/Right move by word".to_owned(),
-        "Home/End        line start/end".to_owned(),
+        "Home/End Ctrl-A/E line start/end".to_owned(),
         "Backspace       delete before".to_owned(),
         "Delete          delete at cursor".to_owned(),
         "Ctrl-W/U/K      delete word/start/end".to_owned(),
