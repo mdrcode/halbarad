@@ -306,3 +306,6 @@ deferred until the simple spike proves where it breaks.
   terminal lifecycle guards, render/input loop, dock composition, and in-memory
   connection/echo engine. Root `cargo run` now launches the shell. PTY check
   exercised submit, stream settlement, help, and shutdown.
+- **2026-12-06** — Added `/stream <count>` bulk mode for scrollback performance
+  testing, capped at 100,000 lines. PTY check generated 5,000 lines in ~0.16s and
+  captured all 5,000 from scrollback plus the visible tail.

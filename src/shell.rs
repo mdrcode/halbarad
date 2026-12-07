@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::error::Error;
+use std::fmt::Write as _;
 use std::future::{Future, pending};
 use std::io::{self, Write};
 use std::pin::pin;
@@ -19,6 +20,7 @@ use halbarad_renderer::{
 use crate::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
 
 const PROMPT: &str = "\x1b[36m>\x1b[0m ";
+const MAX_BULK_LINES: usize = 100_000;
 
 /// Actions the shell understands from an engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,9 +84,34 @@ impl MudConnection for InMemoryConnection {
             ] {
                 self.events.push_back(format!("stream:{chunk}"));
             }
-        } else {
-            self.events.push_back(format!("echo: {line}"));
+            return Ok(());
         }
+
+        if let Some(rest) = line.strip_prefix("/stream ") {
+            match rest.trim().parse::<usize>() {
+                Ok(count) if count > 0 => {
+                    let requested = count;
+                    let count = count.min(MAX_BULK_LINES);
+                    let capped = requested > count;
+                    self.events.push_back(format!(
+                        "status:bulk stream: {count} lines{}",
+                        if capped { " (capped)" } else { "" }
+                    ));
+
+                    let mut text = String::with_capacity(count * 32);
+                    for index in 0..count {
+                        let _ = writeln!(text, "stream {index:05} | bulk scroll test");
+                    }
+                    self.events.push_back(format!("stream:{text}"));
+                }
+                _ => self
+                    .events
+                    .push_back("status:usage: /stream [count]".to_owned()),
+            }
+            return Ok(());
+        }
+
+        self.events.push_back(format!("echo: {line}"));
         Ok(())
     }
 
@@ -363,7 +390,7 @@ fn run_loop(
 fn help_lines() -> Vec<String> {
     vec![
         "\x1b[1mKey bindings\x1b[0m".to_owned(),
-        "Enter           submit; /stream streams a demo".to_owned(),
+        "Enter           submit; /stream [count] for bulk output".to_owned(),
         "Left/Right      move cursor".to_owned(),
         "Ctrl-Left/Right move by word".to_owned(),
         "Home/End Ctrl-A/E line start/end".to_owned(),
@@ -442,6 +469,31 @@ mod tests {
             engine.apply("stream-end".to_owned()),
             [ShellAction::EndStream]
         );
+    }
+
+    #[test]
+    fn bulk_stream_generates_requested_lines() {
+        let mut connection = InMemoryConnection::new();
+        block_on(connection.connect("memory")).unwrap();
+        block_on(connection.send_line("/stream 500")).unwrap();
+
+        let mut lines = 0;
+        let mut saw_status = false;
+        while let Some(event) = poll_next_event(&mut connection) {
+            match event {
+                Some(event) => {
+                    if let Some(text) = event.strip_prefix("stream:") {
+                        lines += text.lines().count();
+                    } else if event.starts_with("status:") {
+                        saw_status = true;
+                    }
+                }
+                None => break,
+            }
+        }
+
+        assert_eq!(lines, 500);
+        assert!(saw_status);
     }
 
     #[test]
