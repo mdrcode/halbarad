@@ -5,6 +5,8 @@
 
 pub mod component_traits;
 pub mod shell;
+pub mod tcp;
 
 pub use component_traits::*;
 pub use shell::{EchoEngine, InMemoryConnection, ShellAction, TerminalShell};
+pub use tcp::TcpConnection;

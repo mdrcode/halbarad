@@ -2,10 +2,9 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt::Write as _;
-use std::future::{Future, pending};
+use std::future::pending;
 use std::io::{self, Write};
-use std::pin::pin;
-use std::task::{Context, Poll, Waker};
+use std::marker::PhantomData;
 use std::time::Duration;
 
 use crossterm::event::{
@@ -16,6 +15,7 @@ use halbarad_renderer::{
     Composer, CrosstermTerminal, HelpPane, InputHistory, LiveCursor, PinnedRenderer, StreamBuffer,
     wrap_to_width,
 };
+use tokio::time::{MissedTickBehavior, interval};
 
 use crate::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
 
@@ -53,7 +53,7 @@ impl MudEngine for EchoEngine {
     }
 }
 
-/// In-memory connection used to exercise the shell before real adapters land.
+/// In-memory connection used to exercise the shell without a server.
 #[derive(Debug, Default)]
 pub struct InMemoryConnection {
     events: VecDeque<String>,
@@ -75,42 +75,6 @@ impl MudConnection for InMemoryConnection {
     }
 
     async fn send_line(&mut self, line: &str) -> Result<(), Self::Error> {
-        if line == "/stream" {
-            for chunk in [
-                "Hello ",
-                "from ",
-                "the in-memory connection.\n",
-                "Partial tail stays live.",
-            ] {
-                self.events.push_back(format!("stream:{chunk}"));
-            }
-            return Ok(());
-        }
-
-        if let Some(rest) = line.strip_prefix("/stream ") {
-            match rest.trim().parse::<usize>() {
-                Ok(count) if count > 0 => {
-                    let requested = count;
-                    let count = count.min(MAX_BULK_LINES);
-                    let capped = requested > count;
-                    self.events.push_back(format!(
-                        "status:bulk stream: {count} lines{}",
-                        if capped { " (capped)" } else { "" }
-                    ));
-
-                    let mut text = String::with_capacity(count * 32);
-                    for index in 0..count {
-                        let _ = writeln!(text, "stream {index:05} | bulk scroll test");
-                    }
-                    self.events.push_back(format!("stream:{text}"));
-                }
-                _ => self
-                    .events
-                    .push_back("status:usage: /stream [count]".to_owned()),
-            }
-            return Ok(());
-        }
-
         self.events.push_back(format!("echo: {line}"));
         Ok(())
     }
@@ -136,18 +100,28 @@ impl MudConnection for InMemoryConnection {
 }
 
 /// Main-screen shell backed by the pinned renderer.
-#[derive(Debug, Default)]
-pub struct TerminalShell;
+pub struct TerminalShell<C, E> {
+    endpoint: String,
+    marker: PhantomData<(C, E)>,
+}
 
-impl TerminalShell {
-    pub fn new() -> Self {
-        Self
+impl<C, E> TerminalShell<C, E> {
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self {
+            endpoint: endpoint.into(),
+            marker: PhantomData,
+        }
     }
 }
 
-impl UserInterface for TerminalShell {
-    type Connection = InMemoryConnection;
-    type Engine = EchoEngine;
+impl<C, E> UserInterface for TerminalShell<C, E>
+where
+    C: MudConnection,
+    C::Error: Error + 'static,
+    E: MudEngine<Event = C::Event, Action = ShellAction>,
+{
+    type Connection = C;
+    type Engine = E;
     type Error = Box<dyn Error>;
 
     fn run(
@@ -156,27 +130,37 @@ impl UserInterface for TerminalShell {
         mut connection: Self::Connection,
     ) -> Result<(), Self::Error> {
         let _guard = TerminalGuard::enter()?;
-        block_on(connection.connect("in-memory"))?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let endpoint = self.endpoint.clone();
 
-        let mut state = ShellState {
-            renderer: PinnedRenderer::new(CrosstermTerminal::new())?,
-            composer: Composer::new(),
-            history: InputHistory::new(),
-            help: HelpPane::new(help_lines()),
-            stream: StreamBuffer::new(),
-            status: "in-memory echo ready".to_owned(),
-        };
-        state
-            .push_text("Halbarad shell\nIn-memory connection and echo engine.\nType /stream; F1 help; Ctrl-C quits.\n")?;
+        let result = runtime.block_on(async move {
+            connection.connect(&endpoint).await?;
 
-        let result = run_loop(&mut state, &mut engine, &mut connection);
+            let mut state = ShellState {
+                renderer: PinnedRenderer::new(CrosstermTerminal::new())?,
+                composer: Composer::new(),
+                history: InputHistory::new(),
+                help: HelpPane::new(help_lines()),
+                stream: StreamBuffer::new(),
+                status: format!("connected: {endpoint}"),
+            };
+            state.push_text(&format!(
+                "Halbarad shell\nConnection: {endpoint}\nType /stream [count]; F1 help; Ctrl-C quits.\n"
+            ))?;
 
-        let remaining = state.stream.finish();
-        if !remaining.is_empty() {
-            let _ = state.renderer.push_history(&remaining);
-        }
-        let _ = state.renderer.clear_live();
-        let _ = block_on(connection.close());
+            let result = run_loop(&mut state, &mut engine, &mut connection).await;
+
+            let remaining = state.stream.finish();
+            if !remaining.is_empty() {
+                let _ = state.renderer.push_history(&remaining);
+            }
+            let _ = state.renderer.clear_live();
+            let _ = connection.close().await;
+
+            result
+        });
 
         let mut out = io::stdout();
         let _ = out.write_all(b"\r\n");
@@ -199,13 +183,7 @@ impl ShellState {
     fn apply(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
         match action {
             ShellAction::Print(text) => self.push_text(&text)?,
-            ShellAction::StreamChunk(chunk) => {
-                self.stream.push_chunk(&chunk);
-                let complete = self.stream.take_complete();
-                if !complete.is_empty() {
-                    self.renderer.push_history(&complete)?;
-                }
-            }
+            ShellAction::StreamChunk(chunk) => self.apply_stream_chunk(&chunk)?,
             ShellAction::EndStream => {
                 let remaining = self.stream.finish();
                 if !remaining.is_empty() {
@@ -216,6 +194,48 @@ impl ShellState {
             ShellAction::Quit => return Ok(false),
         }
         Ok(true)
+    }
+
+    fn apply_stream_chunk(&mut self, chunk: &str) -> Result<(), Box<dyn Error>> {
+        self.stream.push_chunk(chunk);
+        let complete = self.stream.take_complete();
+        if !complete.is_empty() {
+            self.renderer.push_history(&complete)?;
+        }
+        Ok(())
+    }
+
+    fn run_stream_command(&mut self, line: &str) -> Result<bool, Box<dyn Error>> {
+        if line == "/stream" {
+            for chunk in [
+                "Hello ",
+                "from ",
+                "the in-memory connection.\n",
+                "Partial tail stays live.",
+            ] {
+                self.apply_stream_chunk(chunk)?;
+            }
+            self.status = "demo stream: partial tail live".to_owned();
+            return Ok(true);
+        }
+
+        if let Some(rest) = line.strip_prefix("/stream ") {
+            match rest.trim().parse::<usize>() {
+                Ok(count) if count > 0 => {
+                    let requested = count;
+                    let count = count.min(MAX_BULK_LINES);
+                    self.apply_stream_chunk(&bulk_text(count))?;
+                    self.status = format!(
+                        "bulk stream: {count} lines{}",
+                        if requested > count { " (capped)" } else { "" }
+                    );
+                }
+                _ => self.status = "usage: /stream [count]".to_owned(),
+            }
+            return Ok(true);
+        }
+
+        Ok(false)
     }
 
     fn push_text(&mut self, text: &str) -> Result<(), Box<dyn Error>> {
@@ -258,133 +278,167 @@ impl ShellState {
     }
 }
 
-fn run_loop(
+enum Wake<E> {
+    Tick,
+    Connection(Option<E>),
+}
+
+async fn run_loop<C, E>(
     state: &mut ShellState,
-    engine: &mut EchoEngine,
-    connection: &mut InMemoryConnection,
-) -> Result<(), Box<dyn Error>> {
+    engine: &mut E,
+    connection: &mut C,
+) -> Result<(), Box<dyn Error>>
+where
+    C: MudConnection,
+    C::Error: Error + 'static,
+    E: MudEngine<Event = C::Event, Action = ShellAction>,
+{
     let mut dirty = true;
     let mut running = true;
+    let mut ticker = interval(Duration::from_millis(25));
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     while running {
-        loop {
-            match poll_next_event(connection) {
-                Some(Some(event)) => {
-                    for action in engine.apply(event) {
-                        if !state.apply(action)? {
-                            running = false;
-                            break;
-                        }
-                        dirty = true;
-                    }
-                }
-                Some(None) => {
-                    running = false;
-                    break;
-                }
-                None => break,
-            }
-        }
-
-        if !running {
-            break;
-        }
-
         if dirty {
             let (live, cursor) = state.compose();
             state.renderer.set_live_with_cursor(live, cursor)?;
             dirty = false;
         }
 
-        if !event::poll(Duration::from_millis(25))? {
-            continue;
-        }
+        let wake = tokio::select! {
+            biased;
+            _ = ticker.tick() => Wake::Tick,
+            event = connection.next_event() => Wake::Connection(event),
+        };
 
-        match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                dirty = true;
-                let control = key.modifiers.contains(KeyModifiers::CONTROL);
-
-                match key.code {
-                    KeyCode::Char('c') if control => running = false,
-                    KeyCode::Char('a' | 'A') if control => state.composer.move_home(),
-                    KeyCode::Char('e' | 'E') if control => state.composer.move_end(),
-                    KeyCode::Char('w') if control => {
-                        state.composer.delete_word_left();
+        match wake {
+            Wake::Connection(Some(event)) => {
+                for action in engine.apply(event) {
+                    if !state.apply(action)? {
+                        running = false;
+                        break;
                     }
-                    KeyCode::Char('u') if control => {
-                        state.composer.delete_to_start();
-                    }
-                    KeyCode::Char('k') if control => {
-                        state.composer.delete_to_end();
-                    }
-                    KeyCode::Char('z') if control => {
-                        state.composer.undo();
-                    }
-                    KeyCode::Char('y') if control => {
-                        state.composer.redo();
-                    }
-                    KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::ALT) && !control => {
-                        state.composer.insert_char(ch);
-                    }
-                    KeyCode::Backspace => {
-                        state.composer.backspace();
-                    }
-                    KeyCode::Delete => {
-                        state.composer.delete();
-                    }
-                    KeyCode::Left if control => state.composer.move_word_left(),
-                    KeyCode::Left => {
-                        state.composer.move_left();
-                    }
-                    KeyCode::Right if control => state.composer.move_word_right(),
-                    KeyCode::Right => {
-                        state.composer.move_right();
-                    }
-                    KeyCode::Home => state.composer.move_home(),
-                    KeyCode::End => state.composer.move_end(),
-                    KeyCode::Up => {
-                        if let Some(text) = state.history.previous_entry(state.composer.text()) {
-                            state.composer.set_text(&text);
-                        }
-                    }
-                    KeyCode::Down => {
-                        if let Some(text) = state.history.next_entry() {
-                            state.composer.set_text(&text);
-                        }
-                    }
-                    KeyCode::PageUp if state.help.is_open() => state.help.scroll_up(5),
-                    KeyCode::PageDown if state.help.is_open() => state.help.scroll_down(5),
-                    KeyCode::F(1) => state.help.toggle(),
-                    KeyCode::Esc => state.composer.clear(),
-                    KeyCode::Enter => {
-                        let line = state.composer.take();
-                        if line.is_empty() {
-                            continue;
-                        }
-
-                        state.history.record(&line);
-                        state.push_text(&format!("\x1b[36m>\x1b[0m {line}"))?;
-
-                        if line == "/quit" {
-                            running = false;
-                        } else {
-                            block_on(connection.send_line(&line))?;
-                        }
-                    }
-                    _ => {}
+                    dirty = true;
                 }
             }
-            Event::Paste(text) => {
-                state.composer.insert_paste(&text);
-                dirty = true;
+            Wake::Connection(None) => running = false,
+            Wake::Tick => {
+                let mut submitted = None;
+
+                while event::poll(Duration::ZERO)? {
+                    match event::read()? {
+                        Event::Key(key) if key.kind == KeyEventKind::Press => {
+                            dirty = true;
+                            let control = key.modifiers.contains(KeyModifiers::CONTROL);
+
+                            match key.code {
+                                KeyCode::Char('c') if control => running = false,
+                                KeyCode::Char('a' | 'A') if control => state.composer.move_home(),
+                                KeyCode::Char('e' | 'E') if control => state.composer.move_end(),
+                                KeyCode::Char('w') if control => {
+                                    state.composer.delete_word_left();
+                                }
+                                KeyCode::Char('u') if control => {
+                                    state.composer.delete_to_start();
+                                }
+                                KeyCode::Char('k') if control => {
+                                    state.composer.delete_to_end();
+                                }
+                                KeyCode::Char('z') if control => {
+                                    state.composer.undo();
+                                }
+                                KeyCode::Char('y') if control => {
+                                    state.composer.redo();
+                                }
+                                KeyCode::Char(ch)
+                                    if !key.modifiers.contains(KeyModifiers::ALT) && !control =>
+                                {
+                                    state.composer.insert_char(ch);
+                                }
+                                KeyCode::Backspace => {
+                                    state.composer.backspace();
+                                }
+                                KeyCode::Delete => {
+                                    state.composer.delete();
+                                }
+                                KeyCode::Left if control => state.composer.move_word_left(),
+                                KeyCode::Left => {
+                                    state.composer.move_left();
+                                }
+                                KeyCode::Right if control => state.composer.move_word_right(),
+                                KeyCode::Right => {
+                                    state.composer.move_right();
+                                }
+                                KeyCode::Home => state.composer.move_home(),
+                                KeyCode::End => state.composer.move_end(),
+                                KeyCode::Up => {
+                                    if let Some(text) =
+                                        state.history.previous_entry(state.composer.text())
+                                    {
+                                        state.composer.set_text(&text);
+                                    }
+                                }
+                                KeyCode::Down => {
+                                    if let Some(text) = state.history.next_entry() {
+                                        state.composer.set_text(&text);
+                                    }
+                                }
+                                KeyCode::PageUp if state.help.is_open() => {
+                                    state.help.scroll_up(5);
+                                }
+                                KeyCode::PageDown if state.help.is_open() => {
+                                    state.help.scroll_down(5);
+                                }
+                                KeyCode::F(1) => state.help.toggle(),
+                                KeyCode::Esc => state.composer.clear(),
+                                KeyCode::Enter => {
+                                    let line = state.composer.take();
+                                    if line.is_empty() {
+                                        continue;
+                                    }
+
+                                    state.history.record(&line);
+                                    state.push_text(&format!("\x1b[36m>\x1b[0m {line}"))?;
+
+                                    if line == "/quit" {
+                                        running = false;
+                                        break;
+                                    }
+                                    if state.run_stream_command(&line)? {
+                                        continue;
+                                    }
+
+                                    submitted = Some(line);
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                        Event::Paste(text) => {
+                            state.composer.insert_paste(&text);
+                            dirty = true;
+                        }
+                        Event::Resize(_, _) => {}
+                        _ => {}
+                    }
+                }
+
+                if let Some(line) = submitted {
+                    connection.send_line(&line).await?;
+                }
             }
-            Event::Resize(_, _) => {}
-            _ => {}
         }
     }
 
     Ok(())
+}
+
+fn bulk_text(count: usize) -> String {
+    let mut text = String::with_capacity(count * 32);
+    for index in 0..count {
+        let _ = writeln!(text, "stream {index:05} | bulk scroll test");
+    }
+    text
 }
 
 fn help_lines() -> Vec<String> {
@@ -426,30 +480,6 @@ impl Drop for TerminalGuard {
     }
 }
 
-fn block_on<F: Future>(future: F) -> F::Output {
-    let mut future = pin!(future);
-    let waker = Waker::noop();
-    let mut context = Context::from_waker(waker);
-
-    loop {
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(output) => return output,
-            Poll::Pending => std::thread::yield_now(),
-        }
-    }
-}
-
-fn poll_next_event(connection: &mut InMemoryConnection) -> Option<Option<String>> {
-    let mut future = pin!(connection.next_event());
-    let waker = Waker::noop();
-    let mut context = Context::from_waker(waker);
-
-    match future.as_mut().poll(&mut context) {
-        Poll::Ready(event) => Some(event),
-        Poll::Pending => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,51 +502,23 @@ mod tests {
     }
 
     #[test]
-    fn bulk_stream_generates_requested_lines() {
-        let mut connection = InMemoryConnection::new();
-        block_on(connection.connect("memory")).unwrap();
-        block_on(connection.send_line("/stream 500")).unwrap();
-
-        let mut lines = 0;
-        let mut saw_status = false;
-        while let Some(event) = poll_next_event(&mut connection) {
-            match event {
-                Some(event) => {
-                    if let Some(text) = event.strip_prefix("stream:") {
-                        lines += text.lines().count();
-                    } else if event.starts_with("status:") {
-                        saw_status = true;
-                    }
-                }
-                None => break,
-            }
-        }
-
-        assert_eq!(lines, 500);
-        assert!(saw_status);
+    fn bulk_text_generates_requested_lines() {
+        let text = bulk_text(500);
+        assert_eq!(text.lines().count(), 500);
+        assert!(text.starts_with("stream 00000 | bulk scroll test\n"));
+        assert!(text.ends_with("stream 00499 | bulk scroll test\n"));
     }
 
-    #[test]
-    fn in_memory_connection_echoes_and_streams() {
+    #[tokio::test]
+    async fn in_memory_connection_echoes() {
         let mut connection = InMemoryConnection::new();
-        block_on(connection.connect("memory")).unwrap();
-        block_on(connection.send_line("hello")).unwrap();
+        connection.connect("memory").await.unwrap();
+        connection.send_line("hello").await.unwrap();
         assert_eq!(
-            poll_next_event(&mut connection),
-            Some(Some("echo: hello".to_owned()))
+            connection.next_event().await.as_deref(),
+            Some("echo: hello")
         );
-        assert_eq!(poll_next_event(&mut connection), None);
-
-        block_on(connection.send_line("/stream")).unwrap();
-        let mut events = Vec::new();
-        while let Some(event) = poll_next_event(&mut connection) {
-            match event {
-                Some(event) => events.push(event),
-                None => break,
-            }
-        }
-        assert_eq!(events.len(), 4);
-        assert_eq!(events[0], "stream:Hello ");
-        assert_eq!(events[3], "stream:Partial tail stays live.");
+        connection.close().await.unwrap();
+        assert_eq!(connection.next_event().await, None);
     }
 }

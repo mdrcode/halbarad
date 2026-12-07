@@ -1,10 +1,10 @@
 # The Stream — Main-Screen Renderer
 
 **Status:** design accepted; pinned dock, ANSI SGR, composer editing/history/paste/
-undo, stream buffering, scrollable help, and in-memory app shell implemented;
-real adapters/resize pending
+undo, stream buffering, scrollable help, and generic TCP shell implemented;
+Telnet/resize pending
 **Last updated:** 2026-12-06
-**Implementation:** `crates/halbarad-renderer`, `src/shell.rs`
+**Implementation:** `crates/halbarad-renderer`, `src/shell.rs`, `src/tcp.rs`
 **Related:** `plan/architecture-iter1.md` (AQ-11), `plan/the-spine.md`
 
 ## Verdict
@@ -194,8 +194,12 @@ Implemented:
   the compose path reserves rows for the composer and status before handing the
   remaining height to help.
 - `TerminalShell` implements `UserInterface` and owns terminal lifecycle,
-  the render/input loop, dock composition, and an in-memory connection/echo
-  engine for end-to-end proof.
+  the render/input loop, dock composition, and a tokio-driven connection loop.
+  It is generic over `MudConnection`/`MudEngine` with `ShellAction` as the
+  engine-action vocabulary.
+- `InMemoryConnection`/`EchoEngine` remain the local demo.
+- `TcpConnection` is a plain-text CRLF line adapter with a cancellation-safe
+  read buffer. Telnet negotiation is intentionally not implemented yet.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -209,16 +213,16 @@ Implemented:
 Current limitations: terminal resize handling is not implemented; the renderer
 captures its initial size. Styling is raw ANSI SGR; OSC hyperlinks, semantic
 spans, and markdown styling are not implemented. The composer is single-line
-(logically), without selection or multiline editing. The shell is wired to
-in-memory adapters, not real MUD/AI transports. Help is a generic scrolling line
-list, not the final tabbed/HUD help. Verification is PTY-based; real iTerm2,
-Terminal.app, tmux/screen, and ConPTY checks remain. The unpinned `Renderer`
-remains available but is not the production dock path.
+(logically), without selection or multiline editing. The TCP adapter is plain
+CRLF text: Telnet negotiation and NAWS resize are not implemented. Help is a
+generic scrolling line list, not the final tabbed/HUD help. Verification is
+PTY-based; real iTerm2, Terminal.app, tmux/screen, and ConPTY checks remain. The
+unpinned `Renderer` remains available but is not the production dock path.
 
 Next implementation work:
 
+- Telnet negotiation, NAWS resize, and MUD-specific decoding.
 - Resize policy and cursor anchoring.
-- Replace in-memory adapters with real MUD/AI transports.
 - Multiline composer and selection.
 - Markdown/OSC hyperlink rendering.
 - Production tabbed/HUD help and temporary alternate-screen layers.
@@ -309,3 +313,8 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Added `/stream <count>` bulk mode for scrollback performance
   testing, capped at 100,000 lines. PTY check generated 5,000 lines in ~0.16s and
   captured all 5,000 from scrollback plus the visible tail.
+- **2026-12-06** — Made `TerminalShell` generic over connection/engine, switched
+  to a tokio-driven loop, and added a plain-text TCP line adapter with a
+  cancellation-safe read buffer. Root CLI selects in-memory or `host:port` TCP.
+  PTY checks passed for TCP echo, split-packet reads, local `/stream` bulk mode,
+  and shutdown.

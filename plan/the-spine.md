@@ -16,9 +16,10 @@ elsewhere.
 ```
 src/
   component_traits.rs   ← The Spine: canonical contracts
-  lib.rs                ← re-exports contracts and shell
-  main.rs               ← composes TerminalShell with in-memory adapters
-  shell.rs              ← UserInterface implementation, input/render loop, demo adapters
+  lib.rs                ← re-exports contracts, shell, and TCP adapter
+  main.rs               ← launches in-memory demo or TCP endpoint
+  shell.rs              ← generic UserInterface implementation and render loop
+  tcp.rs                ← plain-text TCP line connection
 crates/
   halbarad-renderer/    ← main-screen terminal renderer implementation
     src/lib.rs
@@ -39,9 +40,10 @@ The root package holds The Spine and the shell composition. `halbarad-renderer`
 is an implementation crate behind `UserInterface`; it must not depend on the app,
 contracts, MUD protocol, AI, or persistence. It is not a contract in The Spine.
 
-`TerminalShell` currently composes `PinnedRenderer`, `Composer`, `HelpPane`, and
-`StreamBuffer` with an in-memory connection and echo engine. It is the runnable
-composition proof, not the final MUD/AI adapter.
+`TerminalShell<C, E>` currently composes `PinnedRenderer`, `Composer`,
+`HelpPane`, and `StreamBuffer` over a generic `MudConnection`/`MudEngine` pair.
+`InMemoryConnection`/`EchoEngine` are the local demo; `TcpConnection` is the
+plain-text network adapter. Telnet negotiation is not implemented yet.
 
 If the contracts later need to be shared by multiple crates, extract this file
 into a contracts crate then; do not create that crate before it is needed.
