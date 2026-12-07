@@ -9,7 +9,7 @@ use halbarad_renderer::DockChrome;
 fn shell_config() -> ShellConfig {
     ShellConfig {
         prompt: "\x1b[36m\u{2234}\x1b[0m ".to_owned(),
-        secret_prompt: "\x1b[35msecure \u{f023}\x1b[0m ".to_owned(),
+        secret_prompt: "\x1b[35m\u{f023}\x1b[0m ".to_owned(),
         chrome: DockChrome {
             blank_before: true,
             left: "{prompt}".to_owned(),

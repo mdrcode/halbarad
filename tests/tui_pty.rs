@@ -189,15 +189,15 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
         .args([endpoint])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
-    terminal.wait_until(|screen| screen.contains("secure"))?;
+    terminal.wait_until(|screen| screen.contains("\u{f023}"))?;
     terminal.send_str("abc")?;
-    terminal.wait_until(|screen| screen.contains("secure") && screen.contains("***"))?;
+    terminal.wait_until(|screen| screen.contains("\u{f023}") && screen.contains("***"))?;
     assert!(terminal.screen().full_text().contains("By what name"));
     assert!(terminal.screen().full_text().contains("Account password:"));
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("password sent"))?;
     advance.send(()).unwrap();
-    terminal.wait_until(|screen| screen.contains("Account>") && !screen.contains("secure"))?;
+    terminal.wait_until(|screen| screen.contains("Account>") && !screen.contains("\u{f023}"))?;
     assert!(terminal.screen().full_text().contains("By what name"));
     assert!(terminal.screen().full_text().contains("Account password:"));
 
