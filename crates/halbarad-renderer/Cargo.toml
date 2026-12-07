@@ -9,4 +9,4 @@ crossterm.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
-crossterm = { workspace = true, features = ["events"] }
+crossterm = { workspace = true, features = ["events", "bracketed-paste"] }

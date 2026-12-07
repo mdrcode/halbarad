@@ -42,6 +42,29 @@ impl Composer {
         self.cursor += text.len();
     }
 
+    /// Insert pasted text as a single logical line. Newlines, carriage returns,
+    /// and tabs become spaces; other control characters are dropped.
+    pub fn insert_paste(&mut self, text: &str) {
+        let mut normalized = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    normalized.push(' ');
+                }
+                '\n' | '\t' => normalized.push(' '),
+                ch if ch.is_control() => {}
+                ch => normalized.push(ch),
+            }
+        }
+
+        self.insert_str(&normalized);
+    }
+
     pub fn backspace(&mut self) -> bool {
         let Some(previous) = self.previous_boundary(self.cursor) else {
             return false;
@@ -263,6 +286,14 @@ mod tests {
         composer.move_left();
         composer.delete();
         assert_eq!(composer.text(), "ac");
+    }
+
+    #[test]
+    fn normalizes_pasted_text() {
+        let mut composer = Composer::new();
+        composer.insert_paste("one\r\ntwo\tthree\u{7}four");
+        assert_eq!(composer.text(), "one two threefour");
+        assert_eq!(composer.cursor(), composer.text().len());
     }
 
     #[test]

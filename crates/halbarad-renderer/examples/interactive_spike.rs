@@ -1,4 +1,6 @@
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+};
 use crossterm::terminal;
 use halbarad_renderer::{
     Composer, CrosstermTerminal, InputHistory, LiveCursor, PinnedRenderer, wrap_to_width,
@@ -8,10 +10,15 @@ type AppResult = Result<(), Box<dyn std::error::Error>>;
 
 fn main() -> AppResult {
     terminal::enable_raw_mode()?;
+    crossterm::execute!(std::io::stdout(), EnableBracketedPaste)?;
+
     let result = run();
+
+    let disable_paste = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
     let restore = terminal::disable_raw_mode();
 
     println!();
+    disable_paste?;
     restore?;
     result
 }
@@ -44,8 +51,13 @@ fn interactive(
         let (live, cursor) = compose(renderer, composer, *help);
         renderer.set_live_with_cursor(live, cursor)?;
 
-        let Event::Key(key) = event::read()? else {
-            continue;
+        let key = match event::read()? {
+            Event::Key(key) => key,
+            Event::Paste(text) => {
+                composer.insert_paste(&text);
+                continue;
+            }
+            _ => continue,
         };
         if key.kind != KeyEventKind::Press {
             continue;
