@@ -418,3 +418,6 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-06** — Fixed password state regression: repeated password prompts no
   longer re-enter secret mode or clear typed input, and a subsequent normal
   prompt exits masked mode. Added an auto-prompt local-Telnet regression test.
+- **2026-12-06** — Password prompts now override ECHO+SGA character mode (MUME
+  enables both for login), keeping the masked line composer. Character-mode
+  cursors anchor to the live prompt instead of the status row.

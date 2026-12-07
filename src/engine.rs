@@ -19,6 +19,8 @@ pub struct SessionEngine {
     ready: bool,
     echo: Option<EchoMode>,
     secret: bool,
+    secret_from_prompt: bool,
+    character_mode: bool,
     gmcp_package: Option<String>,
     msdp: Option<msdp::Msdp>,
     mssp: Option<mssp::Mssp>,
@@ -71,6 +73,7 @@ impl MudEngine for SessionEngine {
             EngineEvent::Input(line) => self.apply_input(&line),
             EngineEvent::SecretInput => {
                 self.secret = false;
+                self.secret_from_prompt = false;
                 vec![ShellAction::SubmitSecret]
             }
         }
@@ -85,6 +88,7 @@ impl SessionEngine {
                 let mut actions = vec![ShellAction::ClearPrompt, ShellAction::Print(line.clone())];
                 if is_secret_prompt(&line) && !self.secret {
                     self.secret = true;
+                    self.secret_from_prompt = true;
                     actions.push(ShellAction::Secret(true));
                 }
                 actions
@@ -94,10 +98,16 @@ impl SessionEngine {
                 if is_secret_prompt(&prompt) {
                     if !self.secret {
                         self.secret = true;
+                        self.secret_from_prompt = true;
                         actions.push(ShellAction::Secret(true));
+                    }
+                    if self.character_mode {
+                        self.character_mode = false;
+                        actions.push(ShellAction::CharacterMode(false));
                     }
                 } else if self.secret {
                     self.secret = false;
+                    self.secret_from_prompt = false;
                     actions.push(ShellAction::Secret(false));
                 }
                 actions
@@ -110,20 +120,35 @@ impl SessionEngine {
                 self.echo = Some(EchoMode { enabled, sga });
                 if enabled && !sga {
                     self.secret = true;
+                    self.secret_from_prompt = false;
+                    self.character_mode = false;
                     vec![
                         ShellAction::Secret(true),
                         ShellAction::CharacterMode(false),
                         ShellAction::Status("server controls echo: masked input".to_owned()),
                     ]
                 } else if enabled {
-                    self.secret = false;
-                    vec![
-                        ShellAction::Secret(false),
-                        ShellAction::CharacterMode(true),
-                        ShellAction::Status("server controls echo (character mode)".to_owned()),
-                    ]
+                    if self.secret && self.secret_from_prompt {
+                        self.character_mode = false;
+                        vec![
+                            ShellAction::Secret(true),
+                            ShellAction::CharacterMode(false),
+                            ShellAction::Status("server controls echo: masked input".to_owned()),
+                        ]
+                    } else {
+                        self.secret = false;
+                        self.secret_from_prompt = false;
+                        self.character_mode = true;
+                        vec![
+                            ShellAction::Secret(false),
+                            ShellAction::CharacterMode(true),
+                            ShellAction::Status("server controls echo (character mode)".to_owned()),
+                        ]
+                    }
                 } else {
                     self.secret = false;
+                    self.secret_from_prompt = false;
+                    self.character_mode = false;
                     vec![
                         ShellAction::Secret(false),
                         ShellAction::CharacterMode(false),
@@ -170,6 +195,7 @@ impl SessionEngine {
             let mut actions = vec![ShellAction::ClearPrompt];
             if !self.secret {
                 self.secret = true;
+                self.secret_from_prompt = true;
                 actions.push(ShellAction::Secret(true));
             }
             actions.push(ShellAction::Status("password input (masked)".to_owned()));
@@ -274,6 +300,43 @@ mod tests {
             [
                 ShellAction::Prompt("Password:".to_owned()),
                 ShellAction::Secret(true)
+            ]
+        );
+    }
+
+    #[test]
+    fn secret_prompt_wins_over_echo_character_mode() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
+            [
+                ShellAction::Prompt("Account password:".to_owned()),
+                ShellAction::Secret(true)
+            ]
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Echo {
+                enabled: true,
+                sga: true,
+            }),
+            [
+                ShellAction::Secret(true),
+                ShellAction::CharacterMode(false),
+                ShellAction::Status("server controls echo: masked input".to_owned())
+            ]
+        );
+
+        let mut engine = SessionEngine::new();
+        engine.apply_connection(ConnectionEvent::Echo {
+            enabled: true,
+            sga: true,
+        });
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Prompt("Account password:".to_owned())),
+            [
+                ShellAction::Prompt("Account password:".to_owned()),
+                ShellAction::Secret(true),
+                ShellAction::CharacterMode(false)
             ]
         );
     }

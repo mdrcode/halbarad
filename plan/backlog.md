@@ -16,9 +16,9 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-001 | Common MUD prompt replacement | done | P0 | — | `\r`, CRLF, backspace, ANSI erase, SGR, fragmented sequences. |
 | B-013 | ANSI cursor-position prompt redraw | done | P1 | B-001 | Cell grid, CSI A/B/C/D/G/H/f, overwrite, erase, wide chars. |
 | B-014 | Bare-enter flush of trailing partial line | done | P0 | — | Empty submit commits the pending prompt line before sending CRLF. |
-| B-015 | Secure masked password input | done | P0 | — | Auto/`/password`, masked composer, no history/transcript, secret send path, zeroization; repeated password prompts are idempotent and normal prompts exit masked mode. |
+| B-015 | Secure masked password input | done | P0 | — | Auto/`/password`, masked composer, no history/transcript, secret send path, zeroization; repeated password prompts are idempotent, normal prompts exit masked mode, and password prompts override ECHO+SGA. |
 | B-016 | Telnet ECHO-driven secret mode | done | P0 | B-015 | Accept WILL ECHO, emit echo/SGA state, mask line-mode server-owned echo, restore on WONT ECHO. |
-| B-017 | Character-at-a-time ECHO+SGA mode | done | P1 | B-016 | Raw key send path, composer hidden, key/arrow/paste encoding, termlens ECHO+SGA test. |
+| B-017 | Character-at-a-time ECHO+SGA mode | done | P1 | B-016 | Raw key send path, composer hidden, key/arrow/paste encoding, termlens ECHO+SGA test; password prompts override character mode. |
 | B-002 | Headless real-terminal test harness | done | P0 | — | Termlens PTY integration tests; tmux/termless/native-GUI plan in `runbook/headless-harness.md`. |
 | B-003 | Renderer resize policy and cursor anchoring | done | P1 | B-002 | Bottom-anchored dock redraw; history scrolled before dock growth; cursor clamped; termlens resize tests. |
 | B-004 | MCCP2 decompression | done | P1 | — | Server-to-client zlib stream with stream-end fallback; MCCP3 is client-to-server and tracked separately. |

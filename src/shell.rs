@@ -12,7 +12,7 @@ use crossterm::event::{
 use crossterm::terminal;
 use halbarad_renderer::{
     Composer, ComposerView, CrosstermTerminal, HelpPane, InputHistory, LiveCursor, PinnedRenderer,
-    StreamBuffer, wrap_to_width,
+    StreamBuffer, display_width, wrap_to_width,
 };
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
@@ -277,8 +277,28 @@ impl ShellState {
         let reserved = stream_rows.len() + prompt_rows.len() + view.lines.len() + 1;
         let max_help = (self.renderer.size().rows as usize).saturating_sub(reserved + 1);
         let help_rows = self.help.render(width, max_help);
-        let cursor_row =
-            stream_rows.len() + prompt_rows.len() + help_rows.len() + view.cursor.row as usize;
+        let (cursor_row, cursor_col) = if self.character_mode {
+            if let Some(last) = prompt_rows.last() {
+                (
+                    stream_rows.len() + prompt_rows.len().saturating_sub(1),
+                    display_width(last),
+                )
+            } else if let Some(last) = stream_rows.last() {
+                (stream_rows.len().saturating_sub(1), display_width(last))
+            } else if let Some(last) = help_rows.last() {
+                (
+                    stream_rows.len() + prompt_rows.len() + help_rows.len().saturating_sub(1),
+                    display_width(last),
+                )
+            } else {
+                (0, 0)
+            }
+        } else {
+            (
+                stream_rows.len() + prompt_rows.len() + help_rows.len() + view.cursor.row as usize,
+                view.cursor.col as usize,
+            )
+        };
 
         let mut live = stream_rows;
         live.extend(prompt_rows);
@@ -290,7 +310,7 @@ impl ShellState {
             live,
             LiveCursor {
                 row: cursor_row as u16,
-                col: view.cursor.col,
+                col: cursor_col as u16,
             },
         )
     }

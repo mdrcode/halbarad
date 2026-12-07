@@ -174,6 +174,7 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
         thread::sleep(StdDuration::from_millis(100));
         socket.write_all(prompt).unwrap();
         socket.write_all(&[255, 249]).unwrap(); // repaint prompt
+        socket.write_all(&[255, 251, 1, 255, 251, 3]).unwrap(); // WILL ECHO, WILL SGA
         let _ = wait_for_input.recv_timeout(StdDuration::from_secs(5));
         socket.write_all(b"\r\nAccount>").unwrap();
         socket.write_all(&[255, 249]).unwrap();
