@@ -7,6 +7,7 @@ use halbarad::{TcpConnection, TelnetConnection};
 
 fn shell_config() -> ShellConfig {
     ShellConfig {
+        prompt: "\x1b[36m\u{2234}\x1b[0m ".to_owned(),
         banner: "Halbarad shell\nConnection: {endpoint}\nType /stream [count], /prompt-echo; F1 help; Ctrl-C quits.\n".to_owned(),
         help: vec![
             "\x1b[1mKey bindings\x1b[0m".to_owned(),
