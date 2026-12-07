@@ -213,6 +213,10 @@ Implemented:
 - `ConnectionEvent` is typed: `Line`, live `Prompt`, `Ready` from IAC GA, and
   `Subnegotiation`. GA flushes the partial prompt into the live dock above the
   composer; the next complete line clears it. Subnegotiations reach the engine.
+- Secure password input: password-shaped prompts or `/password` enter a masked
+  composer; submissions bypass transcript, history, undo, and prompt history,
+  use `send_secret`, and zeroize composer/line/encoded buffers. Demo adapters
+  are silent for secret sends; real server-side echo remains external.
 - Dock growth scrolls finished history off the top before drawing the new dock;
   a dock that would fill the screen is rejected.
 - Startup resets the scroll region and clears only the visible screen.
@@ -229,10 +233,11 @@ spans, and markdown styling are not implemented. The composer is single-line
 (logically), without selection or multiline editing. Telnet covers core
 negotiation, NAWS, TTYPE, GA prompt flushing, CR/ANSI prompt replacement with
 cursor positioning, wide cells, and raw extension events; MCCP decompression,
-MXP/MSP/ZMP, CHARSET, and LINEMODE are not implemented. Help is a generic
-scrolling line list. Verification is PTY-based; real iTerm2, Terminal.app,
-tmux/screen, and ConPTY checks remain. The unpinned `Renderer` remains available
-but is not the production dock path.
+MXP/MSP/ZMP, CHARSET, and LINEMODE are not implemented. Secure input masks and
+zeroizes locally, but server-side echo/ECHO negotiation is not controlled.
+Help is a generic scrolling line list. Verification is PTY-based; real iTerm2,
+Terminal.app, tmux/screen, and ConPTY checks remain. The unpinned `Renderer`
+remains available but is not the production dock path.
 
 Next implementation work lives in `plan/backlog.md`. Current immediate items:
 
@@ -352,3 +357,7 @@ deferred until the simple spike proves where it breaks.
   flushes the pending trailing prompt/partial line to history before sending
   CRLF, so the next server chunk starts on a fresh line. PTY check kept
   `trailing text` and `next chunk` separate.
+- **2026-12-06** — Added secure password input: prompt detection/`/password`,
+  masked composer, no transcript/history/undo, `send_secret`, zeroization, and
+  automatic prompt clearing. PTY check confirmed stars only, no secret in raw
+  output, clean `Login accepted`, and `password sent` status.

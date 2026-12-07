@@ -16,6 +16,10 @@ impl MudConnection for MockConnection {
         Ok(())
     }
 
+    async fn send_secret(&mut self, _line: &str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     async fn next_event(&mut self) -> Option<Self::Event> {
         None
     }

@@ -10,6 +10,7 @@ crossterm = { workspace = true, features = ["events", "bracketed-paste"] }
 halbarad-renderer = { path = "crates/halbarad-renderer" }
 halbarad-telnet = { path = "crates/halbarad-telnet" }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
+zeroize.workspace = true
 
 [workspace]
 members = ["crates/halbarad-renderer", "crates/halbarad-telnet"]
@@ -23,6 +24,7 @@ rust-version = "1.94"
 [workspace.dependencies]
 crossterm = { version = "0.29.0", default-features = false }
 unicode-width = "0.2.3"
+zeroize = "1"
 
 [profile.release]
 lto = "thin"

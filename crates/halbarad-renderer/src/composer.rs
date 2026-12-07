@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+use zeroize::Zeroize;
+
 use crate::renderer::LiveCursor;
 use crate::text::{display_width, wrap_to_width};
 
@@ -12,6 +14,7 @@ pub struct Composer {
     cursor: usize,
     undo: VecDeque<Snapshot>,
     redo: VecDeque<Snapshot>,
+    sensitive: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +45,20 @@ impl Composer {
 
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
+    }
+
+    /// Enter or leave sensitive input mode. Entering clears the buffer and edit
+    /// history so secrets are not kept in undo snapshots.
+    pub fn set_sensitive(&mut self, sensitive: bool) {
+        self.sensitive = sensitive;
+        self.text.zeroize();
+        self.cursor = 0;
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    pub fn is_sensitive(&self) -> bool {
+        self.sensitive
     }
 
     pub fn insert_char(&mut self, ch: char) {
@@ -178,7 +195,7 @@ impl Composer {
             return;
         }
         self.checkpoint();
-        self.text.clear();
+        self.text.zeroize();
         self.cursor = 0;
     }
 
@@ -188,7 +205,7 @@ impl Composer {
             return;
         }
         self.checkpoint();
-        self.text.clear();
+        self.text.zeroize();
         self.text.push_str(text);
         self.cursor = self.text.len();
     }
@@ -201,6 +218,9 @@ impl Composer {
     }
 
     pub fn undo(&mut self) -> bool {
+        if self.sensitive {
+            return false;
+        }
         let Some(previous) = self.undo.pop_back() else {
             return false;
         };
@@ -210,6 +230,9 @@ impl Composer {
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.sensitive {
+            return false;
+        }
         let Some(next) = self.redo.pop_back() else {
             return false;
         };
@@ -220,6 +243,11 @@ impl Composer {
     }
 
     fn checkpoint(&mut self) {
+        if self.sensitive {
+            self.undo.clear();
+            self.redo.clear();
+            return;
+        }
         self.undo.push_back(self.snapshot());
         self.trim_undo();
         self.redo.clear();
@@ -246,8 +274,24 @@ impl Composer {
     /// Render the prompt and composer text, returning wrapped lines and the
     /// cursor relative to those lines.
     pub fn render(&self, prompt: &str, width: usize) -> ComposerView {
-        let full = format!("{prompt}{}", self.text);
-        let before = format!("{prompt}{}", &self.text[..self.cursor]);
+        self.render_text(prompt, width, &self.text, self.cursor)
+    }
+
+    /// Render a masked version without exposing the underlying text.
+    pub fn render_masked(&self, prompt: &str, width: usize, mask: char) -> ComposerView {
+        let visible = self.text.chars().map(|_| mask).collect::<String>();
+        let cursor_chars = self.text[..self.cursor].chars().count();
+        let cursor = visible
+            .char_indices()
+            .nth(cursor_chars)
+            .map(|(index, _)| index)
+            .unwrap_or(visible.len());
+        self.render_text(prompt, width, &visible, cursor)
+    }
+
+    fn render_text(&self, prompt: &str, width: usize, text: &str, cursor: usize) -> ComposerView {
+        let full = format!("{prompt}{text}");
+        let before = format!("{prompt}{}", &text[..cursor]);
         let mut lines = wrap_to_width(&full, width);
         let before_rows = wrap_to_width(&before, width);
 
@@ -277,7 +321,6 @@ impl Composer {
             .next_back()
             .map(|ch| index - ch.len_utf8())
     }
-
     fn next_boundary(&self, index: usize) -> Option<usize> {
         self.text[index..]
             .chars()
@@ -335,6 +378,18 @@ impl Composer {
         }
 
         index
+    }
+}
+
+impl Drop for Composer {
+    fn drop(&mut self) {
+        self.text.zeroize();
+        for snapshot in &mut self.undo {
+            snapshot.text.zeroize();
+        }
+        for snapshot in &mut self.redo {
+            snapshot.text.zeroize();
+        }
     }
 }
 
@@ -410,6 +465,29 @@ mod tests {
     fn take_clears_edit_history() {
         let mut composer = make_composer("hello", 5);
         assert_eq!(composer.take(), "hello");
+        assert!(!composer.undo());
+        assert!(!composer.redo());
+    }
+
+    #[test]
+    fn masks_sensitive_rendering() {
+        let mut composer = Composer::new();
+        composer.set_sensitive(true);
+        composer.insert_str("hunter2");
+        let view = composer.render_masked("> ", 20, '*');
+        assert_eq!(view.lines, ["> *******"]);
+        assert_eq!(view.cursor, LiveCursor { row: 0, col: 9 });
+        assert!(!view.lines[0].contains("hunter2"));
+    }
+
+    #[test]
+    fn sensitive_mode_disables_undo_and_clears_buffer() {
+        let mut composer = Composer::new();
+        composer.insert_str("visible");
+        composer.set_sensitive(true);
+        assert!(composer.text().is_empty());
+        assert!(!composer.undo());
+        composer.insert_str("secret");
         assert!(!composer.undo());
         assert!(!composer.redo());
     }

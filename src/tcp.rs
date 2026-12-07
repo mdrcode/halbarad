@@ -48,6 +48,10 @@ impl MudConnection for TcpConnection {
         Ok(())
     }
 
+    async fn send_secret(&mut self, line: &str) -> Result<(), Self::Error> {
+        self.send_line(line).await
+    }
+
     async fn next_event(&mut self) -> Option<Self::Event> {
         if let Some(line) = take_line(&mut self.pending) {
             return Some(ConnectionEvent::Line(line));

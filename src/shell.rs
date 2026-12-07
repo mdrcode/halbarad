@@ -16,11 +16,13 @@ use halbarad_renderer::{
     wrap_to_width,
 };
 use tokio::time::{MissedTickBehavior, interval};
+use zeroize::Zeroize;
 
 use crate::component_traits::{MudConnection, MudEngine, TerminalSize, UserInterface};
 use crate::events::ConnectionEvent;
 
 const PROMPT: &str = "\x1b[36m>\x1b[0m ";
+const SECRET_PROMPT: &str = "\x1b[35mpassword>\x1b[0m ";
 const MAX_BULK_LINES: usize = 100_000;
 
 /// Actions the shell understands from an engine.
@@ -29,6 +31,7 @@ pub enum ShellAction {
     Print(String),
     Prompt(String),
     ClearPrompt,
+    Secret(bool),
     StreamChunk(String),
     EndStream,
     Status(String),
@@ -46,9 +49,19 @@ impl MudEngine for EchoEngine {
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
         match event {
             ConnectionEvent::Line(line) => {
-                vec![ShellAction::ClearPrompt, ShellAction::Print(line)]
+                let mut actions = vec![ShellAction::ClearPrompt, ShellAction::Print(line.clone())];
+                if is_secret_prompt(&line) {
+                    actions.push(ShellAction::Secret(true));
+                }
+                actions
             }
-            ConnectionEvent::Prompt(prompt) => vec![ShellAction::Prompt(prompt)],
+            ConnectionEvent::Prompt(prompt) => {
+                let mut actions = vec![ShellAction::Prompt(prompt.clone())];
+                if is_secret_prompt(&prompt) {
+                    actions.push(ShellAction::Secret(true));
+                }
+                actions
+            }
             ConnectionEvent::Ready => {
                 vec![ShellAction::Status("server ready for input".to_owned())]
             }
@@ -57,6 +70,15 @@ impl MudEngine for EchoEngine {
             )],
         }
     }
+}
+
+fn is_secret_prompt(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let trimmed = lower.trim_end();
+    let mentions_secret =
+        lower.contains("password") || lower.contains("passphrase") || lower.contains("passwd");
+    let prompt_shaped = trimmed.ends_with(':') || trimmed.ends_with('>');
+    mentions_secret && prompt_shaped && trimmed.chars().count() <= 120
 }
 
 /// In-memory connection used to exercise the shell without a server.
@@ -83,6 +105,10 @@ impl MudConnection for InMemoryConnection {
     async fn send_line(&mut self, line: &str) -> Result<(), Self::Error> {
         self.events
             .push_back(ConnectionEvent::Line(format!("echo: {line}")));
+        Ok(())
+    }
+
+    async fn send_secret(&mut self, _line: &str) -> Result<(), Self::Error> {
         Ok(())
     }
 
@@ -152,6 +178,7 @@ where
                 help: HelpPane::new(help_lines()),
                 stream: StreamBuffer::new(),
                 server_prompt: None,
+                secret: false,
                 status: format!("connected: {endpoint}"),
             };
             let size = state.renderer.size();
@@ -192,6 +219,7 @@ struct ShellState {
     help: HelpPane,
     stream: StreamBuffer,
     server_prompt: Option<String>,
+    secret: bool,
     status: String,
 }
 
@@ -201,6 +229,15 @@ impl ShellState {
             ShellAction::Print(text) => self.push_text(&text)?,
             ShellAction::Prompt(prompt) => self.server_prompt = Some(prompt),
             ShellAction::ClearPrompt => self.server_prompt = None,
+            ShellAction::Secret(enabled) => {
+                self.secret = enabled;
+                self.composer.set_sensitive(enabled);
+                self.status = if enabled {
+                    "password input (masked)".to_owned()
+                } else {
+                    "secret input ended".to_owned()
+                };
+            }
             ShellAction::StreamChunk(chunk) => self.apply_stream_chunk(&chunk)?,
             ShellAction::EndStream => {
                 let remaining = self.stream.finish();
@@ -224,6 +261,13 @@ impl ShellState {
     }
 
     fn run_stream_command(&mut self, line: &str) -> Result<bool, Box<dyn Error>> {
+        if line == "/password" {
+            self.secret = true;
+            self.composer.set_sensitive(true);
+            self.status = "password input (masked)".to_owned();
+            return Ok(true);
+        }
+
         if line == "/stream" {
             for chunk in [
                 "Hello ",
@@ -267,7 +311,12 @@ impl ShellState {
 
     fn compose(&mut self) -> (Vec<String>, LiveCursor) {
         let width = self.renderer.size().cols as usize;
-        let view = self.composer.render(PROMPT, width);
+        let prompt = if self.secret { SECRET_PROMPT } else { PROMPT };
+        let view = if self.secret {
+            self.composer.render_masked(prompt, width, '*')
+        } else {
+            self.composer.render(prompt, width)
+        };
 
         let partial = self.stream.partial();
         let stream_rows = if partial.is_empty() {
@@ -349,6 +398,7 @@ where
             Wake::Connection(None) => running = false,
             Wake::Tick => {
                 let mut submitted = None;
+                let mut secret_submitted = false;
 
                 while event::poll(Duration::ZERO)? {
                     match event::read()? {
@@ -396,14 +446,14 @@ where
                                 }
                                 KeyCode::Home => state.composer.move_home(),
                                 KeyCode::End => state.composer.move_end(),
-                                KeyCode::Up => {
+                                KeyCode::Up if !state.secret => {
                                     if let Some(text) =
                                         state.history.previous_entry(state.composer.text())
                                     {
                                         state.composer.set_text(&text);
                                     }
                                 }
-                                KeyCode::Down => {
+                                KeyCode::Down if !state.secret => {
                                     if let Some(text) = state.history.next_entry() {
                                         state.composer.set_text(&text);
                                     }
@@ -415,8 +465,27 @@ where
                                     state.help.scroll_down(5);
                                 }
                                 KeyCode::F(1) => state.help.toggle(),
-                                KeyCode::Esc => state.composer.clear(),
+                                KeyCode::Esc => {
+                                    if state.secret {
+                                        state.secret = false;
+                                        state.composer.set_sensitive(false);
+                                        state.status = "password input cancelled".to_owned();
+                                    } else {
+                                        state.composer.clear();
+                                    }
+                                }
                                 KeyCode::Enter => {
+                                    if state.secret {
+                                        let password = state.composer.take();
+                                        state.composer.set_sensitive(false);
+                                        state.secret = false;
+                                        state.server_prompt = None;
+                                        state.status = "password sent".to_owned();
+                                        submitted = Some(password);
+                                        secret_submitted = true;
+                                        break;
+                                    }
+
                                     let line = state.composer.take();
                                     if line.is_empty() {
                                         submitted = Some(String::new());
@@ -451,8 +520,14 @@ where
                     }
                 }
 
-                if let Some(line) = submitted {
-                    connection.send_line(&line).await?;
+                if let Some(mut line) = submitted {
+                    let result = if secret_submitted {
+                        connection.send_secret(&line).await
+                    } else {
+                        connection.send_line(&line).await
+                    };
+                    line.zeroize();
+                    result?;
                 }
             }
         }
@@ -473,6 +548,7 @@ fn help_lines() -> Vec<String> {
     vec![
         "\x1b[1mKey bindings\x1b[0m".to_owned(),
         "Enter           submit; blank line; /stream [count]".to_owned(),
+        "/password       masked secret input".to_owned(),
         "Left/Right      move cursor".to_owned(),
         "Ctrl-Left/Right move by word".to_owned(),
         "Home/End Ctrl-A/E line start/end".to_owned(),
@@ -527,6 +603,13 @@ mod tests {
             [ShellAction::Prompt("HP: 100>".to_owned())]
         );
         assert_eq!(
+            engine.apply(ConnectionEvent::Prompt("Password:".to_owned())),
+            [
+                ShellAction::Prompt("Password:".to_owned()),
+                ShellAction::Secret(true)
+            ]
+        );
+        assert_eq!(
             engine.apply(ConnectionEvent::Ready),
             [ShellAction::Status("server ready for input".to_owned())]
         );
@@ -537,6 +620,15 @@ mod tests {
             }),
             [ShellAction::Status("telnet GMCP: 13 bytes".to_owned())]
         );
+    }
+
+    #[test]
+    fn identifies_password_prompts_narrowly() {
+        assert!(is_secret_prompt("Password:"));
+        assert!(is_secret_prompt("Enter your passphrase: "));
+        assert!(is_secret_prompt("passwd> "));
+        assert!(!is_secret_prompt("Password: Login accepted"));
+        assert!(!is_secret_prompt("your password has expired"));
     }
 
     #[test]
@@ -556,6 +648,15 @@ mod tests {
             connection.next_event().await,
             Some(ConnectionEvent::Line("echo: hello".to_owned()))
         );
+        connection.close().await.unwrap();
+        assert_eq!(connection.next_event().await, None);
+    }
+
+    #[tokio::test]
+    async fn in_memory_secret_send_is_silent() {
+        let mut connection = InMemoryConnection::new();
+        connection.connect("memory").await.unwrap();
+        connection.send_secret("hunter2").await.unwrap();
         connection.close().await.unwrap();
         assert_eq!(connection.next_event().await, None);
     }

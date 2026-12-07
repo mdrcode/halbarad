@@ -35,6 +35,12 @@ pub trait MudConnection {
     /// Send one logical input line; the connection owns line endings.
     fn send_line(&mut self, line: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
+    /// Send a line that must not be echoed back by the adapter.
+    ///
+    /// A connection may still transmit it; this exists so local/demo adapters
+    /// do not turn secrets into transcript events.
+    fn send_secret(&mut self, line: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
     /// Yield the next decoded event. `None` means the connection ended.
     fn next_event(&mut self) -> impl Future<Output = Option<Self::Event>> + Send;
 

@@ -8,6 +8,7 @@ use halbarad_telnet::protocol::TelnetCommand;
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use zeroize::Zeroize;
 
 use crate::component_traits::{MudConnection, TerminalSize};
 use crate::events::ConnectionEvent;
@@ -81,6 +82,14 @@ impl TelnetConnection {
             self.events.push_back(ConnectionEvent::Line(prompt));
         }
     }
+
+    async fn send_wire(&mut self, line: &str) -> io::Result<()> {
+        let mut bytes = self.session.encode_client_data(line.as_bytes());
+        bytes.extend_from_slice(b"\r\n");
+        let result = self.write_bytes(&bytes).await;
+        bytes.zeroize();
+        result
+    }
 }
 
 impl Default for TelnetConnection {
@@ -109,10 +118,12 @@ impl MudConnection for TelnetConnection {
         if line.is_empty() {
             self.flush_pending_prompt();
         }
+        self.send_wire(line).await
+    }
 
-        let mut bytes = self.session.encode_client_data(line.as_bytes());
-        bytes.extend_from_slice(b"\r\n");
-        self.write_bytes(&bytes).await
+    async fn send_secret(&mut self, line: &str) -> Result<(), Self::Error> {
+        self.prompt.clear();
+        self.send_wire(line).await
     }
 
     async fn next_event(&mut self) -> Option<Self::Event> {
@@ -210,6 +221,15 @@ mod tests {
             connection.events.pop_front(),
             Some(ConnectionEvent::Line("trailing text".to_owned()))
         );
+        assert!(connection.prompt.is_empty());
+    }
+
+    #[tokio::test]
+    async fn secret_send_discards_pending_prompt() {
+        let mut connection = TelnetConnection::new();
+        connection.push_data(b"Password: ");
+        assert!(!connection.prompt.is_empty());
+        let _ = connection.send_secret("hunter2").await;
         assert!(connection.prompt.is_empty());
     }
 }
