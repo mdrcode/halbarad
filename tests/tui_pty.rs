@@ -95,6 +95,27 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
 }
 
 #[test]
+fn tab_completes_after_history_navigation_with_input() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("look")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: look"))?;
+
+    terminal.send(Key::Up)?;
+    terminal.wait_until(|screen| screen.row_text(21).contains("look"))?;
+    terminal.send(Key::Ctrl('u'))?;
+    terminal.send_str("/pro")?;
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| screen.row_text(21).contains("/prompt-echo"))?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn tab_completes_local_commands() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

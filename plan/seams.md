@@ -178,8 +178,9 @@ Implemented:
 - Readline-compatible word editing: Ctrl-W and Alt/Ctrl-Backspace delete left,
   Alt-D and Alt/Ctrl-Delete delete right, and Ctrl/Alt-B/F move by word. Ctrl-Z/Y
   remain undo/redo rather than readline suspend/yank.
-- Input completion: shell-supplied local commands plus history words; history
-  candidates require two token graphemes, while local commands start at `/`.
+- Input completion: shell-supplied local commands plus history words; candidate
+  words shorter than three graphemes are skipped, while one-character prefixes
+  are allowed. Tab falls back to history only when the composer is empty.
   Tab starts/cycles, Esc cancels, and candidates render above the composer.
   Secret and character modes do not complete.
 - Grapheme-aware editing and display: cursor movement, deletion, selection,

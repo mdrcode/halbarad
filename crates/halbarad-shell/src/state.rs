@@ -148,6 +148,16 @@ impl ShellState {
         Ok(true)
     }
 
+    fn has_completion(&self) -> bool {
+        Completion::from_sources(
+            self.input.composer.text(),
+            self.input.composer.cursor(),
+            self.config.completions.iter().map(String::as_str),
+            self.input.history.entries(),
+        )
+        .is_some()
+    }
+
     fn complete(&mut self) {
         if let Some(completion) = self.input.completion.as_mut() {
             let (range, candidate) = completion.select_next();
@@ -239,7 +249,9 @@ impl ShellState {
                 }
             }
             Tab => {
-                if self.input.composer.is_empty() || self.input.history.is_navigating() {
+                if self.input.composer.is_empty()
+                    || (self.input.history.is_navigating() && !self.has_completion())
+                {
                     self.input.completion = None;
                     if let Some(text) = self
                         .input

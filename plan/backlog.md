@@ -35,7 +35,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-033 | Type engine-to-shell presentation actions | done | P2 | — | `ShellAction::Status` carries `StatusEvent`; shell formats protocol/transport statuses and owns user-facing wording. |
 | B-034 | Decide legacy Renderer and StreamBuffer ownership | done | P2 | B-030 | Retired the unused `Renderer` and moved `StreamBuffer` into shell; renderer now owns only production drawing primitives. |
 | B-035 | Compound input and history recall | done | P2 | B-030 | Semicolon-delimited commands preserve joined history; Tab plus Ctrl-P/N provide backward recall. |
-| B-036 | Input completion | done | P1 | B-023 | Shell-supplied local commands and history words; history requires two token graphemes, local commands start at `/`; Tab starts/cycles, Esc cancels, candidates render above the composer; disabled for secret and character modes. PTY covers slash and history completion. |
+| B-036 | Input completion | done | P1 | B-023 | Shell-supplied local commands and history words; candidate words shorter than three graphemes are skipped, but single-character prefixes are allowed; Tab falls back to history only when the composer is empty. Esc cancels; candidates render above the composer; secret and character modes disable it. |
 | B-037 | Input macros | queued | P2 | B-030 | Expand configured macros before compound splitting and engine submission. |
 | B-038 | Configurable keymaps | queued | P2 | B-031 | Data-driven bindings for edit, history, submit, and navigation actions. |
 | B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |

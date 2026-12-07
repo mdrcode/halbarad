@@ -16,10 +16,11 @@ pub struct Completion {
 impl Completion {
     /// Build candidates for the whitespace-delimited token under the cursor.
     ///
-    /// Local commands are available from the first character. History words
-    /// require at least two token graphemes so single-letter prefixes do not
-    /// flood the candidate list. The current token is excluded, duplicates are
-    /// dropped, and the result is capped.
+    /// Local commands and history words are available from the first typed
+    /// character, but candidate words shorter than three graphemes are ignored
+    /// so single-letter prefixes do not flood the list with tiny words. The
+    /// current token is excluded, duplicates are dropped, and the result is
+    /// capped.
     pub fn from_sources<'a>(
         text: &str,
         cursor: usize,
@@ -33,8 +34,8 @@ impl Completion {
         }
 
         let mut candidates = Vec::new();
-        collect_candidates(commands, token, 1, &mut candidates);
-        collect_candidates(history, token, 2, &mut candidates);
+        collect_candidates(commands, token, 3, &mut candidates);
+        collect_candidates(history, token, 3, &mut candidates);
 
         (!candidates.is_empty()).then_some(Self {
             candidates,
@@ -74,16 +75,13 @@ impl Completion {
 fn collect_candidates<'a>(
     sources: impl IntoIterator<Item = &'a str>,
     token: &str,
-    min_graphemes: usize,
+    min_word_graphemes: usize,
     candidates: &mut Vec<String>,
 ) {
-    if token.graphemes(true).count() < min_graphemes {
-        return;
-    }
-
     for source in sources {
         for word in source.split_whitespace() {
-            if word == token
+            if word.graphemes(true).count() < min_word_graphemes
+                || word == token
                 || !word.starts_with(token)
                 || candidates.iter().any(|candidate| candidate == word)
             {
@@ -155,17 +153,17 @@ mod tests {
     }
 
     #[test]
-    fn history_needs_two_graphemes_but_commands_do_not() {
+    fn single_character_prefix_completes_long_words() {
         assert!(Completion::from_sources("/", 1, ["/quit"], []).is_some());
-        assert!(Completion::from_sources("l", 1, [], ["look"]).is_none());
-        assert!(Completion::from_sources("lo", 2, [], ["look"]).is_some());
+        assert!(Completion::from_sources("l", 1, [], ["look"]).is_some());
+        assert!(Completion::from_sources("h", 1, [], ["hi"]).is_none());
     }
 
     #[test]
     fn rejects_cursor_outside_text_and_whitespace() {
         assert!(Completion::from_sources("abc", 4, [], ["abcd"]).is_none());
         assert!(Completion::from_sources("abc ", 4, [], ["abcd"]).is_none());
-        assert!(Completion::from_sources("a", 1, [], ["abcd"]).is_none());
+        assert!(Completion::from_sources("a", 1, [], ["abcd"]).is_some());
         assert!(Completion::from_sources("ab", 2, [], ["abcd"]).is_some());
     }
 }
