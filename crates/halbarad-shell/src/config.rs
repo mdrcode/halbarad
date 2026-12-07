@@ -2,7 +2,7 @@
 
 /// Text templates and help content for a shell instance.
 ///
-/// Templates support `{endpoint}`, `{status}`, and `{mode}` placeholders.
+/// Templates support `{endpoint}`, `{status}`, `{mode}`, and `{prompt}` placeholders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellConfig {
     pub prompt: String,
@@ -10,6 +10,7 @@ pub struct ShellConfig {
     pub status: String,
     pub banner: String,
     pub help: Vec<String>,
+    pub chrome: halbarad_renderer::DockChrome,
 }
 
 impl Default for ShellConfig {
@@ -20,6 +21,7 @@ impl Default for ShellConfig {
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
             help: default_help(),
+            chrome: halbarad_renderer::DockChrome::default(),
         }
     }
 }

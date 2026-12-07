@@ -20,7 +20,7 @@ pub mod text;
 pub mod traits;
 
 pub use composer::{Composer, ComposerView};
-pub use dock::{DockContent, DockView, render_dock};
+pub use dock::{DockChrome, DockContent, DockView, render_dock};
 pub use help::HelpPane;
 pub use history::InputHistory;
 pub use input::character_input;

@@ -200,8 +200,10 @@ Implemented:
   render/input loop, and the tokio-driven connection loop. `ShellConfig`
   injects prompt, secret prompt, status, banner, and help templates; the app
   supplies MUD/demo-specific content.
-- `halbarad-renderer::DockContent` composes stream, prompt, help, composer, and
-  status rows, including wrapping, reservation, and cursor placement.
+- `halbarad-renderer::DockContent` composes stream, help, chrome rule, composer,
+  and status rows, including wrapping, reservation, and cursor placement.
+- `DockChrome` renders a configurable horizontal rule with left/center/right
+  labels; the app places the live server prompt on the left.
 - The shell is generic over `MudConnection`/`MudEngine`, with `ShellAction` as
   the engine-action vocabulary.
 - `InMemoryConnection` and `DemoEngine` live in `src/demo.rs`; the demo engine

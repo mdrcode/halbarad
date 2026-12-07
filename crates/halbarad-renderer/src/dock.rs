@@ -1,18 +1,42 @@
-//! Live dock composition: stream tail, prompt, help, composer, and status.
+//! Live dock composition: stream tail, chrome rule, composer, help, and status.
 
 use crate::composer::ComposerView;
 use crate::help::HelpPane;
 use crate::renderer::LiveCursor;
 use crate::text::{display_width, wrap_to_width};
 
+/// Styled horizontal rule and labels above the input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DockChrome {
+    pub blank_before: bool,
+    pub fill: String,
+    pub left: String,
+    pub center: String,
+    pub right: String,
+    pub style: String,
+}
+
+impl Default for DockChrome {
+    fn default() -> Self {
+        Self {
+            blank_before: true,
+            fill: "─".to_owned(),
+            left: String::new(),
+            center: String::new(),
+            right: String::new(),
+            style: "\x1b[2m".to_owned(),
+        }
+    }
+}
+
 /// Content supplied by the shell for one dock frame.
 pub struct DockContent<'a> {
     pub stream_partial: &'a str,
-    pub prompt: Option<&'a str>,
     pub help: &'a mut HelpPane,
     pub composer: ComposerView,
     pub status: &'a str,
     pub character_mode: bool,
+    pub chrome: DockChrome,
 }
 
 /// Rendered live tail and terminal cursor position.
@@ -25,51 +49,37 @@ pub struct DockView {
 /// Compose the live dock for the given terminal size.
 ///
 /// The shell supplies content and policy; this function owns wrapping, row
-/// reservation, help sizing, and cursor placement.
+/// reservation, chrome rendering, help sizing, and cursor placement.
 pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> DockView {
     let stream_rows = if content.stream_partial.is_empty() {
         Vec::new()
     } else {
         wrap_to_width(content.stream_partial, width)
     };
-    let prompt_rows = content
-        .prompt
-        .map(|prompt| wrap_to_width(prompt, width))
-        .unwrap_or_default();
+    let rule = render_rule(width, &content.chrome);
+    let chrome_rows = usize::from(content.chrome.blank_before) + 1;
 
-    let reserved = stream_rows.len() + prompt_rows.len() + content.composer.lines.len() + 1;
+    let reserved = stream_rows.len() + chrome_rows + content.composer.lines.len() + 1;
     let max_help = height.saturating_sub(reserved + 1);
     let help_rows = content.help.render(width, max_help);
 
-    let (cursor_row, cursor_col) = if content.character_mode {
-        if let Some(last) = prompt_rows.last() {
-            (
-                stream_rows.len() + prompt_rows.len().saturating_sub(1),
-                display_width(last),
-            )
-        } else if let Some(last) = stream_rows.last() {
-            (stream_rows.len().saturating_sub(1), display_width(last))
-        } else if let Some(last) = help_rows.last() {
-            (
-                stream_rows.len() + prompt_rows.len() + help_rows.len().saturating_sub(1),
-                display_width(last),
-            )
-        } else {
-            (0, 0)
-        }
+    let cursor_row = if content.character_mode {
+        stream_rows.len() + help_rows.len() + chrome_rows.saturating_sub(1)
     } else {
-        (
-            stream_rows.len()
-                + prompt_rows.len()
-                + help_rows.len()
-                + content.composer.cursor.row as usize,
-            content.composer.cursor.col as usize,
-        )
+        stream_rows.len() + help_rows.len() + chrome_rows + content.composer.cursor.row as usize
+    };
+    let cursor_col = if content.character_mode {
+        display_width(&rule).saturating_sub(1)
+    } else {
+        content.composer.cursor.col as usize
     };
 
     let mut lines = stream_rows;
-    lines.extend(prompt_rows);
     lines.extend(help_rows);
+    if content.chrome.blank_before {
+        lines.push(String::new());
+    }
+    lines.push(rule);
     lines.extend(content.composer.lines);
     lines.push(content.status.to_owned());
 
@@ -80,6 +90,62 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
             col: cursor_col as u16,
         },
     }
+}
+
+fn render_rule(width: usize, chrome: &DockChrome) -> String {
+    let fill = chrome.fill.chars().next().unwrap_or('─').to_string();
+    let fill_count = |cells: usize| fill.repeat(cells);
+    let left = chrome.left.trim_end();
+    let center = chrome.center.trim_end();
+    let right = chrome.right.trim_end();
+    let style = if chrome.style.is_empty() {
+        String::new()
+    } else {
+        chrome.style.clone()
+    };
+    let reset = if style.is_empty() {
+        String::new()
+    } else {
+        "\x1b[0m".to_owned()
+    };
+
+    if left.is_empty() && center.is_empty() && right.is_empty() {
+        return format!("{style}{}{reset}", fill_count(width));
+    }
+
+    let left_width = display_width(left);
+    let center_width = display_width(center);
+    let right_width = display_width(right);
+    let label_width = left_width + center_width + right_width;
+    let spaces = usize::from(!left.is_empty())
+        + usize::from(!center.is_empty()) * 2
+        + usize::from(!right.is_empty());
+    let minimum_fill = usize::from(!center.is_empty());
+    if label_width + spaces + minimum_fill > width {
+        return format!("{style}{}{reset}", fill_count(width));
+    }
+
+    let remaining = width - label_width - spaces;
+    let mut line = String::new();
+    if !left.is_empty() {
+        line.push_str(left);
+        line.push(' ');
+    }
+    if center.is_empty() {
+        line.push_str(&fill_count(remaining));
+    } else {
+        let left_fill = remaining / 2;
+        line.push_str(&fill_count(left_fill));
+        line.push(' ');
+        line.push_str(center);
+        line.push(' ');
+        line.push_str(&fill_count(remaining - left_fill));
+    }
+    if !right.is_empty() {
+        line.push(' ');
+        line.push_str(right);
+    }
+    format!("{style}{line}{reset}")
 }
 
 #[cfg(test)]
@@ -95,42 +161,63 @@ mod tests {
         }
     }
 
+    fn chrome(left: &str) -> DockChrome {
+        DockChrome {
+            blank_before: false,
+            left: left.to_owned(),
+            style: String::new(),
+            ..DockChrome::default()
+        }
+    }
+
     #[test]
-    fn composition_keeps_status_last_and_places_cursor() {
+    fn composition_places_rule_between_stream_and_composer() {
         let mut help = HelpPane::new(Vec::new());
         let view = render_dock(
             40,
             10,
             DockContent {
                 stream_partial: "tail",
-                prompt: Some("server> "),
                 help: &mut help,
                 composer: composer(),
                 status: "ready",
                 character_mode: false,
+                chrome: chrome("server>"),
             },
         );
-        assert_eq!(
-            view.lines,
-            vec![
-                "tail".to_owned(),
-                "server> ".to_owned(),
-                "input".to_owned(),
-                "ready".to_owned()
-            ]
-        );
+        assert_eq!(view.lines[0], "tail");
+        assert!(view.lines[1].starts_with("server> "));
+        assert_eq!(view.lines[2], "input");
+        assert_eq!(view.lines.last().map(String::as_str), Some("ready"));
         assert_eq!(view.cursor, LiveCursor { row: 2, col: 5 });
     }
 
     #[test]
-    fn character_mode_anchors_cursor_to_prompt() {
+    fn long_labels_fall_back_to_plain_rule() {
+        let mut help = HelpPane::new(Vec::new());
+        let view = render_dock(
+            5,
+            10,
+            DockContent {
+                stream_partial: "",
+                help: &mut help,
+                composer: composer(),
+                status: "ready",
+                character_mode: false,
+                chrome: chrome("a very long prompt"),
+            },
+        );
+        assert_eq!(view.lines[0], "─────");
+    }
+
+    #[test]
+    fn character_mode_anchors_cursor_to_rule() {
         let mut help = HelpPane::new(Vec::new());
         let view = render_dock(
             40,
             10,
             DockContent {
                 stream_partial: "",
-                prompt: Some("server> "),
                 help: &mut help,
                 composer: ComposerView {
                     lines: Vec::new(),
@@ -138,8 +225,10 @@ mod tests {
                 },
                 status: "ready",
                 character_mode: true,
+                chrome: chrome("server>"),
             },
         );
-        assert_eq!(view.cursor, LiveCursor { row: 0, col: 8 });
+        assert_eq!(view.cursor.row, 0);
+        assert_eq!(view.cursor.col, 39);
     }
 }

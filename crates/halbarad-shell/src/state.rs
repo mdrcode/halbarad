@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use halbarad_renderer::{
-    Composer, ComposerView, CrosstermTerminal, DockContent, HelpPane, InputHistory, LiveCursor,
-    PinnedRenderer, StreamBuffer, render_dock,
+    Composer, ComposerView, CrosstermTerminal, DockChrome, DockContent, HelpPane, InputHistory,
+    LiveCursor, PinnedRenderer, StreamBuffer, render_dock,
 };
 
 use halbarad_connection::Prompt;
@@ -176,6 +176,7 @@ impl ShellState {
                 ("endpoint", &self.endpoint),
                 ("status", &self.status),
                 ("mode", self.mode()),
+                ("prompt", self.prompt.text().unwrap_or("")),
             ],
         )
     }
@@ -210,18 +211,25 @@ impl ShellState {
         } else {
             self.composer.render(&prompt, width)
         };
-        let server_prompt = self.prompt.text();
         let status = self.status_text();
+        let chrome = DockChrome {
+            blank_before: self.config.chrome.blank_before,
+            fill: self.config.chrome.fill.clone(),
+            left: self.expand(&self.config.chrome.left),
+            center: self.expand(&self.config.chrome.center),
+            right: self.expand(&self.config.chrome.right),
+            style: self.config.chrome.style.clone(),
+        };
         let dock = render_dock(
             width,
             size.rows as usize,
             DockContent {
                 stream_partial: self.stream.partial(),
-                prompt: server_prompt,
                 help: &mut self.help,
                 composer,
                 status: &status,
                 character_mode: self.character_mode,
+                chrome,
             },
         );
         (dock.lines, dock.cursor)
