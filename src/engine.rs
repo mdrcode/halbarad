@@ -200,6 +200,9 @@ impl SessionEngine {
                 ))]
             }
             ConnectionEvent::Status(status) => vec![ShellAction::Status(status)],
+            ConnectionEvent::Charset(encoding) => {
+                vec![ShellAction::Status(format!("charset: {encoding}"))]
+            }
         }
     }
 
@@ -289,6 +292,7 @@ fn is_secret_prompt(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::events::Prompt;
+    use halbarad_telnet::CharacterEncoding;
 
     fn prompt(text: &str) -> Prompt {
         Prompt {
@@ -481,6 +485,15 @@ mod tests {
         );
         assert_eq!(engine.gmcp_package(), Some("Char.Vitals"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
+    }
+
+    #[test]
+    fn reports_negotiated_charset() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Charset(CharacterEncoding::Latin1)),
+            [ShellAction::Status("charset: ISO-8859-1".to_owned())]
+        );
     }
 
     #[test]

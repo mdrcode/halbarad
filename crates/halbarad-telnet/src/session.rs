@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use crate::TelnetCodec;
+use crate::charset::{self, CharsetMessage};
 use crate::codec::{TelnetEvent, encode_data, encode_negotiation, encode_subnegotiation};
+use crate::encoding::CharacterEncoding;
 use crate::extensions::naws::Naws;
 use crate::extensions::ttype;
 use crate::mccp::MccpDecoder;
@@ -12,6 +14,7 @@ use crate::protocol::{Negotiation, TelnetOption};
 pub struct SessionConfig {
     pub terminal_type: String,
     pub window_size: Naws,
+    pub charset: CharacterEncoding,
     pub offer_local: BTreeSet<TelnetOption>,
     pub offer_remote: BTreeSet<TelnetOption>,
 }
@@ -21,10 +24,12 @@ impl Default for SessionConfig {
         Self {
             terminal_type: "HALBARAD".to_owned(),
             window_size: Naws::new(80, 24),
+            charset: CharacterEncoding::Utf8,
             offer_local: [
                 TelnetOption::SuppressGoAhead,
                 TelnetOption::TerminalType,
                 TelnetOption::Naws,
+                TelnetOption::Charset,
             ]
             .into_iter()
             .collect(),
@@ -57,6 +62,8 @@ pub struct TelnetSession {
     compression: Option<MccpDecoder>,
     compression_option: Option<TelnetOption>,
     outgoing_mccp3: bool,
+    charset: CharacterEncoding,
+    charset_pending: bool,
 }
 
 impl TelnetSession {
@@ -72,6 +79,8 @@ impl TelnetSession {
             compression: None,
             compression_option: None,
             outgoing_mccp3: false,
+            charset: CharacterEncoding::Utf8,
+            charset_pending: false,
         }
     }
 
@@ -85,6 +94,10 @@ impl TelnetSession {
 
     pub fn config(&self) -> &SessionConfig {
         &self.config
+    }
+
+    pub fn charset(&self) -> CharacterEncoding {
+        self.charset
     }
 
     pub fn local_enabled(&self) -> &BTreeSet<TelnetOption> {
@@ -226,6 +239,10 @@ impl TelnetSession {
             self.handle_mccp3(command, events);
             return;
         }
+        if option == TelnetOption::Charset {
+            self.handle_charset_negotiation(command, events);
+            return;
+        }
 
         match command {
             Negotiation::Do => {
@@ -329,6 +346,93 @@ impl TelnetSession {
         }
     }
 
+    fn handle_charset_negotiation(&mut self, command: Negotiation, events: &mut Vec<TelnetEvent>) {
+        match command {
+            Negotiation::Do => {
+                if !self.config.offer_local.contains(&TelnetOption::Charset) {
+                    send_negotiation(Negotiation::Wont, TelnetOption::Charset, events);
+                    return;
+                }
+                self.local_enabled.insert(TelnetOption::Charset);
+                if !self.local_offered.contains(&TelnetOption::Charset) {
+                    self.local_offered.insert(TelnetOption::Charset);
+                    send_negotiation(Negotiation::Will, TelnetOption::Charset, events);
+                }
+                self.request_charset(events);
+            }
+            Negotiation::Dont => {
+                self.local_enabled.remove(&TelnetOption::Charset);
+                self.local_offered.remove(&TelnetOption::Charset);
+                self.charset_pending = false;
+            }
+            Negotiation::Will => {
+                self.remote_enabled.insert(TelnetOption::Charset);
+                if !self.remote_offered.contains(&TelnetOption::Charset) {
+                    self.remote_offered.insert(TelnetOption::Charset);
+                    send_negotiation(Negotiation::Do, TelnetOption::Charset, events);
+                }
+            }
+            Negotiation::Wont => {
+                self.remote_enabled.remove(&TelnetOption::Charset);
+                self.remote_offered.remove(&TelnetOption::Charset);
+                self.charset_pending = false;
+            }
+        }
+    }
+
+    fn request_charset(&mut self, events: &mut Vec<TelnetEvent>) {
+        if self.charset_pending || !self.local_enabled.contains(&TelnetOption::Charset) {
+            return;
+        }
+        let mut preferred = Vec::new();
+        for encoding in [
+            self.config.charset,
+            CharacterEncoding::Utf8,
+            CharacterEncoding::Latin1,
+            CharacterEncoding::Ascii,
+        ] {
+            if !preferred.contains(&encoding) {
+                preferred.push(encoding);
+            }
+        }
+        send_subnegotiation(TelnetOption::Charset, &charset::request(&preferred), events);
+        self.charset_pending = true;
+    }
+
+    fn handle_charset_subnegotiation(&mut self, payload: &[u8], events: &mut Vec<TelnetEvent>) {
+        match charset::parse(payload) {
+            Some(CharsetMessage::Request(names)) => {
+                let selected = names.iter().find_map(|name| {
+                    CharacterEncoding::from_name(name).map(|encoding| (name, encoding))
+                });
+                if let Some((name, encoding)) = selected {
+                    send_subnegotiation(TelnetOption::Charset, &charset::accepted(name), events);
+                    self.set_charset(encoding, events);
+                    self.charset_pending = false;
+                } else {
+                    send_subnegotiation(TelnetOption::Charset, &charset::rejected(), events);
+                }
+            }
+            Some(CharsetMessage::Accepted(name)) => {
+                if let Some(encoding) = CharacterEncoding::from_name(&name) {
+                    self.set_charset(encoding, events);
+                }
+                self.charset_pending = false;
+            }
+            Some(CharsetMessage::Rejected) => {
+                self.charset_pending = false;
+            }
+            None => {}
+        }
+    }
+
+    fn set_charset(&mut self, encoding: CharacterEncoding, events: &mut Vec<TelnetEvent>) {
+        if self.charset != encoding {
+            self.charset = encoding;
+            events.push(TelnetEvent::Charset { encoding });
+        }
+    }
+
     fn handle_echo(&mut self, command: Negotiation, events: &mut Vec<TelnetEvent>) {
         match command {
             Negotiation::Will => {
@@ -369,6 +473,10 @@ impl TelnetSession {
         payload: &[u8],
         events: &mut Vec<TelnetEvent>,
     ) {
+        if option == TelnetOption::Charset {
+            self.handle_charset_subnegotiation(payload, events);
+            return;
+        }
         if option == TelnetOption::TerminalType
             && ttype::parse(payload) == Some(ttype::TerminalType::Send)
         {
@@ -443,11 +551,64 @@ mod tests {
         assert!(decoded.iter().any(|event| matches!(
             event,
             TelnetEvent::Negotiation {
+                command: Negotiation::Will,
+                option: TelnetOption::Charset
+            }
+        )));
+        assert!(decoded.iter().any(|event| matches!(
+            event,
+            TelnetEvent::Negotiation {
                 command: Negotiation::Do,
                 option: TelnetOption::Gmcp
             }
         )));
         assert!(session.start().is_empty());
+    }
+
+    #[test]
+    fn requests_charset_after_do() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        let events = session.feed(&[crate::protocol::IAC, crate::protocol::DO, 42]);
+        let sent = sent_bytes(&events);
+        assert!(sent.windows(4).any(|window| {
+            window
+                == [
+                    crate::protocol::IAC,
+                    crate::protocol::SB,
+                    42,
+                    charset::REQUEST,
+                ]
+        }));
+    }
+
+    #[test]
+    fn accepts_server_charset_request() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        let events = session.feed(&[
+            crate::protocol::IAC,
+            crate::protocol::SB,
+            42,
+            charset::REQUEST,
+            b';',
+            b'L',
+            b'a',
+            b't',
+            b'i',
+            b'n',
+            b'-',
+            b'1',
+            crate::protocol::IAC,
+            crate::protocol::SE,
+        ]);
+        let sent = sent_bytes(&events);
+        assert!(
+            sent.windows(11)
+                .any(|window| window == b"\xff\xfa*\x02Latin-1".as_slice())
+        );
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, TelnetEvent::Charset { encoding } if *encoding == CharacterEncoding::Latin1)));
+        assert_eq!(session.charset(), CharacterEncoding::Latin1);
     }
 
     #[test]

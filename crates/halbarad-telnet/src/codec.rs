@@ -1,3 +1,4 @@
+use crate::encoding::CharacterEncoding;
 use crate::protocol::{
     DO, DONT, IAC, Negotiation, SB, SE, TelnetCommand, TelnetOption, WILL, WONT,
 };
@@ -21,6 +22,8 @@ pub enum TelnetEvent {
     },
     /// Server-controlled echo state changed.
     EchoMode { enabled: bool, sga: bool },
+    /// CHARSET negotiation selected a text encoding.
+    Charset { encoding: CharacterEncoding },
     /// MCCP compression started or stopped.
     Compression { enabled: bool, option: TelnetOption },
     /// Protocol-level error surfaced by a session layer.

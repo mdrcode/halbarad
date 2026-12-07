@@ -12,21 +12,25 @@
 //! - raw subnegotiation delivery plus typed NAWS/TTYPE/GMCP/MSDP/MSSP helpers
 //! - MCCP2 server-to-client zlib decompression with stream-end fallback
 //! - MCCP3 client-to-server zlib compression
+//! - RFC 2066 CHARSET negotiation and UTF-8/Latin-1/ASCII decoding helpers
 //! - option vocabulary for GMCP, MSDP, MSSP, MCCP2/3, MSP, MXP, ZMP, CHARSET,
 //!   LINEMODE, EOR, and unknown options
 //!
-//! Not implemented yet: MXP/MSP/ZMP rendering, CHARSET conversion, LINEMODE
-//! editing, and MUD prompt replacement semantics. Unknown subnegotiations are
-//! still delivered raw so adapters can layer them on later.
+//! Not implemented yet: MXP/MSP/ZMP rendering and LINEMODE editing. Unknown
+//! subnegotiations are still delivered raw so adapters can layer them on later.
 
+pub mod charset;
 pub mod codec;
+pub mod encoding;
 pub mod extensions;
 pub mod mccp;
 pub mod prompt;
 pub mod protocol;
 pub mod session;
 
+pub use charset::CharsetMessage;
 pub use codec::{TelnetCodec, TelnetEvent};
+pub use encoding::CharacterEncoding;
 pub use mccp::{MccpDecoder, MccpEncoder, MccpError};
 pub use prompt::{PromptBuffer, PromptLine, PromptSnapshot};
 pub use protocol::{Negotiation, TelnetCommand, TelnetOption};

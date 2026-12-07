@@ -218,7 +218,7 @@ Implemented:
 - Root `TelnetConnection` adapts it to async TCP and is the default non-memory
   endpoint; `tcp://` opts into the raw line adapter.
 - `ConnectionEvent` is typed: `Line`, live `Prompt`, generation-tagged
-  `PromptLine`, `Ready` from IAC GA, and `Subnegotiation`. GA flushes the partial
+  `PromptLine`, `Charset`, `Ready` from IAC GA, and `Subnegotiation`. GA flushes the partial
   prompt into the live dock above the composer. On submit the live prompt is
   committed by generation; a later completion or resend of the same generation
   is suppressed without string matching. The echo policy is
@@ -226,7 +226,9 @@ Implemented:
   prints the prompt then `> input`, and off prints only `> input`. With no live
   prompt, all policies use `> input`. Secret submissions echo the prompt alone
   unless the policy is off. Ordinary status prompts stay live in the dock.
-  Subnegotiations reach the engine.
+  Subnegotiations reach the engine. CHARSET (RFC 2066) is negotiated at connect;
+  UTF-8 is preferred, with ISO-8859-1 and US-ASCII fallback, and incoming/outgoing
+  text is converted at the connection boundary.
 - Secure password input: password-shaped prompts or `/password` enter a masked
   composer; Telnet `WILL ECHO` (without SGA) also enters masked mode, and
   `WONT ECHO` restores echo. Submissions bypass transcript, history, undo, and
@@ -257,7 +259,8 @@ remains terminal-native. Telnet covers core negotiation, NAWS, TTYPE, GA prompt
 flushing, CR/ANSI prompt replacement with
 cursor positioning, wide cells, ECHO/SGA state, MCCP2 server-to-client
 decompression, MCCP3 client-to-server compression, typed MSDP/MSSP, and raw
-extension events; MXP/MSP/ZMP, CHARSET, LINEMODE are not implemented. Secure
+extension events; CHARSET is negotiated (RFC 2066) and UTF-8/Latin-1/ASCII
+are decoded; MXP/MSP/ZMP and LINEMODE are not implemented. Secure
 input masks and zeroizes locally; a server that
 ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
 line list. Verification is termlens PTY integration plus optional tmux/termless
@@ -445,3 +448,6 @@ deferred until the simple spike proves where it breaks.
   generations. `PromptBuffer` tags prompts and completed lines; the shell
   commits a generation on submit and suppresses only that generation. Added
   `/prompt-echo inline|separate|off` (`PromptEchoPolicy`).
+- **2026-12-06** — Added RFC 2066 CHARSET negotiation for MUME and other
+  servers: UTF-8 preferred, ISO-8859-1/US-ASCII fallback, decoded at the
+  connection boundary; outgoing text uses the negotiated encoding.

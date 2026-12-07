@@ -5,7 +5,9 @@ use bytes::BytesMut;
 use halbarad_telnet::codec::TelnetEvent;
 use halbarad_telnet::protocol::TelnetCommand;
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
-use halbarad_telnet::{MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine};
+use halbarad_telnet::{
+    CharacterEncoding, MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zeroize::Zeroize;
@@ -24,6 +26,7 @@ pub struct TelnetConnection {
     prompt: PromptBuffer,
     events: VecDeque<ConnectionEvent>,
     mccp3: Option<MccpEncoder>,
+    encoding: CharacterEncoding,
 }
 
 impl TelnetConnection {
@@ -35,6 +38,7 @@ impl TelnetConnection {
             prompt: PromptBuffer::new(),
             events: VecDeque::new(),
             mccp3: None,
+            encoding: CharacterEncoding::Utf8,
         }
     }
 
@@ -86,6 +90,10 @@ impl TelnetConnection {
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
                 }
+                TelnetEvent::Charset { encoding } => {
+                    self.encoding = encoding;
+                    self.events.push_back(ConnectionEvent::Charset(encoding));
+                }
                 TelnetEvent::Compression { enabled, option } => {
                     if option == halbarad_telnet::TelnetOption::Mccp3 {
                         self.mccp3 = enabled.then(MccpEncoder::new);
@@ -108,7 +116,8 @@ impl TelnetConnection {
 
     fn push_data(&mut self, bytes: &[u8]) {
         let mut lines = Vec::<BufferPromptLine>::new();
-        self.prompt.feed(bytes, &mut lines);
+        let decoded = self.encoding.decode(bytes);
+        self.prompt.feed(&decoded, &mut lines);
         for line in lines {
             self.events
                 .push_back(ConnectionEvent::PromptLine(PromptLine {
@@ -129,8 +138,10 @@ impl TelnetConnection {
     }
 
     async fn send_wire(&mut self, line: &str) -> io::Result<()> {
-        let mut bytes = self.session.encode_client_data(line.as_bytes());
+        let mut encoded = self.encoding.encode(line);
+        let mut bytes = self.session.encode_client_data(&encoded);
         bytes.extend_from_slice(b"\r\n");
+        encoded.zeroize();
         let result = self.write_outgoing(&bytes).await;
         bytes.zeroize();
         result
@@ -150,6 +161,7 @@ impl MudConnection for TelnetConnection {
     async fn connect(&mut self, endpoint: &str) -> Result<(), Self::Error> {
         let stream = TcpStream::connect(endpoint).await?;
         self.stream = Some(stream);
+        self.encoding = CharacterEncoding::Utf8;
         self.input.clear();
         self.prompt.clear();
         self.events.clear();
@@ -172,7 +184,9 @@ impl MudConnection for TelnetConnection {
     }
 
     async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
-        let mut encoded = self.session.encode_client_data(bytes);
+        let mut input = self.encoding.encode_bytes(bytes);
+        let mut encoded = self.session.encode_client_data(&input);
+        input.zeroize();
         let result = self.write_outgoing(&encoded).await;
         encoded.zeroize();
         result
@@ -290,6 +304,29 @@ mod tests {
             }))
         );
         assert!(connection.prompt.is_empty());
+    }
+
+    #[tokio::test]
+    async fn decodes_latin1_prompt_lines() {
+        let mut connection = TelnetConnection::new();
+        connection
+            .handle_events(vec![TelnetEvent::Charset {
+                encoding: CharacterEncoding::Latin1,
+            }])
+            .await
+            .unwrap();
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ConnectionEvent::Charset(CharacterEncoding::Latin1))
+        );
+        connection.push_data(b"Caf\xe9\r\n");
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ConnectionEvent::PromptLine(PromptLine {
+                text: "Café".to_owned(),
+                generation: 1,
+            }))
+        );
     }
 
     #[tokio::test]
