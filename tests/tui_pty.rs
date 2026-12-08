@@ -401,6 +401,8 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("\u{f023}"))?;
+    let (_, lock_col) = terminal.screen().find("\u{f023}").unwrap();
+    assert_eq!(lock_col, 1);
     terminal.send_str("abc")?;
     terminal.wait_until(|screen| screen.contains("\u{f023}") && screen.contains("***"))?;
     assert!(terminal.screen().full_text().contains("By what name"));
@@ -555,9 +557,7 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
 
     let spinner = |screen: &termlens::Screen| {
         let text = screen.full_text();
-        ["◉···", "·◉··", "··◉·", "···◉", "··◉·", "·◉··"]
-            .into_iter()
-            .find(|frame| text.contains(frame))
+        ["○", "◎"].into_iter().find(|frame| text.contains(frame))
     };
     let busy = |screen: &termlens::Screen| spinner(screen).is_some();
 
@@ -566,8 +566,10 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     terminal.wait_until(busy)?;
     let first = spinner(&terminal.screen()).unwrap();
-    assert!(terminal.screen().row_text(21).contains(first));
-    assert!(!terminal.screen().row_text(20).contains(first));
+    let input_row = terminal.screen().row_text(20);
+    assert!(input_row.contains(first));
+    assert!(input_row.contains('❯'));
+    assert!(!terminal.screen().row_text(21).contains(first));
     terminal.wait_until(|screen| spinner(screen) != Some(first))?;
 
     advance.send(()).unwrap();

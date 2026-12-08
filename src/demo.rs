@@ -35,10 +35,12 @@ impl MudConnection for InMemoryConnection {
     async fn send_line(&mut self, line: &str) -> Result<(), Self::Error> {
         self.events
             .push_back(ConnectionEvent::Line(format!("echo: {line}")));
+        self.events.push_back(ConnectionEvent::Ready);
         Ok(())
     }
 
     async fn send_secret(&mut self, _line: &str) -> Result<(), Self::Error> {
+        self.events.push_back(ConnectionEvent::Ready);
         Ok(())
     }
 
@@ -182,6 +184,7 @@ mod tests {
             connection.next_event().await,
             Some(ConnectionEvent::Line("echo: hello".to_owned()))
         );
+        assert_eq!(connection.next_event().await, Some(ConnectionEvent::Ready));
         connection.close().await.unwrap();
         assert_eq!(connection.next_event().await, None);
     }
@@ -191,6 +194,7 @@ mod tests {
         let mut connection = InMemoryConnection::new();
         connection.connect("memory").await.unwrap();
         connection.send_secret("hunter2").await.unwrap();
+        assert_eq!(connection.next_event().await, Some(ConnectionEvent::Ready));
         connection.close().await.unwrap();
         assert_eq!(connection.next_event().await, None);
     }

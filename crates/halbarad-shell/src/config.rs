@@ -11,11 +11,10 @@ pub struct ShellConfig {
     pub input_leader: String,
     /// Local leader shown before secret input.
     pub secret_leader: String,
-    /// Frames for the dock spinner shown while the server is not ready for input.
-    /// An empty list disables the indicator.
-    pub busy_frames: Vec<String>,
-    /// Fixed display width reserved for the busy indicator.
-    pub busy_width: usize,
+    /// Frames for the activity cell immediately left of the input leader while
+    /// the server is not ready. Frames should occupy one display cell and match
+    /// the leader's visual language. An empty list keeps the cell blank.
+    pub busy_leader: Vec<String>,
     /// Template for the GMCP character name. Empty hides it; set to
     /// `"\x1b[2m{name}\x1b[0m"` to re-enable the top-right name.
     pub name_template: String,
@@ -56,11 +55,10 @@ impl Default for ShellConfig {
         Self {
             input_leader: "\x1b[36m>\x1b[0m ".to_owned(),
             secret_leader: "\x1b[35mpassword>\x1b[0m ".to_owned(),
-            busy_frames: ["◉···", "·◉··", "··◉·", "···◉", "··◉·", "·◉··"]
-                .into_iter()
-                .map(str::to_owned)
+            busy_leader: "○◎○"
+                .chars()
+                .map(|frame| format!("\x1b[36m{frame}\x1b[0m"))
                 .collect(),
-            busy_width: 4,
             name_template: String::new(),
             vitals_template: "\x1b[2m{mood} {position}\x1b[0m".to_owned(),
             conditions_template: "\x1b[2m{conditions}\x1b[0m".to_owned(),

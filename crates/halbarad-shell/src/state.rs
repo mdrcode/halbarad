@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 
-use halbarad_input::{
-    Completion, Composer, ComposerView, InputHistory, LiveCursor, display_width, right_align,
-};
+use halbarad_input::{Completion, Composer, ComposerView, InputHistory, LiveCursor, display_width};
 use halbarad_renderer::{
     CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane, PinnedRenderer, RuleChrome,
     render_dock,
@@ -319,7 +317,7 @@ impl ShellState {
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {
-        if self.display.ready || self.config.busy_frames.len() <= 1 {
+        if self.display.ready || self.config.busy_leader.len() <= 1 {
             return false;
         }
         self.display.busy_ticks = (self.display.busy_ticks + 1) % BUSY_TICKS_PER_FRAME;
@@ -394,7 +392,19 @@ impl ShellState {
     }
 
     pub(super) fn input_leader_text(&self) -> String {
-        self.expand(&self.config.input_leader)
+        let activity = if self.display.ready {
+            None
+        } else {
+            self.config
+                .busy_leader
+                .get(self.display.busy_frame % self.config.busy_leader.len().max(1))
+                .map(String::as_str)
+        };
+        format!(
+            "{}{}",
+            activity.unwrap_or(" "),
+            self.expand(&self.config.input_leader)
+        )
     }
 
     pub(super) fn take_gmcp(&mut self) -> Vec<String> {
@@ -491,26 +501,11 @@ impl ShellState {
         self.expand(&self.config.banner)
     }
 
-    fn busy_indicator(&self) -> Option<String> {
-        if self.display.ready {
-            return None;
-        }
-        let frames = &self.config.busy_frames;
-        frames
-            .get(self.display.busy_frame % frames.len().max(1))
-            .map(|frame| {
-                format!(
-                    "\x1b[2m{}\x1b[0m",
-                    right_align(frame, self.config.busy_width)
-                )
-            })
-    }
-
     pub(super) fn compose(&mut self) -> DockView {
         let size = self.display.renderer.size();
         let width = size.cols as usize;
         let leader = if self.input.secret {
-            self.expand(&self.config.secret_leader)
+            format!(" {}", self.expand(&self.config.secret_leader))
         } else {
             self.input_leader_text()
         };
@@ -563,21 +558,12 @@ impl ShellState {
             }
             status_left.push_str(&conditions);
         }
-        let bottom = self.config.chrome.bottom.as_ref().map(|bottom| {
-            let mut right = self.expand(&bottom.right);
-            if let Some(indicator) = self.busy_indicator() {
-                if !right.is_empty() {
-                    right.push(' ');
-                }
-                right.push_str(&indicator);
-            }
-            RuleChrome {
-                fill: bottom.fill.clone(),
-                left: self.expand(&bottom.left),
-                center: self.expand(&bottom.center),
-                right,
-                style: bottom.style.clone(),
-            }
+        let bottom = self.config.chrome.bottom.as_ref().map(|bottom| RuleChrome {
+            fill: bottom.fill.clone(),
+            left: self.expand(&bottom.left),
+            center: self.expand(&bottom.center),
+            right: self.expand(&bottom.right),
+            style: bottom.style.clone(),
         });
         let chrome = DockChrome {
             blank_before: blank_leader(
@@ -1081,12 +1067,6 @@ mod tests {
             ),
             "HP 71/100  Mana fine  MV 121/121  XP 937072  standing"
         );
-    }
-
-    #[test]
-    fn busy_width_pads_and_clips_frames() {
-        assert_eq!(right_align("◉", 4), "   ◉");
-        assert_eq!(right_align("abcdef", 4), "abcd");
     }
 
     #[test]
