@@ -166,6 +166,7 @@ impl MudConnection for TelnetConnection {
 
     async fn connect(&mut self, endpoint: &str) -> Result<(), Self::Error> {
         let stream = TcpStream::connect(endpoint).await?;
+        stream.set_nodelay(true)?;
         self.stream = Some(stream);
         self.encoding = CharacterEncoding::Utf8;
         self.input.clear();

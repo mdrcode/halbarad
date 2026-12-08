@@ -3,7 +3,8 @@ use std::io::{self, Write};
 use std::marker::PhantomData;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
+use futures_util::StreamExt;
 use halbarad_renderer::TerminalGuard;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
@@ -16,6 +17,7 @@ use super::keymap::{KeyContext, input_action};
 use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
 use super::submit::{SubmitOutcome, submit};
+use super::timing::InteractionTiming;
 
 /// Main-screen shell backed by the pinned renderer.
 pub struct TerminalShell<C, E> {
@@ -83,6 +85,7 @@ where
 enum Wake<E> {
     Tick,
     Connection(Option<E>),
+    Input(Option<io::Result<Event>>),
 }
 
 async fn run_loop<C, E>(
@@ -95,12 +98,14 @@ where
     C::Error: Error + 'static,
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
+    let mut probe = InteractionTiming::from_env();
     let mut dirty = true;
     let mut running = true;
     let mut reported_size = None;
     let started = Instant::now();
     let mut ticker = interval(Duration::from_millis(25));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut inputs = EventStream::new();
 
     while running {
         if dirty {
@@ -122,13 +127,19 @@ where
         }
 
         let wake = tokio::select! {
-            biased;
+            event = inputs.next() => Wake::Input(event),
             _ = ticker.tick() => Wake::Tick,
             event = connection.next_event() => Wake::Connection(event),
         };
 
         match wake {
             Wake::Connection(Some(event)) => {
+                if matches!(
+                    event,
+                    ConnectionEvent::Line(_) | ConnectionEvent::PromptLine(_)
+                ) {
+                    probe.begin_server();
+                }
                 for action in engine.apply(EngineEvent::Connection(event)) {
                     if !state.apply(action)? {
                         running = false;
@@ -136,6 +147,7 @@ where
                     }
                     dirty = true;
                 }
+                probe.finish_server();
                 flush_gmcp(state, connection).await?;
             }
             Wake::Connection(None) => running = false,
@@ -155,93 +167,86 @@ where
                 if state.tick_busy() {
                     dirty = true;
                 }
+                flush_gmcp(state, connection).await?;
+            }
+            Wake::Input(Some(Ok(event))) => {
                 let mut submitted_lines = Vec::new();
                 let mut submitted_secret = None;
 
-                while event::poll(Duration::ZERO)? {
-                    match event::read()? {
-                        Event::Key(key) if key.kind == KeyEventKind::Press => {
-                            dirty = true;
-                            let control = key.modifiers.contains(KeyModifiers::CONTROL);
+                match event {
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        dirty = true;
+                        let control = key.modifiers.contains(KeyModifiers::CONTROL);
 
-                            if state.input.character_mode {
-                                if control
-                                    && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
-                                {
-                                    running = false;
-                                    break;
+                        if state.input.character_mode {
+                            if control
+                                && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+                            {
+                                running = false;
+                            } else if key.code == KeyCode::F(1) {
+                                state.display.help.toggle();
+                            } else if state.display.help.is_open()
+                                && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
+                            {
+                                if key.code == KeyCode::PageUp {
+                                    state.display.help.scroll_up(5);
+                                } else {
+                                    state.display.help.scroll_down(5);
                                 }
-                                if key.code == KeyCode::F(1) {
-                                    state.display.help.toggle();
-                                    continue;
-                                }
-                                if state.display.help.is_open() {
-                                    match key.code {
-                                        KeyCode::PageUp => {
-                                            state.display.help.scroll_up(5);
-                                            continue;
-                                        }
-                                        KeyCode::PageDown => {
-                                            state.display.help.scroll_down(5);
-                                            continue;
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                                if let Some(bytes) = character_input(key.code, key.modifiers) {
-                                    connection.send_bytes(&bytes).await?;
-                                }
-                                continue;
+                            } else if let Some(bytes) = character_input(key.code, key.modifiers) {
+                                connection.send_bytes(&bytes).await?;
                             }
+                            continue;
+                        }
 
-                            let context = KeyContext {
-                                secret: state.input.secret,
-                                help_open: state.display.help.is_open(),
-                            };
-                            if let Some(action) = input_action(key.code, key.modifiers, context) {
-                                match state.apply_input_action(action) {
-                                    InputOutcome::Continue => {}
-                                    InputOutcome::Quit => {
-                                        running = false;
-                                        break;
-                                    }
-                                    InputOutcome::Submit => match submit(state, engine)? {
-                                        SubmitOutcome::None => {}
-                                        SubmitOutcome::Quit => {
-                                            running = false;
-                                            break;
-                                        }
+                        let context = KeyContext {
+                            secret: state.input.secret,
+                            help_open: state.display.help.is_open(),
+                        };
+                        if let Some(action) = input_action(key.code, key.modifiers, context) {
+                            match state.apply_input_action(action) {
+                                InputOutcome::Continue => {}
+                                InputOutcome::Quit => running = false,
+                                InputOutcome::Submit => {
+                                    probe.begin_input();
+                                    match submit(state, engine)? {
+                                        SubmitOutcome::None => probe.cancel_input(),
+                                        SubmitOutcome::Quit => running = false,
                                         SubmitOutcome::Secret(secret) => {
                                             submitted_secret = Some(secret);
-                                            break;
                                         }
                                         SubmitOutcome::Lines(lines) => {
-                                            if !lines.is_empty() {
+                                            if lines.is_empty() {
+                                                probe.cancel_input();
+                                            } else {
                                                 submitted_lines.extend(lines);
-                                                break;
                                             }
                                         }
-                                    },
+                                    }
                                 }
                             }
                         }
-                        Event::Paste(text) => {
-                            if state.input.character_mode {
-                                connection.send_bytes(text.as_bytes()).await?;
-                            } else {
-                                state.input.completion = None;
-                                state.input.composer.insert_paste(&text);
-                            }
-                            dirty = true;
-                        }
-                        Event::Resize(_, _) => {
-                            state.display.renderer.resize()?;
-                            dirty = true;
-                        }
-                        _ => {}
                     }
+                    Event::Paste(text) => {
+                        if state.input.character_mode {
+                            connection.send_bytes(text.as_bytes()).await?;
+                        } else {
+                            state.input.completion = None;
+                            state.input.composer.insert_paste(&text);
+                        }
+                        dirty = true;
+                    }
+                    Event::Resize(_, _) => {
+                        state.display.renderer.resize()?;
+                        dirty = true;
+                    }
+                    _ => {}
                 }
 
+                if !running {
+                    break;
+                }
+                let sent_any = submitted_secret.is_some() || !submitted_lines.is_empty();
                 if let Some(mut secret) = submitted_secret {
                     let result = connection.send_secret(&secret).await;
                     secret.zeroize();
@@ -252,8 +257,13 @@ where
                     line.zeroize();
                     result?;
                 }
+                if sent_any {
+                    probe.finish_input();
+                }
                 flush_gmcp(state, connection).await?;
             }
+            Wake::Input(Some(Err(error))) => return Err(error.into()),
+            Wake::Input(None) => running = false,
         }
     }
 

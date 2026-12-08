@@ -660,3 +660,89 @@ fn tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Resul
     assert!(terminal.wait_exit()?.success());
     Ok(())
 }
+
+#[test]
+#[ignore = "manual interaction timing measurement"]
+fn measures_keypress_to_server_timing() -> termlens::Result<()> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (received_tx, received_rx) = mpsc::channel::<Instant>();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.set_nodelay(true).unwrap();
+        socket.write_all(b"P0> ").unwrap();
+        socket.write_all(&[255, 249]).unwrap();
+
+        let mut line_count = 0usize;
+        let mut buffer = [0u8; 512];
+        while let Ok(read) = socket.read(&mut buffer) {
+            if read == 0 {
+                break;
+            }
+            if buffer[..read].contains(&b'\n') {
+                let received_at = Instant::now();
+                let _ = received_tx.send(received_at);
+                line_count += 1;
+                if socket.write_all(b"server line\r\n").is_err() {
+                    break;
+                }
+                let prompt = format!("P{line_count}> ");
+                if socket.write_all(prompt.as_bytes()).is_err()
+                    || socket.write_all(&[255, 249]).is_err()
+                {
+                    break;
+                }
+            }
+        }
+    });
+
+    let endpoint = address.to_string();
+    let binary = std::env::var_os("HALBARAD_BIN")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_halbarad")));
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(binary)?;
+
+    terminal.wait_until(|screen| screen.contains("P0>"))?;
+
+    let mut samples = Vec::new();
+    for sample in 0..30 {
+        let delay = (sample * 7 % 25) as u64;
+        thread::sleep(StdDuration::from_millis(delay));
+        let started = Instant::now();
+        terminal.send_str("x")?;
+        terminal.send(Key::Enter)?;
+        let received = received_rx
+            .recv_timeout(StdDuration::from_secs(2))
+            .expect("server did not receive the submitted line");
+        samples.push(received.duration_since(started));
+        terminal.wait_until(|screen| screen.contains(&format!("P{}>", sample + 1)))?;
+    }
+
+    samples.sort_unstable();
+    let n = samples.len();
+    let percentile = |q: f64| samples[((n - 1) as f64 * q) as usize];
+    let ms = |duration: StdDuration| duration.as_secs_f64() * 1000.0;
+    println!(
+        "keypress_to_server_us: n={n} p50={:.0} p95={:.0} p99={:.0} max={:.0}",
+        ms(percentile(0.50)) * 1000.0,
+        ms(percentile(0.95)) * 1000.0,
+        ms(percentile(0.99)) * 1000.0,
+        ms(samples[n - 1]) * 1000.0,
+    );
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
+    Ok(())
+}
