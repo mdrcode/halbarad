@@ -3,7 +3,7 @@
 **Status:** proposed refactor plan; follow-ups queued as B-042  
 **Baseline:** `c8a1bdf`  
 **Last updated:** 2026-12-07  
-**Related:** `plan/seams.md`, `plan/backlog.md`, `plan/architecture-iter1.md`,
+**Related:** `plan/seams.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
 `plan/gmcp-dock.md`
 
 ## Verdict
@@ -50,7 +50,7 @@ problems are local contracts, not missing indirection.
 
 ## Smells and recommendations
 
-### A1. Mirror GMCP state and action RPC — P1
+### AR-1. Mirror GMCP state and action RPC — P1
 
 The engine owns GMCP state:
 
@@ -116,7 +116,7 @@ belong to a future chat surface.
 - Shell has no per-field GMCP reset logic.
 - Comm text remains independent and unwritten to the transcript.
 
-### A2. Engine is not transport-independent — P2
+### AR-2. Engine is not transport-independent — P2
 
 `halbarad-engine` imports `ConnectionEvent`, `Prompt`, `PromptLine`,
 `TelnetOption`, and `CharacterEncoding`. It handles ECHO/SGA, prompt detection,
@@ -131,16 +131,16 @@ vocabulary crate. Do not abstract preemptively.
 - The boundary is named accurately in docs and traits.
 - A second transport is the trigger for neutralization, not speculation.
 
-### A3. `SessionEngine` is becoming a god object — P2
+### AR-3. `SessionEngine` is becoming a god object — P2
 
 `SessionEngine` owns transport policy, prompt/secret behavior, GMCP state,
 channel enablement, keepalive, and local commands. The file is large partly
 because of inline tests.
 
-**Target:** extract `GmcpState` first (A1). Consider a local-command table later.
+**Target:** extract `GmcpState` first (AR-1). Consider a local-command table later.
 Do not split the whole engine without a second reason.
 
-### A4. Duplicate command and package vocabulary — P2
+### AR-4. Duplicate command and package vocabulary — P2
 
 GMCP package knowledge is split between the connection registry and engine
 constants/matches. Local command names are split between shell completions,
@@ -155,13 +155,13 @@ engine dispatch, and help text.
 
 - Adding a command or GMCP package does not require parallel string edits.
 
-### A5. UI knows Telnet types — P3
+### AR-5. UI knows Telnet types — P3
 
 `StatusEvent::Telnet { option: TelnetOption }` forces the shell status formatter
 to know `TelnetOption`. Prefer a protocol-neutral display status if the status
 surface grows.
 
-### A6. Dock contract overload — P3
+### AR-6. Dock contract overload — P3
 
 `DockContent.status2: Option<&str>` uses `None` for no row and `Some("")` for a
 reserved blank row. The shell always passes `Some("")`.
@@ -179,10 +179,10 @@ error.
 
 ## Execution order
 
-1. **A1** before the next GMCP state feature.
-2. **A4** when adding the next command or package.
-3. **A2/A3** only when a second transport or another engine responsibility lands.
-4. **A5/A6** opportunistically when touching those files.
+1. **AR-1** before the next GMCP state feature.
+2. **AR-4** when adding the next command or package.
+3. **AR-2/AR-3** only when a second transport or another engine responsibility lands.
+4. **AR-5/AR-6** opportunistically when touching those files.
 
 ## Non-goals
 
@@ -190,10 +190,10 @@ error.
 - No generic event bus.
 - No actor extraction without a second consumer.
 - No transport abstraction without a second transport.
-- No UI redesign while doing A1.
+- No UI redesign while doing AR-1.
 
 ## Verification
 
-Current baseline: `cargo test --workspace` — 201 tests; fmt, clippy, and deny
+Current baseline: `cargo test --workspace` — 202 tests; fmt, clippy, and deny
 clean. Each follow-up must keep the full suite green and add focused tests at the
 touched seam.

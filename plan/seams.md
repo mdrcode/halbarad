@@ -6,7 +6,7 @@ scrollable help, resize redraw, generic Telnet shell implemented
 **Last updated:** 2026-12-07
 **Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
 `crates/halbarad-renderer`, `crates/halbarad-connection`
-**Related:** `plan/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
+**Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/archive/the-spine.md`
 
 ## Verdict
@@ -182,7 +182,8 @@ Implemented:
   words shorter than three graphemes are skipped, while one-character prefixes
   are allowed. Tab falls back to history only when the composer is empty.
   Tab starts/cycles, Esc cancels, and candidates render right-aligned in the
-  top chrome without adding a dock row, using the muted completion template.
+  top chrome without adding a dock row. Unselected candidates use the muted
+  completion template; the selected candidate is underlined.
   Secret and character modes do not complete.
 - Grapheme-aware editing and display: cursor movement, deletion, selection,
   masking, width, truncation, and wrapping operate on extended grapheme

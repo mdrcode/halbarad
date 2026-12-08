@@ -1,8 +1,8 @@
 # Architecture — Iteration 1
 
-**Status:** historical v1 topology and deferred design space
+**Status:** archived · historical v1 topology and deferred design space
 **Last updated:** 2026-12-07
-**Related:** `plan/rapid-exploration-iter1-learnings.md`
+**Related:** `plan/archive/rapid-exploration-iter1-learnings.md`
 **Interface index:** `plan/archive/the-spine.md`
 **Model roles:** `plan/ai-model-thinking.md` (advisory; not tracked as an AQ)
 **Implementation archive:** v1 code is preserved on `rapid-exploration`; `main`

@@ -2,7 +2,7 @@
 
 **Status:** proposal / open design
 **Last updated:** 2026-12-06
-**Related:** `plan/architecture-iter1.md` (AQ-1, AQ-2, AQ-3, AQ-5, AQ-10)
+**Related:** `plan/archive/architecture-iter1.md` (AQ-1, AQ-2, AQ-3, AQ-5, AQ-10)
 **Implementation archive:** v1 code is preserved on `rapid-exploration`; there
 is no AI implementation on the clean `main` branch yet.
 

@@ -1,7 +1,8 @@
 # Rapid Exploration v1 — Learnings
 
-**Status:** living document
-**Last updated:** 2026-12-06
+**Status:** archived · historical v1 learnings
+**Last updated:** 2026-12-07
+**Still relevant:** real-play/PTY verification, telnet negotiation, prompt-as-partial-line, GMCP leverage, AI side-panel + room cache, read-only safety, scope discipline.
 **Code archive:** v1 implementation is preserved on `rapid-exploration`; `main`
 is the clean rebuild.
 **Baseline commits:** `5c83623` (original main) · `bab3c67` (initial client) ·
@@ -12,7 +13,7 @@ what broke only under real use, and what we intentionally left open. Update it
 as decisions and experiments evolve.
 
 **Related:** architecture questions and threading decisions live in
-`plan/architecture-iter1.md`.
+`plan/archive/architecture-iter1.md`.
 
 ---
 
@@ -349,6 +350,6 @@ Notable transitive stacks:
   experiments.
 - **2026-12-06** — Added third-party dependency review: clean wins, rough edges,
   transitive weight, and dependency-hygiene candidates.
-- **2026-12-06** — Started `plan/architecture-iter1.md` for execution-model and
+- **2026-12-06** — Started `plan/archive/architecture-iter1.md` for execution-model and
   open architecture questions, including the OS-thread vs task-concurrency
   decision.

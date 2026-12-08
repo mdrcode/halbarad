@@ -4,7 +4,7 @@
 **Last updated:** 2026-12-07
 **Canonical sources:** `crates/halbarad-engine/src/lib.rs` for the engine port;
 `src/connection.rs` for the connection port.
-**Related:** `plan/architecture-iter1.md`
+**Related:** `plan/archive/architecture-iter1.md`
 **Renderer design:** `plan/seams.md`
 
 The Spine is a short index to the component seams. The multi-crate layout keeps
@@ -148,4 +148,4 @@ depend on them.
 
 The ports define component boundaries. They do not settle open architecture
 questions such as AQ-1 (thread budget) or AQ-3 (SQLite scheduling). Those remain
-in `plan/architecture-iter1.md`.
+in `plan/archive/architecture-iter1.md`.

@@ -161,5 +161,5 @@ history.
 
 ## Verification
 
-`cargo test --workspace` — 201 tests; `cargo fmt --all -- --check`;
+`cargo test --workspace` — 202 tests; `cargo fmt --all -- --check`;
 `cargo clippy --workspace --all-targets -- -D warnings`; `cargo deny check`.
