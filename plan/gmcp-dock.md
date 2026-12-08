@@ -16,11 +16,28 @@
 | `Group` self conditions | Status row, left after vitals | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
 | `Room.Chars` | Secondary status row, right | `room: {chars}` with compact markers, folding, and combat ordering |
 | `Comm.Channel` | Engine/shell seam only | All advertised channels are enabled; `Comm.Channel.Text` is parsed and delivered to the shell, which deliberately discards it for now |
+| `WONT GMCP` | All GMCP surfaces | Resets GMCP-owned state and emits empty snapshots; the dock blanks naturally |
 | `Group` members | Not surfaced | Members and their fields are decoded and stored |
 | `Char.StatusVars` | Not surfaced | Stored by the engine; no shell action or template yet |
 
 The secondary row remains reserved even when empty. `DockSlot::Status2` controls
 where it sits; `DEFAULT_DOCK_ORDER` preserves the established layout.
+
+## GMCP lifecycle
+
+On `IAC WONT GMCP`, the connection emits `ConnectionEvent::GmcpDisabled`. The
+engine then:
+
+- Marks GMCP not ready and stops keepalive scheduling.
+- Clears character identity, vitals, status vars, room occupants, group state,
+  conditions, channel metadata, and channel enablements.
+- Emits existing empty snapshots (`CharName`, `Vitals`, `Conditions`,
+  `RoomChars`) plus a `gmcp: disabled` status.
+- The shell has no disable-specific branch; empty state renders blank.
+- On the next `WILL GMCP` and `Comm.Channel.List`, channels are enabled again.
+
+`vitals_text` treats an empty `CharVitals` as absent, so a reset does not leave
+dim whitespace behind.
 
 ## Room occupant rules
 
@@ -144,5 +161,5 @@ history.
 
 ## Verification
 
-`cargo test --workspace` — 198 tests; `cargo fmt --all -- --check`;
+`cargo test --workspace` — 202 tests; `cargo fmt --all -- --check`;
 `cargo clippy --workspace --all-targets -- -D warnings`; `cargo deny check`.

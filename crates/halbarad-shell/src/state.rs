@@ -436,6 +436,7 @@ impl ShellState {
         self.display
             .vitals
             .as_ref()
+            .filter(|vitals| !vitals.is_empty())
             .map(|vitals| vitals_label(&self.config.vitals_template, vitals))
     }
 
@@ -652,6 +653,9 @@ fn name_label(template: &str, name: &str) -> String {
 }
 
 fn vitals_label(template: &str, vitals: &CharVitals) -> String {
+    if vitals.is_empty() {
+        return String::new();
+    }
     let mut values = VITALS_FIELDS
         .iter()
         .map(|key| ((*key).to_owned(), String::new()))
@@ -772,6 +776,14 @@ mod tests {
                 &[("conditions", &conditions.labels().join(" "))]
             ),
             "\x1b[2msnared poison hungry\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn empty_vitals_hide_the_status_text() {
+        assert_eq!(
+            vitals_label("{mood} {position}", &CharVitals::default()),
+            ""
         );
     }
 

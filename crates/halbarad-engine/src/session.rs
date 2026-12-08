@@ -225,6 +225,26 @@ impl SessionEngine {
                 self.keepalive_at = None;
                 vec![ShellAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
             }
+            ConnectionEvent::GmcpDisabled => {
+                self.gmcp_ready = false;
+                self.keepalive_at = None;
+                self.gmcp_package = None;
+                self.char_name = None;
+                self.vitals = None;
+                self.status_vars = None;
+                self.room_chars = RoomChars::default();
+                self.group = Group::default();
+                self.conditions = Conditions::default();
+                self.comm_channels.clear();
+                self.comm_enabled.clear();
+                vec![
+                    ShellAction::CharName(CharName::default()),
+                    ShellAction::Vitals(CharVitals::default()),
+                    ShellAction::Conditions(Conditions::default()),
+                    ShellAction::RoomChars(RoomChars::default()),
+                    ShellAction::Status(StatusEvent::Gmcp("disabled".to_owned())),
+                ]
+            }
             ConnectionEvent::Subnegotiation { option, payload } => {
                 self.last_option = Some(option);
                 if option == TelnetOption::Gmcp
@@ -669,6 +689,75 @@ mod tests {
         assert_eq!(
             engine.apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS * 2)),
             [ShellAction::SendGmcp("Core.KeepAlive".to_owned())]
+        );
+    }
+
+    #[test]
+    fn gmcp_disable_blanks_display_state_and_restarts_channels() {
+        let mut engine = SessionEngine::new();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Char.Name {"name":"Helfric"}"#.to_vec(),
+        });
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Char.Vitals {"hp":71,"mood":"wimpy","position":"standing"}"#.to_vec(),
+        });
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Char.StatusVars {"level":15}"#.to_vec(),
+        });
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Room.Chars.Set [{"id":2,"name":"Guard"}]"#.to_vec(),
+        });
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Group.Set [{"id":1,"type":"you","poison":true}]"#.to_vec(),
+        });
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: br#"Comm.Channel.List [{"name":"tells"}]"#.to_vec(),
+            }),
+            [ShellAction::SendGmcp(
+                "Comm.Channel.Enable \"tells\"".to_owned()
+            )]
+        );
+
+        assert_eq!(
+            engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled)),
+            [
+                ShellAction::CharName(CharName::default()),
+                ShellAction::Vitals(CharVitals::default()),
+                ShellAction::Conditions(Conditions::default()),
+                ShellAction::RoomChars(RoomChars::default()),
+                ShellAction::Status(StatusEvent::Gmcp("disabled".to_owned())),
+            ]
+        );
+        assert!(engine.char_name().is_none());
+        assert!(engine.vitals().is_none());
+        assert!(engine.status_vars().is_none());
+        assert!(engine.room_chars().is_empty());
+        assert!(engine.group().is_empty());
+        assert!(engine.comm_channels().is_empty());
+        assert!(engine.gmcp_package().is_none());
+        assert!(
+            engine
+                .apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS))
+                .is_empty()
+        );
+
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: br#"Comm.Channel.List [{"name":"tells"}]"#.to_vec(),
+            }),
+            [ShellAction::SendGmcp(
+                "Comm.Channel.Enable \"tells\"".to_owned()
+            )]
         );
     }
 

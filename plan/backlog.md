@@ -49,7 +49,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-037 | Input macros | queued | P2 | B-030 | Expand configured macros before compound splitting and engine submission. |
 | B-038 | Configurable keymaps | queued | P2 | B-031 | Data-driven bindings for edit, history, submit, and navigation actions. |
 | B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |
-| B-040 | GMCP disable lifecycle | queued | P2 | B-028 | Handle `WONT GMCP`: clear engine readiness/timers and stop no-op liveness sends. |
+| B-040 | GMCP disable lifecycle | done | P2 | B-028 | `WONT GMCP` emits `GmcpDisabled`; engine stops keepalive, clears GMCP-owned state and channel enablements, and emits empty snapshots so the dock blanks naturally. Re-enable re-handshakes and re-enables channels. |
 | B-041 | GMCP `Comm.Channel` | done | P2 | B-028 | Advertises/decodes `Comm.Channel` and enables all advertised channels. `Comm.Channel.Text` is parsed but deliberately not rendered; a live duplicate-output check precedes any chat surface. See [GMCP dock plan](gmcp-dock.md#commchannel). |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |

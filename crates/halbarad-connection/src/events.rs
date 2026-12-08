@@ -31,6 +31,8 @@ pub enum ConnectionEvent {
     Echo { enabled: bool, sga: bool },
     /// GMCP negotiation completed and the handshake was sent.
     GmcpReady,
+    /// The peer disabled GMCP.
+    GmcpDisabled,
     /// CHARSET negotiation selected a text encoding.
     Charset(CharacterEncoding),
     /// Transport/session status suitable for the HUD.

@@ -28,6 +28,8 @@ pub enum TelnetEvent {
     Compression { enabled: bool, option: TelnetOption },
     /// GMCP negotiation completed and the client handshake was sent.
     GmcpReady,
+    /// GMCP was disabled by the peer.
+    GmcpDisabled,
     /// Protocol-level error surfaced by a session layer.
     Error(String),
     /// Bytes the session wants written back to the peer.

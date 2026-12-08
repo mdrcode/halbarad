@@ -307,6 +307,9 @@ impl TelnetSession {
                 if was_enabled && option == TelnetOption::SuppressGoAhead {
                     self.emit_echo_mode(events);
                 }
+                if was_enabled && option == TelnetOption::Gmcp {
+                    events.push(TelnetEvent::GmcpDisabled);
+                }
                 if matches!(option, TelnetOption::Mccp2 | TelnetOption::Mccp3) {
                     self.stop_compression(option, events);
                 }
@@ -708,6 +711,27 @@ mod tests {
                 .as_bytes(),
                 b"Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room.Chars 1\",\"Group 1\",\"Comm.Channel 1\"]"
             ]
+        );
+    }
+
+    #[test]
+    fn disables_remote_gmcp_on_wont() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        assert!(
+            session
+                .feed(&[255, 251, 201])
+                .contains(&TelnetEvent::GmcpReady)
+        );
+
+        let events = session.feed(&[255, 252, 201]); // IAC WONT GMCP
+        assert!(events.contains(&TelnetEvent::GmcpDisabled));
+        assert!(!session.remote_enabled().contains(&TelnetOption::Gmcp));
+        assert!(session.feed(&[255, 252, 201]).is_empty());
+
+        assert!(
+            session
+                .feed(&[255, 251, 201])
+                .contains(&TelnetEvent::GmcpReady)
         );
     }
 

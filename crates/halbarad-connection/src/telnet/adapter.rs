@@ -93,6 +93,9 @@ impl TelnetConnection {
                 TelnetEvent::GmcpReady => {
                     self.events.push_back(ConnectionEvent::GmcpReady);
                 }
+                TelnetEvent::GmcpDisabled => {
+                    self.events.push_back(ConnectionEvent::GmcpDisabled);
+                }
                 TelnetEvent::Charset { encoding } => {
                     self.encoding = encoding;
                     self.events.push_back(ConnectionEvent::Charset(encoding));
@@ -266,6 +269,20 @@ impl MudConnection for TelnetConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn forwards_gmcp_disabled() {
+        let mut connection = TelnetConnection::new();
+        connection
+            .handle_events(vec![TelnetEvent::GmcpDisabled])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ConnectionEvent::GmcpDisabled)
+        );
+    }
 
     #[tokio::test]
     async fn ga_flushes_partial_line_and_emits_ready() {
