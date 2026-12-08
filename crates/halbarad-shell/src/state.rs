@@ -695,6 +695,12 @@ fn room_chars_label(template: &str, chars: &RoomChars) -> String {
     expand_template(template, &[("chars", &names.join(", "))])
 }
 
+fn mud_label(name: &str) -> &str {
+    name.split_once(" - ")
+        .map_or(name, |(short, _)| short)
+        .trim()
+}
+
 fn title_label(
     template: &str,
     chars: &RoomChars,
@@ -711,6 +717,7 @@ fn title_label(
     } else {
         format!("[{attackers}{combat}] ")
     };
+    let mud = mud.map(mud_label);
     let mud_suffix = mud.map(|mud| format!(" - {mud}")).unwrap_or_default();
     let mud = mud.unwrap_or("");
     let name_suffix = name.map(|name| format!(" - {name}")).unwrap_or_default();
@@ -974,6 +981,16 @@ mod tests {
                 template,
                 &RoomChars::default(),
                 Some("MUME"),
+                Some("Aragorn"),
+                None
+            ),
+            "Halbarad - MUME - Aragorn"
+        );
+        assert_eq!(
+            title_label(
+                template,
+                &RoomChars::default(),
+                Some("MUME - Multi-Users in Middle-earth"),
                 Some("Aragorn"),
                 None
             ),
