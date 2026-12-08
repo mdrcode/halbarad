@@ -158,6 +158,12 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
                         .windows(b"Core.Supports.Set".len())
                         .any(|w| w == b"Core.Supports.Set")
                     {
+                        socket
+                            .write_all(&[
+                                255, 250, 70, 1, b'N', b'A', b'M', b'E', 2, b'M', b'U', b'M', b'E',
+                                255, 240,
+                            ])
+                            .unwrap();
                         let name =
                             b"Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}";
                         socket.write_all(&[255, 250, 201]).unwrap();
@@ -171,7 +177,7 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(room_chars).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
-                        let vitals = b"Char.Vitals {\"hp\":71,\"maxhp\":100,\"mana\":90,\"maxmana\":100,\"mp\":121,\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}";
+                        let vitals = b"Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}";
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(vitals).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
@@ -207,6 +213,9 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("room: \u{f04fe}snake \u{f0787}YOU, Guard H"))?;
+    terminal.wait_until(|screen| {
+        screen.title() == "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine Warm Tired]"
+    })?;
     terminal.wait_until(|screen| screen.row_text(22).contains("wimpy"))?;
     terminal.wait_until(|screen| screen.row_text(22).contains("poison"))?;
     let text = terminal.screen().full_text();

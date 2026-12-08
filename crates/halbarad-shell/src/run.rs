@@ -63,6 +63,7 @@ where
             state.push_text(&banner)?;
 
             let result = run_loop(&mut state, &mut engine, &mut connection).await;
+            let _ = state.reset_title();
 
             let remaining = state.display.stream.finish();
             if !remaining.is_empty() {

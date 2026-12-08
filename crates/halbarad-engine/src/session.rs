@@ -342,8 +342,22 @@ impl SessionEngine {
                 if option == TelnetOption::Mssp {
                     if let Some(message) = mssp::parse(&payload) {
                         let count = message.variables.len();
+                        let name = message
+                            .get("NAME")
+                            .and_then(|values| {
+                                values
+                                    .iter()
+                                    .map(|value| value.trim())
+                                    .find(|v| !v.is_empty())
+                            })
+                            .map(str::to_owned);
                         self.mssp = Some(message);
-                        return vec![ShellAction::Status(StatusEvent::Mssp { variables: count })];
+                        let mut actions = Vec::new();
+                        if let Some(name) = name {
+                            actions.push(ShellAction::MudName(name));
+                        }
+                        actions.push(ShellAction::Status(StatusEvent::Mssp { variables: count }));
+                        return actions;
                     }
                     return vec![ShellAction::Status(StatusEvent::MsspMalformed)];
                 }
@@ -1028,20 +1042,24 @@ mod tests {
             b'M',
             b'E',
             mssp::VAL,
-            b'H',
-            b'a',
-            b'l',
+            b'M',
+            b'U',
+            b'M',
+            b'E',
         ];
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Subnegotiation {
                 option: TelnetOption::Mssp,
                 payload: mssp_payload.to_vec(),
             }),
-            [ShellAction::Status(StatusEvent::Mssp { variables: 1 })]
+            [
+                ShellAction::MudName("MUME".to_owned()),
+                ShellAction::Status(StatusEvent::Mssp { variables: 1 })
+            ]
         );
         assert_eq!(
             engine.mssp().and_then(|mssp| mssp.get("NAME")),
-            Some(["Hal".to_owned()].as_slice())
+            Some(["MUME".to_owned()].as_slice())
         );
 
         let msdp_payload = [

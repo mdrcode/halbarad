@@ -27,6 +27,18 @@ pub struct ShellConfig {
     pub room_chars_template: String,
     /// Template for the completion carousel. Empty hides it.
     pub completion_template: String,
+    /// Window title template. `{threat}` is a bracket-prefixed attacker list
+    /// while under attack; `{attackers}` is the comma-separated names,
+    /// `{combat}` is the combat marker, `{attacker_count}` is the count,
+    /// `{mud}` is the MSSP server name and `{mud_suffix}` is `" - name"` when
+    /// known. `{name}` is the GMCP character name, `{name_suffix}` is
+    /// `" - name"` when known, and `{vitals}` / `{vitals_suffix}` carry HP,
+    /// mana, and moves, preferring the descriptive MUME strings when present
+    /// (shown bare, e.g. `Fine Warm Tired`).
+    /// Individual `{hp}`, `{hp-string}`, `{maxhp}`, `{mana}`, `{mana-string}`,
+    /// `{maxmana}`, `{moves}`, `{mp-string}`, and `{maxmoves}` values are also
+    /// available.
+    pub title_template: String,
     /// Ordered live-dock sections below the stream/help area.
     pub dock_order: Vec<DockSlot>,
     /// Delimiter used to split compound input; defaults to `;`.
@@ -54,6 +66,7 @@ impl Default for ShellConfig {
             conditions_template: "\x1b[2m{conditions}\x1b[0m".to_owned(),
             room_chars_template: "\x1b[2mroom: {chars}\x1b[0m".to_owned(),
             completion_template: "\x1b[2m{completion}\x1b[0m".to_owned(),
+            title_template: "{threat}Halbarad{mud_suffix}{name_suffix}{vitals_suffix}".to_owned(),
             dock_order: DEFAULT_DOCK_ORDER.to_vec(),
             compound_delimiter: ';',
             completions: ["/password", "/prompt-echo", "/quit"]
@@ -132,6 +145,10 @@ mod tests {
         assert!(config.conditions_template.contains("{conditions}"));
         assert!(config.room_chars_template.contains("{chars}"));
         assert!(config.completion_template.contains("{completion}"));
+        assert!(config.title_template.contains("{threat}"));
+        assert!(config.title_template.contains("{mud_suffix}"));
+        assert!(config.title_template.contains("{name_suffix}"));
+        assert!(config.title_template.contains("{vitals_suffix}"));
         assert_eq!(config.dock_order, DEFAULT_DOCK_ORDER);
     }
 }

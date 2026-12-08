@@ -87,6 +87,12 @@ impl<T: Terminal> PinnedRenderer<T> {
         self.size
     }
 
+    /// Set the terminal window title.
+    pub fn set_title(&mut self, title: &str) -> Result<(), PinnedError<T::Error>> {
+        self.terminal.set_title(title)?;
+        Ok(())
+    }
+
     /// Re-read terminal size and redraw the dock at the new bottom.
     ///
     /// Terminal-owned history above the dock is not rewritten or reflowed. The
@@ -465,6 +471,15 @@ mod tests {
             renderer.terminal.take(),
             frame("\x1b[10;1H\x1b[0J\x1b[2;1Htwo\x1b[10;1H\x1b[0Jdock")
         );
+    }
+
+    #[test]
+    fn sets_a_sanitized_window_title() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        renderer.terminal.take();
+
+        renderer.set_title("Halbarad \u{2694}\x07\x1b").unwrap();
+        assert_eq!(renderer.terminal.take(), "\x1b]0;Halbarad \u{2694}\x07");
     }
 
     #[test]

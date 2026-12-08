@@ -48,6 +48,8 @@ pub enum ShellAction {
     SendGmcp(String),
     /// One display-relevant GMCP snapshot.
     Gmcp(GmcpView),
+    /// The MUD's own name from MSSP `NAME`.
+    MudName(String),
     /// One channel message from GMCP.
     CommText(CommText),
     Status(StatusEvent),

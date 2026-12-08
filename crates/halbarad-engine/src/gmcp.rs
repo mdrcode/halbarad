@@ -315,8 +315,18 @@ pub struct CharVitals {
 
 impl CharVitals {
     /// Apply a partial `Char.Vitals` update. MUME sends only changed fields
-    /// after the initial full snapshot; explicit nulls clear values.
+    /// after the initial full snapshot; explicit nulls clear values. A numeric
+    /// update without its description clears a stale description.
     pub fn merge(&mut self, update: CharVitals) {
+        for (value, description) in [
+            ("hp", "hp-string"),
+            ("mana", "mana-string"),
+            ("mp", "mp-string"),
+        ] {
+            if update.fields.contains_key(value) && !update.fields.contains_key(description) {
+                self.fields.remove(description);
+            }
+        }
         self.fields.extend(update.fields);
     }
 
@@ -696,5 +706,19 @@ mod tests {
         );
         assert_eq!(vitals.get("mp"), Some(&VitalsValue::Number(120)));
         assert_eq!(vitals.get("weather"), Some(&VitalsValue::Null));
+    }
+
+    #[test]
+    fn clears_descriptions_when_numeric_vitals_change() {
+        let mut vitals =
+            parse_char_vitals(r#"{"hp":71,"hp-string":"Fine","mana":90,"mp":121}"#).unwrap();
+        vitals.merge(parse_char_vitals(r#"{"hp":72}"#).unwrap());
+        assert_eq!(vitals.get("hp"), Some(&VitalsValue::Number(72)));
+        assert_eq!(vitals.get("hp-string"), None);
+        assert_eq!(
+            vitals.get("mana"),
+            Some(&VitalsValue::Number(90)),
+            "unrelated values survive"
+        );
     }
 }

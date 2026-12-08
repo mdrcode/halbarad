@@ -48,6 +48,8 @@ pub(super) struct DisplayState {
     busy_frame: usize,
     busy_ticks: u8,
     gmcp: GmcpView,
+    mud_name: Option<String>,
+    title: Option<String>,
     last_transcript_blank: bool,
 }
 
@@ -61,7 +63,7 @@ pub(super) struct ShellState {
 
 impl ShellState {
     pub(super) fn new(endpoint: &str, config: ShellConfig) -> Result<Self, Box<dyn Error>> {
-        Ok(Self {
+        let mut state = Self {
             endpoint: endpoint.to_owned(),
             input: InputState {
                 composer: Composer::new(),
@@ -81,11 +83,15 @@ impl ShellState {
                 busy_frame: 0,
                 busy_ticks: 0,
                 gmcp: GmcpView::default(),
+                mud_name: None,
+                title: None,
                 last_transcript_blank: false,
             },
             pending_gmcp: Vec::new(),
             config,
-        })
+        };
+        state.refresh_title()?;
+        Ok(state)
     }
 
     pub(super) fn apply(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
@@ -135,7 +141,14 @@ impl ShellState {
                     self.push_history_lines(remaining)?;
                 }
             }
-            ShellAction::Gmcp(view) => self.display.gmcp = view,
+            ShellAction::Gmcp(view) => {
+                self.display.gmcp = view;
+                self.refresh_title()?;
+            }
+            ShellAction::MudName(name) => {
+                self.display.mud_name = Some(name);
+                self.refresh_title()?;
+            }
             // Parsed for a future chat surface; never write channel text to the
             // transcript implicitly.
             ShellAction::CommText(_) => {}
@@ -386,6 +399,46 @@ impl ShellState {
 
     pub(super) fn take_gmcp(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending_gmcp)
+    }
+
+    fn title_text(&self) -> String {
+        let name = self
+            .display
+            .gmcp
+            .char_name
+            .as_ref()
+            .and_then(|name| name.label());
+        title_label(
+            &self.config.title_template,
+            &self.display.gmcp.room_chars,
+            self.display.mud_name.as_deref(),
+            name,
+            self.display.gmcp.vitals.as_ref(),
+        )
+    }
+
+    fn refresh_title(&mut self) -> Result<(), Box<dyn Error>> {
+        let title = self.title_text();
+        if self.display.title.as_deref() != Some(title.as_str()) {
+            self.display.renderer.set_title(&title)?;
+            self.display.title = Some(title);
+        }
+        Ok(())
+    }
+
+    pub(super) fn reset_title(&mut self) -> Result<(), Box<dyn Error>> {
+        let title = title_label(
+            &self.config.title_template,
+            &RoomChars::default(),
+            None,
+            None,
+            None,
+        );
+        if self.display.title.as_deref() != Some(title.as_str()) {
+            self.display.renderer.set_title(&title)?;
+            self.display.title = Some(title);
+        }
+        Ok(())
     }
 
     fn name_text(&self) -> Option<String> {
@@ -642,6 +695,124 @@ fn room_chars_label(template: &str, chars: &RoomChars) -> String {
     expand_template(template, &[("chars", &names.join(", "))])
 }
 
+fn title_label(
+    template: &str,
+    chars: &RoomChars,
+    mud: Option<&str>,
+    name: Option<&str>,
+    vitals: Option<&CharVitals>,
+) -> String {
+    let attackers = attacker_names(chars);
+    let attacker_count = attackers.len().to_string();
+    let attackers = attackers.join(", ");
+    let combat = if attackers.is_empty() { "" } else { " ⚔YOU" };
+    let threat = if attackers.is_empty() {
+        String::new()
+    } else {
+        format!("[{attackers}{combat}] ")
+    };
+    let mud_suffix = mud.map(|mud| format!(" - {mud}")).unwrap_or_default();
+    let mud = mud.unwrap_or("");
+    let name_suffix = name.map(|name| format!(" - {name}")).unwrap_or_default();
+    let name = name.unwrap_or("");
+    let hp = vital_value(vitals, "hp");
+    let hp_string = vital_value(vitals, "hp-string");
+    let maxhp = vital_value(vitals, "maxhp");
+    let mana = vital_value(vitals, "mana");
+    let mana_string = vital_value(vitals, "mana-string");
+    let maxmana = vital_value(vitals, "maxmana");
+    let moves = vital_value(vitals, "mp");
+    let moves_string = vital_value(vitals, "mp-string");
+    let maxmoves = vital_value(vitals, "maxmp");
+    let vitals = [
+        vital_summary("HP", hp_string.as_deref(), hp.as_deref(), maxhp.as_deref()),
+        vital_summary(
+            "Mana",
+            mana_string.as_deref(),
+            mana.as_deref(),
+            maxmana.as_deref(),
+        ),
+        vital_summary(
+            "Moves",
+            moves_string.as_deref(),
+            moves.as_deref(),
+            maxmoves.as_deref(),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
+    let vitals_suffix = if vitals.is_empty() {
+        String::new()
+    } else {
+        format!(" [{vitals}]")
+    };
+    expand_template(
+        template,
+        &[
+            ("threat", &threat),
+            ("combat", combat),
+            ("attackers", &attackers),
+            ("attacker_count", &attacker_count),
+            ("mud", mud),
+            ("mud_suffix", &mud_suffix),
+            ("name", name),
+            ("name_suffix", &name_suffix),
+            ("hp", hp.as_deref().unwrap_or("")),
+            ("hp-string", hp_string.as_deref().unwrap_or("")),
+            ("maxhp", maxhp.as_deref().unwrap_or("")),
+            ("mana", mana.as_deref().unwrap_or("")),
+            ("mana-string", mana_string.as_deref().unwrap_or("")),
+            ("maxmana", maxmana.as_deref().unwrap_or("")),
+            ("moves", moves.as_deref().unwrap_or("")),
+            ("mp-string", moves_string.as_deref().unwrap_or("")),
+            ("maxmoves", maxmoves.as_deref().unwrap_or("")),
+            ("vitals", &vitals),
+            ("vitals_suffix", &vitals_suffix),
+        ],
+    )
+}
+
+fn vital_value(vitals: Option<&CharVitals>, key: &str) -> Option<String> {
+    vitals
+        .and_then(|vitals| vitals.get(key))
+        .map(ToString::to_string)
+        .filter(|value| !value.is_empty())
+}
+
+fn vital_summary(
+    label: &str,
+    description: Option<&str>,
+    current: Option<&str>,
+    max: Option<&str>,
+) -> Option<String> {
+    if let Some(description) = description {
+        return Some(description.to_owned());
+    }
+    let current = current?;
+    Some(match max {
+        Some(max) => format!("{label} {current}/{max}"),
+        None => format!("{label} {current}"),
+    })
+}
+
+fn attacker_names(chars: &RoomChars) -> Vec<&str> {
+    chars
+        .iter()
+        .filter_map(|(_, character)| {
+            let RoomValue::Text(name) = character.get("name")? else {
+                return None;
+            };
+            matches!(
+                character.get("fighting"),
+                Some(RoomValue::Text(target)) if target == "you"
+            )
+            .then_some(name.as_str())
+        })
+        .collect()
+}
+
 fn has_flag(character: &halbarad_engine::RoomChar, flag: &str) -> bool {
     matches!(
         character.get("flags"),
@@ -751,6 +922,96 @@ mod tests {
             name_label("\x1b[2m{name}\x1b[0m", "Helfric"),
             "\x1b[2mHelfric\x1b[0m"
         );
+    }
+
+    #[test]
+    fn title_labels_include_threat_mud_character_and_vitals() {
+        let chars = halbarad_engine::gmcp::parse_room_chars_set(
+            r#"[{"id":2,"name":"wolf","fighting":"you"},{"id":3,"name":"snake","fighting":"you"}]"#,
+        )
+        .unwrap();
+        let vitals = halbarad_engine::gmcp::parse_char_vitals(
+            r#"{"hp":71,"maxhp":100,"mana":90,"maxmana":100,"mp":121,"maxmp":121}"#,
+        )
+        .unwrap();
+        let template = "{threat}Halbarad{mud_suffix}{name_suffix}{vitals_suffix}";
+        assert_eq!(
+            title_label(
+                template,
+                &chars,
+                Some("MUME"),
+                Some("Aragorn"),
+                Some(&vitals)
+            ),
+            "[wolf, snake ⚔YOU] Halbarad - MUME - Aragorn [HP 71/100 Mana 90/100 Moves 121/121]"
+        );
+        let descriptive = halbarad_engine::gmcp::parse_char_vitals(
+            r#"{"hp":71,"hp-string":"Fine","maxhp":100,"mana":90,"mana-string":"Warm","maxmana":100,"mp":121,"mp-string":"Tired","maxmp":121}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            title_label(
+                template,
+                &chars,
+                Some("MUME"),
+                Some("Aragorn"),
+                Some(&descriptive)
+            ),
+            "[wolf, snake ⚔YOU] Halbarad - MUME - Aragorn [Fine Warm Tired]"
+        );
+        assert_eq!(
+            title_label(
+                "{hp-string} {mana-string} {mp-string}",
+                &RoomChars::default(),
+                None,
+                None,
+                Some(&descriptive)
+            ),
+            "Fine Warm Tired"
+        );
+        assert_eq!(
+            title_label(
+                template,
+                &RoomChars::default(),
+                Some("MUME"),
+                Some("Aragorn"),
+                None
+            ),
+            "Halbarad - MUME - Aragorn"
+        );
+        assert_eq!(
+            title_label(template, &RoomChars::default(), None, None, None),
+            "Halbarad"
+        );
+        assert_eq!(
+            title_label(
+                "{attackers} ({attacker_count}) {mud}",
+                &chars,
+                Some("MUME"),
+                None,
+                None
+            ),
+            "wolf, snake (2) MUME"
+        );
+        assert_eq!(
+            title_label(
+                "{hp}/{maxhp} {mana}/{maxmana} {moves}/{maxmoves}",
+                &RoomChars::default(),
+                None,
+                None,
+                Some(&vitals)
+            ),
+            "71/100 90/100 121/121"
+        );
+    }
+
+    #[test]
+    fn collects_names_of_room_characters_fighting_you() {
+        let chars = halbarad_engine::gmcp::parse_room_chars_set(
+            r#"[{"id":1,"name":"a"},{"id":2,"name":"b","fighting":"you"},{"id":3,"name":"c","fighting":"you"},{"id":4,"name":"d","fighting":2}]"#,
+        )
+        .unwrap();
+        assert_eq!(attacker_names(&chars), ["b", "c"]);
     }
 
     #[test]
