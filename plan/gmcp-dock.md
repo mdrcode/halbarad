@@ -11,7 +11,7 @@
 
 | GMCP source | Dock surface | Current behavior |
 |---|---|---|
-| `Char.Name` | Top rule, right | `{name}` template, dim by default |
+| `Char.Name` | Decoded only | Hidden by default; set `name_template` to re-enable the top-right name |
 | `Char.Vitals` | Status row, left | `{mood} {position}` template; all decoded vitals fields are available to the template |
 | `Group` self conditions | Status row, left after vitals | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
 | `Room.Chars` | Secondary status row, right | `room: {chars}` with compact markers, folding, and combat ordering |
@@ -161,5 +161,5 @@ history.
 
 ## Verification
 
-`cargo test --workspace` — 202 tests; `cargo fmt --all -- --check`;
+`cargo test --workspace` — 201 tests; `cargo fmt --all -- --check`;
 `cargo clippy --workspace --all-targets -- -D warnings`; `cargo deny check`.

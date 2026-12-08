@@ -459,7 +459,12 @@ impl ShellState {
         let frames = &self.config.busy_frames;
         frames
             .get(self.display.busy_frame % frames.len().max(1))
-            .map(|frame| right_align(frame, self.config.busy_width))
+            .map(|frame| {
+                format!(
+                    "\x1b[2m{}\x1b[0m",
+                    right_align(frame, self.config.busy_width)
+                )
+            })
     }
 
     pub(super) fn compose(&mut self) -> DockView {
@@ -480,12 +485,23 @@ impl ShellState {
         } else {
             self.input.composer.render(&leader, width)
         };
-        let completion = self.input.completion.as_ref().map(completion_line);
+        let completion = self
+            .input
+            .completion
+            .as_ref()
+            .map(completion_line)
+            .map(|line| expand_template(&self.config.completion_template, &[("completion", &line)]))
+            .filter(|line| !line.is_empty());
         let status = self.status_text();
         let top = &self.config.chrome.top;
         let top_center = self.expand(&top.center);
         let mut top_right = self.expand(&top.right);
-        if let Some(name) = self.name_text() {
+        if let Some(completion) = completion.as_deref() {
+            if !top_right.is_empty() {
+                top_right.push(' ');
+            }
+            top_right.push_str(completion);
+        } else if let Some(name) = self.name_text() {
             if !top_right.is_empty() {
                 top_right.push(' ');
             }
@@ -539,7 +555,6 @@ impl ShellState {
             DockContent {
                 stream_partial: self.display.stream.partial(),
                 help: &mut self.display.help,
-                completion: completion.as_deref(),
                 composer,
                 order: &self.config.dock_order,
                 status2: Some(&status2),

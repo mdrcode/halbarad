@@ -194,6 +194,6 @@ error.
 
 ## Verification
 
-Current baseline: `cargo test --workspace` — 202 tests; fmt, clippy, and deny
+Current baseline: `cargo test --workspace` — 201 tests; fmt, clippy, and deny
 clean. Each follow-up must keep the full suite green and add focused tests at the
 touched seam.

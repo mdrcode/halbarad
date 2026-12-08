@@ -181,7 +181,8 @@ Implemented:
 - Input completion: shell-supplied local commands plus history words; candidate
   words shorter than three graphemes are skipped, while one-character prefixes
   are allowed. Tab falls back to history only when the composer is empty.
-  Tab starts/cycles, Esc cancels, and candidates render above the composer.
+  Tab starts/cycles, Esc cancels, and candidates render right-aligned in the
+  top chrome without adding a dock row, using the muted completion template.
   Secret and character modes do not complete.
 - Grapheme-aware editing and display: cursor movement, deletion, selection,
   masking, width, truncation, and wrapping operate on extended grapheme
@@ -488,7 +489,7 @@ deferred until the simple spike proves where it breaks.
   grapheme-aware; whole-cluster width fixes emoji sequences, variation
   selectors, skin tones, ZWJ families, and flags.
 - **2026-12-07** — Added input completion: local commands and history words,
-  Tab cycling, Esc cancellation, and a dock candidate row.
+  Tab cycling, Esc cancellation, and a top-chrome candidate carousel.
 - **2026-12-07** — Added GMCP Core liveness: negotiation-ready event,
   `Core.KeepAlive`, and typed `Char` chrome.
 - **2026-12-07** — Removed GMCP RTT ping: MUME replies on its game-loop tick, so

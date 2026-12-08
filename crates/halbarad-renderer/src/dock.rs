@@ -51,7 +51,6 @@ impl Default for DockChrome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockSlot {
     Chrome1,
-    Completion,
     Input,
     Chrome2,
     Status1,
@@ -61,7 +60,6 @@ pub enum DockSlot {
 /// Default dock order; preserves the established layout.
 pub const DEFAULT_DOCK_ORDER: &[DockSlot] = &[
     DockSlot::Chrome1,
-    DockSlot::Completion,
     DockSlot::Input,
     DockSlot::Chrome2,
     DockSlot::Status1,
@@ -72,7 +70,6 @@ pub const DEFAULT_DOCK_ORDER: &[DockSlot] = &[
 pub struct DockContent<'a> {
     pub stream_partial: &'a str,
     pub help: &'a mut HelpPane,
-    pub completion: Option<&'a str>,
     pub composer: ComposerView,
     pub order: &'a [DockSlot],
     pub status2: Option<&'a str>,
@@ -100,10 +97,6 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
         wrap_to_width(content.stream_partial, width)
     };
     let rule = render_rule(width, &content.chrome.top);
-    let completion_rows = content
-        .completion
-        .map(|line| wrap_to_width(line, width))
-        .unwrap_or_default();
     let bottom_rule = content
         .chrome
         .bottom
@@ -121,7 +114,6 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
     );
     let slot_rows = |slot: DockSlot| match slot {
         DockSlot::Chrome1 => 1,
-        DockSlot::Completion => completion_rows.len(),
         DockSlot::Input => content.composer.lines.len(),
         DockSlot::Chrome2 => usize::from(bottom_rule.is_some()),
         DockSlot::Status1 => 1,
@@ -146,9 +138,6 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
             DockSlot::Chrome1 => {
                 chrome1_line = Some(lines.len());
                 lines.push(rule.clone());
-            }
-            DockSlot::Completion => {
-                lines.extend(completion_rows.iter().cloned());
             }
             DockSlot::Input => {
                 if input_line.is_none() {
@@ -306,7 +295,6 @@ mod tests {
             DockContent {
                 stream_partial: "tail",
                 help: &mut help,
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "",
@@ -329,31 +317,6 @@ mod tests {
     }
 
     #[test]
-    fn completion_sits_above_composer_and_shifts_cursor() {
-        let mut help = HelpPane::new(Vec::new());
-        let view = render_dock(
-            40,
-            10,
-            DockContent {
-                stream_partial: "",
-                help: &mut help,
-                completion: Some("look  loot"),
-                composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
-                status_left: "",
-                status2: None,
-                status: "ready",
-                character_mode: false,
-                chrome: chrome("server>"),
-            },
-        );
-        assert!(view.lines[0].starts_with("server> "));
-        assert_eq!(view.lines[1], "look  loot");
-        assert_eq!(view.lines[2], "input");
-        assert_eq!(view.cursor, LiveCursor { row: 2, col: 5 });
-    }
-
-    #[test]
     fn rule_style_applies_to_fill_not_labels() {
         let mut help = HelpPane::new(Vec::new());
         let view = render_dock(
@@ -362,7 +325,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut help,
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "",
@@ -393,7 +355,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "HP 71/100",
@@ -414,7 +375,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
-                completion: Some("look"),
                 composer: composer(),
                 order: &[
                     DockSlot::Chrome1,
@@ -449,7 +409,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "poison",
@@ -471,7 +430,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "poison",
@@ -497,7 +455,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut help,
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "",
@@ -533,7 +490,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut help,
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "",
@@ -568,7 +524,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut help,
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "",
@@ -602,7 +557,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut help,
-                completion: None,
                 composer: composer(),
                 order: DEFAULT_DOCK_ORDER,
                 status_left: "",
@@ -624,7 +578,6 @@ mod tests {
             DockContent {
                 stream_partial: "",
                 help: &mut help,
-                completion: None,
                 composer: ComposerView {
                     lines: Vec::new(),
                     cursor: LiveCursor { row: 0, col: 0 },

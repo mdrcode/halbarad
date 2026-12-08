@@ -132,7 +132,7 @@ fn tab_completes_local_commands() -> termlens::Result<()> {
 }
 
 #[test]
-fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
+fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens::Result<()> {
     use std::io::{ErrorKind, Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -206,13 +206,12 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.wait_until(|screen| screen.contains("Helfric"))?;
     terminal.wait_until(|screen| screen.contains("room: \u{f04fe}snake \u{f0787}YOU, Guard H"))?;
     terminal.wait_until(|screen| screen.row_text(22).contains("wimpy"))?;
     terminal.wait_until(|screen| screen.row_text(22).contains("poison"))?;
     let text = terminal.screen().full_text();
     let status_row = terminal.screen().row_text(22);
-    assert!(text.contains("Helfric"));
+    assert!(!text.contains("Helfric"));
     assert!(text.contains("standing"));
     assert!(status_row.starts_with("wimpy"));
     assert!(status_row.contains("wimpy standing poison"));

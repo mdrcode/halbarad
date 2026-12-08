@@ -16,7 +16,8 @@ pub struct ShellConfig {
     pub busy_frames: Vec<String>,
     /// Fixed display width reserved for the busy indicator.
     pub busy_width: usize,
-    /// Template for the GMCP character name. Empty hides it.
+    /// Template for the GMCP character name. Empty hides it; set to
+    /// `"\x1b[2m{name}\x1b[0m"` to re-enable the top-right name.
     pub name_template: String,
     /// Template for the GMCP vitals HUD. Empty hides it.
     pub vitals_template: String,
@@ -24,6 +25,8 @@ pub struct ShellConfig {
     pub conditions_template: String,
     /// Template for the current room occupants. Empty hides the row.
     pub room_chars_template: String,
+    /// Template for the completion carousel. Empty hides it.
+    pub completion_template: String,
     /// Ordered live-dock sections below the stream/help area.
     pub dock_order: Vec<DockSlot>,
     /// Delimiter used to split compound input; defaults to `;`.
@@ -46,10 +49,11 @@ impl Default for ShellConfig {
                 .map(str::to_owned)
                 .collect(),
             busy_width: 4,
-            name_template: "\x1b[2m{name}\x1b[0m".to_owned(),
+            name_template: String::new(),
             vitals_template: "\x1b[2m{mood} {position}\x1b[0m".to_owned(),
             conditions_template: "\x1b[2m{conditions}\x1b[0m".to_owned(),
             room_chars_template: "\x1b[2mroom: {chars}\x1b[0m".to_owned(),
+            completion_template: "\x1b[2m{completion}\x1b[0m".to_owned(),
             dock_order: DEFAULT_DOCK_ORDER.to_vec(),
             compound_delimiter: ';',
             completions: ["/password", "/prompt-echo", "/quit"]
@@ -124,9 +128,10 @@ mod tests {
         let config = ShellConfig::default();
         assert!(config.status.contains("{status}"));
         assert!(config.banner.contains("{endpoint}"));
-        assert!(config.name_template.contains("{name}"));
+        assert!(config.name_template.is_empty());
         assert!(config.conditions_template.contains("{conditions}"));
         assert!(config.room_chars_template.contains("{chars}"));
+        assert!(config.completion_template.contains("{completion}"));
         assert_eq!(config.dock_order, DEFAULT_DOCK_ORDER);
     }
 }
