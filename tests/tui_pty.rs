@@ -167,8 +167,7 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(group).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
-                        let room_chars =
-                            b"Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]}]";
+                        let room_chars = b"Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"}]";
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(room_chars).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
@@ -203,7 +202,7 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("Helfric"))?;
-    terminal.wait_until(|screen| screen.contains("Here: Guard [hidden]"))?;
+    terminal.wait_until(|screen| screen.contains("room: \u{f04fe}snake \u{f0787}YOU, Guard H"))?;
     terminal.wait_until(|screen| screen.row_text(22).contains("wimpy"))?;
     terminal.wait_until(|screen| screen.row_text(22).contains("poison"))?;
     let text = terminal.screen().full_text();
@@ -216,7 +215,7 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
         terminal
             .screen()
             .row_text(23)
-            .contains("Here: Guard [hidden]")
+            .contains("room: \u{f04fe}snake \u{f0787}YOU, Guard H")
     );
 
     terminal.send_str("/quit")?;

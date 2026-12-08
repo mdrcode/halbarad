@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::error::Error;
 
 use halbarad_input::{
@@ -536,6 +537,7 @@ impl ShellState {
                 help: &mut self.display.help,
                 completion: completion.as_deref(),
                 composer,
+                order: &self.config.dock_order,
                 status2: Some(&status2),
                 status_left: &status_left,
                 status: &status,
@@ -555,27 +557,83 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     line
 }
 
+const HIDDEN_MARKER: char = 'H';
+const TARGET_MARKER: char = '\u{f04fe}';
+const FIGHTING_MARKER: char = '\u{f0787}';
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RoomCharOrder {
+    Target,
+    FightingYou,
+    Fighting,
+    Default,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fighting {
+    None,
+    You,
+    Other,
+}
+
 fn room_chars_label(template: &str, chars: &RoomChars) -> String {
-    let mut names = Vec::new();
-    for (_, character) in chars.iter() {
+    let mut groups: HashMap<String, (usize, u64, RoomCharOrder)> = HashMap::new();
+    for (id, character) in chars.iter() {
         let Some(RoomValue::Text(name)) = character.get("name") else {
             continue;
         };
-        let mut label = name.clone();
+        let target = has_flag(character, "opponent");
+        let fighting = match character.get("fighting") {
+            Some(RoomValue::Text(target)) if target == "you" => Fighting::You,
+            Some(RoomValue::Text(target)) if !target.is_empty() => Fighting::Other,
+            Some(RoomValue::Number(_)) => Fighting::Other,
+            _ => Fighting::None,
+        };
+        let mut label = String::new();
+        if target {
+            label.push(TARGET_MARKER);
+        }
+        label.push_str(name);
+        let mut marks = String::new();
         if has_flag(character, "hidden") {
-            label.push_str(" [hidden]");
+            marks.push(HIDDEN_MARKER);
         }
-        if has_flag(character, "opponent") {
-            label.push_str(" [opponent]");
+        if fighting != Fighting::None {
+            marks.push(FIGHTING_MARKER);
+            if fighting == Fighting::You {
+                marks.push_str("YOU");
+            }
         }
-        if matches!(character.get("fighting"), Some(RoomValue::Text(target)) if target == "you") {
-            label.push_str(" [fighting you]");
+        if !marks.is_empty() {
+            label.push(' ');
+            label.push_str(&marks);
         }
-        names.push(label);
+        let order = match (target, fighting) {
+            (true, _) => RoomCharOrder::Target,
+            (false, Fighting::You) => RoomCharOrder::FightingYou,
+            (false, Fighting::Other) => RoomCharOrder::Fighting,
+            (false, Fighting::None) => RoomCharOrder::Default,
+        };
+        groups
+            .entry(label)
+            .and_modify(|(count, _, _)| *count += 1)
+            .or_insert((1, id, order));
     }
-    if names.is_empty() {
+    if groups.is_empty() {
         return String::new();
     }
+    let mut groups = groups.into_iter().collect::<Vec<_>>();
+    groups.sort_by_key(|(_, (_, id, order))| (*order, *id));
+    let names = groups
+        .into_iter()
+        .map(|(label, (count, _, _))| {
+            if count > 1 {
+                format!("{count}x {label}")
+            } else {
+                label
+            }
+        })
+        .collect::<Vec<_>>();
     expand_template(template, &[("chars", &names.join(", "))])
 }
 
@@ -686,14 +744,14 @@ mod tests {
     }
 
     #[test]
-    fn room_chars_label_marks_hidden_and_opponents() {
+    fn room_chars_label_folds_and_sorts_marked_chars() {
         let chars = halbarad_engine::gmcp::parse_room_chars_set(
-            r#"[{"id":2,"name":"Guard","flags":["hidden"]},{"id":3,"name":"snake","flags":["opponent"],"fighting":"you"}]"#,
+            r#"[{"id":1,"name":"grey wolf"},{"id":2,"name":"rabbit"},{"id":3,"name":"grey wolf","fighting":"you"},{"id":4,"name":"grey wolf","fighting":"you"},{"id":5,"name":"boar","flags":["opponent"]},{"id":6,"name":"rat","fighting":7},{"id":7,"name":"guard","flags":["hidden"]},{"id":8,"name":"guard","flags":["hidden"]}]"#,
         )
         .unwrap();
         assert_eq!(
-            room_chars_label("Here: {chars}", &chars),
-            "Here: Guard [hidden], snake [opponent] [fighting you]"
+            room_chars_label("room: {chars}", &chars),
+            "room: \u{f04fe}boar, 2x grey wolf \u{f0787}YOU, rat \u{f0787}, grey wolf, rabbit, 2x guard H"
         );
     }
 

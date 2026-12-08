@@ -13,7 +13,9 @@ pub mod pinned;
 pub mod terminal;
 pub mod traits;
 
-pub use dock::{DockChrome, DockContent, DockView, RuleChrome, render_dock};
+pub use dock::{
+    DEFAULT_DOCK_ORDER, DockChrome, DockContent, DockSlot, DockView, RuleChrome, render_dock,
+};
 pub use help::HelpPane;
 pub use lifecycle::TerminalGuard;
 pub use pinned::{PinnedError, PinnedRenderer};

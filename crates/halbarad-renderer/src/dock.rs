@@ -47,12 +47,34 @@ impl Default for DockChrome {
     }
 }
 
+/// Ordered sections of the live dock below the stream/help area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockSlot {
+    Chrome1,
+    Completion,
+    Input,
+    Chrome2,
+    Status1,
+    Status2,
+}
+
+/// Default dock order; preserves the established layout.
+pub const DEFAULT_DOCK_ORDER: &[DockSlot] = &[
+    DockSlot::Chrome1,
+    DockSlot::Completion,
+    DockSlot::Input,
+    DockSlot::Chrome2,
+    DockSlot::Status1,
+    DockSlot::Status2,
+];
+
 /// Content supplied by the shell for one dock frame.
 pub struct DockContent<'a> {
     pub stream_partial: &'a str,
     pub help: &'a mut HelpPane,
     pub completion: Option<&'a str>,
     pub composer: ComposerView,
+    pub order: &'a [DockSlot],
     pub status2: Option<&'a str>,
     pub status_left: &'a str,
     pub status: &'a str,
@@ -69,8 +91,8 @@ pub struct DockView {
 
 /// Compose the live dock for the given terminal size.
 ///
-/// The shell supplies content and policy; this function owns wrapping, row
-/// reservation, chrome rendering, help sizing, and cursor placement.
+/// The shell supplies content, order, and policy; this function owns wrapping,
+/// row reservation, chrome rendering, help sizing, and cursor placement.
 pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> DockView {
     let stream_rows = if content.stream_partial.is_empty() {
         Vec::new()
@@ -87,50 +109,80 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
         .bottom
         .as_ref()
         .map(|chrome| render_rule(width, chrome));
-    let chrome_rows = usize::from(content.chrome.blank_before) + 1;
-    let bottom_rows = usize::from(bottom_rule.is_some());
 
-    let status2_rows = usize::from(content.status2.is_some());
-    let reserved = stream_rows.len()
-        + chrome_rows
-        + completion_rows.len()
-        + content.composer.lines.len()
-        + bottom_rows
-        + 1
-        + status2_rows;
+    debug_assert_eq!(
+        content
+            .order
+            .iter()
+            .filter(|slot| **slot == DockSlot::Input)
+            .count(),
+        1,
+        "dock order requires exactly one Input slot"
+    );
+    let slot_rows = |slot: DockSlot| match slot {
+        DockSlot::Chrome1 => 1,
+        DockSlot::Completion => completion_rows.len(),
+        DockSlot::Input => content.composer.lines.len(),
+        DockSlot::Chrome2 => usize::from(bottom_rule.is_some()),
+        DockSlot::Status1 => 1,
+        DockSlot::Status2 => usize::from(content.status2.is_some()),
+    };
+    let dock_rows = usize::from(content.chrome.blank_before)
+        + content.order.iter().copied().map(slot_rows).sum::<usize>();
+    let reserved = stream_rows.len() + dock_rows;
     let max_help = height.saturating_sub(reserved + 1);
     let help_rows = content.help.render(width, max_help);
-
-    let cursor_row = if content.character_mode {
-        stream_rows.len() + help_rows.len() + chrome_rows.saturating_sub(1)
-    } else {
-        stream_rows.len()
-            + help_rows.len()
-            + chrome_rows
-            + completion_rows.len()
-            + content.composer.cursor.row as usize
-    };
-    let cursor_col = if content.character_mode {
-        display_width(&rule).saturating_sub(1)
-    } else {
-        content.composer.cursor.col as usize
-    };
 
     let mut lines = stream_rows;
     lines.extend(help_rows);
     if content.chrome.blank_before {
         lines.push(String::new());
     }
-    lines.push(rule);
-    lines.extend(completion_rows);
-    lines.extend(content.composer.lines);
-    if let Some(bottom_rule) = bottom_rule {
-        lines.push(bottom_rule);
+
+    let mut input_line = None;
+    let mut chrome1_line = None;
+    for slot in content.order.iter().copied() {
+        match slot {
+            DockSlot::Chrome1 => {
+                chrome1_line = Some(lines.len());
+                lines.push(rule.clone());
+            }
+            DockSlot::Completion => {
+                lines.extend(completion_rows.iter().cloned());
+            }
+            DockSlot::Input => {
+                if input_line.is_none() {
+                    input_line = Some(lines.len());
+                    lines.extend(content.composer.lines.iter().cloned());
+                }
+            }
+            DockSlot::Chrome2 => {
+                if let Some(bottom_rule) = &bottom_rule {
+                    lines.push(bottom_rule.clone());
+                }
+            }
+            DockSlot::Status1 => {
+                lines.push(status_line(width, content.status_left, content.status));
+            }
+            DockSlot::Status2 => {
+                if let Some(status2) = content.status2 {
+                    lines.push(right_align(status2, width));
+                }
+            }
+        }
     }
-    lines.push(status_line(width, content.status_left, content.status));
-    if let Some(status2) = content.status2 {
-        lines.push(truncate_to_width(status2, width).to_owned());
-    }
+
+    let input_line = input_line.unwrap_or(lines.len());
+    let cursor_row = if content.character_mode {
+        chrome1_line.unwrap_or(input_line)
+    } else {
+        input_line + content.composer.cursor.row as usize
+    };
+    let cursor_col = if content.character_mode {
+        display_width(&rule).saturating_sub(1)
+    } else {
+        content.composer.cursor.col as usize
+    };
 
     DockView {
         lines,
@@ -256,6 +308,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "",
                 status2: None,
                 status: "ready",
@@ -286,6 +339,7 @@ mod tests {
                 help: &mut help,
                 completion: Some("look  loot"),
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "",
                 status2: None,
                 status: "ready",
@@ -310,6 +364,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "",
                 status2: None,
                 status: "ready",
@@ -340,6 +395,7 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "HP 71/100",
                 status2: None,
                 status: "connected",
@@ -348,6 +404,41 @@ mod tests {
             },
         );
         assert_eq!(view.lines.last().unwrap(), "HP 71/100  connected");
+    }
+
+    #[test]
+    fn custom_order_controls_dock_geometry() {
+        let view = render_dock(
+            20,
+            8,
+            DockContent {
+                stream_partial: "",
+                help: &mut HelpPane::new(Vec::new()),
+                completion: Some("look"),
+                composer: composer(),
+                order: &[
+                    DockSlot::Chrome1,
+                    DockSlot::Input,
+                    DockSlot::Chrome2,
+                    DockSlot::Status1,
+                    DockSlot::Status2,
+                ],
+                status_left: "poison",
+                status2: Some("room: Guard"),
+                status: "ready",
+                character_mode: false,
+                chrome: DockChrome {
+                    blank_before: false,
+                    ..DockChrome::default()
+                },
+            },
+        );
+        assert!(view.lines[0].contains('─'));
+        assert_eq!(view.lines[1], "input");
+        assert!(view.lines[2].contains('─'));
+        assert_eq!(view.lines[3], "poison         ready");
+        assert_eq!(view.lines[4], format!("{:>20}", "room: Guard"));
+        assert_eq!(view.cursor.row, 1);
     }
 
     #[test]
@@ -360,6 +451,7 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "poison",
                 status2: Some(""),
                 status: "ready",
@@ -367,7 +459,7 @@ mod tests {
                 chrome: chrome(""),
             },
         );
-        assert_eq!(view.lines.last().unwrap(), "");
+        assert!(view.lines.last().unwrap().trim().is_empty());
         assert_eq!(view.lines[view.lines.len() - 2], "poison         ready");
     }
 
@@ -381,14 +473,18 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "poison",
-                status2: Some("Here: Guard"),
+                status2: Some("room: Guard"),
                 status: "ready",
                 character_mode: false,
                 chrome: chrome(""),
             },
         );
-        assert_eq!(view.lines.last().unwrap(), "Here: Guard");
+        assert_eq!(
+            view.lines.last().unwrap(),
+            &format!("{:>20}", "room: Guard")
+        );
         assert_eq!(view.lines[view.lines.len() - 2], "poison         ready");
     }
 
@@ -403,6 +499,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "",
                 status2: None,
                 status: "ready",
@@ -438,6 +535,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "",
                 status2: None,
                 status: "ready",
@@ -472,6 +570,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "",
                 status2: None,
                 status: "ready",
@@ -505,6 +604,7 @@ mod tests {
                 help: &mut help,
                 completion: None,
                 composer: composer(),
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "",
                 status2: None,
                 status: "ready",
@@ -529,6 +629,7 @@ mod tests {
                     lines: Vec::new(),
                     cursor: LiveCursor { row: 0, col: 0 },
                 },
+                order: DEFAULT_DOCK_ORDER,
                 status_left: "",
                 status2: None,
                 status: "ready",
