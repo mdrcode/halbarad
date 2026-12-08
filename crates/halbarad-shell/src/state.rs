@@ -696,9 +696,10 @@ fn completion_line(completion: &Completion) -> String {
             line.push_str("  ");
         }
         if index == completion.selected() {
-            line.push_str("\x1b[7m");
+            // Keep the muted carousel palette; underline only the selection.
+            line.push_str("\x1b[4m");
             line.push_str(candidate);
-            line.push_str("\x1b[27m");
+            line.push_str("\x1b[24m");
         } else {
             line.push_str(candidate);
         }
@@ -821,6 +822,12 @@ mod tests {
     fn busy_width_pads_and_clips_frames() {
         assert_eq!(right_align("◉", 4), "   ◉");
         assert_eq!(right_align("abcdef", 4), "abcd");
+    }
+
+    #[test]
+    fn completion_selection_is_underlined() {
+        let completion = Completion::from_sources("lo", 2, ["look", "loot"], []).unwrap();
+        assert_eq!(completion_line(&completion), "\x1b[4mlook\x1b[24m  loot");
     }
 
     #[test]
