@@ -1,0 +1,199 @@
+# Architecture Review — Iteration 2
+
+**Status:** proposed refactor plan; follow-ups queued as B-042  
+**Baseline:** `c8a1bdf`  
+**Last updated:** 2026-12-07  
+**Related:** `plan/seams.md`, `plan/backlog.md`, `plan/architecture-iter1.md`,
+`plan/gmcp-dock.md`
+
+## Verdict
+
+The current architecture is **not monkey spaghetti**. The crate graph is acyclic,
+state is local, the engine is synchronous, and transport/renderer/input have real
+boundaries.
+
+The debt is concentrated in two places:
+
+1. Mirrored GMCP state plus an expanding action enum.
+2. Engine ownership of transport vocabulary.
+
+Neither requires a rewrite. The first should be addressed before the next GMCP
+feature.
+
+## Current topology
+
+```mermaid
+flowchart LR
+  Input[halbarad-input] --> Renderer[halbarad-renderer]
+  Input --> Shell[halbarad-shell]
+  Renderer --> Shell
+  Conn[halbarad-connection] --> Engine[halbarad-engine]
+  Conn --> Shell
+  Engine --> Shell
+  Shell --> App[halbarad binary/lib]
+```
+
+The shell is the composition root. It is allowed to know connection, engine,
+input, and renderer. Lower crates must not reach upward.
+
+## What is clean
+
+- No dependency cycles.
+- Transport is isolated in `halbarad-connection`: socket, Telnet codec, MCCP,
+  GMCP framing, and adapter.
+- Renderer does not know the engine or connection.
+- Engine is synchronous and testable: no async, terminal, or socket.
+- Tests exist at the useful seams: protocol units, engine state, renderer, and PTY.
+
+Do not replace these boundaries with a generic event bus or actor layer. The
+problems are local contracts, not missing indirection.
+
+## Smells and recommendations
+
+### A1. Mirror GMCP state and action RPC — P1
+
+The engine owns GMCP state:
+
+- `CharName`
+- `CharVitals`
+- `CharStatusVars`
+- `RoomChars`
+- `Group`
+- `Conditions`
+- Comm channel metadata and enablements
+
+The shell mirrors a subset:
+
+- `char_name`
+- `vitals`
+- `conditions`
+- `room_chars`
+
+Every feature requires parallel edits across:
+
+- engine state,
+- a `ShellAction` variant,
+- a shell match arm,
+- a shell state field,
+- dock composition/formatting.
+
+Symptoms:
+
+- `WONT GMCP` emits four empty snapshots plus a status.
+- `Comm.Channel.Text` is parsed, delivered, then discarded by the shell.
+- `Char.StatusVars` is stored but has no consumer.
+- Empty vitals need a render guard to avoid a styled blank line.
+
+This is the main accretion path.
+
+**Target:** introduce a `GmcpState` aggregate in the engine and expose one
+read-only snapshot/view to the shell. Reset becomes `GmcpState::default()`, not a
+manually maintained field list.
+
+Preferred shape:
+
+```rust
+struct GmcpState {
+    char_name, vitals, status_vars,
+    room_chars, group, conditions,
+    comm_channels, comm_enabled,
+}
+```
+
+Then either:
+
+- one `ShellAction::GmcpState(GmcpSnapshot)`, or
+- `MudEngine::gmcp_view()` read by the shell at compose time.
+
+Keep `Comm.Channel.Text` as a separate event stream; it is not HUD state and will
+belong to a future chat surface.
+
+**Acceptance:**
+
+- One authoritative GMCP state.
+- Disable/reset is a single `Default` assignment.
+- Existing display actions are reduced or removed.
+- Shell has no per-field GMCP reset logic.
+- Comm text remains independent and unwritten to the transcript.
+
+### A2. Engine is not transport-independent — P2
+
+`halbarad-engine` imports `ConnectionEvent`, `Prompt`, `PromptLine`,
+`TelnetOption`, and `CharacterEncoding`. It handles ECHO/SGA, prompt detection,
+charset, GMCP, and Telnet subnegotiation.
+
+This is acceptable for a session engine, but the docs should say so. If a second
+transport is added, introduce protocol-neutral event/status types or a shared
+vocabulary crate. Do not abstract preemptively.
+
+**Acceptance:**
+
+- The boundary is named accurately in docs and traits.
+- A second transport is the trigger for neutralization, not speculation.
+
+### A3. `SessionEngine` is becoming a god object — P2
+
+`SessionEngine` owns transport policy, prompt/secret behavior, GMCP state,
+channel enablement, keepalive, and local commands. The file is large partly
+because of inline tests.
+
+**Target:** extract `GmcpState` first (A1). Consider a local-command table later.
+Do not split the whole engine without a second reason.
+
+### A4. Duplicate command and package vocabulary — P2
+
+GMCP package knowledge is split between the connection registry and engine
+constants/matches. Local command names are split between shell completions,
+engine dispatch, and help text.
+
+**Target:**
+
+- One GMCP module registry with name, version, and parser ownership.
+- One local-command table used for dispatch, completion, and help.
+
+**Acceptance:**
+
+- Adding a command or GMCP package does not require parallel string edits.
+
+### A5. UI knows Telnet types — P3
+
+`StatusEvent::Telnet { option: TelnetOption }` forces the shell status formatter
+to know `TelnetOption`. Prefer a protocol-neutral display status if the status
+surface grows.
+
+### A6. Dock contract overload — P3
+
+`DockContent.status2: Option<&str>` uses `None` for no row and `Some("")` for a
+reserved blank row. The shell always passes `Some("")`.
+
+Prefer explicit semantics:
+
+```rust
+reserve_status2: bool,
+status2: &str,
+```
+
+Also, `render_dock` only `debug_assert!`s exactly one `Input` slot and silently
+falls back in release. Make the invariant impossible to violate or return an
+error.
+
+## Execution order
+
+1. **A1** before the next GMCP state feature.
+2. **A4** when adding the next command or package.
+3. **A2/A3** only when a second transport or another engine responsibility lands.
+4. **A5/A6** opportunistically when touching those files.
+
+## Non-goals
+
+- No big-bang crate rewrite.
+- No generic event bus.
+- No actor extraction without a second consumer.
+- No transport abstraction without a second transport.
+- No UI redesign while doing A1.
+
+## Verification
+
+Current baseline: `cargo test --workspace` — 202 tests; fmt, clippy, and deny
+clean. Each follow-up must keep the full suite green and add focused tests at the
+touched seam.
