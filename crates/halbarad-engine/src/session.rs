@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::telnet::extensions::{msdp, mssp};
@@ -7,11 +9,12 @@ use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
 use crate::events::{EngineEvent, PromptEchoPolicy};
 use crate::gmcp::{
-    CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, CharName, CharStatusVars, CharVitals, Conditions,
-    GROUP_ADD, GROUP_REMOVE, GROUP_SET, GROUP_UPDATE, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE,
-    ROOM_CHARS_SET, ROOM_CHARS_UPDATE, RoomChars, parse_char_name, parse_char_status_vars,
-    parse_char_vitals, parse_group_id, parse_group_set, parse_group_update, parse_room_char_id,
-    parse_room_char_update, parse_room_chars_set,
+    CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, COMM_CHANNEL_LIST, COMM_CHANNEL_TEXT, CharName,
+    CharStatusVars, CharVitals, CommChannel, Conditions, GROUP_ADD, GROUP_REMOVE, GROUP_SET,
+    GROUP_UPDATE, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE, ROOM_CHARS_SET, ROOM_CHARS_UPDATE,
+    RoomChars, comm_channel_enable, parse_char_name, parse_char_status_vars, parse_char_vitals,
+    parse_comm_channel_list, parse_comm_text, parse_group_id, parse_group_set, parse_group_update,
+    parse_room_char_id, parse_room_char_update, parse_room_chars_set,
 };
 
 const KEEPALIVE_INTERVAL_MS: u64 = 60_000;
@@ -37,6 +40,8 @@ pub struct SessionEngine {
     room_chars: RoomChars,
     group: Group,
     conditions: Conditions,
+    comm_channels: Vec<CommChannel>,
+    comm_enabled: BTreeSet<String>,
     msdp: Option<msdp::Msdp>,
     mssp: Option<mssp::Mssp>,
     last_option: Option<TelnetOption>,
@@ -83,6 +88,10 @@ impl SessionEngine {
 
     pub fn group(&self) -> &Group {
         &self.group
+    }
+
+    pub fn comm_channels(&self) -> &[CommChannel] {
+        &self.comm_channels
     }
 
     pub fn msdp(&self) -> Option<&msdp::Msdp> {
@@ -264,6 +273,25 @@ impl SessionEngine {
                     {
                         self.room_chars.remove(id);
                         return vec![ShellAction::RoomChars(self.room_chars.clone())];
+                    }
+                    if message.package.eq_ignore_ascii_case(COMM_CHANNEL_LIST)
+                        && let Some(channels) = parse_comm_channel_list(message.json)
+                    {
+                        self.comm_channels = channels;
+                        let mut actions = Vec::new();
+                        for channel in &self.comm_channels {
+                            if self.comm_enabled.insert(channel.name.clone()) {
+                                actions.push(ShellAction::SendGmcp(comm_channel_enable(
+                                    &channel.name,
+                                )));
+                            }
+                        }
+                        return actions;
+                    }
+                    if message.package.eq_ignore_ascii_case(COMM_CHANNEL_TEXT)
+                        && let Some(text) = parse_comm_text(message.json)
+                    {
+                        return vec![ShellAction::CommText(text)];
                     }
                     if message.package.eq_ignore_ascii_case(GROUP_SET)
                         && let Some(group) = parse_group_set(message.json)
@@ -641,6 +669,46 @@ mod tests {
         assert_eq!(
             engine.apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS * 2)),
             [ShellAction::SendGmcp("Core.KeepAlive".to_owned())]
+        );
+    }
+
+    #[test]
+    fn enables_comm_channels_and_forwards_text() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: br#"Comm.Channel.List [{"caption":"Tells","command":"tell","name":"tells"},{"caption":"Songs","command":"sing","name":"songs"}]"#
+                    .to_vec(),
+            }),
+            [
+                ShellAction::SendGmcp("Comm.Channel.Enable \"tells\"".to_owned()),
+                ShellAction::SendGmcp("Comm.Channel.Enable \"songs\"".to_owned()),
+            ]
+        );
+        assert_eq!(engine.comm_channels().len(), 2);
+        assert!(
+            engine
+                .apply_connection(ConnectionEvent::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                    payload: br#"Comm.Channel.List [{"caption":"Tells","command":"tell","name":"tells"},{"caption":"Songs","command":"sing","name":"songs"}]"#
+                        .to_vec(),
+                })
+                .is_empty()
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: br#"Comm.Channel.Text {"channel":"tells","talker":"Gandalf","talker-type":"ally","text":"Gandalf tells you \"Fly, you fools!\""}"#
+                    .to_vec(),
+            }),
+            [ShellAction::CommText(crate::CommText {
+                channel: "tells".to_owned(),
+                destination: None,
+                talker: "Gandalf".to_owned(),
+                talker_type: Some(crate::CommTalkerType::Ally),
+                text: "Gandalf tells you \"Fly, you fools!\"".to_owned(),
+            })]
         );
     }
 

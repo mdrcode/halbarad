@@ -30,7 +30,7 @@ mod tests {
             handshake("1.2.3", &super::super::Registry::default()),
             [
                 "Core.Hello {\"Client\":\"Halbarad\",\"Version\":\"1.2.3\"}".to_owned(),
-                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room.Chars 1\",\"Group 1\"]".to_owned()
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room.Chars 1\",\"Group 1\",\"Comm.Channel 1\"]".to_owned()
             ]
         );
     }

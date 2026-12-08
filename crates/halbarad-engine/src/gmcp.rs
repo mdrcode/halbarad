@@ -16,6 +16,8 @@ pub const GROUP_SET: &str = "Group.Set";
 pub const GROUP_ADD: &str = "Group.Add";
 pub const GROUP_UPDATE: &str = "Group.Update";
 pub const GROUP_REMOVE: &str = "Group.Remove";
+pub const COMM_CHANNEL_LIST: &str = "Comm.Channel.List";
+pub const COMM_CHANNEL_TEXT: &str = "Comm.Channel.Text";
 
 /// One scalar or string-array value from `Room.Chars`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,6 +336,46 @@ impl CharVitals {
 /// String-valued character metadata from `Char.StatusVars`.
 pub type CharStatusVars = BTreeMap<String, String>;
 
+/// One channel advertised by `Comm.Channel.List`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommChannel {
+    pub name: String,
+    pub caption: String,
+    pub command: String,
+}
+
+/// Relation of a channel speaker to the player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommTalkerType {
+    Npc,
+    Ally,
+    Neutral,
+    Enemy,
+    Unknown(String),
+}
+
+impl CommTalkerType {
+    fn parse(value: &str) -> Self {
+        match value {
+            "npc" => Self::Npc,
+            "ally" => Self::Ally,
+            "neutral" => Self::Neutral,
+            "enemy" => Self::Enemy,
+            other => Self::Unknown(other.to_owned()),
+        }
+    }
+}
+
+/// One message from `Comm.Channel.Text`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommText {
+    pub channel: String,
+    pub destination: Option<String>,
+    pub talker: String,
+    pub talker_type: Option<CommTalkerType>,
+    pub text: String,
+}
+
 pub fn parse_char_name(json: &str) -> Option<CharName> {
     let value: Value = serde_json::from_str(json).ok()?;
     let object = value.as_object()?;
@@ -352,6 +394,41 @@ pub fn parse_char_vitals(json: &str) -> Option<CharVitals> {
             .filter_map(|(key, value)| vitals_value(value).map(|value| (key.clone(), value)))
             .collect(),
     })
+}
+
+pub fn parse_comm_channel_list(json: &str) -> Option<Vec<CommChannel>> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let channels = value.as_array()?;
+    Some(
+        channels
+            .iter()
+            .filter_map(|value| {
+                let object = value.as_object()?;
+                Some(CommChannel {
+                    name: text(object.get("name"))?,
+                    caption: text(object.get("caption")).unwrap_or_default(),
+                    command: text(object.get("command")).unwrap_or_default(),
+                })
+            })
+            .collect(),
+    )
+}
+
+pub fn parse_comm_text(json: &str) -> Option<CommText> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let object = value.as_object()?;
+    Some(CommText {
+        channel: text(object.get("channel"))?,
+        destination: text(object.get("destination")),
+        talker: text(object.get("talker"))?,
+        talker_type: text(object.get("talker-type")).map(|value| CommTalkerType::parse(&value)),
+        text: text(object.get("text"))?,
+    })
+}
+
+pub fn comm_channel_enable(name: &str) -> String {
+    let name = serde_json::to_string(name).unwrap_or_else(|_| "\"\"".to_owned());
+    format!("Comm.Channel.Enable {name}")
 }
 
 pub fn parse_char_status_vars(json: &str) -> Option<CharStatusVars> {
@@ -486,6 +563,29 @@ mod tests {
         );
         assert_eq!(vitals.get("swim"), Some(&VitalsValue::Bool(true)));
         assert_eq!(vitals.get("weather"), Some(&VitalsValue::Null));
+    }
+
+    #[test]
+    fn parses_comm_channels_and_text() {
+        let channels = parse_comm_channel_list(
+            r#"[{"caption":"Tells","command":"tell","name":"tells"},{"caption":"Songs","command":"sing","name":"songs"}]"#,
+        )
+        .unwrap();
+        assert_eq!(channels.len(), 2);
+        assert_eq!(channels[0].name, "tells");
+        assert_eq!(channels[0].caption, "Tells");
+        let text = parse_comm_text(
+            r#"{"channel":"tells","talker":"Gandalf","talker-type":"ally","text":"Gandalf tells you 'Fly, you fools!'"}"#,
+        )
+        .unwrap();
+        assert_eq!(text.channel, "tells");
+        assert_eq!(text.talker, "Gandalf");
+        assert_eq!(text.talker_type, Some(CommTalkerType::Ally));
+        assert_eq!(text.text, "Gandalf tells you 'Fly, you fools!'");
+        assert_eq!(
+            comm_channel_enable("tells"),
+            "Comm.Channel.Enable \"tells\""
+        );
     }
 
     #[test]

@@ -17,6 +17,7 @@ impl Default for Registry {
                 ("Char".to_owned(), 1),
                 ("Room.Chars".to_owned(), 1),
                 ("Group".to_owned(), 1),
+                ("Comm.Channel".to_owned(), 1),
             ],
         }
     }

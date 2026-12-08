@@ -706,7 +706,7 @@ mod tests {
                     env!("CARGO_PKG_VERSION")
                 )
                 .as_bytes(),
-                b"Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room.Chars 1\",\"Group 1\"]"
+                b"Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room.Chars 1\",\"Group 1\",\"Comm.Channel 1\"]"
             ]
         );
     }

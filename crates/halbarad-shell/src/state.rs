@@ -153,6 +153,9 @@ impl ShellState {
             ShellAction::RoomChars(chars) => {
                 self.display.room_chars = Some(chars);
             }
+            // Parsed for a future chat surface; never write channel text to the
+            // transcript implicitly.
+            ShellAction::CommText(_) => {}
             ShellAction::Status(status) => self.display.status = format_status(status),
             ShellAction::SendGmcp(message) => self.pending_gmcp.push(message),
             ShellAction::SubmitInput(_) | ShellAction::SubmitSecret => {}

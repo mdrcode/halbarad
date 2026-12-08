@@ -175,6 +175,11 @@ fn gmcp_name_and_vitals_appear_in_the_chrome() -> termlens::Result<()> {
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(vitals).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
+                        let channels = b"Comm.Channel.List [{\"caption\":\"Tells\",\"command\":\"tell\",\"name\":\"tells\"}]";
+                        socket.write_all(&[255, 250, 201]).unwrap();
+                        socket.write_all(channels).unwrap();
+                        socket.write_all(&[255, 240]).unwrap();
+
                         socket
                             .write_all(&[
                                 255, 250, 201, b'C', b'o', b'r', b'e', b'.', b'P', b'i', b'n',
