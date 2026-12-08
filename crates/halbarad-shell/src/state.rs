@@ -12,7 +12,7 @@ use halbarad_renderer::{
 use super::stream::StreamBuffer;
 
 use halbarad_engine::{
-    CharVitals, Conditions, PromptEchoPolicy, RoomChars, RoomValue, ShellAction, VITALS_FIELDS,
+    CharVitals, GmcpView, PromptEchoPolicy, RoomChars, RoomValue, ShellAction, VITALS_FIELDS,
 };
 
 use super::config::{ShellConfig, expand_template};
@@ -47,10 +47,7 @@ pub(super) struct DisplayState {
     ready: bool,
     busy_frame: usize,
     busy_ticks: u8,
-    char_name: Option<String>,
-    vitals: Option<CharVitals>,
-    conditions: Conditions,
-    room_chars: Option<RoomChars>,
+    gmcp: GmcpView,
     last_transcript_blank: bool,
 }
 
@@ -83,10 +80,7 @@ impl ShellState {
                 ready: true,
                 busy_frame: 0,
                 busy_ticks: 0,
-                char_name: None,
-                vitals: None,
-                conditions: Conditions::default(),
-                room_chars: None,
+                gmcp: GmcpView::default(),
                 last_transcript_blank: false,
             },
             pending_gmcp: Vec::new(),
@@ -141,18 +135,7 @@ impl ShellState {
                     self.push_history_lines(remaining)?;
                 }
             }
-            ShellAction::CharName(name) => {
-                self.display.char_name = name.label().map(str::to_owned);
-            }
-            ShellAction::Vitals(vitals) => {
-                self.display.vitals = Some(vitals);
-            }
-            ShellAction::Conditions(conditions) => {
-                self.display.conditions = conditions;
-            }
-            ShellAction::RoomChars(chars) => {
-                self.display.room_chars = Some(chars);
-            }
+            ShellAction::Gmcp(view) => self.display.gmcp = view,
             // Parsed for a future chat surface; never write channel text to the
             // transcript implicitly.
             ShellAction::CommText(_) => {}
@@ -407,8 +390,10 @@ impl ShellState {
 
     fn name_text(&self) -> Option<String> {
         self.display
+            .gmcp
             .char_name
-            .as_deref()
+            .as_ref()
+            .and_then(|name| name.label())
             .map(|name| name_label(&self.config.name_template, name))
             .filter(|name| !name.is_empty())
     }
@@ -416,16 +401,16 @@ impl ShellState {
     fn room_chars_text(&self) -> Option<String> {
         let text = room_chars_label(
             &self.config.room_chars_template,
-            self.display.room_chars.as_ref()?,
+            &self.display.gmcp.room_chars,
         );
         (!text.is_empty()).then_some(text)
     }
 
     fn conditions_text(&self) -> Option<String> {
-        if self.display.conditions.is_empty() {
+        if self.display.gmcp.conditions.is_empty() {
             return None;
         }
-        let labels = self.display.conditions.labels().join(" ");
+        let labels = self.display.gmcp.conditions.labels().join(" ");
         Some(expand_template(
             &self.config.conditions_template,
             &[("conditions", &labels)],
@@ -434,6 +419,7 @@ impl ShellState {
 
     fn vitals_text(&self) -> Option<String> {
         self.display
+            .gmcp
             .vitals
             .as_ref()
             .filter(|vitals| !vitals.is_empty())
@@ -747,6 +733,7 @@ pub(super) fn echo_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use halbarad_engine::Conditions;
 
     #[test]
     fn compound_input_splits_trimmed_nonempty_segments() {

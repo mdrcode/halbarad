@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 2
 
-**Status:** proposed refactor plan; follow-ups queued as B-042  
+**Status:** AR-1 implemented; AR-2–AR-6 proposed; follow-ups queued as B-042
 **Baseline:** `c8a1bdf`  
 **Last updated:** 2026-12-07  
 **Related:** `plan/seams.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
@@ -50,7 +50,11 @@ problems are local contracts, not missing indirection.
 
 ## Smells and recommendations
 
-### AR-1. Mirror GMCP state and action RPC — P1
+### AR-1. Mirror GMCP state and action RPC — implemented
+
+**Status:** implemented. `GmcpState` owns the engine-side GMCP fields; the shell
+receives one `GmcpView` snapshot; `WONT GMCP` resets the aggregate in one
+assignment.
 
 The engine owns GMCP state:
 
@@ -102,7 +106,7 @@ struct GmcpState {
 
 Then either:
 
-- one `ShellAction::GmcpState(GmcpSnapshot)`, or
+- one `ShellAction::Gmcp(GmcpView)`, or
 - `MudEngine::gmcp_view()` read by the shell at compose time.
 
 Keep `Comm.Channel.Text` as a separate event stream; it is not HUD state and will
@@ -179,7 +183,7 @@ error.
 
 ## Execution order
 
-1. **AR-1** before the next GMCP state feature.
+1. **AR-1** done: aggregate GMCP state and snapshot are in place.
 2. **AR-4** when adding the next command or package.
 3. **AR-2/AR-3** only when a second transport or another engine responsibility lands.
 4. **AR-5/AR-6** opportunistically when touching those files.

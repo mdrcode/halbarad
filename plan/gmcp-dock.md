@@ -16,7 +16,7 @@
 | `Group` self conditions | Status row, left after vitals | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
 | `Room.Chars` | Secondary status row, right | `room: {chars}` with compact markers, folding, and combat ordering |
 | `Comm.Channel` | Engine/shell seam only | All advertised channels are enabled; `Comm.Channel.Text` is parsed and delivered to the shell, which deliberately discards it for now |
-| `WONT GMCP` | All GMCP surfaces | Resets GMCP-owned state and emits empty snapshots; the dock blanks naturally |
+| `WONT GMCP` | All GMCP surfaces | Resets the `GmcpState` aggregate and emits one empty `GmcpView`; the dock blanks naturally |
 | `Group` members | Not surfaced | Members and their fields are decoded and stored |
 | `Char.StatusVars` | Not surfaced | Stored by the engine; no shell action or template yet |
 

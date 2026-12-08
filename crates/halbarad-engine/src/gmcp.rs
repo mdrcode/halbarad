@@ -1,6 +1,6 @@
 //! Typed GMCP gameplay payloads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde_json::Value;
@@ -374,6 +374,39 @@ pub struct CommText {
     pub talker: String,
     pub talker_type: Option<CommTalkerType>,
     pub text: String,
+}
+
+/// Engine-owned GMCP state. Reset as a unit when GMCP is disabled.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GmcpState {
+    pub(crate) char_name: Option<CharName>,
+    pub(crate) vitals: Option<CharVitals>,
+    pub(crate) status_vars: Option<CharStatusVars>,
+    pub(crate) room_chars: RoomChars,
+    pub(crate) group: Group,
+    pub(crate) conditions: Conditions,
+    pub(crate) comm_channels: Vec<CommChannel>,
+    pub(crate) comm_enabled: BTreeSet<String>,
+}
+
+impl GmcpState {
+    pub(crate) fn view(&self) -> GmcpView {
+        GmcpView {
+            char_name: self.char_name.clone(),
+            vitals: self.vitals.clone(),
+            conditions: self.conditions.clone(),
+            room_chars: self.room_chars.clone(),
+        }
+    }
+}
+
+/// Display-relevant GMCP snapshot sent to the shell.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GmcpView {
+    pub char_name: Option<CharName>,
+    pub vitals: Option<CharVitals>,
+    pub conditions: Conditions,
+    pub room_chars: RoomChars,
 }
 
 pub fn parse_char_name(json: &str) -> Option<CharName> {
