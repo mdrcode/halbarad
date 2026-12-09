@@ -1,3 +1,4 @@
+mod chrome;
 mod config;
 mod keymap;
 mod prompt;

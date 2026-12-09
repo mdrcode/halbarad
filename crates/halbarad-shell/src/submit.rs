@@ -2,9 +2,10 @@ use std::error::Error;
 
 use zeroize::Zeroize;
 
-use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
+use halbarad_engine::{EngineEvent, MudEngine, PromptEchoPolicy, ShellAction};
 
-use super::state::{ShellState, echo_plan};
+use super::prompt::LivePrompt;
+use super::state::ShellState;
 
 pub(super) enum SubmitOutcome {
     None,
@@ -80,7 +81,7 @@ where
     state.push_text(&input_echo)?;
 
     let mut submitted = Vec::new();
-    for command in state.split_input(&line) {
+    for command in split_compound_input(&line, state.compound_delimiter()) {
         for action in engine.apply(EngineEvent::Input(command)) {
             match action {
                 ShellAction::SubmitInput(text) => submitted.push(text),
@@ -94,4 +95,84 @@ where
         }
     }
     Ok(SubmitOutcome::Lines(submitted))
+}
+
+fn combine_prompt_input(prompt: &str, input: &str) -> String {
+    let mut line = prompt.to_owned();
+    if !line.chars().next_back().is_some_and(char::is_whitespace) {
+        line.push(' ');
+    }
+    line.push_str(input);
+    line
+}
+
+/// Fixed transcript marker. The configurable dock prompt must not leak into history.
+const TRANSCRIPT_PROMPT: &str = "\x1b[36m>\x1b[0m ";
+
+fn split_compound_input(line: &str, delimiter: char) -> Vec<String> {
+    if !line.contains(delimiter) {
+        return vec![line.to_owned()];
+    }
+    line.split(delimiter)
+        .map(str::trim)
+        .filter(|command| !command.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn echo_plan(
+    policy: PromptEchoPolicy,
+    prompt: Option<&LivePrompt>,
+    input: &str,
+) -> (Option<String>, String) {
+    let local = format!("{TRANSCRIPT_PROMPT}{input}");
+    match (policy, prompt) {
+        (PromptEchoPolicy::Inline, Some(prompt)) => {
+            (None, combine_prompt_input(&prompt.text, input))
+        }
+        (PromptEchoPolicy::Separate, Some(prompt)) => (Some(prompt.text.clone()), local),
+        _ => (None, local),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compound_input_splits_trimmed_nonempty_segments() {
+        assert_eq!(
+            split_compound_input("look; score ; ;say hi", ';'),
+            ["look", "score", "say hi"]
+        );
+        assert_eq!(split_compound_input("say hi", ';'), ["say hi"]);
+        assert!(split_compound_input(" ; ", ';').is_empty());
+    }
+
+    #[test]
+    fn echo_policy_plans_inline_separate_and_off() {
+        let prompt = LivePrompt {
+            text: "HP: 100>".to_owned(),
+            generation: 1,
+        };
+        assert_eq!(
+            echo_plan(PromptEchoPolicy::Inline, Some(&prompt), "look"),
+            (None, "HP: 100> look".to_owned())
+        );
+        assert_eq!(
+            echo_plan(PromptEchoPolicy::Separate, Some(&prompt), "look"),
+            (
+                Some("HP: 100>".to_owned()),
+                format!("{TRANSCRIPT_PROMPT}look")
+            )
+        );
+        assert_eq!(
+            echo_plan(PromptEchoPolicy::Off, Some(&prompt), "look"),
+            (None, format!("{TRANSCRIPT_PROMPT}look"))
+        );
+        assert_eq!(
+            echo_plan(PromptEchoPolicy::Inline, None, "look"),
+            (None, format!("{TRANSCRIPT_PROMPT}look"))
+        );
+    }
 }
