@@ -8,7 +8,7 @@
 Repeatable latency measurements for the interactive shell. Two layers:
 
 1. A PTY synthetic benchmark for `keypress_to_render`.
-2. Trace metrics from a real shell session for `submit_to_send`,
+2. Trace metrics from a shell session, demo or real MUD, for `submit_to_send`,
    `frame_render`, and `server_event_to_render`.
 
 ## Quick run
@@ -17,10 +17,16 @@ Repeatable latency measurements for the interactive shell. Two layers:
 ./runbook/perf-testing.sh
 ```
 
-Requires `cargo`, `python3`, and `tmux`. The script builds the binary, runs the
-synthetic benchmark, runs an automated demo session with latency tracing, and
-prints percentiles. The trace log is kept at the path printed at the end; set
-`HALBARAD_PERF_LOG` to choose it.
+Requires `cargo`, `python3`, and `tmux`. The script builds the selected profile,
+runs the synthetic benchmark, runs an automated demo session with latency
+tracing, and prints percentiles. It defaults to debug. The trace log is kept at
+the path printed at the end; set `HALBARAD_PERF_LOG` to choose it.
+
+```sh
+./runbook/perf-testing.sh --release
+```
+
+Use `--debug` to select debug explicitly.
 
 ## Synthetic benchmark
 
@@ -35,7 +41,8 @@ It reports `keypress_to_render` with `p50_duration_us`, `p95_duration_us`,
 `p99_duration_us`, and `max_duration_us`.
 
 This includes PTY input delivery, the shell event loop, frame render, and
-terminal-emulator observation. It is not an app-only render measurement.
+terminal-emulator observation. It is not an app-only render measurement; compare
+numbers only within the same build profile.
 
 ## Trace metrics
 
@@ -50,14 +57,17 @@ Unit field: `duration_us`
 | `frame_render` | Dirty frame begins | The frame is flushed |
 
 `frame_render` includes frame construction, optional resize, terminal writes,
-and flush. It is a diagnostic breakdown; `server_event_to_render` is the user-visible
-end-to-end value.
+and flush. It is a diagnostic breakdown; `server_event_to_render` is the
+client-side end-to-end value.
 
 ```text
 metric="submit_to_send" duration_us=... lines=... secret=...
 metric="server_event_to_render" duration_us=... event_kind="prompt"|"line"|"raw_line"
 metric="frame_render" duration_us=... rows=...
 ```
+
+`event_kind=prompt` is a live server prompt, `line` is a completed server line,
+and `raw_line` is the generic/demo connection line.
 
 Capture manually with:
 
@@ -78,8 +88,8 @@ RUST_LOG=halbarad::latency=trace \
 ./target/debug/halbarad mud.example:4000
 ```
 
-`server_event_to_render` measures application handling through frame flush; it does not
-include network RTT or the MUD's own processing time.
+`server_event_to_render` measures application handling through frame flush; it
+does not include network RTT or the MUD's own processing time.
 
 ## Rules
 

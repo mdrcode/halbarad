@@ -4,6 +4,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+PROFILE=debug
+CARGO_FLAGS=""
+for arg in "$@"; do
+    case "$arg" in
+        --release)
+            PROFILE=release
+            CARGO_FLAGS="--release"
+            ;;
+        --debug)
+            ;;
+        *)
+            echo "usage: $0 [--debug|--release]" >&2
+            exit 2
+            ;;
+    esac
+done
+
 for command in cargo python3 tmux; do
     if ! command -v "$command" >/dev/null 2>&1; then
         echo "missing required command: $command" >&2
@@ -11,7 +28,7 @@ for command in cargo python3 tmux; do
     fi
 done
 
-BIN="${HALBARAD_BIN:-$ROOT/target/debug/halbarad}"
+BIN="${HALBARAD_BIN:-$ROOT/target/$PROFILE/halbarad}"
 LOG="${HALBARAD_PERF_LOG:-$(mktemp -t halbarad-perf.XXXXXX.log)}"
 SOCK="halbarad-perf-$$"
 SESSION="halbarad-perf"
@@ -21,13 +38,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cargo build --quiet
+cargo build ${CARGO_FLAGS:+"$CARGO_FLAGS"} --quiet
 
-echo "== synthetic =="
-cargo test --test tui_pty measures_keypress_to_render_timing -- --ignored --nocapture 2>&1 \
+echo "== synthetic ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test tui_pty measures_keypress_to_render_timing \
+    -- --ignored --nocapture 2>&1 \
     | sed -n '/^keypress_to_render:/p'
 
-echo "== trace =="
+echo "== trace ($PROFILE) =="
 rm -f "$LOG"
 tmux -L "$SOCK" new-session -d -s "$SESSION" -x 100 -y 30 \
     "cd '$ROOT' && HALBARAD_LOG='$LOG' RUST_LOG=halbarad::latency=trace '$BIN'"
