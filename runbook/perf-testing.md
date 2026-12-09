@@ -91,6 +91,26 @@ RUST_LOG=halbarad::latency=trace \
 `server_event_to_render` measures application handling through frame flush; it
 does not include network RTT or the MUD's own processing time.
 
+## Results table
+
+Run both profiles, then record the results in one table. All values are
+microseconds. Use one row per metric; append the event kind to
+`server_event_to_render`.
+
+```sh
+./runbook/perf-testing.sh --debug
+./runbook/perf-testing.sh --release
+```
+
+| Metric | n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release p50 | Release p95 | Release p99 | Release max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `keypress_to_render` | 30 | | | | | | | | |
+| `frame_render` | | | | | | | | | |
+| `server_event_to_render:<event_kind>` | | | | | | | | | |
+| `submit_to_send` | | | | | | | | | |
+
+`p99 == max` when `n` is small. Do not compare values across profiles.
+
 ## Rules
 
 - Emit instrumentation through `tracing` only.
