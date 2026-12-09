@@ -11,7 +11,9 @@ pub(super) struct InteractionTiming {
 
 impl InteractionTiming {
     pub(super) fn begin_input(&mut self) {
-        self.input_started = Some(Instant::now());
+        if tracing::enabled!(tracing::Level::TRACE) {
+            self.input_started = Some(Instant::now());
+        }
     }
 
     pub(super) fn cancel_input(&mut self) {
@@ -28,7 +30,9 @@ impl InteractionTiming {
     }
 
     pub(super) fn begin_server(&mut self) {
-        self.server_started = Some(Instant::now());
+        if tracing::enabled!(tracing::Level::TRACE) {
+            self.server_started = Some(Instant::now());
+        }
     }
 
     pub(super) fn finish_server(&mut self) {
