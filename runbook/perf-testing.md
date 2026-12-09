@@ -8,8 +8,8 @@
 Repeatable latency measurements for the interactive shell. Two layers:
 
 1. A PTY synthetic benchmark for `keypress_to_render`.
-2. Trace metrics from a real shell session for `input_latency`,
-   `render_latency`, and `server_latency`.
+2. Trace metrics from a real shell session for `submit_to_send`,
+   `frame_render`, and `server_event_to_render`.
 
 ## Quick run
 
@@ -45,18 +45,18 @@ Unit field: `duration_us`
 
 | Metric | Start | End |
 |---|---|---|
-| `input_latency` | Submit key recognized | All outgoing input sends complete |
-| `server_latency` | Server text/prompt event arrives | The resulting frame is flushed |
-| `render_latency` | Dirty frame begins | The frame is flushed |
+| `submit_to_send` | Submit key recognized | All outgoing input sends complete |
+| `server_event_to_render` | Server text/prompt event arrives | The resulting frame is flushed |
+| `frame_render` | Dirty frame begins | The frame is flushed |
 
-`render_latency` includes frame construction, optional resize, terminal writes,
-and flush. It is a diagnostic breakdown; `server_latency` is the user-visible
+`frame_render` includes frame construction, optional resize, terminal writes,
+and flush. It is a diagnostic breakdown; `server_event_to_render` is the user-visible
 end-to-end value.
 
 ```text
-metric="input_latency" duration_us=... lines=... secret=...
-metric="server_latency" duration_us=... event_kind="server_prompt"|"server_line"
-metric="render_latency" duration_us=... rows=...
+metric="submit_to_send" duration_us=... lines=... secret=...
+metric="server_event_to_render" duration_us=... event_kind="prompt"|"line"|"raw_line"
+metric="frame_render" duration_us=... rows=...
 ```
 
 Capture manually with:
@@ -78,7 +78,7 @@ RUST_LOG=halbarad::latency=trace \
 ./target/debug/halbarad mud.example:4000
 ```
 
-`server_latency` measures application handling through frame flush; it does not
+`server_event_to_render` measures application handling through frame flush; it does not
 include network RTT or the MUD's own processing time.
 
 ## Rules
@@ -86,7 +86,7 @@ include network RTT or the MUD's own processing time.
 - Emit instrumentation through `tracing` only.
 - Guard clock reads with `tracing::enabled!(target: "halbarad::latency", TRACE)`.
 - Use monotonic `Instant`.
-- `server_latency` measures only user-visible server text/prompt events.
+- `server_event_to_render` measures only user-visible server text/prompt events.
 - Do not add per-phase metrics unless a concrete diagnosis needs them.
 - Do not compare the synthetic PTY number directly with trace numbers; they
   measure different boundaries.

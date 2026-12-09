@@ -64,7 +64,7 @@ with open(path, encoding="utf-8", errors="replace") as log:
             continue
         metric, duration, rest = match.groups()
         key = metric
-        if metric == "server_latency":
+        if metric == "server_event_to_render":
             kind = re.search(r'event_kind="([^"]+)"', rest)
             key = f"{metric}:{kind.group(1) if kind else 'unknown'}"
         groups[key].append(int(duration))

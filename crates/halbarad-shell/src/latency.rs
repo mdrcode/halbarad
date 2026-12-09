@@ -9,28 +9,28 @@ const TARGET: &str = "halbarad::latency";
 /// End-to-end latency samples emitted through `tracing`.
 #[derive(Debug, Default)]
 pub(super) struct LatencyProbe {
-    input_started: Option<Instant>,
+    submit_started: Option<Instant>,
     server_started: Option<Instant>,
-    server_kind: Option<&'static str>,
-    render_started: Option<Instant>,
+    event_kind: Option<&'static str>,
+    frame_started: Option<Instant>,
 }
 
 impl LatencyProbe {
-    pub(super) fn begin_input(&mut self) {
+    pub(super) fn begin_submit(&mut self) {
         if enabled() {
-            self.input_started = Some(Instant::now());
+            self.submit_started = Some(Instant::now());
         }
     }
 
-    pub(super) fn cancel_input(&mut self) {
-        self.input_started = None;
+    pub(super) fn cancel_submit(&mut self) {
+        self.submit_started = None;
     }
 
-    pub(super) fn finish_input(&mut self, lines: usize, secret: bool) {
-        if let Some(started) = self.input_started.take() {
+    pub(super) fn finish_submit(&mut self, lines: usize, secret: bool) {
+        if let Some(started) = self.submit_started.take() {
             tracing::trace!(
                 target: TARGET,
-                metric = "input_latency",
+                metric = "submit_to_send",
                 duration_us = micros(started),
                 lines = lines,
                 secret = secret,
@@ -41,33 +41,33 @@ impl LatencyProbe {
 
     pub(super) fn begin_server_event(&mut self, event: &ConnectionEvent) {
         let kind = match event {
-            ConnectionEvent::Line(_) => "line",
-            ConnectionEvent::ServerPrompt(_) => "server_prompt",
-            ConnectionEvent::ServerLine(_) => "server_line",
+            ConnectionEvent::Line(_) => "raw_line",
+            ConnectionEvent::ServerPrompt(_) => "prompt",
+            ConnectionEvent::ServerLine(_) => "line",
             _ => return,
         };
         if enabled() {
             self.server_started = Some(Instant::now());
-            self.server_kind = Some(kind);
+            self.event_kind = Some(kind);
         }
     }
 
     pub(super) fn cancel_server_event(&mut self) {
         self.server_started = None;
-        self.server_kind = None;
+        self.event_kind = None;
     }
 
-    pub(super) fn begin_render(&mut self) {
+    pub(super) fn begin_frame(&mut self) {
         if enabled() {
-            self.render_started = Some(Instant::now());
+            self.frame_started = Some(Instant::now());
         }
     }
 
-    pub(super) fn finish_render(&mut self, rows: usize) {
-        if let Some(started) = self.render_started.take() {
+    pub(super) fn finish_frame(&mut self, rows: usize) {
+        if let Some(started) = self.frame_started.take() {
             tracing::trace!(
                 target: TARGET,
-                metric = "render_latency",
+                metric = "frame_render",
                 duration_us = micros(started),
                 rows = rows,
                 "latency"
@@ -76,9 +76,9 @@ impl LatencyProbe {
         if let Some(started) = self.server_started.take() {
             tracing::trace!(
                 target: TARGET,
-                metric = "server_latency",
+                metric = "server_event_to_render",
                 duration_us = micros(started),
-                event_kind = self.server_kind.take().unwrap_or("unknown"),
+                event_kind = self.event_kind.take().unwrap_or("unknown"),
                 "latency"
             );
         }

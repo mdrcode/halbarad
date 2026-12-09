@@ -111,7 +111,7 @@ where
 
     while running {
         if dirty {
-            probe.begin_render();
+            probe.begin_frame();
             let dock = state.compose();
             let rows = dock.lines.len();
             let size = state.display.renderer.size();
@@ -127,7 +127,7 @@ where
                 .display
                 .renderer
                 .set_live_with_cursor(dock.lines, dock.cursor)?;
-            probe.finish_render(rows);
+            probe.finish_frame(rows);
             dirty = false;
         }
 
@@ -206,18 +206,18 @@ where
                         };
                         if let Some(action) = input_action(key.code, key.modifiers, context) {
                             if action == InputAction::Submit {
-                                probe.begin_input();
+                                probe.begin_submit();
                             }
                             match state.apply_input_action(action) {
-                                InputOutcome::Continue => probe.cancel_input(),
+                                InputOutcome::Continue => probe.cancel_submit(),
                                 InputOutcome::Quit => {
-                                    probe.cancel_input();
+                                    probe.cancel_submit();
                                     running = false;
                                 }
                                 InputOutcome::Submit => match submit(state, engine)? {
-                                    SubmitOutcome::None => probe.cancel_input(),
+                                    SubmitOutcome::None => probe.cancel_submit(),
                                     SubmitOutcome::Quit => {
-                                        probe.cancel_input();
+                                        probe.cancel_submit();
                                         running = false;
                                     }
                                     SubmitOutcome::Secret(secret) => {
@@ -225,7 +225,7 @@ where
                                     }
                                     SubmitOutcome::Lines(lines) => {
                                         if lines.is_empty() {
-                                            probe.cancel_input();
+                                            probe.cancel_submit();
                                         } else {
                                             submitted_lines.extend(lines);
                                         }
@@ -267,7 +267,7 @@ where
                     result?;
                 }
                 if sent_any {
-                    probe.finish_input(line_count, secret_input);
+                    probe.finish_submit(line_count, secret_input);
                 }
                 flush_gmcp(state, connection).await?;
             }
