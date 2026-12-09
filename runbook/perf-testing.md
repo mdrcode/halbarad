@@ -102,12 +102,14 @@ microseconds. Use one row per metric; append the event kind to
 ./runbook/perf-testing.sh --release
 ```
 
+Latest run (2026-12-09):
+
 | Metric | n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release p50 | Release p95 | Release p99 | Release max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `keypress_to_render` | 30 | | | | | | | | |
-| `frame_render` | | | | | | | | | |
-| `server_event_to_render:<event_kind>` | | | | | | | | | |
-| `submit_to_send` | | | | | | | | | |
+| `keypress_to_render` | 30 | 3046 | 5120 | 5550 | 5550 | 259 | 398 | 526 | 526 |
+| `frame_render` | 32 | 641 | 845 | 891 | 891 | 73 | 228 | 243 | 243 |
+| `server_event_to_render:raw_line` | 2 | 912 | 1174 | 1174 | 1174 | 93 | 182 | 182 | 182 |
+| `submit_to_send` | 2 | 733 | 878 | 878 | 878 | 66 | 144 | 144 | 144 |
 
 `p99 == max` when `n` is small. Do not compare values across profiles.
 
