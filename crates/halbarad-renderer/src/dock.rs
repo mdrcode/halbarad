@@ -66,13 +66,64 @@ pub const DEFAULT_DOCK_ORDER: &[DockSlot] = &[
     DockSlot::Status2,
 ];
 
+/// A dock order that is guaranteed to contain exactly one input slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DockOrder {
+    slots: Vec<DockSlot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockOrderError {
+    MissingInput,
+    DuplicateInput,
+}
+
+impl std::fmt::Display for DockOrderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingInput => f.write_str("dock order requires exactly one input slot"),
+            Self::DuplicateInput => f.write_str("dock order contains more than one input slot"),
+        }
+    }
+}
+
+impl std::error::Error for DockOrderError {}
+
+impl DockOrder {
+    pub fn new(slots: impl IntoIterator<Item = DockSlot>) -> Result<Self, DockOrderError> {
+        let slots: Vec<_> = slots.into_iter().collect();
+        let input_count = slots
+            .iter()
+            .filter(|slot| **slot == DockSlot::Input)
+            .count();
+        match input_count {
+            0 => Err(DockOrderError::MissingInput),
+            1 => Ok(Self { slots }),
+            _ => Err(DockOrderError::DuplicateInput),
+        }
+    }
+
+    pub fn slots(&self) -> &[DockSlot] {
+        &self.slots
+    }
+}
+
+impl Default for DockOrder {
+    fn default() -> Self {
+        Self::new(DEFAULT_DOCK_ORDER.iter().copied())
+            .expect("DEFAULT_DOCK_ORDER contains exactly one Input slot")
+    }
+}
+
 /// Content supplied by the shell for one dock frame.
 pub struct DockContent<'a> {
     pub stream_partial: &'a str,
     pub help: &'a mut HelpPane,
     pub composer: ComposerView,
-    pub order: &'a [DockSlot],
-    pub status2: Option<&'a str>,
+    pub order: &'a DockOrder,
+    /// Whether Status2 owns a row even when its text is empty.
+    pub reserve_status2: bool,
+    pub status2: &'a str,
     pub status_left: &'a str,
     pub status: &'a str,
     pub character_mode: bool,
@@ -103,24 +154,21 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
         .as_ref()
         .map(|chrome| render_rule(width, chrome));
 
-    debug_assert_eq!(
-        content
-            .order
-            .iter()
-            .filter(|slot| **slot == DockSlot::Input)
-            .count(),
-        1,
-        "dock order requires exactly one Input slot"
-    );
     let slot_rows = |slot: DockSlot| match slot {
         DockSlot::Chrome1 => 1,
         DockSlot::Input => content.composer.lines.len(),
         DockSlot::Chrome2 => usize::from(bottom_rule.is_some()),
         DockSlot::Status1 => 1,
-        DockSlot::Status2 => usize::from(content.status2.is_some()),
+        DockSlot::Status2 => usize::from(content.reserve_status2),
     };
     let dock_rows = usize::from(content.chrome.blank_before)
-        + content.order.iter().copied().map(slot_rows).sum::<usize>();
+        + content
+            .order
+            .slots()
+            .iter()
+            .copied()
+            .map(slot_rows)
+            .sum::<usize>();
     let reserved = stream_rows.len() + dock_rows;
     let max_help = height.saturating_sub(reserved + 1);
     let help_rows = content.help.render(width, max_help);
@@ -133,7 +181,7 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
 
     let mut input_line = None;
     let mut chrome1_line = None;
-    for slot in content.order.iter().copied() {
+    for slot in content.order.slots().iter().copied() {
         match slot {
             DockSlot::Chrome1 => {
                 chrome1_line = Some(lines.len());
@@ -154,14 +202,14 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
                 lines.push(status_line(width, content.status_left, content.status));
             }
             DockSlot::Status2 => {
-                if let Some(status2) = content.status2 {
-                    lines.push(right_align(status2, width));
+                if content.reserve_status2 {
+                    lines.push(right_align(content.status2, width));
                 }
             }
         }
     }
 
-    let input_line = input_line.unwrap_or(lines.len());
+    let input_line = input_line.expect("DockOrder guarantees exactly one Input slot");
     let cursor_row = if content.character_mode {
         chrome1_line.unwrap_or(input_line)
     } else {
@@ -296,9 +344,10 @@ mod tests {
                 stream_partial: "tail",
                 help: &mut help,
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "",
-                status2: None,
+                reserve_status2: false,
+                status2: "",
                 status: "ready",
                 character_mode: false,
                 chrome: chrome("server>"),
@@ -326,9 +375,10 @@ mod tests {
                 stream_partial: "",
                 help: &mut help,
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "",
-                status2: None,
+                reserve_status2: false,
+                status2: "",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -356,9 +406,10 @@ mod tests {
                 stream_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "HP 71/100",
-                status2: None,
+                reserve_status2: false,
+                status2: "",
                 status: "connected",
                 character_mode: false,
                 chrome: chrome(""),
@@ -376,15 +427,17 @@ mod tests {
                 stream_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
-                order: &[
+                order: &DockOrder::new([
                     DockSlot::Chrome1,
                     DockSlot::Input,
                     DockSlot::Chrome2,
                     DockSlot::Status1,
                     DockSlot::Status2,
-                ],
+                ])
+                .unwrap(),
                 status_left: "poison",
-                status2: Some("room: Guard"),
+                reserve_status2: true,
+                status2: "room: Guard",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -402,6 +455,40 @@ mod tests {
     }
 
     #[test]
+    fn dock_order_requires_exactly_one_input() {
+        assert_eq!(
+            DockOrder::new([DockSlot::Chrome1, DockSlot::Chrome2]),
+            Err(DockOrderError::MissingInput)
+        );
+        assert_eq!(
+            DockOrder::new([DockSlot::Input, DockSlot::Input]),
+            Err(DockOrderError::DuplicateInput)
+        );
+        assert!(DockOrder::new(DEFAULT_DOCK_ORDER.iter().copied()).is_ok());
+    }
+
+    #[test]
+    fn unreserved_status2_text_is_hidden() {
+        let view = render_dock(
+            20,
+            7,
+            DockContent {
+                stream_partial: "",
+                help: &mut HelpPane::new(Vec::new()),
+                composer: composer(),
+                order: &DockOrder::default(),
+                reserve_status2: false,
+                status2: "room: Guard",
+                status_left: "poison",
+                status: "ready",
+                character_mode: false,
+                chrome: chrome(""),
+            },
+        );
+        assert_eq!(view.lines.last().unwrap(), "poison         ready");
+    }
+
+    #[test]
     fn empty_status2_keeps_a_reserved_row() {
         let view = render_dock(
             20,
@@ -410,9 +497,10 @@ mod tests {
                 stream_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "poison",
-                status2: Some(""),
+                reserve_status2: true,
+                status2: "",
                 status: "ready",
                 character_mode: false,
                 chrome: chrome(""),
@@ -431,9 +519,10 @@ mod tests {
                 stream_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "poison",
-                status2: Some("room: Guard"),
+                reserve_status2: true,
+                status2: "room: Guard",
                 status: "ready",
                 character_mode: false,
                 chrome: chrome(""),
@@ -456,9 +545,10 @@ mod tests {
                 stream_partial: "",
                 help: &mut help,
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "",
-                status2: None,
+                reserve_status2: false,
+                status2: "",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -491,9 +581,10 @@ mod tests {
                 stream_partial: "",
                 help: &mut help,
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "",
-                status2: None,
+                reserve_status2: false,
+                status2: "",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -525,9 +616,10 @@ mod tests {
                 stream_partial: "",
                 help: &mut help,
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "",
-                status2: None,
+                reserve_status2: false,
+                status2: "",
                 status: "ready",
                 character_mode: false,
                 chrome: DockChrome {
@@ -558,9 +650,10 @@ mod tests {
                 stream_partial: "",
                 help: &mut help,
                 composer: composer(),
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "",
-                status2: None,
+                reserve_status2: false,
+                status2: "",
                 status: "ready",
                 character_mode: false,
                 chrome: chrome("a very long prompt"),
@@ -582,9 +675,10 @@ mod tests {
                     lines: Vec::new(),
                     cursor: LiveCursor { row: 0, col: 0 },
                 },
-                order: DEFAULT_DOCK_ORDER,
+                order: &DockOrder::default(),
                 status_left: "",
-                status2: None,
+                reserve_status2: false,
+                status2: "",
                 status: "ready",
                 character_mode: true,
                 chrome: chrome("server>"),

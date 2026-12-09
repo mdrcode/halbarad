@@ -1,6 +1,6 @@
 //! Shell prompt, status, banner, and help configuration.
 
-use halbarad_renderer::{DEFAULT_DOCK_ORDER, DockSlot};
+use halbarad_renderer::DockOrder;
 
 /// Text templates and help content for a shell instance.
 ///
@@ -39,7 +39,7 @@ pub struct ShellConfig {
     /// available.
     pub title_template: String,
     /// Ordered live-dock sections below the stream/help area.
-    pub dock_order: Vec<DockSlot>,
+    pub dock_order: DockOrder,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
     /// Command names offered as local completion candidates.
@@ -65,7 +65,7 @@ impl Default for ShellConfig {
             room_chars_template: "\x1b[2mroom: {chars}\x1b[0m".to_owned(),
             completion_template: "\x1b[2m{completion}\x1b[0m".to_owned(),
             title_template: "{threat}Halbarad{mud_suffix}{name_suffix}{vitals_suffix}".to_owned(),
-            dock_order: DEFAULT_DOCK_ORDER.to_vec(),
+            dock_order: DockOrder::default(),
             compound_delimiter: ';',
             completions: ["/password", "/prompt-echo", "/quit"]
                 .into_iter()
@@ -147,6 +147,6 @@ mod tests {
         assert!(config.title_template.contains("{mud_suffix}"));
         assert!(config.title_template.contains("{name_suffix}"));
         assert!(config.title_template.contains("{vitals_suffix}"));
-        assert_eq!(config.dock_order, DEFAULT_DOCK_ORDER);
+        assert_eq!(config.dock_order, DockOrder::default());
     }
 }

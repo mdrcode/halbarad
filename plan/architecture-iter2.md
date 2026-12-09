@@ -1,8 +1,8 @@
 # Architecture Review — Iteration 2
 
-**Status:** AR-1 implemented; AR-2–AR-6 proposed; follow-ups queued as B-042
+**Status:** AR-1 and AR-6 implemented; AR-2–AR-5 proposed; follow-ups queued as B-042
 **Baseline:** `c8a1bdf`  
-**Last updated:** 2026-12-07  
+**Last updated:** 2026-12-08  
 **Related:** `plan/seams.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
 `plan/gmcp-dock.md`
 
@@ -165,21 +165,20 @@ engine dispatch, and help text.
 to know `TelnetOption`. Prefer a protocol-neutral display status if the status
 surface grows.
 
-### AR-6. Dock contract overload — P3
+### AR-6. Dock contract overload — done
 
-`DockContent.status2: Option<&str>` uses `None` for no row and `Some("")` for a
-reserved blank row. The shell always passes `Some("")`.
-
-Prefer explicit semantics:
+`DockContent` now separates row reservation from content:
 
 ```rust
 reserve_status2: bool,
 status2: &str,
 ```
 
-Also, `render_dock` only `debug_assert!`s exactly one `Input` slot and silently
-falls back in release. Make the invariant impossible to violate or return an
-error.
+`DockOrder` validates that an order contains exactly one `Input` slot at
+construction. `render_dock` accepts only `&DockOrder`, so the invariant is
+enforced by the type rather than a debug assertion; invalid orders return
+`DockOrderError` from `DockOrder::new`. `ShellConfig::dock_order` stores the
+validated type.
 
 ## Execution order
 
@@ -198,6 +197,6 @@ error.
 
 ## Verification
 
-Current baseline: `cargo test --workspace` — 202 tests; fmt, clippy, and deny
+Current baseline: `cargo test --workspace` — 208 tests; fmt, clippy, and deny
 clean. Each follow-up must keep the full suite green and add focused tests at the
 touched seam.
