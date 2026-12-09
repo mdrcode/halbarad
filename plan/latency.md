@@ -32,6 +32,12 @@ Filter with:
 RUST_LOG=halbarad::latency=trace
 ```
 
+## Synthetic benchmark
+
+`tests/tui_pty.rs::measures_keypress_to_render_timing` is an ignored, manual PTY
+benchmark. It reports `keypress_to_render` with `p50_duration_us`,
+`p95_duration_us`, `p99_duration_us`, and `max_duration_us`.
+
 ## Rules
 
 - No custom log files or timing environment variables.

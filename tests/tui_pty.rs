@@ -676,106 +676,40 @@ fn tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Resul
 #[test]
 #[ignore = "manual interaction timing measurement"]
 fn measures_keypress_to_render_timing() -> termlens::Result<()> {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::{Duration as StdDuration, Instant};
+    use std::time::Instant;
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let (received_tx, received_rx) = mpsc::channel::<Instant>();
-    let server = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        socket.set_nodelay(true).unwrap();
-        socket.write_all(b"P0> ").unwrap();
-        socket.write_all(&[255, 249]).unwrap();
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.row_text(20).contains('\u{276f}'))?;
 
-        let mut line_count = 0usize;
-        let mut buffer = [0u8; 512];
-        while let Ok(read) = socket.read(&mut buffer) {
-            if read == 0 {
-                break;
-            }
-            if buffer[..read].contains(&b'\n') {
-                let received_at = Instant::now();
-                let _ = received_tx.send(received_at);
-                line_count += 1;
-                if socket.write_all(b"server line\r\n").is_err() {
-                    break;
-                }
-                let prompt = format!("P{line_count}> ");
-                if socket.write_all(prompt.as_bytes()).is_err()
-                    || socket.write_all(&[255, 249]).is_err()
-                {
-                    break;
-                }
-            }
-        }
-    });
-
-    let endpoint = address.to_string();
-    let binary = std::env::var_os("HALBARAD_BIN")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_halbarad")));
-    let mut terminal = Terminal::builder()
-        .size(80, 24)
-        .env("TERM", "xterm-256color")
-        .timeout(Duration::from_secs(10))
-        .args([endpoint])
-        .spawn(binary)?;
-
-    terminal.wait_until(|screen| screen.contains("P0>"))?;
-
-    let mut render_samples = Vec::new();
+    let mut samples = Vec::new();
     for _ in 0..30 {
         let started = Instant::now();
         terminal.send_str("x")?;
+        // Row 20 is the composer, not scrollback.
         terminal.wait_until(|screen| screen.row_text(20).contains('x'))?;
-        render_samples.push(started.elapsed());
+        samples.push(started.elapsed());
         terminal.send(Key::Backspace)?;
         terminal.wait_until(|screen| !screen.row_text(20).contains('x'))?;
     }
 
-    let mut server_samples = Vec::new();
-    let mut response_render_samples = Vec::new();
-    for sample in 0..30 {
-        let delay = (sample * 7 % 25) as u64;
-        thread::sleep(StdDuration::from_millis(delay));
-        let started = Instant::now();
-        terminal.send_str("x")?;
-        terminal.send(Key::Enter)?;
-        let received = received_rx
-            .recv_timeout(StdDuration::from_secs(2))
-            .expect("server did not receive the submitted line");
-        server_samples.push(received.duration_since(started));
-        terminal.wait_until(|screen| screen.contains(&format!("P{}>", sample + 1)))?;
-        response_render_samples.push(started.elapsed());
-    }
-
-    let report = |label: &str, samples: &mut [StdDuration]| {
-        samples.sort_unstable();
-        let n = samples.len();
-        let percentile = |q: f64| samples[((n - 1) as f64 * q) as usize];
-        let ms = |duration: StdDuration| duration.as_secs_f64() * 1000.0;
-        println!(
-            "{label}: n={n} p50={:.0} p95={:.0} p99={:.0} max={:.0}",
-            ms(percentile(0.50)) * 1000.0,
-            ms(percentile(0.95)) * 1000.0,
-            ms(percentile(0.99)) * 1000.0,
-            ms(samples[n - 1]) * 1000.0,
-        );
+    samples.sort_unstable();
+    let n = samples.len();
+    let percentile = |q: f64| {
+        let rank = ((n as f64 * q).ceil() as usize).saturating_sub(1);
+        samples[rank.min(n - 1)]
     };
-    report("keypress_to_render_us", &mut render_samples);
-    report("keypress_to_server_us", &mut server_samples);
-    report(
-        "keypress_to_response_render_us",
-        &mut response_render_samples,
+    let micros = |duration: Duration| duration.as_micros();
+    println!(
+        "keypress_to_render: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
+        micros(percentile(0.50)),
+        micros(percentile(0.95)),
+        micros(percentile(0.99)),
+        micros(samples[n - 1]),
     );
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());
-    let _ = server.join();
     Ok(())
 }
 
