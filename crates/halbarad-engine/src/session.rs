@@ -164,7 +164,9 @@ impl SessionEngine {
                 vec![ShellAction::Status(StatusEvent::Transport(status))]
             }
             ConnectionEvent::Charset(encoding) => {
-                vec![ShellAction::Status(StatusEvent::Charset(encoding))]
+                vec![ShellAction::Status(StatusEvent::Charset(
+                    encoding.to_string(),
+                ))]
             }
         }
     }
@@ -721,7 +723,7 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Charset(CharacterEncoding::Latin1)),
             [ShellAction::Status(StatusEvent::Charset(
-                CharacterEncoding::Latin1
+                CharacterEncoding::Latin1.to_string()
             ))]
         );
     }

@@ -8,8 +8,8 @@ use halbarad_renderer::{DockChrome, RuleChrome};
 
 mod telemetry;
 
-fn shell_config() -> ShellConfig {
-    ShellConfig {
+fn shell_config(demo: bool) -> ShellConfig {
+    let mut config = ShellConfig {
         input_leader: "\x1b[36m\u{276f}\x1b[0m ".to_owned(),
         secret_leader: "\x1b[35m\u{f023}\x1b[0m ".to_owned(),
         chrome: DockChrome {
@@ -21,39 +21,29 @@ fn shell_config() -> ShellConfig {
             },
             ..DockChrome::default()
         },
-        banner: "Halbarad shell\nConnection: {endpoint}\nType /stream [count], /prompt-echo; F1 help; Ctrl-C quits.\n".to_owned(),
-        help: {
-            let mut help = vec![
-                "\x1b[1mKey bindings\x1b[0m".to_owned(),
-                "Enter           submit; blank line; /stream [count]".to_owned(),
-            ];
-            help.extend(halbarad::local_command_help());
-            help.extend(
-                [
-                    "Shift/Alt-Enter newline; Ctrl-J newline",
-                    "Shift-arrows    extend selection",
-                    "Shift-Home/End  extend selection",
-                    "Left/Right      move cursor",
-                    "Ctrl-Left/Right move by word",
-                    "Home/End Ctrl-A/E line start/end",
-                    "Backspace/Delete delete before/at cursor",
-                    "Ctrl-W/U/K      delete word/start/end",
-                    "Ctrl-Z/Y        undo/redo",
-                    "Up/Down Ctrl-P/N input history",
-                    "Tab             empty: history; else complete",
-                    "PageUp/PageDown scroll this pane",
-                    "F1              close help",
-                    "Ctrl-C          quit",
-                    "Paste           bracketed paste",
-                    "Stream chunks settle into native scrollback.",
-                ]
-                .into_iter()
-                .map(str::to_owned),
-            );
-            help
-        },
         ..ShellConfig::default()
+    };
+
+    if demo {
+        config.banner = "Halbarad shell\nConnection: {endpoint}\nType /stream [count], /prompt-echo; F1 help; Ctrl-C quits.\n".to_owned();
+        if let Some(line) = config
+            .help
+            .iter_mut()
+            .find(|line| line.starts_with("Enter"))
+        {
+            *line = "Enter           submit; blank line; /stream [count]".to_owned();
+        }
+        config
+            .help
+            .push("Stream chunks settle into native scrollback.".to_owned());
+        config.completions.push("/stream".to_owned());
+    } else {
+        config.banner =
+            "Halbarad shell\nConnection: {endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
+                .to_owned();
     }
+
+    config
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -63,7 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         None => {
             let mut shell = TerminalShell::<InMemoryConnection, DemoEngine>::with_config(
                 "in-memory",
-                shell_config(),
+                shell_config(true),
             );
             shell.run(DemoEngine::new(), InMemoryConnection::new())
         }
@@ -71,9 +61,40 @@ fn main() -> Result<(), Box<dyn Error>> {
             let endpoint = endpoint.strip_prefix("telnet://").unwrap_or(&endpoint);
             let mut shell = TerminalShell::<TelnetConnection, SessionEngine>::with_config(
                 endpoint,
-                shell_config(),
+                shell_config(false),
             );
             shell.run(SessionEngine::new(), TelnetConnection::new())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_config_advertises_stream() {
+        let config = shell_config(true);
+        assert!(config.banner.contains("/stream"));
+        assert!(config.help.iter().any(|line| line.contains("/stream")));
+        assert!(
+            config
+                .completions
+                .iter()
+                .any(|command| command == "/stream")
+        );
+    }
+
+    #[test]
+    fn telnet_config_does_not_advertise_stream() {
+        let config = shell_config(false);
+        assert!(!config.banner.contains("/stream"));
+        assert!(!config.help.iter().any(|line| line.contains("/stream")));
+        assert!(
+            !config
+                .completions
+                .iter()
+                .any(|command| command == "/stream")
+        );
     }
 }

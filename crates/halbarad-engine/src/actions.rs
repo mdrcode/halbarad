@@ -1,4 +1,3 @@
-use halbarad_connection::telnet::CharacterEncoding;
 use halbarad_connection::{Prompt, PromptLine};
 
 use crate::events::PromptEchoPolicy;
@@ -17,7 +16,7 @@ pub enum StatusEvent {
     Mssp { variables: usize },
     MsspMalformed,
     Telnet { option: String, bytes: usize },
-    Charset(CharacterEncoding),
+    Charset(String),
     PromptEcho(PromptEchoPolicy),
     PromptEchoUsage,
     PasswordInput,

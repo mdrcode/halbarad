@@ -24,8 +24,6 @@ pub(super) fn format_status(event: StatusEvent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use halbarad_connection::telnet::CharacterEncoding;
-
     use super::*;
 
     #[test]
@@ -35,7 +33,7 @@ mod tests {
             "gmcp: Char.Vitals"
         );
         assert_eq!(
-            format_status(StatusEvent::Charset(CharacterEncoding::Latin1)),
+            format_status(StatusEvent::Charset("ISO-8859-1".to_owned())),
             "charset: ISO-8859-1"
         );
         assert_eq!(

@@ -170,6 +170,8 @@ impl MudConnection for TelnetConnection {
         let stream = TcpStream::connect(endpoint).await?;
         stream.set_nodelay(true)?;
         self.stream = Some(stream);
+        self.session = TelnetSession::new(SessionConfig::default());
+        self.mccp3 = None;
         self.encoding = CharacterEncoding::Utf8;
         self.input.clear();
         self.prompt.clear();
@@ -262,6 +264,7 @@ impl MudConnection for TelnetConnection {
         if let Some(mut stream) = self.stream.take() {
             let _ = stream.shutdown().await;
         }
+        self.mccp3 = None;
         self.input.clear();
         self.prompt.clear();
         self.events.clear();

@@ -169,7 +169,6 @@ where
                 if state.tick_busy() {
                     dirty = true;
                 }
-                flush_gmcp(state, connection).await?;
             }
             Wake::Input(Some(Ok(event))) => {
                 let mut submitted_lines = Vec::new();
