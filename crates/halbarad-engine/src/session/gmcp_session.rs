@@ -8,7 +8,7 @@ use crate::actions::{ShellAction, StatusEvent};
 use crate::gmcp::{
     CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, COMM_CHANNEL_LIST, COMM_CHANNEL_TEXT, CharName,
     CharStatusVars, CharVitals, CommChannel, Conditions, GROUP_ADD, GROUP_REMOVE, GROUP_SET,
-    GROUP_UPDATE, GmcpState, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE, ROOM_CHARS_SET,
+    GROUP_UPDATE, GmcpParser, GmcpState, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE, ROOM_CHARS_SET,
     ROOM_CHARS_UPDATE, RoomChars, comm_channel_enable, parse_char_name, parse_char_status_vars,
     parse_char_vitals, parse_comm_channel_list, parse_comm_text, parse_group_id, parse_group_set,
     parse_group_update, parse_room_char_id, parse_room_char_update, parse_room_chars_set,
@@ -105,101 +105,116 @@ impl GmcpSession {
         {
             tracing::trace!(package = %message.package, "gmcp message");
             self.package = Some(message.package.to_owned());
-            if message.package.eq_ignore_ascii_case(CHAR_NAME)
-                && let Some(name) = parse_char_name(message.json)
-            {
-                self.state.char_name = Some(name);
-                return Some(vec![self.action()]);
-            }
-            if message.package.eq_ignore_ascii_case(CHAR_VITALS)
-                && let Some(update) = parse_char_vitals(message.json)
-            {
-                self.state.vitals.get_or_insert_default().merge(update);
-                return Some(vec![self.action()]);
-            }
-            if message.package.eq_ignore_ascii_case(CHAR_STATUS_VARS)
-                && let Some(update) = parse_char_status_vars(message.json)
-            {
-                self.state
-                    .status_vars
-                    .get_or_insert_default()
-                    .extend(update);
-                return Some(Vec::new());
-            }
-            if message.package.eq_ignore_ascii_case(ROOM_CHARS_SET)
-                && let Some(chars) = parse_room_chars_set(message.json)
-            {
-                self.state.room_chars.replace(chars);
-                return Some(vec![self.action()]);
-            }
-            if message.package.eq_ignore_ascii_case(ROOM_CHARS_ADD)
-                && let Some((id, character)) = parse_room_char_update(message.json)
-            {
-                self.state.room_chars.insert(id, character);
-                return Some(vec![self.action()]);
-            }
-            if message.package.eq_ignore_ascii_case(ROOM_CHARS_UPDATE)
-                && let Some((id, update)) = parse_room_char_update(message.json)
-            {
-                self.state.room_chars.update(id, update);
-                return Some(vec![self.action()]);
-            }
-            if message.package.eq_ignore_ascii_case(ROOM_CHARS_REMOVE)
-                && let Some(id) = parse_room_char_id(message.json)
-            {
-                self.state.room_chars.remove(id);
-                return Some(vec![self.action()]);
-            }
-            if message.package.eq_ignore_ascii_case(COMM_CHANNEL_LIST)
-                && let Some(channels) = parse_comm_channel_list(message.json)
-            {
-                self.state.comm_channels = channels;
-                let mut actions = Vec::new();
-                for channel in &self.state.comm_channels {
-                    if self.state.comm_enabled.insert(channel.name.clone()) {
-                        actions.push(ShellAction::SendGmcp(comm_channel_enable(&channel.name)));
+            match crate::gmcp::module_for(message.package).map(|module| module.parser) {
+                Some(GmcpParser::Char) => {
+                    if message.package.eq_ignore_ascii_case(CHAR_NAME)
+                        && let Some(name) = parse_char_name(message.json)
+                    {
+                        self.state.char_name = Some(name);
+                        return Some(vec![self.action()]);
+                    }
+                    if message.package.eq_ignore_ascii_case(CHAR_VITALS)
+                        && let Some(update) = parse_char_vitals(message.json)
+                    {
+                        self.state.vitals.get_or_insert_default().merge(update);
+                        return Some(vec![self.action()]);
+                    }
+                    if message.package.eq_ignore_ascii_case(CHAR_STATUS_VARS)
+                        && let Some(update) = parse_char_status_vars(message.json)
+                    {
+                        self.state
+                            .status_vars
+                            .get_or_insert_default()
+                            .extend(update);
+                        return Some(Vec::new());
                     }
                 }
-                return Some(actions);
-            }
-            if message.package.eq_ignore_ascii_case(COMM_CHANNEL_TEXT)
-                && let Some(text) = parse_comm_text(message.json)
-            {
-                return Some(vec![ShellAction::CommText(text)]);
-            }
-            if message.package.eq_ignore_ascii_case(GROUP_SET)
-                && let Some(group) = parse_group_set(message.json)
-            {
-                self.state.group.replace(group);
-                return Some(self.group_actions());
-            }
-            if message.package.eq_ignore_ascii_case(GROUP_ADD)
-                && let Some((id, character)) = parse_group_update(message.json)
-            {
-                self.state.group.insert(id, character);
-                return Some(self.group_actions());
-            }
-            if message.package.eq_ignore_ascii_case(GROUP_UPDATE)
-                && let Some((id, update)) = parse_group_update(message.json)
-            {
-                self.state.group.update(id, update);
-                return Some(self.group_actions());
-            }
-            if message.package.eq_ignore_ascii_case(GROUP_REMOVE)
-                && let Some(id) = parse_group_id(message.json)
-            {
-                self.state.group.remove(id);
-                return Some(self.group_actions());
-            }
-            if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
-                let reason = gmcp::core::goodbye_reason(message.json)
-                    .unwrap_or_else(|| message.json.trim_matches('"').to_owned());
-                let mut actions = Vec::new();
-                if !reason.is_empty() {
-                    actions.push(ShellAction::Print(reason));
+                Some(GmcpParser::RoomChars) => {
+                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_SET)
+                        && let Some(chars) = parse_room_chars_set(message.json)
+                    {
+                        self.state.room_chars.replace(chars);
+                        return Some(vec![self.action()]);
+                    }
+                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_ADD)
+                        && let Some((id, character)) = parse_room_char_update(message.json)
+                    {
+                        self.state.room_chars.insert(id, character);
+                        return Some(vec![self.action()]);
+                    }
+                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_UPDATE)
+                        && let Some((id, update)) = parse_room_char_update(message.json)
+                    {
+                        self.state.room_chars.update(id, update);
+                        return Some(vec![self.action()]);
+                    }
+                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_REMOVE)
+                        && let Some(id) = parse_room_char_id(message.json)
+                    {
+                        self.state.room_chars.remove(id);
+                        return Some(vec![self.action()]);
+                    }
                 }
-                actions.push(ShellAction::Status(StatusEvent::ServerClosing));
-                return Some(actions);
+                Some(GmcpParser::CommChannel) => {
+                    if message.package.eq_ignore_ascii_case(COMM_CHANNEL_LIST)
+                        && let Some(channels) = parse_comm_channel_list(message.json)
+                    {
+                        self.state.comm_channels = channels;
+                        let mut actions = Vec::new();
+                        for channel in &self.state.comm_channels {
+                            if self.state.comm_enabled.insert(channel.name.clone()) {
+                                actions.push(ShellAction::SendGmcp(comm_channel_enable(
+                                    &channel.name,
+                                )));
+                            }
+                        }
+                        return Some(actions);
+                    }
+                    if message.package.eq_ignore_ascii_case(COMM_CHANNEL_TEXT)
+                        && let Some(text) = parse_comm_text(message.json)
+                    {
+                        return Some(vec![ShellAction::CommText(text)]);
+                    }
+                }
+                Some(GmcpParser::Group) => {
+                    if message.package.eq_ignore_ascii_case(GROUP_SET)
+                        && let Some(group) = parse_group_set(message.json)
+                    {
+                        self.state.group.replace(group);
+                        return Some(self.group_actions());
+                    }
+                    if message.package.eq_ignore_ascii_case(GROUP_ADD)
+                        && let Some((id, character)) = parse_group_update(message.json)
+                    {
+                        self.state.group.insert(id, character);
+                        return Some(self.group_actions());
+                    }
+                    if message.package.eq_ignore_ascii_case(GROUP_UPDATE)
+                        && let Some((id, update)) = parse_group_update(message.json)
+                    {
+                        self.state.group.update(id, update);
+                        return Some(self.group_actions());
+                    }
+                    if message.package.eq_ignore_ascii_case(GROUP_REMOVE)
+                        && let Some(id) = parse_group_id(message.json)
+                    {
+                        self.state.group.remove(id);
+                        return Some(self.group_actions());
+                    }
+                }
+                Some(GmcpParser::Core)
+                    if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) =>
+                {
+                    let reason = gmcp::core::goodbye_reason(message.json)
+                        .unwrap_or_else(|| message.json.trim_matches('"').to_owned());
+                    let mut actions = Vec::new();
+                    if !reason.is_empty() {
+                        actions.push(ShellAction::Print(reason));
+                    }
+                    actions.push(ShellAction::Status(StatusEvent::ServerClosing));
+                    return Some(actions);
+                }
+                _ => {}
             }
             return Some(vec![ShellAction::Status(StatusEvent::Gmcp(
                 message.package.to_owned(),

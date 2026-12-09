@@ -7,6 +7,7 @@ use halbarad_connection::telnet::extensions::{msdp, mssp};
 
 use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
+use crate::commands::LocalCommand;
 use crate::events::{EngineEvent, PromptEchoPolicy};
 use crate::gmcp::{CharName, CharStatusVars, CharVitals, CommChannel, Group, RoomChars};
 use gmcp_session::GmcpSession;
@@ -170,23 +171,18 @@ impl SessionEngine {
     }
 
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
-        if line == "/prompt-echo" {
-            return vec![ShellAction::Status(StatusEvent::PromptEchoUsage)];
-        }
-        if let Some(value) = line.strip_prefix("/prompt-echo ") {
-            return match PromptEchoPolicy::parse(value.trim()) {
-                Some(policy) => vec![
-                    ShellAction::SetPromptEcho(policy),
-                    ShellAction::Status(StatusEvent::PromptEcho(policy)),
-                ],
-                None => vec![ShellAction::Status(StatusEvent::PromptEchoUsage)],
+        if let Some((command, args)) = LocalCommand::parse(line) {
+            return match command {
+                LocalCommand::PromptEcho => match PromptEchoPolicy::parse(args) {
+                    Some(policy) => vec![
+                        ShellAction::SetPromptEcho(policy),
+                        ShellAction::Status(StatusEvent::PromptEcho(policy)),
+                    ],
+                    None => vec![ShellAction::Status(StatusEvent::PromptEchoUsage)],
+                },
+                LocalCommand::Password => self.policy.password_input(),
+                LocalCommand::Quit => vec![ShellAction::Quit],
             };
-        }
-        if line == "/password" {
-            return self.policy.password_input();
-        }
-        if line == "/quit" {
-            return vec![ShellAction::Quit];
         }
         let mut actions = self.policy.submit();
         actions.push(ShellAction::SubmitInput(line.to_owned()));

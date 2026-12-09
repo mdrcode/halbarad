@@ -1,5 +1,6 @@
 //! Shell prompt, status, banner, and help configuration.
 
+use halbarad_engine::{local_command_help, local_command_names};
 use halbarad_renderer::DockOrder;
 
 /// Text templates and help content for a shell instance.
@@ -67,10 +68,7 @@ impl Default for ShellConfig {
             title_template: "{threat}Halbarad{mud_suffix}{name_suffix}{vitals_suffix}".to_owned(),
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
-            completions: ["/password", "/prompt-echo", "/quit"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            completions: local_command_names().map(str::to_owned).collect(),
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
             help: default_help(),
@@ -80,30 +78,36 @@ impl Default for ShellConfig {
 }
 
 fn default_help() -> Vec<String> {
-    vec![
+    let mut help = vec![
         "\x1b[1mKey bindings\x1b[0m".to_owned(),
         "Enter           submit; blank line".to_owned(),
-        "/prompt-echo    inline|separate|off".to_owned(),
-        "Shift/Alt-Enter newline; Ctrl-J newline".to_owned(),
-        "Shift-arrows    extend selection".to_owned(),
-        "Shift-Home/End  extend selection".to_owned(),
-        "/password       masked secret input".to_owned(),
-        "Left/Right      move cursor".to_owned(),
-        "Ctrl/Alt-Left/Right  move by word".to_owned(),
-        "Alt-B/F          move by word".to_owned(),
-        "Home/End Ctrl-A/E line start/end".to_owned(),
-        "Backspace/Delete delete before/at cursor".to_owned(),
-        "Ctrl-W Alt-Backspace delete word left".to_owned(),
-        "Ctrl-U/K        delete to start/end".to_owned(),
-        "Alt-D Ctrl-Delete delete word right".to_owned(),
-        "Ctrl-Z/Y        undo/redo".to_owned(),
-        "Up/Down Ctrl-P/N input history".to_owned(),
-        "Tab             empty: history; else complete".to_owned(),
-        "PageUp/PageDown scroll this pane".to_owned(),
-        "F1              close help".to_owned(),
-        "Ctrl-C          quit".to_owned(),
-        "Paste           bracketed paste".to_owned(),
-    ]
+    ];
+    help.extend(local_command_help());
+    help.extend(
+        [
+            "Shift/Alt-Enter newline; Ctrl-J newline",
+            "Shift-arrows    extend selection",
+            "Shift-Home/End  extend selection",
+            "Left/Right      move cursor",
+            "Ctrl/Alt-Left/Right  move by word",
+            "Alt-B/F          move by word",
+            "Home/End Ctrl-A/E line start/end",
+            "Backspace/Delete delete before/at cursor",
+            "Ctrl-W Alt-Backspace delete word left",
+            "Ctrl-U/K        delete to start/end",
+            "Alt-D Ctrl-Delete delete word right",
+            "Ctrl-Z/Y        undo/redo",
+            "Up/Down Ctrl-P/N input history",
+            "Tab             empty: history; else complete",
+            "PageUp/PageDown scroll this pane",
+            "F1              close help",
+            "Ctrl-C          quit",
+            "Paste           bracketed paste",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    help
 }
 
 /// Expand `{name}` placeholders in a shell template.
@@ -148,5 +152,10 @@ mod tests {
         assert!(config.title_template.contains("{name_suffix}"));
         assert!(config.title_template.contains("{vitals_suffix}"));
         assert_eq!(config.dock_order, DockOrder::default());
+        assert_eq!(
+            config.completions,
+            local_command_names().map(str::to_owned).collect::<Vec<_>>()
+        );
+        assert!(config.help.iter().any(|line| line.contains("/prompt-echo")));
     }
 }

@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 2
 
-**Status:** AR-1 and AR-6 implemented; AR-2–AR-5 proposed; follow-ups queued as B-042
+**Status:** AR-1, AR-4, and AR-6 implemented; AR-2/AR-3/AR-5 proposed; follow-ups queued as B-042
 **Baseline:** `c8a1bdf`  
 **Last updated:** 2026-12-08  
 **Related:** `plan/seams.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
@@ -144,20 +144,18 @@ because of inline tests.
 **Target:** extract `GmcpState` first (AR-1). Consider a local-command table later.
 Do not split the whole engine without a second reason.
 
-### AR-4. Duplicate command and package vocabulary — P2
+### AR-4. Duplicate command and package vocabulary — done
 
-GMCP package knowledge is split between the connection registry and engine
-constants/matches. Local command names are split between shell completions,
-engine dispatch, and help text.
+GMCP package names and versions now live in `halbarad_connection::telnet::gmcp`
+as `Package` constants and `DEFAULT_PACKAGES`; `Registry::default` derives the
+handshake from them. `halbarad_engine::gmcp::GMCP_MODULES` owns the parser
+mapping and references the same package constants, with a coverage test that
+fails if the two lists drift.
 
-**Target:**
-
-- One GMCP module registry with name, version, and parser ownership.
-- One local-command table used for dispatch, completion, and help.
-
-**Acceptance:**
-
-- Adding a command or GMCP package does not require parallel string edits.
+Local commands now live in `halbarad_engine::commands::LOCAL_COMMANDS`.
+`SessionEngine` dispatches from `LocalCommand::parse`, shell completions derive
+from `local_command_names`, and both default and application help derive from
+`local_command_help`. The prompt-echo usage status uses the same table.
 
 ### AR-5. UI knows Telnet types — P3
 
@@ -197,6 +195,6 @@ validated type.
 
 ## Verification
 
-Current baseline: `cargo test --workspace` — 208 tests; fmt, clippy, and deny
+Current baseline: `cargo test --workspace` — 213 tests; fmt, clippy, and deny
 clean. Each follow-up must keep the full suite green and add focused tests at the
 touched seam.

@@ -22,27 +22,36 @@ fn shell_config() -> ShellConfig {
             ..DockChrome::default()
         },
         banner: "Halbarad shell\nConnection: {endpoint}\nType /stream [count], /prompt-echo; F1 help; Ctrl-C quits.\n".to_owned(),
-        help: vec![
-            "\x1b[1mKey bindings\x1b[0m".to_owned(),
-            "Enter           submit; blank line; /stream [count]".to_owned(),
-            "/prompt-echo    inline|separate|off".to_owned(),
-            "Shift/Alt-Enter newline; Ctrl-J newline".to_owned(),
-            "Shift-arrows    extend selection".to_owned(),
-            "Shift-Home/End  extend selection".to_owned(),
-            "/password       masked secret input".to_owned(),
-            "Left/Right      move cursor".to_owned(),
-            "Ctrl-Left/Right move by word".to_owned(),
-            "Home/End Ctrl-A/E line start/end".to_owned(),
-            "Backspace/Delete delete before/at cursor".to_owned(),
-            "Ctrl-W/U/K      delete word/start/end".to_owned(),
-            "Ctrl-Z/Y        undo/redo".to_owned(),
-            "Up/Down Ctrl-P/N input history".to_owned(),
-            "Tab             empty: history; else complete".to_owned(),
-            "PageUp/PageDown scroll this pane".to_owned(),
-            "F1              close help".to_owned(),
-            "Ctrl-C          quit".to_owned(),
-            "Paste           bracketed paste".to_owned(),
-            "Stream chunks settle into native scrollback.".to_owned(),        ],
+        help: {
+            let mut help = vec![
+                "\x1b[1mKey bindings\x1b[0m".to_owned(),
+                "Enter           submit; blank line; /stream [count]".to_owned(),
+            ];
+            help.extend(halbarad::local_command_help());
+            help.extend(
+                [
+                    "Shift/Alt-Enter newline; Ctrl-J newline",
+                    "Shift-arrows    extend selection",
+                    "Shift-Home/End  extend selection",
+                    "Left/Right      move cursor",
+                    "Ctrl-Left/Right move by word",
+                    "Home/End Ctrl-A/E line start/end",
+                    "Backspace/Delete delete before/at cursor",
+                    "Ctrl-W/U/K      delete word/start/end",
+                    "Ctrl-Z/Y        undo/redo",
+                    "Up/Down Ctrl-P/N input history",
+                    "Tab             empty: history; else complete",
+                    "PageUp/PageDown scroll this pane",
+                    "F1              close help",
+                    "Ctrl-C          quit",
+                    "Paste           bracketed paste",
+                    "Stream chunks settle into native scrollback.",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+            help
+        },
         ..ShellConfig::default()
     }
 }

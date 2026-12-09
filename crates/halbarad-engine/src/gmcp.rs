@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use halbarad_connection::telnet::gmcp;
 use serde_json::Value;
 
 pub const CHAR_NAME: &str = "Char.Name";
@@ -18,6 +19,62 @@ pub const GROUP_UPDATE: &str = "Group.Update";
 pub const GROUP_REMOVE: &str = "Group.Remove";
 pub const COMM_CHANNEL_LIST: &str = "Comm.Channel.List";
 pub const COMM_CHANNEL_TEXT: &str = "Comm.Channel.Text";
+
+/// Parser family that owns one advertised GMCP package.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GmcpParser {
+    Core,
+    Char,
+    RoomChars,
+    Group,
+    CommChannel,
+}
+
+/// One GMCP package plus the engine parser that owns its messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GmcpModule {
+    pub package: gmcp::Package,
+    pub parser: GmcpParser,
+}
+
+/// Engine modules. Package names and versions come from the connection registry.
+pub const GMCP_MODULES: &[GmcpModule] = &[
+    GmcpModule {
+        package: gmcp::CORE,
+        parser: GmcpParser::Core,
+    },
+    GmcpModule {
+        package: gmcp::CHAR,
+        parser: GmcpParser::Char,
+    },
+    GmcpModule {
+        package: gmcp::ROOM_CHARS,
+        parser: GmcpParser::RoomChars,
+    },
+    GmcpModule {
+        package: gmcp::GROUP,
+        parser: GmcpParser::Group,
+    },
+    GmcpModule {
+        package: gmcp::COMM_CHANNEL,
+        parser: GmcpParser::CommChannel,
+    },
+];
+
+/// Resolve a message such as `Room.Chars.Set` to its owning module.
+pub fn module_for(message: &str) -> Option<&'static GmcpModule> {
+    GMCP_MODULES
+        .iter()
+        .filter(|module| {
+            let name = module.package.name;
+            message
+                .get(..name.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+                && (message.len() == name.len()
+                    || message.as_bytes().get(name.len()) == Some(&b'.'))
+        })
+        .max_by_key(|module| module.package.name.len())
+}
 
 /// One scalar or string-array value from `Room.Chars`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -706,6 +763,36 @@ mod tests {
         );
         assert_eq!(vitals.get("mp"), Some(&VitalsValue::Number(120)));
         assert_eq!(vitals.get("weather"), Some(&VitalsValue::Null));
+    }
+
+    #[test]
+    fn modules_cover_advertised_packages() {
+        assert_eq!(GMCP_MODULES.len(), gmcp::DEFAULT_PACKAGES.len());
+        for package in gmcp::DEFAULT_PACKAGES {
+            assert!(GMCP_MODULES.iter().any(|module| module.package == *package));
+        }
+    }
+
+    #[test]
+    fn resolves_longest_module_prefix() {
+        assert_eq!(
+            module_for("Char.Vitals").map(|module| module.parser),
+            Some(GmcpParser::Char)
+        );
+        assert_eq!(
+            module_for("char.vitals").map(|module| module.parser),
+            Some(GmcpParser::Char)
+        );
+        assert_eq!(
+            module_for("Room.Chars.Set").map(|module| module.parser),
+            Some(GmcpParser::RoomChars)
+        );
+        assert_eq!(
+            module_for("Comm.Channel.Text").map(|module| module.parser),
+            Some(GmcpParser::CommChannel)
+        );
+        assert!(module_for("Unknown.Value").is_none());
+        assert!(module_for("Character.Vitals").is_none());
     }
 
     #[test]

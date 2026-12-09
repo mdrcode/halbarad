@@ -1,4 +1,4 @@
-use halbarad_engine::StatusEvent;
+use halbarad_engine::{LocalCommand, StatusEvent};
 
 pub(super) fn format_status(event: StatusEvent) -> String {
     match event {
@@ -16,7 +16,9 @@ pub(super) fn format_status(event: StatusEvent) -> String {
         }
         StatusEvent::Charset(encoding) => format!("charset: {encoding}"),
         StatusEvent::PromptEcho(policy) => format!("prompt echo: {policy}"),
-        StatusEvent::PromptEchoUsage => "usage: /prompt-echo inline|separate|off".to_owned(),
+        StatusEvent::PromptEchoUsage => {
+            format!("usage: {}", LocalCommand::PromptEcho.usage())
+        }
         StatusEvent::PasswordInput => "password input (masked)".to_owned(),
         StatusEvent::Transport(text) | StatusEvent::Text(text) => text,
     }
@@ -48,6 +50,10 @@ mod tests {
         assert_eq!(
             format_status(StatusEvent::Transport("MCCP2 enabled".to_owned())),
             "MCCP2 enabled"
+        );
+        assert_eq!(
+            format_status(StatusEvent::PromptEchoUsage),
+            "usage: /prompt-echo inline|separate|off"
         );
     }
 }

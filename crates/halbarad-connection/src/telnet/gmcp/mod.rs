@@ -3,6 +3,28 @@
 pub mod core;
 pub mod trace;
 
+/// One GMCP package advertised during the Core handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Package {
+    pub name: &'static str,
+    pub version: u32,
+}
+
+impl Package {
+    pub const fn new(name: &'static str, version: u32) -> Self {
+        Self { name, version }
+    }
+}
+
+pub const CORE: Package = Package::new("Core", 1);
+pub const CHAR: Package = Package::new("Char", 1);
+pub const ROOM_CHARS: Package = Package::new("Room.Chars", 1);
+pub const GROUP: Package = Package::new("Group", 1);
+pub const COMM_CHANNEL: Package = Package::new("Comm.Channel", 1);
+
+/// Packages advertised by default. Keep in sync with engine parser modules.
+pub const DEFAULT_PACKAGES: &[Package] = &[CORE, CHAR, ROOM_CHARS, GROUP, COMM_CHANNEL];
+
 /// Outgoing package versions advertised to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registry {
@@ -12,13 +34,10 @@ pub struct Registry {
 impl Default for Registry {
     fn default() -> Self {
         Self {
-            packages: vec![
-                ("Core".to_owned(), 1),
-                ("Char".to_owned(), 1),
-                ("Room.Chars".to_owned(), 1),
-                ("Group".to_owned(), 1),
-                ("Comm.Channel".to_owned(), 1),
-            ],
+            packages: DEFAULT_PACKAGES
+                .iter()
+                .map(|package| (package.name.to_owned(), package.version))
+                .collect(),
         }
     }
 }
