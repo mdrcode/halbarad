@@ -13,11 +13,11 @@ use halbarad_connection::{ConnectionEvent, MudConnection, TerminalSize};
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
 
 use super::config::ShellConfig;
-use super::keymap::{KeyContext, input_action};
+use super::keymap::{InputAction, KeyContext, input_action};
+use super::latency::LatencyProbe;
 use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
 use super::submit::{SubmitOutcome, submit};
-use super::timing::InteractionTiming;
 
 /// Main-screen shell backed by the pinned renderer.
 pub struct TerminalShell<C, E> {
@@ -100,7 +100,7 @@ where
     C::Error: Error + 'static,
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
-    let mut probe = InteractionTiming::default();
+    let mut probe = LatencyProbe::default();
     let mut dirty = true;
     let mut running = true;
     let mut reported_size = None;
@@ -111,11 +111,13 @@ where
 
     while running {
         if dirty {
+            probe.begin_render();
             let dock = state.compose();
+            let rows = dock.lines.len();
             let size = state.display.renderer.size();
             let content_size = TerminalSize {
                 cols: size.cols,
-                rows: content_rows(size.rows, dock.lines.len()),
+                rows: content_rows(size.rows, rows),
             };
             if reported_size != Some(content_size) {
                 connection.resize(content_size).await?;
@@ -125,6 +127,7 @@ where
                 .display
                 .renderer
                 .set_live_with_cursor(dock.lines, dock.cursor)?;
+            probe.finish_render(rows);
             dirty = false;
         }
 
@@ -136,12 +139,7 @@ where
 
         match wake {
             Wake::Connection(Some(event)) => {
-                if matches!(
-                    event,
-                    ConnectionEvent::Line(_) | ConnectionEvent::PromptLine(_)
-                ) {
-                    probe.begin_server();
-                }
+                probe.begin_server_event(&event);
                 for action in engine.apply(EngineEvent::Connection(event)) {
                     if !state.apply(action)? {
                         running = false;
@@ -149,7 +147,9 @@ where
                     }
                     dirty = true;
                 }
-                probe.finish_server();
+                if !dirty {
+                    probe.cancel_server_event();
+                }
                 flush_gmcp(state, connection).await?;
             }
             Wake::Connection(None) => running = false,
@@ -205,26 +205,32 @@ where
                             help_open: state.display.help.is_open(),
                         };
                         if let Some(action) = input_action(key.code, key.modifiers, context) {
+                            if action == InputAction::Submit {
+                                probe.begin_input();
+                            }
                             match state.apply_input_action(action) {
-                                InputOutcome::Continue => {}
-                                InputOutcome::Quit => running = false,
-                                InputOutcome::Submit => {
-                                    probe.begin_input();
-                                    match submit(state, engine)? {
-                                        SubmitOutcome::None => probe.cancel_input(),
-                                        SubmitOutcome::Quit => running = false,
-                                        SubmitOutcome::Secret(secret) => {
-                                            submitted_secret = Some(secret);
-                                        }
-                                        SubmitOutcome::Lines(lines) => {
-                                            if lines.is_empty() {
-                                                probe.cancel_input();
-                                            } else {
-                                                submitted_lines.extend(lines);
-                                            }
+                                InputOutcome::Continue => probe.cancel_input(),
+                                InputOutcome::Quit => {
+                                    probe.cancel_input();
+                                    running = false;
+                                }
+                                InputOutcome::Submit => match submit(state, engine)? {
+                                    SubmitOutcome::None => probe.cancel_input(),
+                                    SubmitOutcome::Quit => {
+                                        probe.cancel_input();
+                                        running = false;
+                                    }
+                                    SubmitOutcome::Secret(secret) => {
+                                        submitted_secret = Some(secret);
+                                    }
+                                    SubmitOutcome::Lines(lines) => {
+                                        if lines.is_empty() {
+                                            probe.cancel_input();
+                                        } else {
+                                            submitted_lines.extend(lines);
                                         }
                                     }
-                                }
+                                },
                             }
                         }
                     }
@@ -247,7 +253,9 @@ where
                 if !running {
                     break;
                 }
-                let sent_any = submitted_secret.is_some() || !submitted_lines.is_empty();
+                let secret_input = submitted_secret.is_some();
+                let line_count = submitted_lines.len();
+                let sent_any = secret_input || line_count > 0;
                 if let Some(mut secret) = submitted_secret {
                     let result = connection.send_secret(&secret).await;
                     secret.zeroize();
@@ -259,7 +267,7 @@ where
                     result?;
                 }
                 if sent_any {
-                    probe.finish_input();
+                    probe.finish_input(line_count, secret_input);
                 }
                 flush_gmcp(state, connection).await?;
             }
