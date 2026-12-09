@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 2
 
-**Status:** AR-1, AR-4, AR-5, and AR-6 implemented; AR-2/AR-3 proposed; follow-ups queued as B-042
+**Status:** all review items resolved; AR-1, AR-4, AR-5, and AR-6 implemented, AR-2/AR-3 closed as documentation/boundary decisions
 **Baseline:** `c8a1bdf`  
 **Last updated:** 2026-12-08  
 **Related:** `plan/seams.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
@@ -17,8 +17,9 @@ The debt is concentrated in two places:
 1. Mirrored GMCP state plus an expanding action enum.
 2. Engine ownership of transport vocabulary.
 
-Neither requires a rewrite. The first should be addressed before the next GMCP
-feature.
+Neither required a rewrite. Both are now resolved: GMCP state is snapshotted, and
+the engine/transport boundary is named explicitly instead of abstracted
+speculatively.
 
 ## Current topology
 
@@ -120,22 +121,24 @@ belong to a future chat surface.
 - Shell has no per-field GMCP reset logic.
 - Comm text remains independent and unwritten to the transcript.
 
-### AR-2. Engine is not transport-independent — P2
+### AR-2. Engine is not transport-independent — done
 
 `halbarad-engine` imports `ConnectionEvent`, `Prompt`, `PromptLine`,
 `TelnetOption`, and `CharacterEncoding`. It handles ECHO/SGA, prompt detection,
 charset, GMCP, and Telnet subnegotiation.
 
-This is acceptable for a session engine, but the docs should say so. If a second
-transport is added, introduce protocol-neutral event/status types or a shared
-vocabulary crate. Do not abstract preemptively.
+The crate, `SessionEngine`, `MudEngine`, `EngineEvent`, and `ConnectionEvent`
+now name this boundary explicitly: the engine is a Telnet session engine, and
+`MudEngine` is a synchronous event/action port rather than a transport
+abstraction. A second transport is documented as the trigger for
+protocol-neutral events or a shared vocabulary crate.
 
 **Acceptance:**
 
 - The boundary is named accurately in docs and traits.
 - A second transport is the trigger for neutralization, not speculation.
 
-### AR-3. `SessionEngine` is becoming a god object — P2
+### AR-3. `SessionEngine` is becoming a god object — done
 
 `SessionEngine` owns transport policy, prompt/secret behavior, GMCP state,
 channel enablement, keepalive, and local commands. The file is large partly
@@ -143,6 +146,12 @@ because of inline tests.
 
 **Target:** extract `GmcpState` first (AR-1). Consider a local-command table later.
 Do not split the whole engine without a second reason.
+
+**Resolution:** AR-1 moved GMCP state into `GmcpState`; AR-4 moved local commands
+into `commands.rs`; iteration 3 extracted `session/prompt_policy.rs` and
+`session/gmcp_session.rs`. `SessionEngine` is now an orchestration layer at
+roughly 196 production lines. No further split is planned until a second engine
+consumer or transport lands.
 
 ### AR-4. Duplicate command and package vocabulary — done
 
@@ -180,10 +189,9 @@ validated type.
 
 ## Execution order
 
-1. **AR-1** done: aggregate GMCP state and snapshot are in place.
-2. **AR-4** when adding the next command or package.
-3. **AR-2/AR-3** only when a second transport or another engine responsibility lands.
-4. **AR-5/AR-6** opportunistically when touching those files.
+The review is closed. AR-1, AR-4, AR-5, and AR-6 are implemented. AR-2/AR-3
+were closed as documentation/boundary decisions; no further code change is
+planned until a second transport or another engine responsibility lands.
 
 ## Non-goals
 

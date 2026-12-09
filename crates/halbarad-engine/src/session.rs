@@ -14,11 +14,14 @@ use gmcp_session::GmcpSession;
 pub use prompt_policy::EchoMode;
 use prompt_policy::PromptPolicy;
 
-/// Stateful connection/session engine.
+/// Stateful Telnet session engine.
 ///
-/// This owns transport-independent session policy: readiness, Telnet echo mode,
-/// password-prompt detection, and extension status. Game semantics belong in a
-/// later engine layer; this is the policy seam that replaces the echo demo.
+/// This orchestrates readiness, prompt/secret policy, and GMCP state. It
+/// deliberately consumes `ConnectionEvent`, `Prompt`, `PromptLine`,
+/// `TelnetOption`, and `CharacterEncoding`; it is not transport-neutral.
+/// Prompt/secret policy lives in `prompt_policy`, GMCP lifecycle in
+/// `gmcp_session`, and local commands in `commands`. Game semantics belong in a
+/// later engine layer.
 #[derive(Debug, Default)]
 pub struct SessionEngine {
     policy: PromptPolicy,

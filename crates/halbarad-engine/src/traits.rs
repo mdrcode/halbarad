@@ -1,7 +1,10 @@
-/// The pure semantic state machine for the client.
+/// Synchronous event/action port for the shell.
 ///
-/// No I/O, no async, no terminal access. Feed it connection/UI events and receive
-/// actions for the shell to apply. It should be trivially testable.
+/// This abstracts over engine implementations, not transports. No I/O, no async,
+/// no terminal access. Implementations may consume Telnet-shaped events;
+/// `SessionEngine` deliberately does. A second transport should introduce
+/// neutral event types or a shared vocabulary crate rather than widening this
+/// trait speculatively.
 pub trait MudEngine {
     type Event;
     type Action;

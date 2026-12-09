@@ -23,8 +23,9 @@ The risk is responsibility accretion, not broken layering.
 | `ShellState` | ~897 | Owns input, display, composition, formatting, help, stream, completion, and action routing. |
 | `SessionEngine` | ~462 | Owns readiness, echo/secret policy, prompts, GMCP, keepalive, local commands, and transport status. |
 
-`SessionEngine` is broad but still coherent enough to defer. `ShellState` is the
-first target.
+**Post-iteration:** `ShellState` is now ~305 production lines and `SessionEngine`
+~196. Prompt/secret policy, GMCP, and local commands are extracted; the table
+above is the pre-split baseline.
 
 ## Target shape
 
@@ -41,9 +42,10 @@ Engine follow-up:
 
 ```text
 crates/halbarad-engine/src/
-  session.rs            # SessionEngine orchestration
-  session/prompt.rs     # readiness, ECHO/SGA, secret, character mode
-  session/gmcp.rs       # GMCP dispatch, state, keepalive
+  session.rs                 # SessionEngine orchestration
+  session/prompt_policy.rs   # readiness, ECHO/SGA, secret, character mode
+  session/gmcp_session.rs    # GMCP dispatch, state, keepalive
+  commands.rs                # local command table and parsing
 ```
 
 ## Stages

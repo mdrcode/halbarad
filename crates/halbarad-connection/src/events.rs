@@ -15,7 +15,10 @@ pub struct PromptLine {
     pub generation: u64,
 }
 
-/// Decoded event delivered by a `MudConnection` to the shell.
+/// Decoded event delivered by a `MudConnection` to the shell and session engine.
+///
+/// This is currently Telnet-shaped. A second transport should introduce a
+/// neutral event vocabulary rather than forcing this one to generalize.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionEvent {
     /// A completed line of application data.

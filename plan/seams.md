@@ -3,7 +3,7 @@
 **Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
 editing/history/paste/undo, grapheme-aware display/editing, input completion, GMCP liveness/name chrome, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic Telnet shell implemented
-**Last updated:** 2026-12-07
+**Last updated:** 2026-12-08
 **Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
 `crates/halbarad-renderer`, `crates/halbarad-connection`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
@@ -230,9 +230,14 @@ Implemented:
   the shell into `halbarad-shell`; prompt, status, banner, and help are now
   injected via `ShellConfig`.
 - `halbarad-engine` owns `SessionEngine`, `ShellAction`, engine events, and the
-  `MudEngine` port. `SessionEngine` owns readiness, ECHO/SGA mode, password-prompt
-  policy, GMCP/MSDP/MSSP state, and real local input/submit policy (`/password`,
-  `/prompt-echo`, `/quit`). It sends GMCP `Core.KeepAlive` every 60s. Room/chat/game semantics remain future work.
+  `MudEngine` port. `SessionEngine` is a Telnet session engine, not a
+  transport-neutral gameplay engine: it consumes `ConnectionEvent` and Telnet
+  vocabulary directly. It orchestrates readiness and input policy; prompt/secret
+  policy lives in `session/prompt_policy.rs`, GMCP state/lifecycle in
+  `session/gmcp_session.rs`, and local commands in `commands.rs`. It sends GMCP
+  `Core.KeepAlive` every 60s. Room/chat/game semantics remain future work. A
+  second transport is the trigger for protocol-neutral events or a shared
+  vocabulary crate.
 - `halbarad-connection` owns `MudConnection` and `TelnetConnection`. Its `telnet` submodule contains the protocol core:
   fragmented IAC parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers,
   MCCP2/3, CHARSET, prompt assembly, and raw extension delivery.
