@@ -1,0 +1,59 @@
+//! Opt-in tracing for the interactive shell.
+//!
+//! `HALBARAD_LOG=1` appends to `halbarad.log`; `HALBARAD_LOG=<path>` appends to
+//! that file. `RUST_LOG` controls filtering and defaults to `halbarad=debug`,
+//! which matches every `halbarad_*` crate target by prefix.
+//!
+//! Logging is file-only: the terminal UI must never receive diagnostic output
+//! on stdout or stderr while raw mode is active.
+
+use std::fs::OpenOptions;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::{EnvFilter, fmt, prelude::*};
+
+pub(super) fn init() -> Result<Option<WorkerGuard>> {
+    let Some(value) = std::env::var_os("HALBARAD_LOG") else {
+        return Ok(None);
+    };
+    let path = match value.to_str() {
+        Some("") | Some("1") => PathBuf::from("halbarad.log"),
+        _ => PathBuf::from(value),
+    };
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .with_context(|| format!("open log file {}", path.display()))?;
+    let (writer, guard) = tracing_appender::non_blocking(file);
+    // EnvFilter target directives match by prefix, so this covers all current
+    // and future `halbarad_*` crates without a growing whitelist.
+    let filter = match std::env::var("RUST_LOG") {
+        Ok(value) if !value.trim().is_empty() => {
+            EnvFilter::try_new(value).context("parse RUST_LOG")?
+        }
+        Ok(_) | Err(std::env::VarError::NotPresent) => EnvFilter::new("halbarad=debug"),
+        Err(error) => return Err(error).context("read RUST_LOG"),
+    };
+    let layer = fmt::layer()
+        .with_ansi(false)
+        .with_target(true)
+        .with_level(true)
+        .with_writer(writer);
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(layer)
+        .try_init()
+        .context("install tracing subscriber")?;
+    Ok(Some(guard))
+}
+
+pub(super) fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(panic = %info, location = ?info.location(), "panic");
+        previous(info);
+    }));
+}

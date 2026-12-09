@@ -6,6 +6,8 @@ use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::{ShellConfig, TerminalShell};
 use halbarad_renderer::{DockChrome, RuleChrome};
 
+mod telemetry;
+
 fn shell_config() -> ShellConfig {
     ShellConfig {
         input_leader: "\x1b[36m\u{276f}\x1b[0m ".to_owned(),
@@ -46,6 +48,8 @@ fn shell_config() -> ShellConfig {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let _telemetry = telemetry::init()?;
+    telemetry::install_panic_hook();
     match std::env::args().nth(1) {
         None => {
             let mut shell = TerminalShell::<InMemoryConnection, DemoEngine>::with_config(

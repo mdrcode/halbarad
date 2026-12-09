@@ -13,4 +13,5 @@ halbarad-engine = { path = "../halbarad-engine" }
 halbarad-input = { path = "../halbarad-input" }
 halbarad-renderer = { path = "../halbarad-renderer" }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
+tracing.workspace = true
 zeroize.workspace = true

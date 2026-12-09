@@ -48,6 +48,7 @@ where
 {
     /// Run the interface until shutdown.
     pub fn run(&mut self, mut engine: E, mut connection: C) -> Result<(), Box<dyn Error>> {
+        tracing::info!(endpoint = %self.endpoint, "shell starting");
         let _guard = TerminalGuard::enter()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

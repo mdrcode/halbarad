@@ -105,8 +105,12 @@ impl MudEngine for SessionEngine {
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
         match event {
             EngineEvent::Connection(event) => self.apply_connection(event),
-            EngineEvent::Input(line) => self.apply_input(&line),
+            EngineEvent::Input(line) => {
+                tracing::debug!(line = %line, "input");
+                self.apply_input(&line)
+            }
             EngineEvent::SecretInput => {
+                tracing::debug!("secret input");
                 self.secret = false;
                 self.secret_from_prompt = false;
                 self.ready = false;
@@ -121,6 +125,7 @@ impl SessionEngine {
     fn apply_connection(&mut self, event: ConnectionEvent) -> Vec<ShellAction> {
         match event {
             ConnectionEvent::Line(line) => {
+                tracing::trace!(line = %line, "server line");
                 self.ready = false;
                 let mut actions = vec![
                     ShellAction::Readiness(false),
@@ -135,6 +140,7 @@ impl SessionEngine {
                 actions
             }
             ConnectionEvent::PromptLine(line) => {
+                tracing::trace!(line = %line.text, "server prompt line");
                 self.ready = false;
                 let mut actions = vec![
                     ShellAction::Readiness(false),
@@ -168,6 +174,7 @@ impl SessionEngine {
                 actions
             }
             ConnectionEvent::Ready => {
+                tracing::debug!("server ready");
                 self.ready = true;
                 vec![ShellAction::Readiness(true)]
             }
@@ -212,11 +219,13 @@ impl SessionEngine {
                 }
             }
             ConnectionEvent::GmcpReady => {
+                tracing::debug!("gmcp ready");
                 self.gmcp_ready = true;
                 self.keepalive_at = None;
                 vec![ShellAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
             }
             ConnectionEvent::GmcpDisabled => {
+                tracing::debug!("gmcp disabled");
                 self.gmcp_ready = false;
                 self.keepalive_at = None;
                 self.gmcp_package = None;
@@ -231,6 +240,7 @@ impl SessionEngine {
                 if option == TelnetOption::Gmcp
                     && let Some(message) = gmcp::parse(&payload)
                 {
+                    tracing::trace!(package = %message.package, "gmcp message");
                     self.gmcp_package = Some(message.package.to_owned());
                     if message.package.eq_ignore_ascii_case(CHAR_NAME)
                         && let Some(name) = parse_char_name(message.json)

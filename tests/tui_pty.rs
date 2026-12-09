@@ -757,3 +757,35 @@ fn measures_keypress_to_server_timing() -> termlens::Result<()> {
     let _ = server.join();
     Ok(())
 }
+
+#[test]
+fn tracing_writes_an_opt_in_log_file() -> termlens::Result<()> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "halbarad-tracing-{}-{unique}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .env("HALBARAD_LOG", &path)
+        .env("RUST_LOG", "halbarad_shell=info")
+        .timeout(Duration::from_secs(10))
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    let log = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_file(path);
+    assert!(log.contains("shell starting"));
+    assert!(log.contains("endpoint=in-memory"));
+    Ok(())
+}

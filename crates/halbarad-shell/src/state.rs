@@ -93,6 +93,7 @@ impl ShellState {
     }
 
     pub(super) fn apply(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
+        tracing::trace!(?action, "shell action");
         match action {
             ShellAction::Print(text) => self.push_text(&text)?,
             ShellAction::Prompt(prompt) => self.input.prompt.receive(prompt),
