@@ -675,7 +675,7 @@ fn tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Resul
 
 #[test]
 #[ignore = "manual interaction timing measurement"]
-fn measures_keypress_to_server_timing() -> termlens::Result<()> {
+fn measures_keypress_to_render_timing() -> termlens::Result<()> {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc;
@@ -727,7 +727,18 @@ fn measures_keypress_to_server_timing() -> termlens::Result<()> {
 
     terminal.wait_until(|screen| screen.contains("P0>"))?;
 
-    let mut samples = Vec::new();
+    let mut render_samples = Vec::new();
+    for _ in 0..30 {
+        let started = Instant::now();
+        terminal.send_str("x")?;
+        terminal.wait_until(|screen| screen.row_text(20).contains('x'))?;
+        render_samples.push(started.elapsed());
+        terminal.send(Key::Backspace)?;
+        terminal.wait_until(|screen| !screen.row_text(20).contains('x'))?;
+    }
+
+    let mut server_samples = Vec::new();
+    let mut response_render_samples = Vec::new();
     for sample in 0..30 {
         let delay = (sample * 7 % 25) as u64;
         thread::sleep(StdDuration::from_millis(delay));
@@ -737,20 +748,29 @@ fn measures_keypress_to_server_timing() -> termlens::Result<()> {
         let received = received_rx
             .recv_timeout(StdDuration::from_secs(2))
             .expect("server did not receive the submitted line");
-        samples.push(received.duration_since(started));
+        server_samples.push(received.duration_since(started));
         terminal.wait_until(|screen| screen.contains(&format!("P{}>", sample + 1)))?;
+        response_render_samples.push(started.elapsed());
     }
 
-    samples.sort_unstable();
-    let n = samples.len();
-    let percentile = |q: f64| samples[((n - 1) as f64 * q) as usize];
-    let ms = |duration: StdDuration| duration.as_secs_f64() * 1000.0;
-    println!(
-        "keypress_to_server_us: n={n} p50={:.0} p95={:.0} p99={:.0} max={:.0}",
-        ms(percentile(0.50)) * 1000.0,
-        ms(percentile(0.95)) * 1000.0,
-        ms(percentile(0.99)) * 1000.0,
-        ms(samples[n - 1]) * 1000.0,
+    let report = |label: &str, samples: &mut [StdDuration]| {
+        samples.sort_unstable();
+        let n = samples.len();
+        let percentile = |q: f64| samples[((n - 1) as f64 * q) as usize];
+        let ms = |duration: StdDuration| duration.as_secs_f64() * 1000.0;
+        println!(
+            "{label}: n={n} p50={:.0} p95={:.0} p99={:.0} max={:.0}",
+            ms(percentile(0.50)) * 1000.0,
+            ms(percentile(0.95)) * 1000.0,
+            ms(percentile(0.99)) * 1000.0,
+            ms(samples[n - 1]) * 1000.0,
+        );
+    };
+    report("keypress_to_render_us", &mut render_samples);
+    report("keypress_to_server_us", &mut server_samples);
+    report(
+        "keypress_to_response_render_us",
+        &mut response_render_samples,
     );
 
     terminal.send(Key::Ctrl('c'))?;
