@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 2
 
-**Status:** AR-1, AR-4, and AR-6 implemented; AR-2/AR-3/AR-5 proposed; follow-ups queued as B-042
+**Status:** AR-1, AR-4, AR-5, and AR-6 implemented; AR-2/AR-3 proposed; follow-ups queued as B-042
 **Baseline:** `c8a1bdf`  
 **Last updated:** 2026-12-08  
 **Related:** `plan/seams.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
@@ -157,11 +157,11 @@ Local commands now live in `halbarad_engine::commands::LOCAL_COMMANDS`.
 from `local_command_names`, and both default and application help derive from
 `local_command_help`. The prompt-echo usage status uses the same table.
 
-### AR-5. UI knows Telnet types — P3
+### AR-5. UI knows Telnet types — done
 
-`StatusEvent::Telnet { option: TelnetOption }` forces the shell status formatter
-to know `TelnetOption`. Prefer a protocol-neutral display status if the status
-surface grows.
+`StatusEvent::Telnet` now carries a display label (`String`) instead of a
+`TelnetOption`. The engine formats the option name, including `OPTION(n)` for
+unknown options, and the shell formats only the label and byte count.
 
 ### AR-6. Dock contract overload — done
 
@@ -195,6 +195,6 @@ validated type.
 
 ## Verification
 
-Current baseline: `cargo test --workspace` — 213 tests; fmt, clippy, and deny
+Current baseline: `cargo test --workspace` — 214 tests; fmt, clippy, and deny
 clean. Each follow-up must keep the full suite green and add focused tests at the
 touched seam.

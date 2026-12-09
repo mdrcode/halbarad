@@ -11,9 +11,7 @@ pub(super) fn format_status(event: StatusEvent) -> String {
         StatusEvent::MsdpMalformed => "msdp: malformed".to_owned(),
         StatusEvent::Mssp { variables } => format!("mssp: {variables} variables"),
         StatusEvent::MsspMalformed => "mssp: malformed".to_owned(),
-        StatusEvent::Telnet { option, bytes } => {
-            format!("telnet {}: {bytes} bytes", option.name())
-        }
+        StatusEvent::Telnet { option, bytes } => format!("telnet {option}: {bytes} bytes"),
         StatusEvent::Charset(encoding) => format!("charset: {encoding}"),
         StatusEvent::PromptEcho(policy) => format!("prompt echo: {policy}"),
         StatusEvent::PromptEchoUsage => {
@@ -26,7 +24,7 @@ pub(super) fn format_status(event: StatusEvent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use halbarad_connection::telnet::{CharacterEncoding, TelnetOption};
+    use halbarad_connection::telnet::CharacterEncoding;
 
     use super::*;
 
@@ -42,7 +40,7 @@ mod tests {
         );
         assert_eq!(
             format_status(StatusEvent::Telnet {
-                option: TelnetOption::Gmcp,
+                option: "GMCP".to_owned(),
                 bytes: 12
             }),
             "telnet GMCP: 12 bytes"

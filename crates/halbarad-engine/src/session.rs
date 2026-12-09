@@ -153,7 +153,7 @@ impl SessionEngine {
                     return actions;
                 }
                 vec![ShellAction::Status(StatusEvent::Telnet {
-                    option,
+                    option: option.to_string(),
                     bytes: payload.len(),
                 })]
             }
@@ -720,6 +720,21 @@ mod tests {
             [ShellAction::Status(StatusEvent::Charset(
                 CharacterEncoding::Latin1
             ))]
+        );
+    }
+
+    #[test]
+    fn reports_unknown_subnegotiation_as_display_text() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Other(99),
+                payload: vec![1, 2, 3],
+            }),
+            [ShellAction::Status(StatusEvent::Telnet {
+                option: "OPTION(99)".to_owned(),
+                bytes: 3
+            })]
         );
     }
 
