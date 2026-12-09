@@ -246,15 +246,15 @@ Implemented:
 - `halbarad-connection` owns `MudConnection` and the async `TelnetConnection`
   adapter. It re-exports the protocol core as `telnet` for existing engine and
   shell imports.
-- `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
+- `ServerOutputBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
   sequences survive. A cell grid supports ANSI cursor movement/overwrite,
   erase-in-line/display, wide characters, and fragmented sequences. Each prompt
   generation is tagged on live prompts and completed lines.
 - Root `TelnetConnection` adapts the protocol to async TCP and is the default
   non-memory endpoint.
-- `ConnectionEvent` is typed: `Line`, live `Prompt`, generation-tagged
-  `PromptLine`, `Charset`, `Ready` from IAC GA, and `Subnegotiation`. GA flushes the partial
+- `ConnectionEvent` is typed: `Line`, live `ServerPrompt`, generation-tagged
+  `ServerLine`, `Charset`, `Ready` from IAC GA, and `Subnegotiation`. GA flushes the partial
   prompt into the live dock above the composer. On submit the live prompt is
   committed by generation; sending a line clears the local prompt so server text
   appended to the old prompt starts a fresh generation. A later completion or
@@ -413,7 +413,7 @@ deferred until the simple spike proves where it breaks.
   GA flushes a partial MUD prompt into a live dock line and marks the server
   ready; the next complete line clears the prompt. Subnegotiation events now
   reach the engine. PTY check confirmed the prompt stayed out of history.
-- **2026-12-06** — Added `PromptBuffer` prompt replacement: bare CR replaces,
+- **2026-12-06** — Added `ServerOutputBuffer` prompt replacement: bare CR replaces,
   CRLF completes, backspace edits, ANSI erase clears, and SGR is preserved
   across fragmented input. PTY check replaced `HP: 100>` with `HP: 80>` and
   dropped erased prompt garbage.
@@ -483,10 +483,10 @@ deferred until the simple spike proves where it breaks.
   suppress an exact repeat, trim a repeated prefix, and suppress a completed
   prompt line that duplicates the just-echoed live prompt.
 - **2026-12-06** — Changed prompt echo to one line: the live prompt and submitted
-  input are joined (`Prompt input`); no-prompt submissions keep `> input`.
+  input are joined (`prompt input`); no-prompt submissions keep `> input`.
   Secret submissions echo the prompt alone.
 - **2026-12-06** — Replaced string prompt dedupe with transport prompt
-  generations. `PromptBuffer` tags prompts and completed lines; the shell
+  generations. `ServerOutputBuffer` tags prompts and completed lines; the shell
   commits a generation on submit and suppresses only that generation. Added
   `/prompt-echo inline|separate|off` (`PromptEchoPolicy`).
 - **2026-12-06** — Added RFC 2066 CHARSET negotiation for MUME and other

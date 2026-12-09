@@ -2,7 +2,7 @@ use halbarad_telnet::{CharacterEncoding, TelnetOption};
 
 /// A live server prompt tagged with its transport generation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Prompt {
+pub struct ServerPrompt {
     pub text: String,
     pub generation: u64,
 }
@@ -10,7 +10,7 @@ pub struct Prompt {
 /// A completed line from the prompt buffer, tagged with the prompt generation
 /// that completed it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PromptLine {
+pub struct ServerLine {
     pub text: String,
     pub generation: u64,
 }
@@ -24,10 +24,10 @@ pub enum ConnectionEvent {
     /// A completed line of application data.
     Line(String),
     /// Server prompt flushed by IAC GA; render live, not as history.
-    Prompt(Prompt),
+    ServerPrompt(ServerPrompt),
     /// A completed line from the prompt buffer, tagged so a just-submitted
     /// prompt is not duplicated in history.
-    PromptLine(PromptLine),
+    ServerLine(ServerLine),
     /// The peer sent IAC GA: it is ready for input.
     Ready,
     /// Telnet ECHO/SGA state changed.

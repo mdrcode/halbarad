@@ -9,6 +9,6 @@ pub mod events;
 pub mod traits;
 
 pub use adapter::TelnetConnection;
-pub use events::{ConnectionEvent, Prompt, PromptLine};
+pub use events::{ConnectionEvent, ServerLine, ServerPrompt};
 pub use halbarad_telnet as telnet;
 pub use traits::{MudConnection, TerminalSize};

@@ -17,7 +17,7 @@ use prompt_policy::PromptPolicy;
 /// Stateful Telnet session engine.
 ///
 /// This orchestrates readiness, prompt/secret policy, and GMCP state. It
-/// deliberately consumes `ConnectionEvent`, `Prompt`, `PromptLine`,
+/// deliberately consumes `ConnectionEvent`, `ServerPrompt`, `ServerLine`,
 /// `TelnetOption`, and `CharacterEncoding`; it is not transport-neutral.
 /// Prompt/secret policy lives in `prompt_policy`, GMCP lifecycle in
 /// `gmcp_session`, and local commands in `commands`. Game semantics belong in a
@@ -119,21 +119,21 @@ impl SessionEngine {
                 }
                 actions
             }
-            ConnectionEvent::PromptLine(line) => {
+            ConnectionEvent::ServerLine(line) => {
                 tracing::trace!(line = %line.text, "server prompt line");
                 let secret = self.policy.note_line(&line.text);
                 let mut actions = vec![
                     ShellAction::Readiness(false),
                     ShellAction::ClearPrompt,
-                    ShellAction::PromptLine(line.clone()),
+                    ShellAction::ServerLine(line.clone()),
                 ];
                 if secret {
                     actions.push(ShellAction::Secret(true));
                 }
                 actions
             }
-            ConnectionEvent::Prompt(prompt) => {
-                let mut actions = vec![ShellAction::Prompt(prompt.clone())];
+            ConnectionEvent::ServerPrompt(prompt) => {
+                let mut actions = vec![ShellAction::ServerPrompt(prompt.clone())];
                 actions.extend(self.policy.prompt(&prompt.text));
                 actions
             }
@@ -201,11 +201,11 @@ mod tests {
     use super::*;
     use crate::GmcpView;
     use crate::VitalsValue;
-    use halbarad_connection::Prompt;
+    use halbarad_connection::ServerPrompt;
     use halbarad_connection::telnet::CharacterEncoding;
 
-    fn prompt(text: &str) -> Prompt {
-        Prompt {
+    fn prompt(text: &str) -> ServerPrompt {
+        ServerPrompt {
             text: text.to_owned(),
             generation: 1,
         }
@@ -215,41 +215,41 @@ mod tests {
     fn password_prompt_is_idempotent_until_a_normal_prompt() {
         let mut engine = SessionEngine::new();
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account password:"))),
+            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
             [
-                ShellAction::Prompt(prompt("Account password:")),
+                ShellAction::ServerPrompt(prompt("Account password:")),
                 ShellAction::Secret(true)
             ]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account password:"))),
-            [ShellAction::Prompt(prompt("Account password:"))]
+            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
+            [ShellAction::ServerPrompt(prompt("Account password:"))]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account>"))),
+            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account>"))),
             [
-                ShellAction::Prompt(prompt("Account>")),
+                ShellAction::ServerPrompt(prompt("Account>")),
                 ShellAction::Secret(false)
             ]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account>"))),
-            [ShellAction::Prompt(prompt("Account>"))]
+            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account>"))),
+            [ShellAction::ServerPrompt(prompt("Account>"))]
         );
     }
 
     #[test]
     fn secret_submission_leaves_secret_mode() {
         let mut engine = SessionEngine::new();
-        engine.apply_connection(ConnectionEvent::Prompt(prompt("Password:")));
+        engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Password:")));
         assert_eq!(
             engine.apply(EngineEvent::SecretInput),
             [ShellAction::Readiness(false), ShellAction::SubmitSecret]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(prompt("Password:"))),
+            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Password:"))),
             [
-                ShellAction::Prompt(prompt("Password:")),
+                ShellAction::ServerPrompt(prompt("Password:")),
                 ShellAction::Secret(true)
             ]
         );
@@ -259,9 +259,9 @@ mod tests {
     fn secret_prompt_wins_over_echo_character_mode() {
         let mut engine = SessionEngine::new();
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account password:"))),
+            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
             [
-                ShellAction::Prompt(prompt("Account password:")),
+                ShellAction::ServerPrompt(prompt("Account password:")),
                 ShellAction::Secret(true)
             ]
         );
@@ -283,9 +283,9 @@ mod tests {
             sga: true,
         });
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Prompt(prompt("Account password:"))),
+            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
             [
-                ShellAction::Prompt(prompt("Account password:")),
+                ShellAction::ServerPrompt(prompt("Account password:")),
                 ShellAction::Secret(true),
                 ShellAction::CharacterMode(false)
             ]

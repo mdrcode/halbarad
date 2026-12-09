@@ -1,4 +1,4 @@
-use halbarad_connection::Prompt;
+use halbarad_connection::ServerPrompt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LivePrompt {
@@ -13,7 +13,7 @@ pub(super) struct PromptTracker {
 }
 
 impl PromptTracker {
-    pub(super) fn receive(&mut self, prompt: Prompt) {
+    pub(super) fn receive(&mut self, prompt: ServerPrompt) {
         if self.committed == Some(prompt.generation) {
             return;
         }
@@ -49,7 +49,7 @@ mod tests {
     #[test]
     fn suppresses_only_the_committed_generation() {
         let mut tracker = PromptTracker::default();
-        let prompt = |generation| Prompt {
+        let prompt = |generation| ServerPrompt {
             text: "HP: 100>".to_owned(),
             generation,
         };

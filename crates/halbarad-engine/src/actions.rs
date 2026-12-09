@@ -1,4 +1,4 @@
-use halbarad_connection::{Prompt, PromptLine};
+use halbarad_connection::{ServerLine, ServerPrompt};
 
 use crate::events::PromptEchoPolicy;
 use crate::gmcp::{CommText, GmcpView};
@@ -28,8 +28,8 @@ pub enum StatusEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellAction {
     Print(String),
-    Prompt(Prompt),
-    PromptLine(PromptLine),
+    ServerPrompt(ServerPrompt),
+    ServerLine(ServerLine),
     ClearPrompt,
     /// Whether the server is ready for more input.
     Readiness(bool),

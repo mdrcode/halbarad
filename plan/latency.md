@@ -22,7 +22,7 @@ Unit field: `duration_us`
 
 ```text
 metric="input_latency" duration_us=... lines=... secret=...
-metric="server_latency" duration_us=... event_kind="line"|"prompt"|"prompt_line"
+metric="server_latency" duration_us=... event_kind="server_prompt"|"server_line"
 metric="render_latency" duration_us=... rows=...
 ```
 

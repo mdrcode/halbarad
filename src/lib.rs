@@ -8,7 +8,7 @@ pub mod demo;
 
 pub use demo::{DemoEngine, InMemoryConnection};
 pub use halbarad_connection::{
-    ConnectionEvent, MudConnection, Prompt, PromptLine, TelnetConnection, TerminalSize,
+    ConnectionEvent, MudConnection, ServerLine, ServerPrompt, TelnetConnection, TerminalSize,
 };
 pub use halbarad_engine::{
     EchoMode, EngineEvent, LOCAL_COMMANDS, LocalCommand, LocalCommandSpec, MudEngine,

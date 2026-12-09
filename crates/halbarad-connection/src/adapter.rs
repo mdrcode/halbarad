@@ -1,14 +1,14 @@
 use std::collections::VecDeque;
 use std::io;
 
-use crate::events::{ConnectionEvent, Prompt, PromptLine};
+use crate::events::{ConnectionEvent, ServerLine, ServerPrompt};
 use crate::traits::{MudConnection, TerminalSize};
 use bytes::BytesMut;
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
 use halbarad_telnet::{
-    CharacterEncoding, MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine,
+    CharacterEncoding, MccpEncoder, ServerLine as BufferServerLine, ServerOutputBuffer,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -22,7 +22,7 @@ pub struct TelnetConnection {
     stream: Option<TcpStream>,
     session: TelnetSession,
     input: BytesMut,
-    prompt: PromptBuffer,
+    output: ServerOutputBuffer,
     events: VecDeque<ConnectionEvent>,
     mccp3: Option<MccpEncoder>,
     encoding: CharacterEncoding,
@@ -34,7 +34,7 @@ impl TelnetConnection {
             stream: None,
             session: TelnetSession::new(SessionConfig::default()),
             input: BytesMut::new(),
-            prompt: PromptBuffer::new(),
+            output: ServerOutputBuffer::new(),
             events: VecDeque::new(),
             mccp3: None,
             encoding: CharacterEncoding::Utf8,
@@ -73,11 +73,12 @@ impl TelnetConnection {
                 TelnetEvent::Data(bytes) => self.push_data(&bytes),
                 TelnetEvent::Send(bytes) => self.write_outgoing(&bytes).await?,
                 TelnetEvent::Command(TelnetCommand::GoAhead) => {
-                    if let Some(prompt) = self.prompt.snapshot_prompt() {
-                        self.events.push_back(ConnectionEvent::Prompt(Prompt {
-                            text: prompt.text,
-                            generation: prompt.generation,
-                        }));
+                    if let Some(prompt) = self.output.snapshot_prompt() {
+                        self.events
+                            .push_back(ConnectionEvent::ServerPrompt(ServerPrompt {
+                                text: prompt.text,
+                                generation: prompt.generation,
+                            }));
                     }
                     self.events.push_back(ConnectionEvent::Ready);
                 }
@@ -127,12 +128,12 @@ impl TelnetConnection {
     }
 
     fn push_data(&mut self, bytes: &[u8]) {
-        let mut lines = Vec::<BufferPromptLine>::new();
+        let mut lines = Vec::<BufferServerLine>::new();
         let decoded = self.encoding.decode(bytes);
-        self.prompt.feed(&decoded, &mut lines);
+        self.output.feed(&decoded, &mut lines);
         for line in lines {
             self.events
-                .push_back(ConnectionEvent::PromptLine(PromptLine {
+                .push_back(ConnectionEvent::ServerLine(ServerLine {
                     text: line.text,
                     generation: line.generation,
                 }));
@@ -140,9 +141,9 @@ impl TelnetConnection {
     }
 
     fn flush_pending_prompt(&mut self) {
-        if let Some(prompt) = self.prompt.take_prompt() {
+        if let Some(prompt) = self.output.take_prompt() {
             self.events
-                .push_back(ConnectionEvent::PromptLine(PromptLine {
+                .push_back(ConnectionEvent::ServerLine(ServerLine {
                     text: prompt.text,
                     generation: prompt.generation,
                 }));
@@ -178,7 +179,7 @@ impl MudConnection for TelnetConnection {
         self.mccp3 = None;
         self.encoding = CharacterEncoding::Utf8;
         self.input.clear();
-        self.prompt.clear();
+        self.output.clear();
         self.events.clear();
 
         let events = self.session.start();
@@ -193,12 +194,12 @@ impl MudConnection for TelnetConnection {
         // The client has moved past the displayed prompt. Clearing it here
         // makes any server text appended to the old prompt a fresh generation
         // instead of a same-generation prompt update.
-        self.prompt.clear();
+        self.output.clear();
         self.send_wire(line).await
     }
 
     async fn send_secret(&mut self, line: &str) -> Result<(), Self::Error> {
-        self.prompt.clear();
+        self.output.clear();
         self.send_wire(line).await
     }
 
@@ -246,8 +247,8 @@ impl MudConnection for TelnetConnection {
             let stream = stream.as_mut()?;
             match stream.read_buf(input).await {
                 Ok(0) => {
-                    return self.prompt.take_prompt().map(|prompt| {
-                        ConnectionEvent::PromptLine(PromptLine {
+                    return self.output.take_prompt().map(|prompt| {
+                        ConnectionEvent::ServerLine(ServerLine {
                             text: prompt.text,
                             generation: prompt.generation,
                         })
@@ -270,7 +271,7 @@ impl MudConnection for TelnetConnection {
         }
         self.mccp3 = None;
         self.input.clear();
-        self.prompt.clear();
+        self.output.clear();
         self.events.clear();
         Ok(())
     }
@@ -305,7 +306,7 @@ mod tests {
 
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::Prompt(Prompt {
+            Some(ConnectionEvent::ServerPrompt(ServerPrompt {
                 text: "prompt> ".to_owned(),
                 generation: 1,
             }))
@@ -321,13 +322,13 @@ mod tests {
         connection.push_data(b"\nworld");
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::PromptLine(PromptLine {
+            Some(ConnectionEvent::ServerLine(ServerLine {
                 text: "hello".to_owned(),
                 generation: 1,
             }))
         );
-        assert_eq!(connection.prompt.current(), "world");
-        assert_eq!(connection.prompt.take().as_deref(), Some("world"));
+        assert_eq!(connection.output.current(), "world");
+        assert_eq!(connection.output.take().as_deref(), Some("world"));
     }
 
     #[test]
@@ -335,7 +336,7 @@ mod tests {
         let mut connection = TelnetConnection::new();
         connection.push_data(b"HP: 100> \rHP: 90> ");
         assert!(connection.events.is_empty());
-        assert_eq!(connection.prompt.current(), "HP: 90> ");
+        assert_eq!(connection.output.current(), "HP: 90> ");
     }
 
     #[test]
@@ -345,12 +346,12 @@ mod tests {
         connection.flush_pending_prompt();
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::PromptLine(PromptLine {
+            Some(ConnectionEvent::ServerLine(ServerLine {
                 text: "trailing text".to_owned(),
                 generation: 1,
             }))
         );
-        assert!(connection.prompt.is_empty());
+        assert!(connection.output.is_empty());
     }
 
     #[tokio::test]
@@ -369,7 +370,7 @@ mod tests {
         connection.push_data(b"Caf\xe9\r\n");
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::PromptLine(PromptLine {
+            Some(ConnectionEvent::ServerLine(ServerLine {
                 text: "Café".to_owned(),
                 generation: 1,
             }))
@@ -380,9 +381,9 @@ mod tests {
     async fn secret_send_discards_pending_prompt() {
         let mut connection = TelnetConnection::new();
         connection.push_data(b"Password: ");
-        assert!(!connection.prompt.is_empty());
+        assert!(!connection.output.is_empty());
         let _ = connection.send_secret("hunter2").await;
-        assert!(connection.prompt.is_empty());
+        assert!(connection.output.is_empty());
     }
 
     #[tokio::test]

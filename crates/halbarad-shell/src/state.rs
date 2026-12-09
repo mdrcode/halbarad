@@ -40,8 +40,8 @@ impl ShellState {
         tracing::trace!(?action, "shell action");
         match action {
             ShellAction::Print(text) => self.push_text(&text)?,
-            ShellAction::Prompt(prompt) => self.input.prompt.receive(prompt),
-            ShellAction::PromptLine(line) => {
+            ShellAction::ServerPrompt(prompt) => self.input.prompt.receive(prompt),
+            ShellAction::ServerLine(line) => {
                 if !self.input.prompt.is_committed(line.generation) {
                     self.push_text(&line.text)?;
                 }

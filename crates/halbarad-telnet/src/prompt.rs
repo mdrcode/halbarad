@@ -9,7 +9,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// the prompt. SGR sequences are preserved per cell; other ANSI controls are
 /// consumed. Cursor movement supports CSI A/B/C/D/G/H/f.
 #[derive(Debug)]
-pub struct PromptBuffer {
+pub struct ServerOutputBuffer {
     cells: Vec<Cell>,
     cursor: usize,
     style: String,
@@ -22,19 +22,19 @@ pub struct PromptBuffer {
 /// A completed line from the prompt buffer and the prompt generation it came
 /// from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PromptLine {
+pub struct ServerLine {
     pub text: String,
     pub generation: u64,
 }
 
 /// The current live prompt and its generation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PromptSnapshot {
+pub struct ServerPromptSnapshot {
     pub text: String,
     pub generation: u64,
 }
 
-impl Default for PromptBuffer {
+impl Default for ServerOutputBuffer {
     fn default() -> Self {
         Self {
             cells: Vec::new(),
@@ -67,7 +67,7 @@ enum State {
     OscEscape,
 }
 
-impl PromptBuffer {
+impl ServerOutputBuffer {
     pub fn new() -> Self {
         Self::default()
     }
@@ -87,15 +87,15 @@ impl PromptBuffer {
     }
 
     /// Snapshot the current prompt together with its generation.
-    pub fn snapshot_prompt(&self) -> Option<PromptSnapshot> {
-        (!self.cells.is_empty()).then(|| PromptSnapshot {
+    pub fn snapshot_prompt(&self) -> Option<ServerPromptSnapshot> {
+        (!self.cells.is_empty()).then(|| ServerPromptSnapshot {
             text: self.render(),
             generation: self.generation,
         })
     }
 
     /// Feed bytes, appending completed lines tagged with their prompt generation.
-    pub fn feed(&mut self, bytes: &[u8], lines: &mut Vec<PromptLine>) {
+    pub fn feed(&mut self, bytes: &[u8], lines: &mut Vec<ServerLine>) {
         let mut index = 0;
 
         while index < bytes.len() {
@@ -191,10 +191,10 @@ impl PromptBuffer {
     }
 
     /// Take the current prompt together with its generation.
-    pub fn take_prompt(&mut self) -> Option<PromptLine> {
+    pub fn take_prompt(&mut self) -> Option<ServerLine> {
         let prompt = self.snapshot_prompt()?;
         self.reset_prompt();
-        Some(PromptLine {
+        Some(ServerLine {
             text: prompt.text,
             generation: prompt.generation,
         })
@@ -214,8 +214,8 @@ impl PromptBuffer {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    fn emit_line(&mut self, lines: &mut Vec<PromptLine>) {
-        lines.push(PromptLine {
+    fn emit_line(&mut self, lines: &mut Vec<ServerLine>) {
+        lines.push(ServerLine {
             text: self.render(),
             generation: self.generation,
         });
@@ -527,7 +527,7 @@ impl PromptBuffer {
 mod tests {
     use super::*;
 
-    fn feed(buffer: &mut PromptBuffer, bytes: &[u8]) -> Vec<String> {
+    fn feed(buffer: &mut ServerOutputBuffer, bytes: &[u8]) -> Vec<String> {
         let mut lines = Vec::new();
         buffer.feed(bytes, &mut lines);
         lines.into_iter().map(|line| line.text).collect()
@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn lines_carry_the_prompt_generation() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         let mut lines = Vec::new();
         buffer.feed(b"old\r\nnew", &mut lines);
         assert_eq!(lines.len(), 1);
@@ -548,7 +548,7 @@ mod tests {
 
     #[test]
     fn completes_lines_and_keeps_prompt() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         assert_eq!(feed(&mut buffer, b"hello\nwor"), ["hello"]);
         assert_eq!(buffer.current(), "wor");
         assert_eq!(buffer.take().as_deref(), Some("wor"));
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn cr_replaces_prompt_but_crlf_completes() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         assert_eq!(feed(&mut buffer, b"old\rnew"), Vec::<String>::new());
         assert_eq!(buffer.current(), "new");
 
@@ -566,7 +566,7 @@ mod tests {
 
     #[test]
     fn ansi_erase_and_sgr_are_handled() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"old\x1b[2Knew");
         assert_eq!(buffer.current(), "new");
 
@@ -578,14 +578,14 @@ mod tests {
 
     #[test]
     fn backspace_removes_last_character() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"abc\x08d");
         assert_eq!(buffer.current(), "abd");
     }
 
     #[test]
     fn handles_fragmented_crlf_and_ansi() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         assert_eq!(feed(&mut buffer, b"old\r"), Vec::<String>::new());
         assert_eq!(feed(&mut buffer, b"\n"), ["old"]);
         assert_eq!(feed(&mut buffer, b"new\x1b["), Vec::<String>::new());
@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn moves_cursor_and_overwrites() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"abc\x1b[2DX");
         assert_eq!(buffer.current(), "aXc");
 
@@ -608,14 +608,14 @@ mod tests {
 
     #[test]
     fn erases_from_cursor_to_end() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"abcdef\x1b[4G\x1b[0K");
         assert_eq!(buffer.current(), "abc");
     }
 
     #[test]
     fn cursor_redraw_preserves_previous_prompt() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"ABC");
         assert_eq!(buffer.snapshot().as_deref(), Some("ABC"));
         feed(&mut buffer, b"\x1b[2GX");
@@ -627,7 +627,7 @@ mod tests {
     #[test]
     fn handles_grapheme_clusters() {
         let family = "👨‍👩‍👧‍👦";
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         let bytes = format!("{family}b").into_bytes();
         feed(&mut buffer, &bytes[..4]);
         feed(&mut buffer, &bytes[4..]);
@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn handles_wide_characters() {
-        let mut buffer = PromptBuffer::new();
+        let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, "a界b".as_bytes());
         assert_eq!(buffer.current(), "a界b");
         feed(&mut buffer, b"\x1b[2G\x1b[0K");
