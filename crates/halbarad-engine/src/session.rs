@@ -91,7 +91,7 @@ impl MudEngine for SessionEngine {
         match event {
             EngineEvent::Connection(event) => self.apply_connection(event),
             EngineEvent::Input(line) => {
-                tracing::debug!(line = %line, "input");
+                tracing::trace!(line = %line, "input");
                 self.apply_input(&line)
             }
             EngineEvent::SecretInput => {

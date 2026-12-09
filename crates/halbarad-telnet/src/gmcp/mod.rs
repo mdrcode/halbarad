@@ -1,7 +1,6 @@
 //! GMCP payload parsing and Core package support.
 
 pub mod core;
-pub mod trace;
 
 /// One GMCP package advertised during the Core handshake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

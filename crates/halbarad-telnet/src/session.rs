@@ -235,7 +235,12 @@ impl TelnetSession {
         events: &mut Vec<TelnetEvent>,
     ) {
         if option == TelnetOption::Gmcp {
-            gmcp::trace::negotiation("IN", &format!("{command:?} {}", option.name()));
+            tracing::trace!(
+                direction = "in",
+                command = ?command,
+                option = option.name(),
+                "gmcp negotiation"
+            );
         }
         if option == TelnetOption::Echo {
             self.handle_echo(command, events);
@@ -512,7 +517,12 @@ impl TelnetSession {
 
 fn send_negotiation(command: Negotiation, option: TelnetOption, events: &mut Vec<TelnetEvent>) {
     if option == TelnetOption::Gmcp {
-        gmcp::trace::negotiation("OUT", &format!("{command:?} {}", option.name()));
+        tracing::trace!(
+            direction = "out",
+            command = ?command,
+            option = option.name(),
+            "gmcp negotiation"
+        );
     }
     let mut bytes = Vec::new();
     encode_negotiation(command, option, &mut bytes);
@@ -521,7 +531,11 @@ fn send_negotiation(command: Negotiation, option: TelnetOption, events: &mut Vec
 
 fn send_subnegotiation(option: TelnetOption, payload: &[u8], events: &mut Vec<TelnetEvent>) {
     if option == TelnetOption::Gmcp {
-        gmcp::trace::outbound(&String::from_utf8_lossy(payload));
+        tracing::trace!(
+            direction = "out",
+            payload = %String::from_utf8_lossy(payload),
+            "gmcp payload"
+        );
     }
     let mut bytes = Vec::new();
     encode_subnegotiation(option, payload, &mut bytes);

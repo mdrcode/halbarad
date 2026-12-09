@@ -256,6 +256,7 @@ dependencies = [
  "bytes",
  "halbarad-telnet",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 
@@ -305,6 +306,7 @@ name = "halbarad-telnet"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "tracing",
  "unicode-segmentation",
  "unicode-width",
 ]

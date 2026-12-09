@@ -9,4 +9,5 @@ publish = false
 bytes = "1"
 halbarad-telnet = { path = "../halbarad-telnet" }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
+tracing.workspace = true
 zeroize.workspace = true

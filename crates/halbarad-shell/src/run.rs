@@ -100,7 +100,7 @@ where
     C::Error: Error + 'static,
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
-    let mut probe = InteractionTiming::from_env();
+    let mut probe = InteractionTiming::default();
     let mut dirty = true;
     let mut running = true;
     let mut reported_size = None;

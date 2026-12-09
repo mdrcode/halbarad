@@ -83,7 +83,11 @@ impl TelnetConnection {
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
                     if option == TelnetOption::Gmcp {
-                        halbarad_telnet::gmcp::trace::inbound(&payload);
+                        tracing::trace!(
+                            direction = "in",
+                            payload = %String::from_utf8_lossy(&payload),
+                            "gmcp payload"
+                        );
                     }
                     self.events
                         .push_back(ConnectionEvent::Subnegotiation { option, payload });
@@ -203,7 +207,7 @@ impl MudConnection for TelnetConnection {
         if !enabled {
             return Ok(());
         }
-        halbarad_telnet::gmcp::trace::outbound(message);
+        tracing::trace!(direction = "out", payload = %message, "gmcp payload");
         let mut bytes = Vec::new();
         encode_subnegotiation(TelnetOption::Gmcp, message.as_bytes(), &mut bytes);
         let result = self.write_outgoing(&bytes).await;
