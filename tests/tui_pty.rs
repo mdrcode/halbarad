@@ -87,7 +87,8 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
 
     terminal.send(Key::Esc)?;
     terminal.wait_until(|screen| !screen.row_text(19).contains("look"))?;
-    assert_eq!(terminal.screen().row_text(20).trim(), "❯ loot");
+    // The demo emits Ready after the echo; wait for the busy leader to clear.
+    terminal.wait_until(|screen| screen.row_text(20).trim() == "❯ loot")?;
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());

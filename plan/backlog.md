@@ -3,7 +3,8 @@
 **Status:** active source of truth for planned implementation work
 **Last updated:** 2026-12-08
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
-`plan/archive/architecture-iter1.md`, `plan/architecture-iter2.md`, `plan/gmcp-dock.md`
+`plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
+`plan/gmcp-dock.md`
 
 This is the consolidated work list. Design documents remain authoritative for
 architecture and rationale; this file owns priority, status, and dependencies.
@@ -52,7 +53,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-040 | GMCP disable lifecycle | done | P2 | B-028 | `WONT GMCP` emits `GmcpDisabled`; engine stops keepalive, clears GMCP-owned state and channel enablements, and emits empty snapshots so the dock blanks naturally. Re-enable re-handshakes and re-enables channels. |
 | B-041 | GMCP `Comm.Channel` | done | P2 | B-028 | Advertises/decodes `Comm.Channel` and enables all advertised channels. `Comm.Channel.Text` is parsed but deliberately not rendered; a live duplicate-output check precedes any chat surface. See [GMCP dock plan](gmcp-dock.md#commchannel). |
 | B-042 | Architecture review follow-ups | done | P2 | — | AR-1, AR-4, AR-5, and AR-6 implemented; AR-2/AR-3 closed as documentation and boundary decisions. GMCP state is snapshotted, local commands and GMCP packages have shared registries, dock order is validated, Telnet options no longer cross into the shell, and the engine is documented as a Telnet session engine rather than a transport abstraction. No further code change is planned until a second transport or engine consumer lands. |
-| B-043 | Split shell state responsibilities | done | P2 | — | Iteration 3 complete: `chrome.rs`, `submit.rs`, `state/input.rs`, `state/display.rs`, `session/gmcp_session.rs`, and `session/prompt_policy.rs` extracted. `ShellState` and `SessionEngine` are now orchestration layers. See [architecture iteration 3](architecture-iter3.md). |
+| B-043 | Split shell state responsibilities | done | P2 | — | Iteration 3 complete: `chrome.rs`, `submit.rs`, `state/input.rs`, `state/display.rs`, `session/gmcp_session.rs`, and `session/prompt_policy.rs` extracted. `ShellState` and `SessionEngine` are now orchestration layers. See [architecture iteration 3](archive/architecture-iter3.md). |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
