@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 3
 
-**Status:** active; stage 1 complete; stage 2 next  
+**Status:** active; stages 1–2 complete; engine split next  
 **Baseline:** `a593af1`  
 **Related:** `plan/architecture-iter2.md`, `plan/backlog.md`
 
