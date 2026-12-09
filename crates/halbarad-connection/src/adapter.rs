@@ -1,13 +1,15 @@
 use std::collections::VecDeque;
 use std::io;
 
-use super::codec::{TelnetEvent, encode_subnegotiation};
-use super::protocol::{TelnetCommand, TelnetOption};
-use super::session::{SessionConfig, TelnetSession};
-use super::{CharacterEncoding, MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine};
 use crate::events::{ConnectionEvent, Prompt, PromptLine};
 use crate::traits::{MudConnection, TerminalSize};
 use bytes::BytesMut;
+use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
+use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
+use halbarad_telnet::session::{SessionConfig, TelnetSession};
+use halbarad_telnet::{
+    CharacterEncoding, MccpEncoder, PromptBuffer, PromptLine as BufferPromptLine,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zeroize::Zeroize;
@@ -81,7 +83,7 @@ impl TelnetConnection {
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
                     if option == TelnetOption::Gmcp {
-                        super::gmcp::trace::inbound(&payload);
+                        halbarad_telnet::gmcp::trace::inbound(&payload);
                     }
                     self.events
                         .push_back(ConnectionEvent::Subnegotiation { option, payload });
@@ -101,7 +103,7 @@ impl TelnetConnection {
                     self.events.push_back(ConnectionEvent::Charset(encoding));
                 }
                 TelnetEvent::Compression { enabled, option } => {
-                    if option == super::TelnetOption::Mccp3 {
+                    if option == halbarad_telnet::TelnetOption::Mccp3 {
                         self.mccp3 = enabled.then(MccpEncoder::new);
                     }
                     let state = if enabled { "enabled" } else { "disabled" };
@@ -199,7 +201,7 @@ impl MudConnection for TelnetConnection {
         if !enabled {
             return Ok(());
         }
-        super::gmcp::trace::outbound(message);
+        halbarad_telnet::gmcp::trace::outbound(message);
         let mut bytes = Vec::new();
         encode_subnegotiation(TelnetOption::Gmcp, message.as_bytes(), &mut bytes);
         let result = self.write_outgoing(&bytes).await;
@@ -382,7 +384,7 @@ mod tests {
         connection
             .handle_events(vec![TelnetEvent::Compression {
                 enabled: true,
-                option: crate::telnet::TelnetOption::Mccp3,
+                option: halbarad_telnet::TelnetOption::Mccp3,
             }])
             .await
             .unwrap();
@@ -390,7 +392,7 @@ mod tests {
         connection
             .handle_events(vec![TelnetEvent::Compression {
                 enabled: false,
-                option: crate::telnet::TelnetOption::Mccp3,
+                option: halbarad_telnet::TelnetOption::Mccp3,
             }])
             .await
             .unwrap();
@@ -399,7 +401,7 @@ mod tests {
 
     #[tokio::test]
     async fn mccp3_compresses_client_data() {
-        use crate::telnet::MccpDecoder;
+        use halbarad_telnet::MccpDecoder;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
         use tokio::time::{Duration, timeout};

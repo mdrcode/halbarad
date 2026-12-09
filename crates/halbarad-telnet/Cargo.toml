@@ -1,0 +1,11 @@
+[package]
+name = "halbarad-telnet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+flate2.workspace = true
+unicode-width.workspace = true
+unicode-segmentation.workspace = true

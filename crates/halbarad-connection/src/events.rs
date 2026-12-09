@@ -1,4 +1,4 @@
-use crate::telnet::{CharacterEncoding, TelnetOption};
+use halbarad_telnet::{CharacterEncoding, TelnetOption};
 
 /// A live server prompt tagged with its transport generation.
 #[derive(Clone, Debug, PartialEq, Eq)]

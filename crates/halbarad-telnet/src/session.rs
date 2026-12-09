@@ -542,7 +542,7 @@ mod tests {
     use flate2::write::ZlibEncoder;
 
     use super::*;
-    use crate::telnet::extensions::naws::Naws;
+    use crate::extensions::naws::Naws;
 
     fn compress(input: &[u8]) -> Vec<u8> {
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -595,17 +595,13 @@ mod tests {
     #[test]
     fn requests_charset_after_do() {
         let mut session = TelnetSession::new(SessionConfig::default());
-        let events = session.feed(&[
-            crate::telnet::protocol::IAC,
-            crate::telnet::protocol::DO,
-            42,
-        ]);
+        let events = session.feed(&[crate::protocol::IAC, crate::protocol::DO, 42]);
         let sent = sent_bytes(&events);
         assert!(sent.windows(4).any(|window| {
             window
                 == [
-                    crate::telnet::protocol::IAC,
-                    crate::telnet::protocol::SB,
+                    crate::protocol::IAC,
+                    crate::protocol::SB,
                     42,
                     charset::REQUEST,
                 ]
@@ -616,8 +612,8 @@ mod tests {
     fn accepts_server_charset_request() {
         let mut session = TelnetSession::new(SessionConfig::default());
         let events = session.feed(&[
-            crate::telnet::protocol::IAC,
-            crate::telnet::protocol::SB,
+            crate::protocol::IAC,
+            crate::protocol::SB,
             42,
             charset::REQUEST,
             b';',
@@ -628,8 +624,8 @@ mod tests {
             b'n',
             b'-',
             b'1',
-            crate::telnet::protocol::IAC,
-            crate::telnet::protocol::SE,
+            crate::protocol::IAC,
+            crate::protocol::SE,
         ]);
         let sent = sent_bytes(&events);
         assert!(

@@ -5,7 +5,8 @@ editing/history/paste/undo, grapheme-aware display/editing, input completion, GM
 scrollable help, resize redraw, generic Telnet shell implemented
 **Last updated:** 2026-12-08
 **Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
-`crates/halbarad-renderer`, `crates/halbarad-connection`
+`crates/halbarad-renderer`, `crates/halbarad-input`, `crates/halbarad-telnet`,
+`crates/halbarad-connection`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/archive/the-spine.md`
 
@@ -238,9 +239,13 @@ Implemented:
   `Core.KeepAlive` every 60s. Room/chat/game semantics remain future work. A
   second transport is the trigger for protocol-neutral events or a shared
   vocabulary crate.
-- `halbarad-connection` owns `MudConnection` and `TelnetConnection`. Its `telnet` submodule contains the protocol core:
-  fragmented IAC parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers,
-  MCCP2/3, CHARSET, prompt assembly, and raw extension delivery.
+- `halbarad-telnet` owns the synchronous Telnet protocol core: fragmented IAC
+  parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers, MCCP2/3, CHARSET,
+  prompt assembly, and raw extension delivery. It has no socket or async
+  dependency.
+- `halbarad-connection` owns `MudConnection` and the async `TelnetConnection`
+  adapter. It re-exports the protocol core as `telnet` for existing engine and
+  shell imports.
 - `PromptBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
   sequences survive. A cell grid supports ANSI cursor movement/overwrite,

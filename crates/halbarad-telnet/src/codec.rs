@@ -180,7 +180,7 @@ pub fn encode_subnegotiation(option: TelnetOption, payload: &[u8], out: &mut Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telnet::protocol::{DONT, GA};
+    use crate::protocol::{DONT, GA};
 
     #[test]
     fn unescapes_literal_iac_in_data() {
