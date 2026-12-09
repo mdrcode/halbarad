@@ -1,21 +1,14 @@
+mod gmcp_session;
+
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::telnet::extensions::{msdp, mssp};
-use halbarad_connection::telnet::gmcp;
 
 use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
 use crate::events::{EngineEvent, PromptEchoPolicy};
-use crate::gmcp::{
-    CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, COMM_CHANNEL_LIST, COMM_CHANNEL_TEXT, CharName,
-    CharStatusVars, CharVitals, CommChannel, Conditions, GROUP_ADD, GROUP_REMOVE, GROUP_SET,
-    GROUP_UPDATE, GmcpState, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE, ROOM_CHARS_SET,
-    ROOM_CHARS_UPDATE, RoomChars, comm_channel_enable, parse_char_name, parse_char_status_vars,
-    parse_char_vitals, parse_comm_channel_list, parse_comm_text, parse_group_id, parse_group_set,
-    parse_group_update, parse_room_char_id, parse_room_char_update, parse_room_chars_set,
-};
-
-const KEEPALIVE_INTERVAL_MS: u64 = 60_000;
+use crate::gmcp::{CharName, CharStatusVars, CharVitals, CommChannel, Group, RoomChars};
+use gmcp_session::GmcpSession;
 
 /// Stateful connection/session engine.
 ///
@@ -29,12 +22,7 @@ pub struct SessionEngine {
     secret: bool,
     secret_from_prompt: bool,
     character_mode: bool,
-    gmcp_package: Option<String>,
-    gmcp_ready: bool,
-    keepalive_at: Option<u64>,
-    gmcp: GmcpState,
-    msdp: Option<msdp::Msdp>,
-    mssp: Option<mssp::Mssp>,
+    gmcp: GmcpSession,
     last_option: Option<TelnetOption>,
 }
 
@@ -58,39 +46,39 @@ impl SessionEngine {
     }
 
     pub fn gmcp_package(&self) -> Option<&str> {
-        self.gmcp_package.as_deref()
+        self.gmcp.package()
     }
 
     pub fn char_name(&self) -> Option<&CharName> {
-        self.gmcp.char_name.as_ref()
+        self.gmcp.char_name()
     }
 
     pub fn vitals(&self) -> Option<&CharVitals> {
-        self.gmcp.vitals.as_ref()
+        self.gmcp.vitals()
     }
 
     pub fn status_vars(&self) -> Option<&CharStatusVars> {
-        self.gmcp.status_vars.as_ref()
+        self.gmcp.status_vars()
     }
 
     pub fn room_chars(&self) -> &RoomChars {
-        &self.gmcp.room_chars
+        self.gmcp.room_chars()
     }
 
     pub fn group(&self) -> &Group {
-        &self.gmcp.group
+        self.gmcp.group()
     }
 
     pub fn comm_channels(&self) -> &[CommChannel] {
-        &self.gmcp.comm_channels
+        self.gmcp.comm_channels()
     }
 
     pub fn msdp(&self) -> Option<&msdp::Msdp> {
-        self.msdp.as_ref()
+        self.gmcp.msdp.as_ref()
     }
 
     pub fn mssp(&self) -> Option<&mssp::Mssp> {
-        self.mssp.as_ref()
+        self.gmcp.mssp.as_ref()
     }
 
     pub fn last_option(&self) -> Option<TelnetOption> {
@@ -220,156 +208,16 @@ impl SessionEngine {
             }
             ConnectionEvent::GmcpReady => {
                 tracing::debug!("gmcp ready");
-                self.gmcp_ready = true;
-                self.keepalive_at = None;
-                vec![ShellAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
+                self.gmcp.ready()
             }
             ConnectionEvent::GmcpDisabled => {
                 tracing::debug!("gmcp disabled");
-                self.gmcp_ready = false;
-                self.keepalive_at = None;
-                self.gmcp_package = None;
-                self.gmcp = GmcpState::default();
-                vec![
-                    ShellAction::Gmcp(self.gmcp.view()),
-                    ShellAction::Status(StatusEvent::Gmcp("disabled".to_owned())),
-                ]
+                self.gmcp.disabled()
             }
             ConnectionEvent::Subnegotiation { option, payload } => {
                 self.last_option = Some(option);
-                if option == TelnetOption::Gmcp
-                    && let Some(message) = gmcp::parse(&payload)
-                {
-                    tracing::trace!(package = %message.package, "gmcp message");
-                    self.gmcp_package = Some(message.package.to_owned());
-                    if message.package.eq_ignore_ascii_case(CHAR_NAME)
-                        && let Some(name) = parse_char_name(message.json)
-                    {
-                        self.gmcp.char_name = Some(name);
-                        return vec![self.gmcp_action()];
-                    }
-                    if message.package.eq_ignore_ascii_case(CHAR_VITALS)
-                        && let Some(update) = parse_char_vitals(message.json)
-                    {
-                        self.gmcp.vitals.get_or_insert_default().merge(update);
-                        return vec![self.gmcp_action()];
-                    }
-                    if message.package.eq_ignore_ascii_case(CHAR_STATUS_VARS)
-                        && let Some(update) = parse_char_status_vars(message.json)
-                    {
-                        self.gmcp.status_vars.get_or_insert_default().extend(update);
-                        return Vec::new();
-                    }
-                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_SET)
-                        && let Some(chars) = parse_room_chars_set(message.json)
-                    {
-                        self.gmcp.room_chars.replace(chars);
-                        return vec![self.gmcp_action()];
-                    }
-                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_ADD)
-                        && let Some((id, character)) = parse_room_char_update(message.json)
-                    {
-                        self.gmcp.room_chars.insert(id, character);
-                        return vec![self.gmcp_action()];
-                    }
-                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_UPDATE)
-                        && let Some((id, update)) = parse_room_char_update(message.json)
-                    {
-                        self.gmcp.room_chars.update(id, update);
-                        return vec![self.gmcp_action()];
-                    }
-                    if message.package.eq_ignore_ascii_case(ROOM_CHARS_REMOVE)
-                        && let Some(id) = parse_room_char_id(message.json)
-                    {
-                        self.gmcp.room_chars.remove(id);
-                        return vec![self.gmcp_action()];
-                    }
-                    if message.package.eq_ignore_ascii_case(COMM_CHANNEL_LIST)
-                        && let Some(channels) = parse_comm_channel_list(message.json)
-                    {
-                        self.gmcp.comm_channels = channels;
-                        let mut actions = Vec::new();
-                        for channel in &self.gmcp.comm_channels {
-                            if self.gmcp.comm_enabled.insert(channel.name.clone()) {
-                                actions.push(ShellAction::SendGmcp(comm_channel_enable(
-                                    &channel.name,
-                                )));
-                            }
-                        }
-                        return actions;
-                    }
-                    if message.package.eq_ignore_ascii_case(COMM_CHANNEL_TEXT)
-                        && let Some(text) = parse_comm_text(message.json)
-                    {
-                        return vec![ShellAction::CommText(text)];
-                    }
-                    if message.package.eq_ignore_ascii_case(GROUP_SET)
-                        && let Some(group) = parse_group_set(message.json)
-                    {
-                        self.gmcp.group.replace(group);
-                        return self.group_actions();
-                    }
-                    if message.package.eq_ignore_ascii_case(GROUP_ADD)
-                        && let Some((id, character)) = parse_group_update(message.json)
-                    {
-                        self.gmcp.group.insert(id, character);
-                        return self.group_actions();
-                    }
-                    if message.package.eq_ignore_ascii_case(GROUP_UPDATE)
-                        && let Some((id, update)) = parse_group_update(message.json)
-                    {
-                        self.gmcp.group.update(id, update);
-                        return self.group_actions();
-                    }
-                    if message.package.eq_ignore_ascii_case(GROUP_REMOVE)
-                        && let Some(id) = parse_group_id(message.json)
-                    {
-                        self.gmcp.group.remove(id);
-                        return self.group_actions();
-                    }
-                    if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
-                        let reason = gmcp::core::goodbye_reason(message.json)
-                            .unwrap_or_else(|| message.json.trim_matches('"').to_owned());
-                        let mut actions = Vec::new();
-                        if !reason.is_empty() {
-                            actions.push(ShellAction::Print(reason));
-                        }
-                        actions.push(ShellAction::Status(StatusEvent::ServerClosing));
-                        return actions;
-                    }
-                    return vec![ShellAction::Status(StatusEvent::Gmcp(
-                        message.package.to_owned(),
-                    ))];
-                }
-                if option == TelnetOption::Msdp {
-                    if let Some(message) = msdp::parse(&payload) {
-                        let count = message.variables.len();
-                        self.msdp = Some(message);
-                        return vec![ShellAction::Status(StatusEvent::Msdp { variables: count })];
-                    }
-                    return vec![ShellAction::Status(StatusEvent::MsdpMalformed)];
-                }
-                if option == TelnetOption::Mssp {
-                    if let Some(message) = mssp::parse(&payload) {
-                        let count = message.variables.len();
-                        let name = message
-                            .get("NAME")
-                            .and_then(|values| {
-                                values
-                                    .iter()
-                                    .map(|value| value.trim())
-                                    .find(|v| !v.is_empty())
-                            })
-                            .map(str::to_owned);
-                        self.mssp = Some(message);
-                        let mut actions = Vec::new();
-                        if let Some(name) = name {
-                            actions.push(ShellAction::MudName(name));
-                        }
-                        actions.push(ShellAction::Status(StatusEvent::Mssp { variables: count }));
-                        return actions;
-                    }
-                    return vec![ShellAction::Status(StatusEvent::MsspMalformed)];
+                if let Some(actions) = self.gmcp.handle_subnegotiation(option, &payload) {
+                    return actions;
                 }
                 vec![ShellAction::Status(StatusEvent::Telnet {
                     option,
@@ -386,35 +234,7 @@ impl SessionEngine {
     }
 
     fn tick(&mut self, now: u64) -> Vec<ShellAction> {
-        if !self.gmcp_ready {
-            return Vec::new();
-        }
-
-        let mut actions = Vec::new();
-        match self.keepalive_at {
-            None => {
-                self.keepalive_at = Some(now.saturating_add(KEEPALIVE_INTERVAL_MS));
-            }
-            Some(at) if now >= at => {
-                actions.push(ShellAction::SendGmcp(gmcp::core::keepalive()));
-                self.keepalive_at = Some(now.saturating_add(KEEPALIVE_INTERVAL_MS));
-            }
-            Some(_) => {}
-        }
-        actions
-    }
-
-    fn gmcp_action(&self) -> ShellAction {
-        ShellAction::Gmcp(self.gmcp.view())
-    }
-
-    fn group_actions(&mut self) -> Vec<ShellAction> {
-        let conditions = Conditions::from_group(&self.gmcp.group);
-        if conditions == self.gmcp.conditions {
-            return Vec::new();
-        }
-        self.gmcp.conditions = conditions;
-        vec![self.gmcp_action()]
+        self.gmcp.tick(now)
     }
 
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
@@ -462,6 +282,7 @@ fn is_secret_prompt(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::gmcp_session::KEEPALIVE_INTERVAL_MS;
     use super::*;
     use crate::GmcpView;
     use crate::VitalsValue;
