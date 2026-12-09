@@ -1,4 +1,5 @@
 mod gmcp_session;
+mod prompt_policy;
 
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::TelnetOption;
@@ -9,6 +10,8 @@ use crate::actions::{ShellAction, StatusEvent};
 use crate::events::{EngineEvent, PromptEchoPolicy};
 use crate::gmcp::{CharName, CharStatusVars, CharVitals, CommChannel, Group, RoomChars};
 use gmcp_session::GmcpSession;
+pub use prompt_policy::EchoMode;
+use prompt_policy::PromptPolicy;
 
 /// Stateful connection/session engine.
 ///
@@ -17,19 +20,9 @@ use gmcp_session::GmcpSession;
 /// later engine layer; this is the policy seam that replaces the echo demo.
 #[derive(Debug, Default)]
 pub struct SessionEngine {
-    ready: bool,
-    echo: Option<EchoMode>,
-    secret: bool,
-    secret_from_prompt: bool,
-    character_mode: bool,
+    policy: PromptPolicy,
     gmcp: GmcpSession,
     last_option: Option<TelnetOption>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EchoMode {
-    pub enabled: bool,
-    pub sga: bool,
 }
 
 impl SessionEngine {
@@ -38,11 +31,11 @@ impl SessionEngine {
     }
 
     pub fn is_ready(&self) -> bool {
-        self.ready
+        self.policy.ready()
     }
 
     pub fn echo(&self) -> Option<EchoMode> {
-        self.echo
+        self.policy.echo()
     }
 
     pub fn gmcp_package(&self) -> Option<&str> {
@@ -99,10 +92,7 @@ impl MudEngine for SessionEngine {
             }
             EngineEvent::SecretInput => {
                 tracing::debug!("secret input");
-                self.secret = false;
-                self.secret_from_prompt = false;
-                self.ready = false;
-                vec![ShellAction::Readiness(false), ShellAction::SubmitSecret]
+                self.policy.secret_input()
             }
             EngineEvent::Tick(now) => self.tick(now),
         }
@@ -114,98 +104,40 @@ impl SessionEngine {
         match event {
             ConnectionEvent::Line(line) => {
                 tracing::trace!(line = %line, "server line");
-                self.ready = false;
+                let secret = self.policy.note_line(&line);
                 let mut actions = vec![
                     ShellAction::Readiness(false),
                     ShellAction::ClearPrompt,
                     ShellAction::Print(line.clone()),
                 ];
-                if is_secret_prompt(&line) && !self.secret {
-                    self.secret = true;
-                    self.secret_from_prompt = true;
+                if secret {
                     actions.push(ShellAction::Secret(true));
                 }
                 actions
             }
             ConnectionEvent::PromptLine(line) => {
                 tracing::trace!(line = %line.text, "server prompt line");
-                self.ready = false;
+                let secret = self.policy.note_line(&line.text);
                 let mut actions = vec![
                     ShellAction::Readiness(false),
                     ShellAction::ClearPrompt,
                     ShellAction::PromptLine(line.clone()),
                 ];
-                if is_secret_prompt(&line.text) && !self.secret {
-                    self.secret = true;
-                    self.secret_from_prompt = true;
+                if secret {
                     actions.push(ShellAction::Secret(true));
                 }
                 actions
             }
             ConnectionEvent::Prompt(prompt) => {
                 let mut actions = vec![ShellAction::Prompt(prompt.clone())];
-                if is_secret_prompt(&prompt.text) {
-                    if !self.secret {
-                        self.secret = true;
-                        self.secret_from_prompt = true;
-                        actions.push(ShellAction::Secret(true));
-                    }
-                    if self.character_mode {
-                        self.character_mode = false;
-                        actions.push(ShellAction::CharacterMode(false));
-                    }
-                } else if self.secret {
-                    self.secret = false;
-                    self.secret_from_prompt = false;
-                    actions.push(ShellAction::Secret(false));
-                }
+                actions.extend(self.policy.prompt(&prompt.text));
                 actions
             }
             ConnectionEvent::Ready => {
                 tracing::debug!("server ready");
-                self.ready = true;
-                vec![ShellAction::Readiness(true)]
+                self.policy.ready_event()
             }
-            ConnectionEvent::Echo { enabled, sga } => {
-                self.echo = Some(EchoMode { enabled, sga });
-                if enabled && !sga {
-                    self.secret = true;
-                    self.secret_from_prompt = false;
-                    self.character_mode = false;
-                    vec![
-                        ShellAction::Secret(true),
-                        ShellAction::CharacterMode(false),
-                        ShellAction::Status(StatusEvent::EchoMasked),
-                    ]
-                } else if enabled {
-                    if self.secret && self.secret_from_prompt {
-                        self.character_mode = false;
-                        vec![
-                            ShellAction::Secret(true),
-                            ShellAction::CharacterMode(false),
-                            ShellAction::Status(StatusEvent::EchoMasked),
-                        ]
-                    } else {
-                        self.secret = false;
-                        self.secret_from_prompt = false;
-                        self.character_mode = true;
-                        vec![
-                            ShellAction::Secret(false),
-                            ShellAction::CharacterMode(true),
-                            ShellAction::Status(StatusEvent::EchoCharacter),
-                        ]
-                    }
-                } else {
-                    self.secret = false;
-                    self.secret_from_prompt = false;
-                    self.character_mode = false;
-                    vec![
-                        ShellAction::Secret(false),
-                        ShellAction::CharacterMode(false),
-                        ShellAction::Status(StatusEvent::EchoClient),
-                    ]
-                }
-            }
+            ConnectionEvent::Echo { enabled, sga } => self.policy.echo_event(enabled, sga),
             ConnectionEvent::GmcpReady => {
                 tracing::debug!("gmcp ready");
                 self.gmcp.ready()
@@ -251,33 +183,15 @@ impl SessionEngine {
             };
         }
         if line == "/password" {
-            let mut actions = vec![ShellAction::ClearPrompt];
-            if !self.secret {
-                self.secret = true;
-                self.secret_from_prompt = true;
-                actions.push(ShellAction::Secret(true));
-            }
-            actions.push(ShellAction::Status(StatusEvent::PasswordInput));
-            return actions;
+            return self.policy.password_input();
         }
         if line == "/quit" {
             return vec![ShellAction::Quit];
         }
-        self.ready = false;
-        vec![
-            ShellAction::Readiness(false),
-            ShellAction::SubmitInput(line.to_owned()),
-        ]
+        let mut actions = self.policy.submit();
+        actions.push(ShellAction::SubmitInput(line.to_owned()));
+        actions
     }
-}
-
-fn is_secret_prompt(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let trimmed = lower.trim_end();
-    let mentions_secret =
-        lower.contains("password") || lower.contains("passphrase") || lower.contains("passwd");
-    let prompt_shaped = trimmed.ends_with(':') || trimmed.ends_with('>');
-    mentions_secret && prompt_shaped && trimmed.chars().count() <= 120
 }
 
 #[cfg(test)]
@@ -411,15 +325,6 @@ mod tests {
             engine.apply(EngineEvent::Input("/prompt-echo nope".to_owned())),
             [ShellAction::Status(StatusEvent::PromptEchoUsage)]
         );
-    }
-
-    #[test]
-    fn identifies_password_prompts_narrowly() {
-        assert!(is_secret_prompt("Password:"));
-        assert!(is_secret_prompt("Enter your passphrase: "));
-        assert!(is_secret_prompt("passwd> "));
-        assert!(!is_secret_prompt("Password: Login accepted"));
-        assert!(!is_secret_prompt("your password has expired"));
     }
 
     #[test]

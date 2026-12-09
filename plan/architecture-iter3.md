@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 3
 
-**Status:** active; stages 1–3 complete; prompt policy next  
+**Status:** complete; shell state and engine policy seams extracted  
 **Baseline:** `a593af1`  
 **Related:** `plan/architecture-iter2.md`, `plan/backlog.md`
 
