@@ -155,8 +155,10 @@ RetentionConfig {
 - Apply `max_age` to completed sessions, but never remove the newest.
 - Delete sessions in one SQL statement; foreign-key cascade removes events.
 - No per-session byte accounting and no event scans.
-- Run completed-session pruning in a background task at startup; never block the
-  shell.
+- Prune runs once, 30 seconds after startup in a background task; there is no
+  periodic prune.
+- Prune shares the writer connection; brief writer blocking is accepted.
+- Prune orders by `started_at`; this is accepted for the single-connection client.
 
 ## Decisions
 
