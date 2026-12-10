@@ -11,6 +11,14 @@ fn harness() -> termlens::Result<Terminal> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
 
+fn sample_count() -> usize {
+    std::env::var("HALBARAD_PERF_SAMPLES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|&value| value > 0)
+        .unwrap_or(30)
+}
+
 #[test]
 #[serial]
 #[ignore = "manual interaction timing measurement"]
@@ -20,7 +28,7 @@ fn measures_keypress_to_render_timing() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.row_text(20).contains('\u{276f}'))?;
 
     let mut samples = Vec::new();
-    for _ in 0..30 {
+    for _ in 0..sample_count() {
         let started = Instant::now();
         terminal.send_str("x")?;
         // Row 20 is the composer, not scrollback.
@@ -103,7 +111,7 @@ fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
         terminal.wait_until(|screen| screen.row_text(20).contains('\u{276f}'))?;
 
         let mut samples = Vec::new();
-        for _ in 0..30 {
+        for _ in 0..sample_count() {
             let started = Instant::now();
             terminal.send_str("x")?;
             terminal.wait_until(|screen| screen.row_text(20).contains('x'))?;

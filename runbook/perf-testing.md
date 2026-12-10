@@ -37,6 +37,15 @@ benchmark. It measures keypress to composer render, with no server involvement.
 cargo test --test perf measures_keypress_to_render_timing -- --ignored --nocapture
 ```
 
+Both PTY timing benchmarks default to 30 samples. Set `HALBARAD_PERF_SAMPLES`
+to increase the sample count for more stable tail percentiles:
+
+```sh
+HALBARAD_PERF_SAMPLES=5000 \
+  cargo test --release --test perf measures_frame_timing_under_diagnostics_load \
+  -- --ignored --nocapture
+```
+
 Diagnostics journal writer throughput lives in `tests/perf/diagnostics.rs`:
 
 ```sh
