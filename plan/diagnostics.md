@@ -184,6 +184,9 @@ RetentionConfig {
   emitted by `TelnetSession`; no worker-side re-parsing.
 - **`application_data`:** store encoded application bytes; `detail.text` is a
   decoded, ANSI-stripped preview.
+- **Preview parsing:** decode `application_data` with the negotiated encoding,
+  then strip ANSI/control sequences with `vte` for `detail.text`; `payload`
+  remains exact.
 - **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`.
 - **Outbound send fidelity:** accepted/abandoned. The logical journal records
   outbound events at emission time, before the socket write completes; it is an
