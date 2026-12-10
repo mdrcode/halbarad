@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use halbarad_connection::telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetOption};
 use halbarad_connection::{
-    Origin, ProtocolDetail, ProtocolEmitter, ProtocolEvent, ProtocolKind, SessionEndReason,
+    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
     SessionStart,
 };
 use serial_test::serial;
@@ -29,7 +29,7 @@ impl ProtocolEmitter for DiscardEmitter {
 fn application() -> ProtocolEvent {
     ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
         .with_payload(b"\x1b[31mA dark room with a narrow passage.\x1b[0m\r\n".to_vec())
-        .with_detail(ProtocolDetail::ApplicationData {
+        .with_meta(ProtocolMeta::ApplicationData {
             encoding: CharacterEncoding::Utf8,
         })
 }
@@ -46,13 +46,13 @@ fn telnet_send() -> ProtocolEvent {
 fn subnegotiation() -> ProtocolEvent {
     ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
         .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
-        .with_detail(ProtocolDetail::Subnegotiation {
+        .with_meta(ProtocolMeta::Subnegotiation {
             option: TelnetOption::Gmcp,
         })
 }
 
 fn secret() -> ProtocolEvent {
-    ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_detail(ProtocolDetail::Secret {
+    ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_meta(ProtocolMeta::Secret {
         bytes: 12,
         channel: "line",
     })

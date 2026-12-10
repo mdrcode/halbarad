@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::events::{ConnectionEvent, ServerLine, ServerPrompt};
 use crate::protocol::{
-    Origin, ProtocolDetail, ProtocolEmitter, ProtocolEvent, ProtocolKind, SessionEndReason,
+    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
     SessionStart,
 };
 use crate::traits::{MudConnection, TerminalSize};
@@ -113,7 +113,7 @@ impl TelnetConnection {
                 TelnetEvent::Command(command) => {
                     self.emit(|| {
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Command)
-                            .with_detail(ProtocolDetail::Command { command })
+                            .with_meta(ProtocolMeta::Command { command })
                     });
                     if command == TelnetCommand::GoAhead {
                         if let Some(prompt) = self.output.snapshot_prompt() {
@@ -129,14 +129,14 @@ impl TelnetConnection {
                 TelnetEvent::Negotiation { command, option } => {
                     self.emit(|| {
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Negotiation)
-                            .with_detail(ProtocolDetail::Negotiation { command, option })
+                            .with_meta(ProtocolMeta::Negotiation { command, option })
                     });
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
                     self.emit(|| {
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
                             .with_payload(Bytes::copy_from_slice(&payload))
-                            .with_detail(ProtocolDetail::Subnegotiation { option })
+                            .with_meta(ProtocolMeta::Subnegotiation { option })
                     });
                     if option == TelnetOption::Gmcp {
                         tracing::trace!(
@@ -151,7 +151,7 @@ impl TelnetConnection {
                 TelnetEvent::EchoMode { enabled, sga } => {
                     self.emit(|| {
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Echo)
-                            .with_detail(ProtocolDetail::Echo { enabled, sga })
+                            .with_meta(ProtocolMeta::Echo { enabled, sga })
                     });
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
@@ -167,7 +167,7 @@ impl TelnetConnection {
                 TelnetEvent::Charset { encoding } => {
                     self.emit(|| {
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Charset)
-                            .with_detail(ProtocolDetail::Charset { encoding })
+                            .with_meta(ProtocolMeta::Charset { encoding })
                     });
                     self.encoding = encoding;
                     self.events.push_back(ConnectionEvent::Charset(encoding));
@@ -175,7 +175,7 @@ impl TelnetConnection {
                 TelnetEvent::Compression { enabled, option } => {
                     self.emit(|| {
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Compression)
-                            .with_detail(ProtocolDetail::Compression { enabled, option })
+                            .with_meta(ProtocolMeta::Compression { enabled, option })
                     });
                     if option == halbarad_telnet::TelnetOption::Mccp3 {
                         self.mccp3 = enabled.then(MccpEncoder::new);
@@ -190,7 +190,7 @@ impl TelnetConnection {
                     let status = format!("telnet error: {error}");
                     self.emit(move || {
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Error)
-                            .with_detail(ProtocolDetail::Error { message: error })
+                            .with_meta(ProtocolMeta::Error { message: error })
                     });
                     self.events.push_back(ConnectionEvent::Status(status));
                 }
@@ -208,7 +208,7 @@ impl TelnetConnection {
         self.emit(move || {
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(bytes)
-                .with_detail(ProtocolDetail::ApplicationData { encoding })
+                .with_meta(ProtocolMeta::ApplicationData { encoding })
         });
         for line in lines {
             self.events
@@ -236,8 +236,8 @@ impl TelnetConnection {
         bytes.extend_from_slice(b"\r\n");
         if secret {
             self.emit(|| {
-                ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_detail(
-                    ProtocolDetail::Secret {
+                ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_meta(
+                    ProtocolMeta::Secret {
                         bytes: encoded.len(),
                         channel: "line",
                     },
@@ -248,7 +248,7 @@ impl TelnetConnection {
             self.emit(move || {
                 ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
                     .with_payload(encoded)
-                    .with_detail(ProtocolDetail::ApplicationData { encoding })
+                    .with_meta(ProtocolMeta::ApplicationData { encoding })
             });
         }
         let result = self.write_outgoing(&bytes).await;
@@ -319,7 +319,7 @@ impl MudConnection for TelnetConnection {
         self.emit(|| {
             ProtocolEvent::new(Origin::Client, ProtocolKind::Subnegotiation)
                 .with_payload(Bytes::copy_from_slice(message.as_bytes()))
-                .with_detail(ProtocolDetail::Subnegotiation {
+                .with_meta(ProtocolMeta::Subnegotiation {
                     option: TelnetOption::Gmcp,
                 })
         });
@@ -337,7 +337,7 @@ impl MudConnection for TelnetConnection {
         self.emit(move || {
             ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
                 .with_payload(input)
-                .with_detail(ProtocolDetail::ApplicationData { encoding })
+                .with_meta(ProtocolMeta::ApplicationData { encoding })
         });
         let result = self.write_outgoing(&encoded).await;
         encoded.zeroize();
@@ -612,7 +612,7 @@ mod emitter_tests {
 
     use super::*;
     use crate::protocol::{
-        ProtocolDetail, ProtocolEmitter, ProtocolEvent, SessionEndReason, SessionStart,
+        ProtocolEmitter, ProtocolEvent, ProtocolMeta, SessionEndReason, SessionStart,
     };
 
     #[derive(Clone, Default)]
@@ -665,8 +665,8 @@ mod emitter_tests {
             Some(b"\x1b[31mred\x1b[0m\n".as_slice())
         );
         assert_eq!(
-            events[0].1.detail.as_ref().unwrap(),
-            &ProtocolDetail::ApplicationData {
+            events[0].1.meta.as_ref().unwrap(),
+            &ProtocolMeta::ApplicationData {
                 encoding: CharacterEncoding::Utf8
             }
         );
@@ -713,8 +713,8 @@ mod emitter_tests {
         assert_eq!(events[0].1.kind, ProtocolKind::Secret);
         assert!(events[0].1.payload.is_none());
         assert_eq!(
-            events[0].1.detail.as_ref().unwrap(),
-            &ProtocolDetail::Secret {
+            events[0].1.meta.as_ref().unwrap(),
+            &ProtocolMeta::Secret {
                 bytes: 7,
                 channel: "line"
             }

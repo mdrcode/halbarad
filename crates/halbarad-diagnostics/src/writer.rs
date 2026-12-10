@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use halbarad_connection::{ProtocolDetail, ProtocolEvent, SessionEndReason, SessionStart};
+use halbarad_connection::{ProtocolEvent, ProtocolMeta, SessionEndReason, SessionStart};
 use halbarad_telnet::OutboundFrame;
 use sea_orm::{
     ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
@@ -216,7 +216,11 @@ async fn write_batch(
                             *seq += 1;
                             let origin = event.origin;
                             let kind = event.kind;
-                            let (payload, detail) = event_detail(event);
+                            let EventColumns {
+                                payload,
+                                meta,
+                                preview,
+                            } = event_columns(event);
                             pending.push(protocol_logical::ActiveModel {
                                 session_id: Set(*session_id),
                                 seq: Set(*seq),
@@ -224,7 +228,8 @@ async fn write_batch(
                                 recorded_at: Set(recorded_at_micros),
                                 kind: Set(kind.as_str().to_owned()),
                                 payload: Set(payload.map(|bytes| bytes.to_vec())),
-                                detail: Set(detail),
+                                meta: Set(meta),
+                                preview: Set(preview),
                                 ..Default::default()
                             });
                             written += 1;
@@ -300,70 +305,89 @@ async fn flush_events(
     Ok(())
 }
 
-fn event_detail(mut event: ProtocolEvent) -> (Option<bytes::Bytes>, Option<String>) {
-    let payload = event.payload;
-    let mut detail = event
-        .detail
-        .take()
-        .map(|detail| detail_json(&detail, payload.as_deref()));
+struct EventColumns {
+    payload: Option<bytes::Bytes>,
+    meta: Option<String>,
+    preview: Option<String>,
+}
+
+fn event_columns(mut event: ProtocolEvent) -> EventColumns {
+    let payload = event.payload.take();
+    let (mut meta, preview) = match event.meta.take() {
+        Some(meta) => {
+            let (value, preview) = meta_columns(&meta, payload.as_deref());
+            (Some(value), preview)
+        }
+        None => (None, None),
+    };
     if let Some(frames) = event.frames.take() {
-        let mut value = detail.take().unwrap_or_else(|| json!({}));
+        let mut value = meta.take().unwrap_or_else(|| json!({}));
         if let Some(object) = value.as_object_mut() {
             object.insert("frames".to_owned(), frames_json(frames));
         }
-        detail = Some(value);
+        meta = Some(value);
     }
-    (payload, detail.map(|value| value.to_string()))
+    EventColumns {
+        payload,
+        meta: meta.map(|value| value.to_string()),
+        preview,
+    }
 }
 
-fn detail_json(detail: &ProtocolDetail, payload: Option<&[u8]>) -> Value {
-    match detail {
-        ProtocolDetail::ApplicationData { encoding } => {
+fn meta_columns(meta: &ProtocolMeta, payload: Option<&[u8]>) -> (Value, Option<String>) {
+    match meta {
+        ProtocolMeta::ApplicationData { encoding } => {
             let decoded = encoding.decode(payload.unwrap_or_default());
-            let (text, ansi) = strip_ansi(&String::from_utf8_lossy(&decoded));
-            json!({
-                "text": text,
-                "ansi": ansi,
-                "encoding": encoding.as_str(),
-            })
+            let (preview, ansi) = strip_ansi(&String::from_utf8_lossy(&decoded));
+            (
+                json!({
+                    "ansi": ansi,
+                    "encoding": encoding.as_str(),
+                }),
+                Some(preview),
+            )
         }
-        ProtocolDetail::Negotiation { command, option } => json!({
-            "command": command.name(),
-            "option": option.name(),
-            "option_byte": option.byte(),
-        }),
-        ProtocolDetail::Subnegotiation { option } => {
-            let text = String::from_utf8_lossy(payload.unwrap_or_default()).into_owned();
-            let package = text.split_whitespace().next().unwrap_or("").to_owned();
+        ProtocolMeta::Negotiation { command, option } => (
             json!({
+                "command": command.name(),
                 "option": option.name(),
                 "option_byte": option.byte(),
-                "package": package,
-                "text": text,
-            })
+            }),
+            None,
+        ),
+        ProtocolMeta::Subnegotiation { option } => {
+            let text = String::from_utf8_lossy(payload.unwrap_or_default()).into_owned();
+            let package = text.split_whitespace().next().unwrap_or("").to_owned();
+            (
+                json!({
+                    "option": option.name(),
+                    "option_byte": option.byte(),
+                    "package": package,
+                    "payload_text": text,
+                }),
+                None,
+            )
         }
-        ProtocolDetail::Compression { enabled, option } => json!({
-            "enabled": enabled,
-            "option": option.name(),
-            "option_byte": option.byte(),
-        }),
-        ProtocolDetail::Echo { enabled, sga } => {
-            json!({ "enabled": enabled, "sga": sga })
-        }
-        ProtocolDetail::Charset { encoding } => {
-            json!({ "encoding": encoding.as_str() })
-        }
-        ProtocolDetail::Command { command } => {
-            json!({ "command": command.name() })
-        }
-        ProtocolDetail::Secret { bytes, channel } => json!({
-            "redacted": true,
-            "bytes": bytes,
-            "channel": channel,
-        }),
-        ProtocolDetail::Error { message } => {
-            json!({ "message": message })
-        }
+        ProtocolMeta::Compression { enabled, option } => (
+            json!({
+                "enabled": enabled,
+                "option": option.name(),
+                "option_byte": option.byte(),
+            }),
+            None,
+        ),
+        ProtocolMeta::Echo { enabled, sga } => (json!({ "enabled": enabled, "sga": sga }), None),
+        ProtocolMeta::Charset { encoding } => (json!({ "encoding": encoding.as_str() }), None),
+        ProtocolMeta::Command { command } => (json!({ "command": command.name() }), None),
+        ProtocolMeta::Secret { bytes, channel } => (
+            json!({
+                "redacted": true,
+                "bytes": bytes,
+                "channel": channel,
+            }),
+            None,
+        ),
+        ProtocolMeta::Error { message } => (json!({ "message": message }), None),
     }
 }
 

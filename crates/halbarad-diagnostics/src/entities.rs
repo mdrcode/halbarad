@@ -47,7 +47,8 @@ pub mod protocol_logical {
         pub recorded_at: i64,
         pub kind: String,
         pub payload: Option<Vec<u8>>,
-        pub detail: Option<String>,
+        pub meta: Option<String>,
+        pub preview: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

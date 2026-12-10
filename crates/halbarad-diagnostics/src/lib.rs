@@ -24,11 +24,11 @@ mod tests {
     use std::sync::Arc;
 
     use halbarad_connection::{
-        Origin, ProtocolDetail, ProtocolEmitter, ProtocolEvent, ProtocolKind, SessionEndReason,
+        Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
         SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
-    use sea_orm::EntityTrait;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
     use super::*;
 
@@ -60,7 +60,7 @@ mod tests {
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec())
-                .with_detail(ProtocolDetail::ApplicationData {
+                .with_meta(ProtocolMeta::ApplicationData {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
@@ -82,14 +82,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn formats_application_detail_in_writer() {
+    async fn writes_application_preview_and_meta() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"\x1b[31mred\x1b[0m\n".to_vec())
-                .with_detail(ProtocolDetail::ApplicationData {
+                .with_meta(ProtocolMeta::ApplicationData {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
@@ -101,11 +101,67 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let detail: serde_json::Value =
-            serde_json::from_str(event.detail.as_deref().unwrap()).unwrap();
-        assert_eq!(detail["text"], "red\n");
-        assert_eq!(detail["ansi"], true);
-        assert_eq!(detail["encoding"], "UTF-8");
+        assert_eq!(
+            event.payload.as_deref(),
+            Some(b"\x1b[31mred\x1b[0m\n".as_slice())
+        );
+        assert_eq!(event.preview.as_deref(), Some("red\n"));
+        let meta: serde_json::Value = serde_json::from_str(event.meta.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["ansi"], true);
+        assert_eq!(meta["encoding"], "UTF-8");
+        assert!(meta.get("text").is_none());
+        diagnostics.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn leaves_subnegotiation_preview_null() {
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
+        let id = start(&diagnostics);
+        diagnostics.emit(
+            &id,
+            ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
+                .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
+                .with_meta(ProtocolMeta::Subnegotiation {
+                    option: halbarad_telnet::TelnetOption::Gmcp,
+                }),
+        );
+        diagnostics.flush().await;
+
+        let db = diagnostics.db().unwrap();
+        let event = protocol_logical::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(event.preview.is_none());
+        let meta: serde_json::Value = serde_json::from_str(event.meta.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["package"], "Room.Info");
+        assert_eq!(meta["payload_text"], "Room.Info {\"name\":\"A dark room\"}");
+        diagnostics.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn finds_events_by_preview() {
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
+        let id = start(&diagnostics);
+        diagnostics.emit(
+            &id,
+            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+                .with_payload(b"\x1b[32mA dark room\x1b[0m\n".to_vec())
+                .with_meta(ProtocolMeta::ApplicationData {
+                    encoding: CharacterEncoding::Utf8,
+                }),
+        );
+        diagnostics.flush().await;
+
+        let db = diagnostics.db().unwrap();
+        let event = protocol_logical::Entity::find()
+            .filter(protocol_logical::Column::Preview.contains("dark room"))
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.preview.as_deref(), Some("A dark room\n"));
         diagnostics.shutdown().await;
     }
 
@@ -130,10 +186,10 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let detail: serde_json::Value =
-            serde_json::from_str(event.detail.as_deref().unwrap()).unwrap();
-        assert_eq!(detail["frames"][0]["type"], "negotiation");
-        assert_eq!(detail["frames"][0]["option"], "GMCP");
+        assert!(event.preview.is_none());
+        let meta: serde_json::Value = serde_json::from_str(event.meta.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["frames"][0]["type"], "negotiation");
+        assert_eq!(meta["frames"][0]["option"], "GMCP");
         diagnostics.shutdown().await;
     }
 
@@ -378,7 +434,7 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use halbarad_connection::{
-        Origin, ProtocolDetail, ProtocolEmitter, ProtocolEvent, ProtocolKind, SessionEndReason,
+        Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
         SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
@@ -454,7 +510,7 @@ mod file_tests {
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload("café 日本語".as_bytes())
-                .with_detail(ProtocolDetail::ApplicationData {
+                .with_meta(ProtocolMeta::ApplicationData {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
@@ -467,7 +523,9 @@ mod file_tests {
             .unwrap()
             .unwrap();
         assert_eq!(event.payload.as_deref(), Some("café 日本語".as_bytes()));
-        assert!(event.detail.unwrap().contains("café 日本語"));
+        assert_eq!(event.preview.as_deref(), Some("café 日本語"));
+        let meta: serde_json::Value = serde_json::from_str(event.meta.as_deref().unwrap()).unwrap();
+        assert!(meta.get("text").is_none());
         diagnostics.shutdown().await;
     }
 
@@ -486,6 +544,20 @@ mod file_tests {
             .await
             .unwrap();
         assert!(sessions.is_some());
+        let columns = db
+            .query_all(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT name FROM pragma_table_info('protocol_logical')",
+            ))
+            .await
+            .unwrap();
+        let names: Vec<String> = columns
+            .iter()
+            .map(|row| row.try_get("", "name").unwrap())
+            .collect();
+        assert!(names.contains(&"meta".to_owned()));
+        assert!(names.contains(&"preview".to_owned()));
+        assert!(!names.contains(&"detail".to_owned()));
         Migrator::down(&db, None).await.unwrap();
         let sessions = db
             .query_one(Statement::from_string(

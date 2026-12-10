@@ -93,7 +93,8 @@ protocol_logical
   recorded_at     INTEGER NOT NULL       -- unix microseconds
   kind            TEXT NOT NULL
   payload         BLOB                   -- application bytes or JSON
-  detail          TEXT                   -- optional JSON metadata
+  meta            TEXT                   -- optional JSON metadata
+  preview         TEXT                   -- ANSI-stripped application text
   UNIQUE(session_id, seq)
 ```
 
@@ -104,19 +105,20 @@ application_data, telnet_send, negotiation, subnegotiation, compression,
 echo, charset, gmcp_ready, gmcp_disabled, command, secret, error
 ```
 
-`application_data` is encoded application bytes; `detail.text` is the decoded
-preview. `origin` is `server` for inbound and `client` for outbound.
+`application_data` is encoded application bytes; `preview` is the decoded,
+ANSI-stripped text. `origin` is `server` for inbound and `client` for outbound.
 `telnet_send` is an encoded, uncompressed outbound Telnet frame. `secret` is a
 redacted client-send marker. The `sessions` table is the sole lifecycle record;
 there are no mirrored `session_start` / `session_end` events.
 
-`detail` is per-kind JSON:
+`meta` is per-kind JSON:
 
-- `application_data`: `{ "text": "...", "ansi": bool, "encoding": "UTF-8" }`.
-  `text` is a decoded preview with ANSI/control sequences stripped; `payload`
-  remains exact.
+- `application_data`: `{ "ansi": bool, "encoding": "UTF-8" }`. The decoded,
+  ANSI-stripped text lives in the separate `preview` column; `payload` remains
+  exact.
 - `telnet_send`: `{ "frames": [...] }` from structured outbound frames.
-- `subnegotiation`: `{ "option": "...", "package": "...", "text": "..." }`.
+- `subnegotiation`: `{ "option": "...", "package": "...", "payload_text": "..." }`.
+  `preview` is null.
 - `negotiation`: `{ "command": "...", "option": "..." }`.
 - `secret`: `{ "redacted": true, "bytes": N, "channel": "line" }`.
 
@@ -177,15 +179,15 @@ RetentionConfig {
   `ended_at NULL`, and the next startup marks it error-ended.
 - **Session IDs:** integer internal primary key plus a unique UUIDv7 `uuid`
   external identity.
-- **Detail encoding:** per-kind JSON text in SQLite, JSONB-compatible for
+- **Meta encoding:** per-kind JSON text in SQLite, JSONB-compatible for
   Postgres.
 - **`telnet_send`:** store frame bytes plus structured outbound frame metadata
   emitted by `TelnetSession`; no worker-side re-parsing.
-- **`application_data`:** store encoded application bytes; `detail.text` is a
-  decoded, ANSI-stripped preview.
+- **`application_data`:** store encoded application bytes; `preview` is a
+  decoded, ANSI-stripped text column.
 - **Preview parsing:** decode `application_data` with the negotiated encoding,
-  then strip ANSI/control sequences with `vte` for `detail.text`; `payload`
-  remains exact.
+  then strip ANSI/control sequences with `vte` into `preview`; `payload`
+  remains exact. Non-application events leave `preview` null.
 - **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`.
 - **Outbound send fidelity:** accepted/abandoned. The logical journal records
   outbound events at emission time, before the socket write completes; it is an

@@ -62,7 +62,7 @@ impl ProtocolKind {
 /// Typed metadata for a protocol event. Formatting belongs to the diagnostics
 /// writer, not the connection loop.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProtocolDetail {
+pub enum ProtocolMeta {
     ApplicationData {
         encoding: CharacterEncoding,
     },
@@ -103,7 +103,7 @@ pub struct ProtocolEvent {
     pub kind: ProtocolKind,
     pub payload: Option<Bytes>,
     pub frames: Option<Vec<OutboundFrame>>,
-    pub detail: Option<ProtocolDetail>,
+    pub meta: Option<ProtocolMeta>,
 }
 
 impl ProtocolEvent {
@@ -113,7 +113,7 @@ impl ProtocolEvent {
             kind,
             payload: None,
             frames: None,
-            detail: None,
+            meta: None,
         }
     }
 
@@ -127,8 +127,8 @@ impl ProtocolEvent {
         self
     }
 
-    pub fn with_detail(mut self, detail: ProtocolDetail) -> Self {
-        self.detail = Some(detail);
+    pub fn with_meta(mut self, meta: ProtocolMeta) -> Self {
+        self.meta = Some(meta);
         self
     }
 }

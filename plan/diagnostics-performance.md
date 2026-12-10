@@ -16,7 +16,7 @@ diagnostics worker:
   decode previews
   strip ANSI
   parse structured Telnet frames
-  serialize detail once
+  serialize meta once
   batch database inserts
 ```
 
@@ -26,7 +26,7 @@ diagnostics overhead and stays on the connection thread.
 ## Current architecture
 
 - `ProtocolLogicalJournal` implements `ProtocolEmitter`.
-- Events carry owned `Bytes` payloads and typed `ProtocolDetail`.
+- Events carry owned `Bytes` payloads and typed `ProtocolMeta`.
 - The connection does not build JSON, strip ANSI, or parse outbound frames.
 - Emission is lazy: the connection does not build a `ProtocolEvent` when no emitter
   or session is attached.
@@ -60,7 +60,7 @@ cargo test --release --test perf measures_frame_timing_under_diagnostics_load --
 
 ## Writer throughput
 
-Workload: 50,000 `application_data` events, 256-byte payload, JSON detail,
+Workload: 50,000 `application_data` events, 256-byte payload, JSON meta,
 in-memory SQLite, queue pre-sized above the batch.
 
 | Stage | Enqueue | Writer throughput |

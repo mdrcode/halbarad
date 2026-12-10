@@ -36,7 +36,8 @@ mod m20261209_000001_create_diagnostics_tables {
         RecordedAt,
         Kind,
         Payload,
-        Detail,
+        Meta,
+        Preview,
     }
 
     #[derive(DeriveMigrationName)]
@@ -103,7 +104,8 @@ mod m20261209_000001_create_diagnostics_tables {
                         )
                         .col(ColumnDef::new(ProtocolLogical::Kind).string().not_null())
                         .col(ColumnDef::new(ProtocolLogical::Payload).binary())
-                        .col(ColumnDef::new(ProtocolLogical::Detail).text())
+                        .col(ColumnDef::new(ProtocolLogical::Meta).text())
+                        .col(ColumnDef::new(ProtocolLogical::Preview).text())
                         .foreign_key(
                             ForeignKey::create()
                                 .name("fk_protocol_logical_session")
@@ -123,6 +125,16 @@ mod m20261209_000001_create_diagnostics_tables {
                         .col(ProtocolLogical::SessionId)
                         .col(ProtocolLogical::Seq)
                         .unique()
+                        .to_owned(),
+                )
+                .await?;
+
+            manager
+                .create_index(
+                    Index::create()
+                        .name("idx_protocol_logical_preview")
+                        .table(ProtocolLogical::Table)
+                        .col(ProtocolLogical::Preview)
                         .to_owned(),
                 )
                 .await?;
