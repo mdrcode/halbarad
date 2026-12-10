@@ -134,8 +134,6 @@ only serializes their metadata. The encoded bytes remain the payload.
 - `HALBARAD_DB` overrides the database path; `HALBARAD_DIAGNOSTICS=0` disables
   diagnostics.
 - Default database lives in the platform data directory.
-- Create the data directory with mode `0700` and the database with `0600` on
-  Unix.
 
 ## Retention
 
@@ -217,10 +215,9 @@ RetentionConfig {
 - **Shutdown:** graceful shutdown drains the queue and closes any open sessions
   with an error reason; forced termination leaves the session unclean.
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
-  behavior; temp-file SQLite for file permissions and post-shutdown reads.
+  behavior; temp-file SQLite for file database and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
 - **Database path:** platform data directory, `HALBARAD_DB` override.
-- **Permissions:** data directory `0700`, database `0600` on Unix.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
 - **Replay:** deferred; storage and SeaORM reads first.

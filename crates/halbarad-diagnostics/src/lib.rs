@@ -391,7 +391,7 @@ mod file_tests {
     use super::*;
 
     #[tokio::test]
-    async fn creates_file_database_and_secure_permissions() {
+    async fn creates_file_database() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("with space").join("halbarad.db");
         let url = crate::config::database_url_for_path(&path);
@@ -432,12 +432,6 @@ mod file_tests {
             .try_get("", "encoding")
             .unwrap();
         assert_eq!(encoding, "UTF-8");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
         diagnostics.shutdown().await;
     }
 

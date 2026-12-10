@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -292,7 +291,6 @@ async fn open_database(config: &DiagnosticsConfig) -> Result<DatabaseConnection>
         .with_context(|| format!("connect {}", config.database_url))?;
     configure_db(&db).await?;
     Migrator::up(&db, None).await?;
-    secure_database(&config.database_url);
     Ok(db)
 }
 
@@ -318,38 +316,7 @@ fn ensure_parent(url: &str) -> Result<()> {
     if parent.as_os_str().is_empty() {
         return Ok(());
     }
-    let existed = parent.exists();
     std::fs::create_dir_all(parent)
         .with_context(|| format!("create data directory {}", parent.display()))?;
-    if !existed {
-        secure_dir(parent);
-    }
     Ok(())
 }
-
-fn secure_database(url: &str) {
-    let Some(path) = database_path(url) else {
-        return;
-    };
-    secure_file(&path);
-    secure_file(&std::path::PathBuf::from(format!("{}-wal", path.display())));
-    secure_file(&std::path::PathBuf::from(format!("{}-shm", path.display())));
-}
-
-#[cfg(unix)]
-fn secure_dir(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
-}
-
-#[cfg(not(unix))]
-fn secure_dir(_path: &Path) {}
-
-#[cfg(unix)]
-fn secure_file(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn secure_file(_path: &Path) {}
