@@ -26,11 +26,13 @@ history, aliases, macros, and preferences belong in separate stores.
 - Background worker; gameplay never waits on the database.
 - SeaORM read access and headless replay CLI, including engine-state replay.
 
-### Deferred: TUI session playback
+### Deferred: recorded TUI session playback
 
-Read-only shell/renderer playback over the headless replay stream. Kept as
-backlog B-055. TUI playback is a frontend over B-047, not a second replay
-implementation. “95% accuracy” is a figurative/abstract goal, not a hard metric.
+Read-only shell/renderer playback from recorded post-engine output, not by
+re-running the current engine. Kept as backlog B-055 and depends on the
+semantic/app event journal (B-056); the optional frame journal (B-057) provides
+near-exact visual playback. TUI simulation playback is not a product path.
+“95% accuracy” is a figurative/abstract goal, not a hard metric.
 
 ### Deferred: `ProtocolRawJournal`
 
@@ -109,7 +111,7 @@ halbarad replay --latest --ansi
 
 The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
 from `halbarad-diagnostics`. `ReplaySource` projects stored events into
-`ConnectionEvent`s for engine replay and future TUI playback.
+`ConnectionEvent`s for headless engine simulation.
 
 ## Draft schema
 
@@ -265,17 +267,18 @@ RetentionConfig {
 - **Database path:** platform data directory, `HALBARAD_DB` override.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
-- **Replay:** headless first (B-047); TUI playback later (B-055); exact wire
-  replay requires B-045.
+- **Replay:** headless logical replay (B-047); recorded TUI playback later
+  (B-055) depends on the semantic journal (B-056); exact wire replay requires
+  B-045.
 
 ## Phases
 
 1. Crate, config, no-op service, SeaORM setup, migrations, in-memory SQLite tests. Done.
 2. Logical journaling in the connection adapter plus session lifecycle. Done.
 3. SeaORM read access. Done.
-4. Semantic/app event journals and analysis tables.
+4. Semantic/app event journal (B-056) and optional frame journal (B-057).
 5. Postgres backend.
-6. Headless logical replay (B-047) implemented; optional TUI playback (B-055)
+6. Headless logical replay (B-047) implemented; recorded TUI playback (B-055)
    and `ProtocolRawJournal` / exact wire replay (B-045) remain.
 
 ## Open questions
@@ -283,5 +286,5 @@ RetentionConfig {
 ### API and replay
 
 - Headless replay canonical comparison rules.
-- TUI playback fidelity and whether terminal geometry/config snapshots are
-  needed (B-055).
+- Recorded TUI playback fidelity: semantic journal (B-056) versus optional
+  frame journal (B-057), and which config/geometry context must be captured.
