@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use halbarad_connection::{ProtocolDetail, ProtocolEvent, SessionEndReason, SessionStart};
 use halbarad_telnet::OutboundFrame;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, DbErr, Set, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
+    TransactionTrait,
+};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
@@ -127,6 +130,7 @@ async fn write_batch(
     let result = db
         .transaction::<_, HashMap<String, (i64, i64)>, DbErr>(move |txn| {
             Box::pin(async move {
+                let mut pending = Vec::new();
                 for command in batch {
                     match command {
                         Command::Start {
@@ -134,6 +138,7 @@ async fn write_batch(
                             start,
                             capture,
                         } => {
+                            flush_events(txn, &mut pending).await?;
                             let session = sessions::ActiveModel {
                                 uuid: Set(uuid.clone()),
                                 started_at: Set(now_micros()),
@@ -160,7 +165,7 @@ async fn write_batch(
                             let origin = event.origin;
                             let kind = event.kind;
                             let (payload, detail) = event_detail(event);
-                            protocol_logical::ActiveModel {
+                            pending.push(protocol_logical::ActiveModel {
                                 session_id: Set(*session_id),
                                 seq: Set(*seq),
                                 origin: Set(origin.as_str().to_owned()),
@@ -169,14 +174,16 @@ async fn write_batch(
                                 payload: Set(payload.map(|bytes| bytes.to_vec())),
                                 detail: Set(detail),
                                 ..Default::default()
+                            });
+                            if pending.len() >= 100 {
+                                flush_events(txn, &mut pending).await?;
                             }
-                            .insert(txn)
-                            .await?;
                         }
                         Command::End {
                             session_uuid,
                             reason,
                         } => {
+                            flush_events(txn, &mut pending).await?;
                             let Some((session_id, _)) = next_seqs.get(&session_uuid) else {
                                 tracing::warn!(%session_uuid, "dropping end without session start");
                                 continue;
@@ -190,9 +197,12 @@ async fn write_batch(
                             .update(txn)
                             .await?;
                         }
-                        Command::Shutdown => {}
+                        Command::Shutdown => {
+                            flush_events(txn, &mut pending).await?;
+                        }
                     }
                 }
+                flush_events(txn, &mut pending).await?;
                 Ok(next_seqs)
             })
         })
@@ -204,6 +214,20 @@ async fn write_batch(
         }
         Err(error) => Err(DbErr::Custom(error.to_string())),
     }
+}
+
+async fn flush_events(
+    txn: &DatabaseTransaction,
+    pending: &mut Vec<protocol_logical::ActiveModel>,
+) -> Result<(), DbErr> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let chunk = std::mem::take(pending);
+    protocol_logical::Entity::insert_many(chunk)
+        .exec(txn)
+        .await?;
+    Ok(())
 }
 
 fn event_detail(mut event: ProtocolEvent) -> (Option<bytes::Bytes>, Option<String>) {

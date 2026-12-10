@@ -218,6 +218,21 @@ The main-thread enqueue cost dropped roughly 3.5×. Writer drain increased
 slightly because formatting, decoding, and ANSI stripping moved there. That is
 the intended trade.
 
+## After B-051
+
+Five runs with `insert_many` batches of up to 100 events:
+
+| Metric | Range | After B-050 | Baseline |
+|---|---:|---:|---:|
+| Enqueue | 127–175 ns/event | 92–152 ns/event | 328–552 ns/event |
+| Enqueue batch | 6.4–8.8 ms | 4.6–7.6 ms | 16–28 ms |
+| Writer drain | 173–180 ms | 1.50–1.52 s | 1.45–1.49 s |
+| Total | 179–188 ms | 1.50–1.52 s | 1.47–1.51 s |
+| Throughput | 265k–279k events/s | 32.8k–33.3k events/s | 33.0k–34.0k events/s |
+
+Batching removed the per-row statement overhead. Writer throughput improved
+roughly 8× over the post-B-050 path.
+
 ## Measurement plan
 
 Before and after B-050/B-051:
