@@ -180,6 +180,25 @@ Before and after B-050/B-051:
 - Measure UI frame time while a large session is written.
 - Verify queue-overflow behavior under load.
 
+## Recommended sequence
+
+1. **B-052 — baseline measurements.** Establish capture cost, allocation counts,
+   writer throughput, and UI frame impact before changing the hot path.
+2. **B-046 — structured outbound frames.** Small, isolated change that removes
+   writer-side re-parsing of `telnet_send`.
+3. **B-050 — zero-copy typed capture.** Core main-thread win: owned `Bytes`,
+   typed detail, no JSON/ANSI/preview work in the connection.
+4. **B-051 — batch writer and single-pass serialization.** Depends on B-050's
+   typed detail; improve database throughput next.
+5. **B-049 — isolate runtime and schedule maintenance.** Move the now-leaner
+   writer and prune off the UI runtime, then add startup readiness and migration
+   tests.
+6. **B-052 again — re-measure and compare.**
+
+If startup/migration latency is more urgent than per-event capture jank, move
+B-049 ahead of B-050. The two are independent. Prefer splitting B-049 into a
+writer/prune-thread step and a startup-readiness/migration step if it grows.
+
 ## Backlog mapping
 
 - **B-049:** isolate runtime and schedule maintenance.
