@@ -29,7 +29,7 @@ history, aliases, macros, and preferences belong in separate stores.
 
 Read-only shell/renderer playback over the headless replay stream. Kept as
 backlog B-055. TUI playback is a frontend over B-047, not a second replay
-implementation.
+implementation. “95% accuracy” is a figurative/abstract goal, not a hard metric.
 
 ### Deferred: `ProtocolRawJournal`
 
