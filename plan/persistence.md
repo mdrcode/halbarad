@@ -66,7 +66,7 @@ connection.set_protocol_sink(persist.clone());
 ## Draft schema
 
 ```text
-sessions
+sessions                              -- client connection lifetime; shared by all datasets
   id              TEXT PRIMARY KEY       -- UUIDv7
   started_at      INTEGER NOT NULL       -- unix microseconds
   ended_at        INTEGER
