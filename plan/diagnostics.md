@@ -23,7 +23,13 @@ history, aliases, macros, and preferences belong in separate stores.
 - One session per connection.
 - Session metadata plus logical protocol events.
 - Background worker; gameplay never waits on the database.
-- SeaORM read access; no replay CLI yet.
+- SeaORM read access; headless replay tracked as B-047.
+
+### Deferred: TUI session playback
+
+Read-only shell/renderer playback over the headless replay stream. Kept as
+backlog B-055. TUI playback is a frontend over B-047, not a second replay
+implementation.
 
 ### Deferred: `ProtocolRawJournal`
 
@@ -226,7 +232,8 @@ RetentionConfig {
 - **Database path:** platform data directory, `HALBARAD_DB` override.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
-- **Replay:** deferred; storage and SeaORM reads first.
+- **Replay:** headless first (B-047); TUI playback later (B-055); exact wire
+  replay requires B-045.
 
 ## Phases
 
@@ -235,10 +242,13 @@ RetentionConfig {
 3. SeaORM read access. Done.
 4. Semantic/app event journals and analysis tables.
 5. Postgres backend.
-6. Optional `ProtocolRawJournal` and exact replay tooling.
+6. Headless logical replay (B-047), optional TUI playback (B-055), and
+   `ProtocolRawJournal` / exact wire replay (B-045).
 
 ## Open questions
 
 ### API and replay
 
-- Logical replay semantics and when to add a replay CLI.
+- Headless replay semantics and canonical comparison rules.
+- TUI playback fidelity and whether terminal geometry/config snapshots are
+  needed (B-055).
