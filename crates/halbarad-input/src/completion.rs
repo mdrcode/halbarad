@@ -10,6 +10,7 @@ pub struct Completion {
     candidates: Vec<String>,
     selected: usize,
     range: Range<usize>,
+    original: String,
     started: bool,
 }
 
@@ -41,6 +42,7 @@ impl Completion {
             candidates,
             selected: 0,
             range: start..end,
+            original: token.to_owned(),
             started: false,
         })
     }
@@ -51,6 +53,40 @@ impl Completion {
 
     pub fn selected(&self) -> usize {
         self.selected
+    }
+
+    pub fn original(&self) -> &str {
+        &self.original
+    }
+
+    pub fn common_prefix(&self) -> String {
+        let mut candidates = self.candidates.iter();
+        let Some(first) = candidates.next() else {
+            return String::new();
+        };
+        let mut prefix = String::new();
+        for (index, ch) in first.chars().enumerate() {
+            if self
+                .candidates
+                .iter()
+                .all(|candidate| candidate.chars().nth(index) == Some(ch))
+            {
+                prefix.push(ch);
+            } else {
+                break;
+            }
+        }
+        prefix
+    }
+
+    pub fn accept_prefix(&mut self, prefix: &str) -> (Range<usize>, String) {
+        let replace = self.range.clone();
+        self.range.end = self.range.start + prefix.len();
+        (replace, prefix.to_owned())
+    }
+
+    pub fn cancel(self) -> (Range<usize>, String) {
+        (self.range, self.original)
     }
 
     /// Select the next candidate, returning the range to replace and its text.
@@ -131,6 +167,16 @@ mod tests {
         assert_eq!(completion.candidates(), ["look", "loot"]);
         assert!(Completion::from_sources("look", 4, [], ["look"]).is_none());
         assert!(Completion::from_sources("look ", 5, [], ["look"]).is_none());
+    }
+
+    #[test]
+    fn extends_common_prefix_and_cancels_to_original() {
+        let mut completion = Completion::from_sources("he", 2, [], ["hello", "help"]).unwrap();
+        assert_eq!(completion.common_prefix(), "hel");
+        assert_eq!(completion.original(), "he");
+        assert_eq!(completion.accept_prefix("hel"), (0..2, "hel".to_owned()));
+        assert_eq!(completion.select_next(), (0..3, "hello".to_owned()));
+        assert_eq!(completion.cancel(), (0..5, "he".to_owned()));
     }
 
     #[test]

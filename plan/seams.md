@@ -523,3 +523,6 @@ deferred until the simple spike proves where it breaks.
 - **2026-12-09** — Added GMCP `Room.Info` decoding and template exposure
   (`{room}`, `{area}`, `{terrain}`, `{exits}`, `{room_suffix}`); added dynamic
   `Core.Supports.Add`/`Remove` messages and `/gmcp <module> on|off` lifecycle.
+- **2026-12-09** — Reworked completion policy: common-prefix extension,
+  history navigation reset on edits, no non-empty history fallback, and Esc
+  restoring the original token.

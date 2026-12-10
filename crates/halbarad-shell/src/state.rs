@@ -61,6 +61,7 @@ impl ShellState {
                 }
                 self.input.secret = enabled;
                 self.input.completion = None;
+                self.input.history.reset_navigation();
                 self.input.composer.set_sensitive(enabled);
                 self.display.status = if enabled {
                     "password input (masked)".to_owned()
@@ -71,6 +72,7 @@ impl ShellState {
             ShellAction::CharacterMode(enabled) => {
                 self.input.character_mode = enabled;
                 self.input.completion = None;
+                self.input.history.reset_navigation();
                 if enabled {
                     self.input.secret = false;
                     self.input.composer.set_sensitive(false);
@@ -109,6 +111,18 @@ impl ShellState {
         if !matches!(action, Tab | Escape) {
             self.input.completion = None;
         }
+        if !matches!(
+            action,
+            Tab | ToggleHelp
+                | HelpPageUp
+                | HelpPageDown
+                | HistoryPrevious
+                | HistoryNext
+                | MoveUp
+                | MoveDown
+        ) {
+            self.input.history.reset_navigation();
+        }
 
         match action {
             Quit => return InputOutcome::Quit,
@@ -137,11 +151,12 @@ impl ShellState {
             MoveWordRight => self.input.composer.move_word_right(),
             MoveWordRightSelecting => self.input.composer.move_word_right_selecting(),
             MoveUp => {
-                if !self.input.composer.move_up()
-                    && let Some(text) = self
-                        .input
-                        .history
-                        .previous_entry(self.input.composer.text())
+                if self.input.composer.move_up() {
+                    self.input.history.reset_navigation();
+                } else if let Some(text) = self
+                    .input
+                    .history
+                    .previous_entry(self.input.composer.text())
                 {
                     self.input.composer.set_text(&text);
                 }
@@ -150,9 +165,9 @@ impl ShellState {
                 self.input.composer.move_up_selecting();
             }
             MoveDown => {
-                if !self.input.composer.move_down()
-                    && let Some(text) = self.input.history.next_entry()
-                {
+                if self.input.composer.move_down() {
+                    self.input.history.reset_navigation();
+                } else if let Some(text) = self.input.history.next_entry() {
                     self.input.composer.set_text(&text);
                 }
             }
@@ -173,23 +188,7 @@ impl ShellState {
                     self.input.composer.set_text(&text);
                 }
             }
-            Tab => {
-                if self.input.composer.is_empty()
-                    || (self.input.history.is_navigating()
-                        && !self.input.has_completion(&self.config.completions))
-                {
-                    self.input.completion = None;
-                    if let Some(text) = self
-                        .input
-                        .history
-                        .previous_entry(self.input.composer.text())
-                    {
-                        self.input.composer.set_text(&text);
-                    }
-                } else {
-                    self.input.complete(&self.config.completions);
-                }
-            }
+            Tab => self.input.tab(&self.config.completions),
             DeleteWordLeft => {
                 self.input.composer.delete_word_left();
             }
@@ -217,7 +216,7 @@ impl ShellState {
                 self.input.composer.delete();
             }
             Escape => {
-                if self.input.completion.take().is_some() {
+                if self.input.cancel_completion() {
                 } else if self.input.secret {
                     self.input.secret = false;
                     self.input.composer.set_sensitive(false);

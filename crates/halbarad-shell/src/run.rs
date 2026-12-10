@@ -239,6 +239,7 @@ where
                             connection.send_bytes(text.as_bytes()).await?;
                         } else {
                             state.input.completion = None;
+                            state.input.history.reset_navigation();
                             state.input.composer.insert_paste(&text);
                         }
                         dirty = true;

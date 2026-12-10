@@ -35,14 +35,25 @@ impl InputState {
         }
     }
 
-    pub(super) fn has_completion(&self, completions: &[String]) -> bool {
-        Completion::from_sources(
-            self.composer.text(),
-            self.composer.cursor(),
-            completions.iter().map(String::as_str),
-            self.history.entries(),
-        )
-        .is_some()
+    pub(super) fn tab(&mut self, completions: &[String]) {
+        if self.composer.is_empty() {
+            self.completion = None;
+            if let Some(text) = self.history.previous_entry(self.composer.text()) {
+                self.composer.set_text(&text);
+            }
+            return;
+        }
+        if self.completion.is_some() {
+            self.complete(completions);
+            return;
+        }
+        if self.history.is_navigating() {
+            if let Some(text) = self.history.previous_entry(self.composer.text()) {
+                self.composer.set_text(&text);
+            }
+            return;
+        }
+        self.complete(completions);
     }
 
     pub(super) fn complete(&mut self, completions: &[String]) {
@@ -60,9 +71,27 @@ impl InputState {
         ) else {
             return;
         };
-        let (range, candidate) = completion.select_next();
-        self.composer.replace_range(range, &candidate);
+        if completion.candidates().len() == 1 {
+            let (range, candidate) = completion.select_next();
+            self.composer.replace_range(range, &candidate);
+            self.completion = Some(completion);
+            return;
+        }
+        let prefix = completion.common_prefix();
+        if prefix.len() > completion.original().len() {
+            let (range, text) = completion.accept_prefix(&prefix);
+            self.composer.replace_range(range, &text);
+        }
         self.completion = Some(completion);
+    }
+
+    pub(super) fn cancel_completion(&mut self) -> bool {
+        let Some(completion) = self.completion.take() else {
+            return false;
+        };
+        let (range, original) = completion.cancel();
+        self.composer.replace_range(range, &original);
+        true
     }
 
     pub(super) fn mode(&self) -> &'static str {
@@ -77,5 +106,81 @@ impl InputState {
 
     pub(super) fn prompt_text(&self) -> &str {
         self.prompt.text().unwrap_or("")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_on_empty_line_uses_history_only() {
+        let mut input = InputState::new();
+        input.history.record("look");
+        input.history.record("loot");
+
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), "loot");
+        assert!(input.completion.is_none());
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), "look");
+        assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn tab_on_nonempty_line_never_falls_back_to_history() {
+        let mut input = InputState::new();
+        input.history.record("look");
+        input.composer.set_text("zzz");
+
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), "zzz");
+        assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn empty_line_clears_stale_completion_and_uses_history() {
+        let mut input = InputState::new();
+        input.history.record("look");
+        input.composer.set_text("lo");
+        input.tab(&["look".to_owned()]);
+        assert!(input.completion.is_some());
+
+        input.composer.clear();
+        input.tab(&[]);
+        assert!(input.completion.is_none());
+        assert_eq!(input.composer.text(), "look");
+    }
+
+    #[test]
+    fn whitespace_only_line_does_not_complete() {
+        let mut input = InputState::new();
+        input.history.record("look");
+        input.composer.set_text(" ");
+
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), " ");
+        assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn tab_extends_common_prefix_then_cycles_and_cancels() {
+        let mut input = InputState::new();
+        input.history.record("hello");
+        input.history.record("help");
+        input.composer.set_text("he");
+
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), "hel");
+        assert!(input.completion.is_some());
+
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), "hello");
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), "help");
+
+        assert!(input.cancel_completion());
+        assert_eq!(input.composer.text(), "he");
+        assert!(input.completion.is_none());
     }
 }

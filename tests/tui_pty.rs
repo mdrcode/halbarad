@@ -78,17 +78,21 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
 
     terminal.send_str("loo")?;
     terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(19).contains("look") && screen.row_text(19).contains("loot")
+    })?;
+    assert!(terminal.screen().row_text(20).contains("loo"));
+
+    terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| screen.row_text(20).contains("look"))?;
-    assert!(terminal.screen().row_text(19).contains("look"));
-    assert!(terminal.screen().row_text(19).contains("loot"));
 
     terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| screen.row_text(20).contains("loot"))?;
 
     terminal.send(Key::Esc)?;
     terminal.wait_until(|screen| !screen.row_text(19).contains("look"))?;
-    // The demo emits Ready after the echo; wait for the busy leader to clear.
-    terminal.wait_until(|screen| screen.row_text(20).trim() == "❯ loot")?;
+    // Escape restores the original token; the demo may still show a busy leader.
+    terminal.wait_until(|screen| screen.row_text(20).trim() == "❯ loo")?;
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());
@@ -110,6 +114,27 @@ fn tab_completes_after_history_navigation_with_input() -> termlens::Result<()> {
     terminal.send_str("/pro")?;
     terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| screen.row_text(20).contains("/prompt-echo"))?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn editing_a_recalled_history_entry_disables_tab_history_mode() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("look")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: look"))?;
+
+    terminal.send(Key::Up)?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("look"))?;
+    terminal.send_str(" north")?;
+    terminal.send(Key::Tab)?;
+    terminal.send_str("!")?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("look north!"))?;
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());
