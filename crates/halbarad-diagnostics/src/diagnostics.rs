@@ -58,7 +58,6 @@ impl Diagnostics {
         let journal = serde_json::json!({
             "logical": config.journal.logical,
             "raw": config.journal.raw,
-            "redact_gmcp_auth": config.journal.redact_gmcp_auth,
         })
         .to_string();
         let (tx, rx) = mpsc::channel(config.queue.max_events.max(1));
@@ -75,7 +74,6 @@ impl Diagnostics {
             done: watch::channel(false).0,
             queue: config.queue.clone(),
             journal,
-            redact_gmcp_auth: config.journal.redact_gmcp_auth,
         });
         let queue = Arc::new(Queue {
             tx,

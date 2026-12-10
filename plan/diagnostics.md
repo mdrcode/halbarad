@@ -52,7 +52,6 @@ let diagnostics = Diagnostics::start(DiagnosticsConfig {
     journal: JournalConfig {
         logical: true,
         raw: false,
-        redact_gmcp_auth: true,
     },
     retention: RetentionConfig::default(),
     ..Default::default()
@@ -118,9 +117,7 @@ there are no mirrored `session_start` / `session_end` events.
   `text` is a decoded preview with ANSI/control sequences stripped; `payload`
   remains exact.
 - `telnet_send`: `{ "frames": [...] }` from structured outbound frames.
-- `subnegotiation`: `{ "option": "...", "package": "...", "text": "..." }`;
-  sensitive GMCP login/auth packages store `{ "redacted": true, "bytes": N }`
-  and a null payload by default.
+- `subnegotiation`: `{ "option": "...", "package": "...", "text": "..." }`.
 - `negotiation`: `{ "command": "...", "option": "..." }`.
 - `secret`: `{ "redacted": true, "bytes": N, "channel": "line" }`.
 
@@ -133,10 +130,8 @@ only serializes their metadata. The encoded bytes remain the payload.
 - Per-journal flags; disabled journals are no-ops.
 - SQLite path/URL first, Postgres URL later.
 - `JournalConfig.raw` is deferred and off.
-- Secret sends are redacted by default. Sensitive GMCP login/auth
-  subnegotiations are redacted by default via
-  `JournalConfig.redact_gmcp_auth`; raw secret journaling requires explicit opt-in
-  when `ProtocolRawJournal` lands.
+- Protocol secret input is redacted by default; raw secret journaling requires
+  explicit opt-in when `ProtocolRawJournal` lands.
 - Env vars plus defaults for B-044; config file later.
 - `HALBARAD_DB` overrides the database path; `HALBARAD_DIAGNOSTICS=0` disables
   diagnostics.
@@ -173,8 +168,7 @@ RetentionConfig {
 
 - **Default:** journal `ProtocolLogicalJournal` for real MUD connections; off for
   demo/in-memory.
-- **Secrets:** redact client secret sends and sensitive GMCP login/auth
-  subnegotiations by default.
+- **Secrets:** elide protocol secret input by default.
 - **Backpressure:** cap the queue at 64 MiB or 100k events, whichever comes
   first. On overflow, disable journaling for the session and log. Lifecycle
   `End` and `Shutdown` commands bypass the disabled flag; shutdown closes any
@@ -193,8 +187,7 @@ RetentionConfig {
   emitted by `TelnetSession`; no worker-side re-parsing.
 - **`application_data`:** store encoded application bytes; `detail.text` is a
   decoded, ANSI-stripped preview.
-- **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`; sensitive
-  auth/login packages are redacted by default.
+- **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`.
 - **Outbound send fidelity:** accepted/abandoned. The logical journal records
   outbound events at emission time, before the socket write completes; it is an
   attempted event, not a delivery guarantee. MCCP encoder failures may leave the

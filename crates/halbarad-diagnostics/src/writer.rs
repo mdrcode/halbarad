@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use halbarad_connection::{ProtocolDetail, ProtocolEvent, SessionEndReason, SessionStart};
-use halbarad_telnet::{OutboundFrame, TelnetOption};
+use halbarad_telnet::OutboundFrame;
 use sea_orm::{
     ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
     TransactionTrait,
@@ -94,7 +94,6 @@ pub(crate) struct Shared {
     pub done: watch::Sender<bool>,
     pub queue: QueueConfig,
     pub journal: String,
-    pub redact_gmcp_auth: bool,
 }
 
 impl Shared {
@@ -195,7 +194,7 @@ pub(crate) async fn run(
         let shutdown = batch
             .iter()
             .any(|command| matches!(command, Command::Shutdown));
-        match write_batch(&db, &mut seqs, batch, shared.redact_gmcp_auth).await {
+        match write_batch(&db, &mut seqs, batch).await {
             Ok((next, written)) => {
                 seqs = next;
                 shared.written.fetch_add(written, Ordering::Relaxed);
@@ -219,7 +218,6 @@ async fn write_batch(
     db: &DatabaseConnection,
     seqs: &mut HashMap<String, (i64, i64)>,
     batch: Vec<Command>,
-    redact_gmcp_auth: bool,
 ) -> Result<(HashMap<String, (i64, i64)>, u64), DbErr> {
     let mut next_seqs = std::mem::take(seqs);
     let result = db
@@ -263,7 +261,7 @@ async fn write_batch(
                             *seq += 1;
                             let origin = event.origin;
                             let kind = event.kind;
-                            let (payload, detail) = event_detail(event, redact_gmcp_auth);
+                            let (payload, detail) = event_detail(event);
                             pending.push(protocol_logical::ActiveModel {
                                 session_id: Set(*session_id),
                                 seq: Set(*seq),
@@ -347,20 +345,12 @@ async fn flush_events(
     Ok(())
 }
 
-fn event_detail(
-    mut event: ProtocolEvent,
-    redact_gmcp_auth: bool,
-) -> (Option<bytes::Bytes>, Option<String>) {
+fn event_detail(mut event: ProtocolEvent) -> (Option<bytes::Bytes>, Option<String>) {
     let payload = event.payload;
-    let redacted = redact_gmcp_auth && is_sensitive_gmcp(event.detail.as_ref(), payload.as_deref());
-    let detail_payload = payload.as_deref();
-    let mut detail = event.detail.take().map(|detail| {
-        if redacted {
-            redacted_detail_json(&detail, detail_payload)
-        } else {
-            detail_json(&detail, detail_payload)
-        }
-    });
+    let mut detail = event
+        .detail
+        .take()
+        .map(|detail| detail_json(&detail, payload.as_deref()));
     if let Some(frames) = event.frames.take() {
         let mut value = detail.take().unwrap_or_else(|| json!({}));
         if let Some(object) = value.as_object_mut() {
@@ -368,45 +358,7 @@ fn event_detail(
         }
         detail = Some(value);
     }
-    let payload = if redacted { None } else { payload };
     (payload, detail.map(|value| value.to_string()))
-}
-
-fn is_sensitive_gmcp(detail: Option<&ProtocolDetail>, payload: Option<&[u8]>) -> bool {
-    let Some(ProtocolDetail::Subnegotiation {
-        option: TelnetOption::Gmcp,
-    }) = detail
-    else {
-        return false;
-    };
-    let Some(payload) = payload else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(payload);
-    let Some(package) = text.split_whitespace().next() else {
-        return false;
-    };
-    let package = package.to_ascii_lowercase();
-    ["login", "auth", "password", "account"]
-        .iter()
-        .any(|needle| package.contains(needle))
-}
-
-fn redacted_detail_json(detail: &ProtocolDetail, payload: Option<&[u8]>) -> Value {
-    match detail {
-        ProtocolDetail::Subnegotiation { option } => {
-            let text = String::from_utf8_lossy(payload.unwrap_or_default());
-            let package = text.split_whitespace().next().unwrap_or("").to_owned();
-            json!({
-                "option": option.name(),
-                "option_byte": option.byte(),
-                "package": package,
-                "redacted": true,
-                "bytes": payload.map_or(0, |payload| payload.len()),
-            })
-        }
-        _ => detail_json(detail, payload),
-    }
 }
 
 fn detail_json(detail: &ProtocolDetail, payload: Option<&[u8]>) -> Value {

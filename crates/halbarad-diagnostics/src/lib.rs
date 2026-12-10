@@ -280,65 +280,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn redacts_sensitive_gmcp_subnegotiations() {
-        let diagnostics = Diagnostics::open(config()).await.unwrap();
-        let id = start(&diagnostics);
-        diagnostics.emit(
-            &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
-                .with_payload(b"Char.Login {\"password\":\"hunter2\"}".to_vec())
-                .with_detail(ProtocolDetail::Subnegotiation {
-                    option: halbarad_telnet::TelnetOption::Gmcp,
-                }),
-        );
-        diagnostics.flush().await;
-
-        let db = diagnostics.db().unwrap();
-        let event = protocol_logical::Entity::find()
-            .one(&db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(event.payload.is_none());
-        let detail: serde_json::Value =
-            serde_json::from_str(event.detail.as_deref().unwrap()).unwrap();
-        assert_eq!(detail["redacted"], true);
-        assert!(detail.get("text").is_none());
-        assert!(!detail.to_string().contains("hunter2"));
-        diagnostics.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn keeps_non_sensitive_gmcp_subnegotiations() {
-        let diagnostics = Diagnostics::open(config()).await.unwrap();
-        let id = start(&diagnostics);
-        diagnostics.emit(
-            &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
-                .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
-                .with_detail(ProtocolDetail::Subnegotiation {
-                    option: halbarad_telnet::TelnetOption::Gmcp,
-                }),
-        );
-        diagnostics.flush().await;
-
-        let db = diagnostics.db().unwrap();
-        let event = protocol_logical::Entity::find()
-            .one(&db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            event.payload.as_deref(),
-            Some(b"Room.Info {\"name\":\"A dark room\"}".as_slice())
-        );
-        let detail: serde_json::Value =
-            serde_json::from_str(event.detail.as_deref().unwrap()).unwrap();
-        assert!(detail.get("redacted").is_none());
-        diagnostics.shutdown().await;
-    }
-
-    #[tokio::test]
     async fn events_after_end_are_dropped() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
