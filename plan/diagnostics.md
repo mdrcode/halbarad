@@ -1,7 +1,8 @@
 # Diagnostics
 
-**Status:** B-044 implemented; logical protocol journal
-**Related:** `plan/backlog.md` B-044/B-045, `plan/diagnostics-performance.md`, `plan/seams.md`
+**Status:** B-044 and B-047 implemented; logical protocol journal and headless
+replay
+**Related:** `plan/backlog.md` B-044/B-045/B-047/B-055, `plan/diagnostics-performance.md`, `plan/seams.md`
 **Crate:** `crates/halbarad-diagnostics`
 
 ## Goal
@@ -23,7 +24,8 @@ history, aliases, macros, and preferences belong in separate stores.
 - One session per connection.
 - Session metadata plus logical protocol events.
 - Background worker; gameplay never waits on the database.
-- SeaORM read access; headless replay tracked as B-047.
+- SeaORM read access and headless replay CLI; engine-state replay remains a
+  follow-up.
 
 ### Deferred: TUI session playback
 
@@ -77,6 +79,34 @@ connection.set_protocol_emitter(Some(Arc::new(
 - `shutdown().await` drains the queue and closes open sessions.
 - Database failure logs and disables journaling, not the MUD session.
 - `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
+
+## Replay CLI
+
+`halbarad replay` reads the existing SQLite file with `mode=ro`. It does not
+start the writer, apply migrations, prune sessions, or mutate the database.
+
+```sh
+halbarad replay --list
+halbarad replay --latest
+halbarad replay <session-uuid>
+halbarad replay --latest --format transcript
+halbarad replay --latest --format events --client
+halbarad replay --latest --format json
+halbarad replay --latest --ansi
+```
+
+- `transcript` reconstructs lines and prompts with `ServerOutputBuffer`.
+- `events` emits one human-readable line per logical event.
+- `json` emits JSONL, one object per event.
+- `--client` includes client-origin events; server events are the default.
+- `--ansi` emits raw server application bytes and requires transcript format.
+- `--payload` adds payload hex to events/JSON output.
+- `--timing`/`--speed` use recorded event timestamps.
+- `--db` accepts a path or SQLite URL; otherwise `HALBARAD_DB` and the platform
+  data path are used.
+
+The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
+from `halbarad-diagnostics`. Engine-state replay remains a follow-up.
 
 ## Draft schema
 
@@ -242,13 +272,13 @@ RetentionConfig {
 3. SeaORM read access. Done.
 4. Semantic/app event journals and analysis tables.
 5. Postgres backend.
-6. Headless logical replay (B-047), optional TUI playback (B-055), and
-   `ProtocolRawJournal` / exact wire replay (B-045).
+6. Headless logical replay (B-047) implemented; optional TUI playback (B-055)
+   and `ProtocolRawJournal` / exact wire replay (B-045) remain.
 
 ## Open questions
 
 ### API and replay
 
-- Headless replay semantics and canonical comparison rules.
+- Headless replay canonical comparison rules and engine-state replay.
 - TUI playback fidelity and whether terminal geometry/config snapshots are
   needed (B-055).

@@ -13,12 +13,14 @@ halbarad-connection = { path = "crates/halbarad-connection" }
 halbarad-diagnostics = { path = "crates/halbarad-diagnostics" }
 halbarad-shell = { path = "crates/halbarad-shell" }
 tokio = { version = "1", features = ["rt", "time", "net", "io-util"] }
+serde_json.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
 serial_test = "3"
+tempfile = "3"
 stats_alloc = "0.1"
 termlens = "0.11"
 tokio = { version = "1", features = ["rt", "macros"] }

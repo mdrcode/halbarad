@@ -25,7 +25,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | ID | Item | Status | Priority | Depends on | Notes |
 |---|---|---|---|---|---|
 | B-048 | Diagnostics: storage inventory and platform paths | queued | P2 | B-044 | Document exactly what is stored where: SQLite sessions/protocol_logical, WAL/SHM files, telemetry logs, config, and future raw journals. Include macOS/Linux/Windows default directories, `HALBARAD_DB` overrides, permissions, retention, and a data-classification/secret review. |
-| B-047 | Diagnostics: headless logical replay | queued | P2 | B-044 | Read-only CLI/library replay of a stored session: event/JSON dump, canonical transcript via `ServerOutputBuffer`, and later `SessionEngine` state. No TUI, terminal geometry, or raw wire replay. Define comparison semantics first. |
+| B-047 | Diagnostics: headless logical replay | done | P2 | B-044 | Read-only CLI/library replay of a stored session: list/latest, canonical transcript via `ServerOutputBuffer`, and event/JSON output. Engine-state replay remains a follow-up. No TUI, terminal geometry, or raw wire replay. |
 | B-055 | Diagnostics: TUI session playback | deferred | P2 | B-047 | Read-only shell/renderer playback over the headless replay stream; use current terminal geometry with optional overrides, no live input, no raw wire replay. TUI is a frontend, not a second replay implementation. "95% accuracy" is a figurative/abstract goal, not a hard metric. |
 | B-001 | Common MUD prompt replacement | done | P0 | — | `\r`, CRLF, backspace, ANSI erase, SGR, fragmented sequences. |
 | B-013 | ANSI cursor-position prompt redraw | done | P1 | B-001 | Cell grid, CSI A/B/C/D/G/H/f, overwrite, erase, wide chars. |
@@ -82,10 +82,9 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 ## Near-term order
 
 1. B-048 diagnostics storage inventory and platform paths.
-2. B-047 diagnostics headless logical replay.
-3. B-007 engine continuation.
-4. B-037/B-038 macros and configurable keymaps.
-5. B-039 reverse history search.
-6. B-006 extension layers when needed.
-7. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+2. B-007 engine continuation.
+3. B-037/B-038 macros and configurable keymaps.
+4. B-039 reverse history search.
+5. B-006 extension layers when needed.
+6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.

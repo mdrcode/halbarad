@@ -8,6 +8,7 @@ use halbarad::{MudConnection, ProtocolEmitter, ShellConfig, TerminalShell};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_renderer::{DockChrome, RuleChrome};
 
+mod replay;
 mod telemetry;
 
 fn shell_config(demo: bool) -> ShellConfig {
@@ -54,7 +55,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    match std::env::args().nth(1) {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("replay") => {
+            runtime
+                .block_on(replay::run(&args[2..]))
+                .map_err(|error| -> Box<dyn Error> {
+                    Box::new(std::io::Error::other(error.to_string()))
+                })
+        }
         None => {
             let mut shell = TerminalShell::<InMemoryConnection, DemoEngine>::with_config(
                 "in-memory",
@@ -63,7 +72,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             shell.run_on(&runtime, DemoEngine::new(), InMemoryConnection::new())
         }
         Some(endpoint) => {
-            let endpoint = endpoint.strip_prefix("telnet://").unwrap_or(&endpoint);
+            let endpoint = endpoint.strip_prefix("telnet://").unwrap_or(endpoint);
             let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
                 Ok(diagnostics) => Some(diagnostics),
                 Err(error) => {

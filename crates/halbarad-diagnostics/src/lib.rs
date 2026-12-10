@@ -9,6 +9,7 @@ mod diagnostics;
 mod entities;
 mod journal;
 mod migration;
+mod read;
 mod retention;
 mod util;
 mod writer;
@@ -18,6 +19,7 @@ pub use diagnostics::{Diagnostics, DiagnosticsStats};
 pub use entities::{protocol_logical, sessions};
 pub use journal::ProtocolLogicalJournal;
 pub use migration::Migrator;
+pub use read::{ReplaySession, SessionStore, SessionSummary};
 
 #[cfg(test)]
 mod tests {
