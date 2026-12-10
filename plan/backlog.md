@@ -24,7 +24,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 | ID | Item | Status | Priority | Depends on | Notes |
 |---|---|---|---|---|---|
-| B-048 | Diagnostics: storage inventory and platform paths | queued | P2 | B-044 | Document exactly what is stored where: SQLite sessions/protocol_logical, WAL/SHM files, telemetry logs, config, and future raw journals. Include macOS/Linux/Windows default directories, `HALBARAD_DB` overrides, permissions, retention, and a data-classification/secret review. |
+| B-048 | App storage inventory and platform paths | queued | P2 | B-044 | Document all persisted app data and where it lives: diagnostics SQLite tables and WAL/SHM files, telemetry logs, configuration, future raw/semantic/frame journals, and any other caches. Include macOS/Linux/Windows default directories, `HALBARAD_DB` and related overrides, permissions, retention, and a data-classification/secret review across the whole app. |
 | B-047 | Diagnostics: headless logical replay | done | P2 | B-044 | Read-only CLI/library replay of a stored session: list/latest, canonical transcript via `ServerOutputBuffer`, event/JSON output, and engine state/actions via `SessionEngine`. No TUI, terminal geometry, or raw wire replay. |
 | B-055 | Diagnostics: recorded TUI session playback | deferred | P2 | B-056 | Read-only TUI playback from recorded post-engine output, not by re-running the current engine. Use recorded config/geometry where available; no live input, no raw wire replay. "95% accuracy" is a figurative/abstract goal, not a hard metric. |
 | B-056 | Diagnostics: semantic/app event journal | deferred | P2 | B-044 | Record post-engine display events in a separate journal: `ShellAction`s, engine state snapshots, resize/config context, and journal/renderer versions. This is the prerequisite for historical TUI playback and must not re-use `protocol_logical` as an output log. |
@@ -83,7 +83,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 ## Near-term order
 
-1. B-048 diagnostics storage inventory and platform paths.
+1. B-048 app storage inventory and platform paths.
 2. B-007 engine continuation.
 3. B-037/B-038 macros and configurable keymaps.
 4. B-039 reverse history search.
