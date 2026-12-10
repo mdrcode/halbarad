@@ -5,9 +5,11 @@
 
 use std::time::Instant;
 
-use halbarad_connection::{Origin, ProtocolEvent, ProtocolKind, ProtocolSink, SessionStart};
+use halbarad_connection::{
+    Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionStart,
+};
 use halbarad_persist::{Persist, PersistConfig, QueueConfig, RetentionConfig};
-use serde_json::json;
+use halbarad_telnet::CharacterEncoding;
 use tokio::runtime::Builder;
 
 const EVENTS: usize = 50_000;
@@ -30,11 +32,9 @@ fn config() -> PersistConfig {
 fn event() -> ProtocolEvent {
     ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
         .with_payload(vec![b'x'; 256])
-        .with_detail(json!({
-            "text": "A dark room with a narrow passage.",
-            "ansi": false,
-            "encoding": "UTF-8",
-        }))
+        .with_detail(ProtocolDetail::ApplicationData {
+            encoding: CharacterEncoding::Utf8,
+        })
 }
 
 fn main() -> anyhow::Result<()> {

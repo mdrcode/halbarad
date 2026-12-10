@@ -4,17 +4,17 @@ use std::sync::Arc;
 
 use crate::events::{ConnectionEvent, ServerLine, ServerPrompt};
 use crate::protocol::{
-    Origin, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason, SessionStart,
+    Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason,
+    SessionStart,
 };
 use crate::traits::{MudConnection, TerminalSize};
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
 use halbarad_telnet::{
     CharacterEncoding, MccpEncoder, ServerLine as BufferServerLine, ServerOutputBuffer,
 };
-use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zeroize::Zeroize;
@@ -100,8 +100,9 @@ impl TelnetConnection {
     async fn handle_events(&mut self, events: Vec<TelnetEvent>) -> io::Result<()> {
         for event in events {
             match event {
-                TelnetEvent::Data(bytes) => self.push_data(&bytes),
+                TelnetEvent::Data(bytes) => self.push_data(bytes),
                 TelnetEvent::Send { frames, bytes } => {
+                    let bytes = Bytes::from(bytes);
                     self.record(
                         ProtocolEvent::new(Origin::Client, ProtocolKind::TelnetSend)
                             .with_payload(bytes.clone())
@@ -112,7 +113,7 @@ impl TelnetConnection {
                 TelnetEvent::Command(command) => {
                     self.record(
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Command)
-                            .with_detail(json!({ "command": command.name() })),
+                            .with_detail(ProtocolDetail::Command { command }),
                     );
                     if command == TelnetCommand::GoAhead {
                         if let Some(prompt) = self.output.snapshot_prompt() {
@@ -127,27 +128,15 @@ impl TelnetConnection {
                 }
                 TelnetEvent::Negotiation { command, option } => {
                     self.record(
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Negotiation).with_detail(
-                            json!({
-                                "command": format!("{command:?}"),
-                                "option": option.name(),
-                                "option_byte": option.byte(),
-                            }),
-                        ),
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Negotiation)
+                            .with_detail(ProtocolDetail::Negotiation { command, option }),
                     );
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
-                    let text = String::from_utf8_lossy(&payload).into_owned();
-                    let package = text.split_whitespace().next().unwrap_or("").to_owned();
                     self.record(
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
-                            .with_payload(payload.clone())
-                            .with_detail(json!({
-                                "option": option.name(),
-                                "option_byte": option.byte(),
-                                "package": package,
-                                "text": text,
-                            })),
+                            .with_payload(Bytes::copy_from_slice(&payload))
+                            .with_detail(ProtocolDetail::Subnegotiation { option }),
                     );
                     if option == TelnetOption::Gmcp {
                         tracing::trace!(
@@ -162,7 +151,7 @@ impl TelnetConnection {
                 TelnetEvent::EchoMode { enabled, sga } => {
                     self.record(
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Echo)
-                            .with_detail(json!({ "enabled": enabled, "sga": sga })),
+                            .with_detail(ProtocolDetail::Echo { enabled, sga }),
                     );
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
@@ -181,20 +170,15 @@ impl TelnetConnection {
                 TelnetEvent::Charset { encoding } => {
                     self.record(
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Charset)
-                            .with_detail(json!({ "encoding": encoding.as_str() })),
+                            .with_detail(ProtocolDetail::Charset { encoding }),
                     );
                     self.encoding = encoding;
                     self.events.push_back(ConnectionEvent::Charset(encoding));
                 }
                 TelnetEvent::Compression { enabled, option } => {
                     self.record(
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Compression).with_detail(
-                            json!({
-                                "enabled": enabled,
-                                "option": option.name(),
-                                "option_byte": option.byte(),
-                            }),
-                        ),
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Compression)
+                            .with_detail(ProtocolDetail::Compression { enabled, option }),
                     );
                     if option == halbarad_telnet::TelnetOption::Mccp3 {
                         self.mccp3 = enabled.then(MccpEncoder::new);
@@ -206,32 +190,30 @@ impl TelnetConnection {
                     )));
                 }
                 TelnetEvent::Error(error) => {
+                    let status = format!("telnet error: {error}");
                     self.record(
                         ProtocolEvent::new(Origin::Server, ProtocolKind::Error)
-                            .with_detail(json!({ "message": error })),
+                            .with_detail(ProtocolDetail::Error { message: error }),
                     );
-                    self.events
-                        .push_back(ConnectionEvent::Status(format!("telnet error: {error}")));
+                    self.events.push_back(ConnectionEvent::Status(status));
                 }
             }
         }
         Ok(())
     }
 
-    fn push_data(&mut self, bytes: &[u8]) {
+    fn push_data(&mut self, bytes: Vec<u8>) {
         let mut lines = Vec::<BufferServerLine>::new();
-        let decoded = self.encoding.decode(bytes);
-        let (text, ansi) = strip_ansi(&String::from_utf8_lossy(&decoded));
+        let decoded = self.encoding.decode(&bytes);
+        self.output.feed(&decoded, &mut lines);
+        drop(decoded);
         self.record(
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(bytes.to_vec())
-                .with_detail(json!({
-                    "text": text,
-                    "ansi": ansi,
-                    "encoding": self.encoding.as_str(),
-                })),
+                .with_payload(bytes)
+                .with_detail(ProtocolDetail::ApplicationData {
+                    encoding: self.encoding,
+                }),
         );
-        self.output.feed(&decoded, &mut lines);
         for line in lines {
             self.events
                 .push_back(ConnectionEvent::ServerLine(ServerLine {
@@ -253,29 +235,27 @@ impl TelnetConnection {
 
     async fn send_wire(&mut self, line: &str, secret: bool) -> io::Result<()> {
         let mut encoded = self.encoding.encode(line);
-        if secret {
-            self.record(
-                ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_detail(json!({
-                    "redacted": true,
-                    "bytes": encoded.len(),
-                    "channel": "line",
-                })),
-            );
-        } else {
-            let (text, ansi) = strip_ansi(line);
-            self.record(
-                ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
-                    .with_payload(encoded.clone())
-                    .with_detail(json!({
-                        "text": text,
-                        "ansi": ansi,
-                        "encoding": self.encoding.as_str(),
-                    })),
-            );
-        }
         let mut bytes = self.session.encode_client_data(&encoded);
         bytes.extend_from_slice(b"\r\n");
-        encoded.zeroize();
+        if secret {
+            self.record(
+                ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_detail(
+                    ProtocolDetail::Secret {
+                        bytes: encoded.len(),
+                        channel: "line",
+                    },
+                ),
+            );
+            encoded.zeroize();
+        } else {
+            self.record(
+                ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
+                    .with_payload(encoded)
+                    .with_detail(ProtocolDetail::ApplicationData {
+                        encoding: self.encoding,
+                    }),
+            );
+        }
         let result = self.write_outgoing(&bytes).await;
         bytes.zeroize();
         result
@@ -341,16 +321,12 @@ impl MudConnection for TelnetConnection {
             return Ok(());
         }
         tracing::trace!(direction = "out", payload = %message, "gmcp payload");
-        let package = message.split_whitespace().next().unwrap_or("").to_owned();
         self.record(
             ProtocolEvent::new(Origin::Client, ProtocolKind::Subnegotiation)
-                .with_payload(message.as_bytes().to_vec())
-                .with_detail(json!({
-                    "option": TelnetOption::Gmcp.name(),
-                    "option_byte": TelnetOption::Gmcp.byte(),
-                    "package": package,
-                    "text": message,
-                })),
+                .with_payload(Bytes::copy_from_slice(message.as_bytes()))
+                .with_detail(ProtocolDetail::Subnegotiation {
+                    option: TelnetOption::Gmcp,
+                }),
         );
         let mut bytes = Vec::new();
         encode_subnegotiation(TelnetOption::Gmcp, message.as_bytes(), &mut bytes);
@@ -360,19 +336,15 @@ impl MudConnection for TelnetConnection {
     }
 
     async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
-        let mut input = self.encoding.encode_bytes(bytes);
-        let (text, ansi) = strip_ansi(&String::from_utf8_lossy(&input));
+        let input = self.encoding.encode_bytes(bytes);
+        let mut encoded = self.session.encode_client_data(&input);
         self.record(
             ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
-                .with_payload(input.clone())
-                .with_detail(json!({
-                    "text": text,
-                    "ansi": ansi,
-                    "encoding": self.encoding.as_str(),
-                })),
+                .with_payload(input)
+                .with_detail(ProtocolDetail::ApplicationData {
+                    encoding: self.encoding,
+                }),
         );
-        let mut encoded = self.session.encode_client_data(&input);
-        input.zeroize();
         let result = self.write_outgoing(&encoded).await;
         encoded.zeroize();
         result
@@ -438,45 +410,6 @@ impl MudConnection for TelnetConnection {
     }
 }
 
-fn strip_ansi(input: &str) -> (String, bool) {
-    let mut output = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    let mut ansi = false;
-
-    while let Some(ch) = chars.next() {
-        if ch != '\x1b' {
-            output.push(ch);
-            continue;
-        }
-        ansi = true;
-        match chars.next() {
-            Some('[') => {
-                for next in chars.by_ref() {
-                    if ('@'..='~').contains(&next) {
-                        break;
-                    }
-                }
-            }
-            Some(']') => {
-                while let Some(next) = chars.next() {
-                    if next == '\x07' {
-                        break;
-                    }
-                    if next == '\x1b' {
-                        if chars.peek() == Some(&'\\') {
-                            chars.next();
-                        }
-                        break;
-                    }
-                }
-            }
-            Some(_) | None => {}
-        }
-    }
-
-    (output, ansi)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,7 +431,7 @@ mod tests {
     #[tokio::test]
     async fn ga_flushes_partial_line_and_emits_ready() {
         let mut connection = TelnetConnection::new();
-        connection.push_data(b"prompt> ");
+        connection.push_data(b"prompt> ".to_vec());
         connection
             .handle_events(vec![TelnetEvent::Command(TelnetCommand::GoAhead)])
             .await
@@ -517,9 +450,9 @@ mod tests {
     #[test]
     fn assembles_lines_from_fragmented_data() {
         let mut connection = TelnetConnection::new();
-        connection.push_data(b"hel");
-        connection.push_data(b"lo\r");
-        connection.push_data(b"\nworld");
+        connection.push_data(b"hel".to_vec());
+        connection.push_data(b"lo\r".to_vec());
+        connection.push_data(b"\nworld".to_vec());
         assert_eq!(
             connection.events.pop_front(),
             Some(ConnectionEvent::ServerLine(ServerLine {
@@ -534,7 +467,7 @@ mod tests {
     #[test]
     fn replaces_prompt_on_carriage_return() {
         let mut connection = TelnetConnection::new();
-        connection.push_data(b"HP: 100> \rHP: 90> ");
+        connection.push_data(b"HP: 100> \rHP: 90> ".to_vec());
         assert!(connection.events.is_empty());
         assert_eq!(connection.output.current(), "HP: 90> ");
     }
@@ -542,7 +475,7 @@ mod tests {
     #[test]
     fn blank_submit_flushes_pending_prompt() {
         let mut connection = TelnetConnection::new();
-        connection.push_data(b"trailing text");
+        connection.push_data(b"trailing text".to_vec());
         connection.flush_pending_prompt();
         assert_eq!(
             connection.events.pop_front(),
@@ -567,7 +500,7 @@ mod tests {
             connection.events.pop_front(),
             Some(ConnectionEvent::Charset(CharacterEncoding::Latin1))
         );
-        connection.push_data(b"Caf\xe9\r\n");
+        connection.push_data(b"Caf\xe9\r\n".to_vec());
         assert_eq!(
             connection.events.pop_front(),
             Some(ConnectionEvent::ServerLine(ServerLine {
@@ -580,7 +513,7 @@ mod tests {
     #[tokio::test]
     async fn secret_send_discards_pending_prompt() {
         let mut connection = TelnetConnection::new();
-        connection.push_data(b"Password: ");
+        connection.push_data(b"Password: ".to_vec());
         assert!(!connection.output.is_empty());
         let _ = connection.send_secret("hunter2").await;
         assert!(connection.output.is_empty());
@@ -684,7 +617,9 @@ mod capture_tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::protocol::{ProtocolEvent, ProtocolSink, SessionEndReason, SessionStart};
+    use crate::protocol::{
+        ProtocolDetail, ProtocolEvent, ProtocolSink, SessionEndReason, SessionStart,
+    };
 
     #[derive(Clone, Default)]
     struct CaptureSink {
@@ -713,20 +648,13 @@ mod capture_tests {
     }
 
     #[test]
-    fn strips_ansi_and_reports_presence() {
-        let (text, ansi) = strip_ansi("\x1b[31mred\x1b[0m\n");
-        assert_eq!(text, "red\n");
-        assert!(ansi);
-    }
-
-    #[test]
     fn records_inbound_application_data() {
         let sink = CaptureSink::default();
         let mut connection = TelnetConnection::new();
         connection.set_protocol_sink(Some(Arc::new(sink.clone())));
         connection.session_id = Some("session".to_owned());
 
-        connection.push_data(b"\x1b[31mred\x1b[0m\n");
+        connection.push_data(b"\x1b[31mred\x1b[0m\n".to_vec());
 
         let events = sink.events.lock().unwrap();
         assert_eq!(events.len(), 1);
@@ -736,8 +664,12 @@ mod capture_tests {
             events[0].1.payload.as_deref(),
             Some(b"\x1b[31mred\x1b[0m\n".as_slice())
         );
-        assert_eq!(events[0].1.detail.as_ref().unwrap()["text"], "red\n");
-        assert_eq!(events[0].1.detail.as_ref().unwrap()["ansi"], true);
+        assert_eq!(
+            events[0].1.detail.as_ref().unwrap(),
+            &ProtocolDetail::ApplicationData {
+                encoding: CharacterEncoding::Utf8
+            }
+        );
     }
 
     #[tokio::test]
@@ -780,8 +712,13 @@ mod capture_tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].1.kind, ProtocolKind::Secret);
         assert!(events[0].1.payload.is_none());
-        assert_eq!(events[0].1.detail.as_ref().unwrap()["redacted"], true);
-        assert_eq!(events[0].1.detail.as_ref().unwrap()["bytes"], 7);
+        assert_eq!(
+            events[0].1.detail.as_ref().unwrap(),
+            &ProtocolDetail::Secret {
+                bytes: 7,
+                channel: "line"
+            }
+        );
     }
 
     #[tokio::test]

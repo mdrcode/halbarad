@@ -776,7 +776,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "halbarad-telnet",
- "serde_json",
  "tokio",
  "tracing",
  "zeroize",
@@ -805,6 +804,7 @@ name = "halbarad-persist"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "directories",
  "halbarad-connection",
  "halbarad-telnet",

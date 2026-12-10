@@ -13,6 +13,7 @@ pub use adapter::TelnetConnection;
 pub use events::{ConnectionEvent, ServerLine, ServerPrompt};
 pub use halbarad_telnet as telnet;
 pub use protocol::{
-    Origin, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason, SessionStart,
+    Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason,
+    SessionStart,
 };
 pub use traits::{MudConnection, TerminalSize};

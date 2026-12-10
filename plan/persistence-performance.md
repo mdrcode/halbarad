@@ -169,6 +169,13 @@ thread.
 - Prune after startup, never during `Persist::open`.
 - Expose readiness/health.
 
+## B-050 status
+
+Implemented. `ProtocolEvent` now carries owned `Bytes` payloads and typed
+`ProtocolDetail` values. The connection no longer builds JSON or strips ANSI;
+the writer performs decoding, preview formatting, and detail serialization.
+`telnet_send` frames remain structured and are serialized by the writer.
+
 ## Baseline (2026-12-10)
 
 Command:
@@ -194,6 +201,22 @@ This baseline includes event construction, payload allocation, JSON detail,
 queue-size serialization, and channel enqueue. It does not include the
 connection's ANSI stripping or charset decode, so the real capture path is
 higher.
+
+## After B-050
+
+Five runs with the typed `Bytes` + `ProtocolDetail` capture path:
+
+| Metric | Range | Baseline |
+|---|---:|---:|
+| Enqueue | 92–152 ns/event | 328–552 ns/event |
+| Enqueue batch | 4.6–7.6 ms | 16–28 ms |
+| Writer drain | 1.50–1.52 s | 1.45–1.49 s |
+| Total | 1.50–1.52 s | 1.47–1.51 s |
+| Throughput | 32.8k–33.3k events/s | 33.0k–34.0k events/s |
+
+The main-thread enqueue cost dropped roughly 3.5×. Writer drain increased
+slightly because formatting, decoding, and ANSI stripping moved there. That is
+the intended trade.
 
 ## Measurement plan
 

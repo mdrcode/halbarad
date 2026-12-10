@@ -4,8 +4,8 @@
 //! records here. Persistence implements [`ProtocolSink`]; other observers can
 //! implement it without depending on the database layer.
 
-use halbarad_telnet::OutboundFrame;
-use serde_json::Value;
+use bytes::Bytes;
+use halbarad_telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetCommand, TelnetOption};
 
 /// Which side produced a protocol record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,14 +61,51 @@ impl ProtocolKind {
     }
 }
 
+/// Typed metadata for a protocol record. Formatting belongs to the persistence
+/// writer, not the connection loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProtocolDetail {
+    ApplicationData {
+        encoding: CharacterEncoding,
+    },
+    Negotiation {
+        command: Negotiation,
+        option: TelnetOption,
+    },
+    Subnegotiation {
+        option: TelnetOption,
+    },
+    Compression {
+        enabled: bool,
+        option: TelnetOption,
+    },
+    Echo {
+        enabled: bool,
+        sga: bool,
+    },
+    Charset {
+        encoding: CharacterEncoding,
+    },
+    Command {
+        command: TelnetCommand,
+    },
+    Secret {
+        bytes: usize,
+        channel: &'static str,
+    },
+    Error {
+        message: String,
+    },
+}
+
 /// A normalized protocol record.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProtocolEvent {
     pub origin: Origin,
     pub kind: ProtocolKind,
-    pub payload: Option<Vec<u8>>,
+    pub payload: Option<Bytes>,
     pub frames: Option<Vec<OutboundFrame>>,
-    pub detail: Option<Value>,
+    pub detail: Option<ProtocolDetail>,
 }
 
 impl ProtocolEvent {
@@ -82,7 +119,7 @@ impl ProtocolEvent {
         }
     }
 
-    pub fn with_payload(mut self, payload: impl Into<Vec<u8>>) -> Self {
+    pub fn with_payload(mut self, payload: impl Into<Bytes>) -> Self {
         self.payload = Some(payload.into());
         self
     }
@@ -92,7 +129,7 @@ impl ProtocolEvent {
         self
     }
 
-    pub fn with_detail(mut self, detail: Value) -> Self {
+    pub fn with_detail(mut self, detail: ProtocolDetail) -> Self {
         self.detail = Some(detail);
         self
     }

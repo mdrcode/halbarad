@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use halbarad_connection::{ProtocolEvent, SessionEndReason, SessionStart};
+use halbarad_connection::{ProtocolDetail, ProtocolEvent, SessionEndReason, SessionStart};
 use halbarad_telnet::OutboundFrame;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DbErr, Set, TransactionTrait};
 use serde_json::{Value, json};
@@ -33,12 +33,7 @@ impl Command {
         match self {
             Self::Start { .. } => 256,
             Self::Event { event, .. } => {
-                event.payload.as_ref().map_or(0, Vec::len)
-                    + event
-                        .detail
-                        .as_ref()
-                        .map_or(0, |detail| detail.to_string().len())
-                    + 64
+                event.payload.as_ref().map_or(0, |payload| payload.len()) + 64
             }
             Self::End { .. } => 64,
             Self::Shutdown => 8,
@@ -162,19 +157,16 @@ async fn write_batch(
                                 continue;
                             };
                             *seq += 1;
-                            let event = enrich_event(event);
-                            let detail = event
-                                .detail
-                                .map(|detail| serde_json::to_string(&detail))
-                                .transpose()
-                                .map_err(|error| DbErr::Custom(error.to_string()))?;
+                            let origin = event.origin;
+                            let kind = event.kind;
+                            let (payload, detail) = event_detail(event);
                             protocol_logical::ActiveModel {
                                 session_id: Set(*session_id),
                                 seq: Set(*seq),
-                                origin: Set(event.origin.as_str().to_owned()),
+                                origin: Set(origin.as_str().to_owned()),
                                 recorded_at: Set(now_micros()),
-                                kind: Set(event.kind.as_str().to_owned()),
-                                payload: Set(event.payload),
+                                kind: Set(kind.as_str().to_owned()),
+                                payload: Set(payload.map(|bytes| bytes.to_vec())),
                                 detail: Set(detail),
                                 ..Default::default()
                             }
@@ -214,18 +206,110 @@ async fn write_batch(
     }
 }
 
-fn enrich_event(mut event: ProtocolEvent) -> ProtocolEvent {
-    let Some(frames) = event.frames.take() else {
-        return event;
-    };
-    let mut detail = event.detail.unwrap_or_else(|| json!({}));
-    if let Some(object) = detail.as_object_mut() {
-        object.insert("frames".to_owned(), frames_json(frames));
+fn event_detail(mut event: ProtocolEvent) -> (Option<bytes::Bytes>, Option<String>) {
+    let payload = event.payload;
+    let mut detail = event
+        .detail
+        .take()
+        .map(|detail| detail_json(&detail, payload.as_deref()));
+    if let Some(frames) = event.frames.take() {
+        let mut value = detail.take().unwrap_or_else(|| json!({}));
+        if let Some(object) = value.as_object_mut() {
+            object.insert("frames".to_owned(), frames_json(frames));
+        }
+        detail = Some(value);
     }
-    ProtocolEvent {
-        detail: Some(detail),
-        ..event
+    (payload, detail.map(|value| value.to_string()))
+}
+
+fn detail_json(detail: &ProtocolDetail, payload: Option<&[u8]>) -> Value {
+    match detail {
+        ProtocolDetail::ApplicationData { encoding } => {
+            let decoded = encoding.decode(payload.unwrap_or_default());
+            let (text, ansi) = strip_ansi(&String::from_utf8_lossy(&decoded));
+            json!({
+                "text": text,
+                "ansi": ansi,
+                "encoding": encoding.as_str(),
+            })
+        }
+        ProtocolDetail::Negotiation { command, option } => json!({
+            "command": format!("{command:?}"),
+            "option": option.name(),
+            "option_byte": option.byte(),
+        }),
+        ProtocolDetail::Subnegotiation { option } => {
+            let text = String::from_utf8_lossy(payload.unwrap_or_default()).into_owned();
+            let package = text.split_whitespace().next().unwrap_or("").to_owned();
+            json!({
+                "option": option.name(),
+                "option_byte": option.byte(),
+                "package": package,
+                "text": text,
+            })
+        }
+        ProtocolDetail::Compression { enabled, option } => json!({
+            "enabled": enabled,
+            "option": option.name(),
+            "option_byte": option.byte(),
+        }),
+        ProtocolDetail::Echo { enabled, sga } => {
+            json!({ "enabled": enabled, "sga": sga })
+        }
+        ProtocolDetail::Charset { encoding } => {
+            json!({ "encoding": encoding.as_str() })
+        }
+        ProtocolDetail::Command { command } => {
+            json!({ "command": command.name() })
+        }
+        ProtocolDetail::Secret { bytes, channel } => json!({
+            "redacted": true,
+            "bytes": bytes,
+            "channel": channel,
+        }),
+        ProtocolDetail::Error { message } => {
+            json!({ "message": message })
+        }
     }
+}
+
+fn strip_ansi(input: &str) -> (String, bool) {
+    let mut output = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    let mut ansi = false;
+
+    while let Some(ch) = chars.next() {
+        if ch != '\x1b' {
+            output.push(ch);
+            continue;
+        }
+        ansi = true;
+        match chars.next() {
+            Some('[') => {
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                while let Some(next) = chars.next() {
+                    if next == '\x07' {
+                        break;
+                    }
+                    if next == '\x1b' {
+                        if chars.peek() == Some(&'\\') {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            Some(_) | None => {}
+        }
+    }
+
+    (output, ansi)
 }
 
 fn frames_json(frames: Vec<OutboundFrame>) -> Value {

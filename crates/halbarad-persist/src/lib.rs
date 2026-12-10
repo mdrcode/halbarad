@@ -20,10 +20,11 @@ pub use persist::Persist;
 #[cfg(test)]
 mod tests {
     use halbarad_connection::{
-        Origin, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason, SessionStart,
+        Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason,
+        SessionStart,
     };
+    use halbarad_telnet::CharacterEncoding;
     use sea_orm::EntityTrait;
-    use serde_json::json;
 
     use super::*;
 
@@ -54,8 +55,10 @@ mod tests {
         persist.record(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"hello")
-                .with_detail(json!({"text": "hello"})),
+                .with_payload(b"hello".to_vec())
+                .with_detail(ProtocolDetail::ApplicationData {
+                    encoding: CharacterEncoding::Utf8,
+                }),
         );
         persist.end_session(&id, SessionEndReason::Normal);
         persist.shutdown().await;
@@ -71,6 +74,33 @@ mod tests {
         assert_eq!(events[0].seq, 1);
         assert_eq!(events[0].kind, "application_data");
         assert_eq!(events[0].payload.as_deref(), Some(b"hello".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn formats_application_detail_in_writer() {
+        let persist = Persist::open(config()).await.unwrap();
+        let id = start(&persist);
+        persist.record(
+            &id,
+            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+                .with_payload(b"\x1b[31mred\x1b[0m\n".to_vec())
+                .with_detail(ProtocolDetail::ApplicationData {
+                    encoding: CharacterEncoding::Utf8,
+                }),
+        );
+        persist.shutdown().await;
+
+        let db = persist.db().unwrap();
+        let event = protocol_logical::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let detail: serde_json::Value =
+            serde_json::from_str(event.detail.as_deref().unwrap()).unwrap();
+        assert_eq!(detail["text"], "red\n");
+        assert_eq!(detail["ansi"], true);
+        assert_eq!(detail["encoding"], "UTF-8");
     }
 
     #[tokio::test]
@@ -125,13 +155,12 @@ mod tests {
     async fn retention_keeps_newest_when_max_sessions_is_one() {
         let persist = Persist::open(config()).await.unwrap();
         let mut ids = Vec::new();
-        for index in 0..3 {
+        for _ in 0..3 {
             let id = start(&persist);
             persist.record(
                 &id,
                 ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
-                    .with_payload(vec![b'x'; 128])
-                    .with_detail(json!({"index": index})),
+                    .with_payload(vec![b'x'; 128]),
             );
             persist.end_session(&id, SessionEndReason::Normal);
             ids.push(id);
@@ -227,8 +256,10 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use halbarad_connection::{
-        Origin, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason, SessionStart,
+        Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason,
+        SessionStart,
     };
+    use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ConnectionTrait, EntityTrait, Statement};
 
     use super::*;
@@ -257,7 +288,7 @@ mod file_tests {
         persist.record(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"hello"),
+                .with_payload(b"hello".to_vec()),
         );
         persist.end_session(&id, SessionEndReason::Normal);
         persist.shutdown().await;
@@ -305,7 +336,9 @@ mod file_tests {
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload("café 日本語".as_bytes())
-                .with_detail(serde_json::json!({"text": "café 日本語"})),
+                .with_detail(ProtocolDetail::ApplicationData {
+                    encoding: CharacterEncoding::Utf8,
+                }),
         );
         persist.shutdown().await;
 
@@ -356,6 +389,7 @@ mod end_to_end_tests {
             let mut buffer = [0u8; 1024];
             let _ = stream.read(&mut buffer).await;
             stream.write_all(b"hello\r\n").await.unwrap();
+            let _ = stream.shutdown().await;
         });
 
         let persist = Persist::open(PersistConfig {

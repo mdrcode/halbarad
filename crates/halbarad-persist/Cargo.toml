@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+bytes = "1"
 directories.workspace = true
 halbarad-connection = { path = "../halbarad-connection" }
 halbarad-telnet = { path = "../halbarad-telnet" }
