@@ -169,6 +169,32 @@ thread.
 - Prune after startup, never during `Persist::open`.
 - Expose readiness/health.
 
+## Baseline (2026-12-10)
+
+Command:
+
+```bash
+cargo run -p halbarad-persist --release --example persist_bench
+```
+
+Workload: 50,000 `application_data` events, 256-byte payload, JSON detail,
+in-memory SQLite, queue pre-sized above the batch.
+
+Five runs:
+
+| Metric | Range |
+|---|---:|
+| Enqueue | 328–552 ns/event |
+| Enqueue batch | 16–28 ms |
+| Writer drain | 1.45–1.49 s |
+| Total | 1.47–1.51 s |
+| Throughput | 33.0k–34.0k events/s |
+
+This baseline includes event construction, payload allocation, JSON detail,
+queue-size serialization, and channel enqueue. It does not include the
+connection's ANSI stripping or charset decode, so the real capture path is
+higher.
+
 ## Measurement plan
 
 Before and after B-050/B-051:
