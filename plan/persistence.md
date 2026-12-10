@@ -36,7 +36,7 @@ Capture at the connection/protocol boundary:
 - outbound negotiation, subnegotiation, compression, echo, and charset events
 - outbound application data from `send_line`, `send_bytes`, and `send_gmcp`
 - session lifecycle
-- direction, monotonic sequence, and timestamp
+- origin (`server`, `client`, or `local`), monotonic sequence, and timestamp
 
 This preserves protocol semantics without promising exact compression bytes,
 IAC escaping, fragmentation, or wire replay.
@@ -78,7 +78,7 @@ protocol_events
   id              INTEGER PRIMARY KEY
   session_id      TEXT NOT NULL REFERENCES sessions(id)
   seq             INTEGER NOT NULL       -- per session, monotonic
-  direction       TEXT NOT NULL          -- 'in' | 'out' | 'local'
+  origin          TEXT NOT NULL          -- 'server' | 'client' | 'local'
   recorded_at     INTEGER NOT NULL       -- unix microseconds
   kind            TEXT NOT NULL
   payload         BLOB                   -- application bytes or JSON
@@ -94,9 +94,10 @@ echo, charset, gmcp_ready, gmcp_disabled, secret, error, session_start,
 session_end
 ```
 
-`application_data` is decoded application bytes; `direction` distinguishes
-inbound from outbound. `telnet_send` is an encoded, uncompressed outbound
-Telnet frame. `secret` is a redacted client-send marker.
+`application_data` is decoded application bytes; `origin` is `server` for
+inbound and `client` for outbound. `telnet_send` is an encoded, uncompressed
+outbound Telnet frame. `secret` is a redacted client-send marker. `local` is for
+session lifecycle and client-local errors.
 
 ## Configuration
 
