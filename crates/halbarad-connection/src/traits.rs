@@ -3,6 +3,10 @@
 //! This is the seam between the shell and a transport. Implementations may be
 //! TCP/telnet, an in-memory test double, or a future transport.
 
+use std::sync::Arc;
+
+use crate::protocol::ProtocolSink;
+
 /// Dimensions reported to the peer.
 ///
 /// `rows` is the usable content height after subtracting the local dock, not
@@ -53,4 +57,7 @@ pub trait MudConnection {
 
     /// Close and release the connection.
     fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Attach a logical protocol observer. Transports without capture ignore it.
+    fn set_protocol_sink(&mut self, _sink: Option<Arc<dyn ProtocolSink>>) {}
 }

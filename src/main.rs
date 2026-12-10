@@ -4,6 +4,7 @@ use halbarad::SessionEngine;
 use halbarad::TelnetConnection;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::{ShellConfig, TerminalShell};
+use halbarad_persist::PersistConfig;
 use halbarad_renderer::{DockChrome, RuleChrome};
 
 mod telemetry;
@@ -62,7 +63,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut shell = TerminalShell::<TelnetConnection, SessionEngine>::with_config(
                 endpoint,
                 shell_config(false),
-            );
+            )
+            .with_persistence(PersistConfig::from_env());
             shell.run(SessionEngine::new(), TelnetConnection::new())
         }
     }

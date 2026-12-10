@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::io::{self, Write};
 use std::marker::PhantomData;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
@@ -9,8 +10,9 @@ use halbarad_renderer::TerminalGuard;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
-use halbarad_connection::{ConnectionEvent, MudConnection, TerminalSize};
+use halbarad_connection::{ConnectionEvent, MudConnection, ProtocolSink, TerminalSize};
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
+use halbarad_persist::{Persist, PersistConfig};
 
 use super::config::ShellConfig;
 use super::keymap::{InputAction, KeyContext, input_action};
@@ -23,6 +25,7 @@ use super::submit::{SubmitOutcome, submit};
 pub struct TerminalShell<C, E> {
     endpoint: String,
     config: ShellConfig,
+    persist_config: Option<PersistConfig>,
     marker: PhantomData<(C, E)>,
 }
 
@@ -35,8 +38,14 @@ impl<C, E> TerminalShell<C, E> {
         Self {
             endpoint: endpoint.into(),
             config,
+            persist_config: None,
             marker: PhantomData,
         }
+    }
+
+    pub fn with_persistence(mut self, config: PersistConfig) -> Self {
+        self.persist_config = Some(config);
+        self
     }
 }
 
@@ -55,23 +64,48 @@ where
             .build()?;
         let endpoint = self.endpoint.clone();
         let config = self.config.clone();
+        let persist_config = self.persist_config.clone();
 
         let result = runtime.block_on(async move {
-            connection.connect(&endpoint).await?;
-
-            let mut state = ShellState::new(&endpoint, config)?;
-            let banner = state.banner_text();
-            state.push_text(&banner)?;
-
-            let result = run_loop(&mut state, &mut engine, &mut connection).await;
-            let _ = state.reset_title();
-
-            let remaining = state.display.stream.finish();
-            if !remaining.is_empty() {
-                let _ = state.display.renderer.push_history(&remaining);
+            let persist = match persist_config {
+                Some(config) => match Persist::open(config).await {
+                    Ok(persist) => Some(persist),
+                    Err(error) => {
+                        tracing::error!(error = %error, "persistence disabled");
+                        None
+                    }
+                },
+                None => None,
+            };
+            if let Some(persist) = &persist {
+                connection
+                    .set_protocol_sink(Some(Arc::new(persist.clone()) as Arc<dyn ProtocolSink>));
             }
-            let _ = state.display.renderer.clear_live();
-            let _ = connection.close().await;
+
+            let result = async {
+                connection.connect(&endpoint).await?;
+
+                let mut state = ShellState::new(&endpoint, config)?;
+                let banner = state.banner_text();
+                state.push_text(&banner)?;
+
+                let result = run_loop(&mut state, &mut engine, &mut connection).await;
+                let _ = state.reset_title();
+
+                let remaining = state.display.stream.finish();
+                if !remaining.is_empty() {
+                    let _ = state.display.renderer.push_history(&remaining);
+                }
+                let _ = state.display.renderer.clear_live();
+                let _ = connection.close().await;
+
+                result
+            }
+            .await;
+
+            if let Some(persist) = persist {
+                persist.shutdown().await;
+            }
 
             result
         });

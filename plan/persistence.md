@@ -1,8 +1,8 @@
 # Persistence
 
-**Status:** accepted direction; logical-first
+**Status:** B-044 implemented; logical-first
 **Related:** `plan/backlog.md` B-044/B-045, `plan/seams.md`
-**Proposed crate:** `crates/halbarad-persist`
+**Crate:** `crates/halbarad-persist`
 
 ## Goal
 
@@ -14,7 +14,7 @@ wire capture is deferred.
 
 ### Now: `protocol_logical`
 
-- New `halbarad-persist` crate.
+- `halbarad-persist` crate.
 - `Persist` facade with a cheap cloneable handle.
 - SQLite via SeaORM and migrations.
 - One session per connection.
@@ -92,7 +92,7 @@ Initial `kind` values:
 
 ```text
 application_data, telnet_send, negotiation, subnegotiation, compression,
-echo, charset, gmcp_ready, gmcp_disabled, secret, error
+echo, charset, gmcp_ready, gmcp_disabled, command, secret, error
 ```
 
 `application_data` is decoded application bytes; `origin` is `server` for
@@ -162,7 +162,7 @@ RetentionConfig {
 - **Secrets:** redact client secret sends by default.
 - **Backpressure:** cap the queue at 64 MiB or 100k events, whichever comes
   first. On overflow, disable capture for the session and log.
-- **First slice:** storage plus query/read API.
+- **First slice:** storage, logical capture, retention, and SeaORM reads.
 - **Event shape:** one generic `protocol_events` table.
 - **Session lifecycle:** `sessions` table only; no mirrored lifecycle events.
   Normal/error close sets `ended_at` and `end_reason`; a crash leaves
@@ -202,9 +202,9 @@ RetentionConfig {
 
 ## Phases
 
-1. Crate, config, no-op facade, SeaORM setup, migrations, in-memory SQLite tests.
-2. Logical capture in the connection adapter plus session lifecycle.
-3. Query/read API.
+1. Crate, config, no-op facade, SeaORM setup, migrations, in-memory SQLite tests. Done.
+2. Logical capture in the connection adapter plus session lifecycle. Done.
+3. SeaORM read access. Done.
 4. Semantic/app event capture and analysis tables.
 5. Postgres backend.
 6. Optional `protocol_raw` capture and exact replay tooling.

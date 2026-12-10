@@ -54,9 +54,10 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-041 | GMCP `Comm.Channel` | done | P2 | B-028 | Advertises/decodes `Comm.Channel` and enables all advertised channels. `Comm.Channel.Text` is parsed but deliberately not rendered; a live duplicate-output check precedes any chat surface. See [GMCP dock plan](gmcp-dock.md#commchannel). |
 | B-042 | Architecture review follow-ups | done | P2 | — | AR-1, AR-4, AR-5, and AR-6 implemented; AR-2/AR-3 closed as documentation and boundary decisions. GMCP state is snapshotted, local commands and GMCP packages have shared registries, dock order is validated, Telnet options no longer cross into the shell, and the engine is documented as a Telnet session engine rather than a transport abstraction. No further code change is planned until a second transport or engine consumer lands. |
 | B-043 | Split shell state responsibilities | done | P2 | — | Iteration 3 complete: `chrome.rs`, `submit.rs`, `state/input.rs`, `state/display.rs`, `session/gmcp_session.rs`, and `session/prompt_policy.rs` extracted. `ShellState` and `SessionEngine` are now orchestration layers. See [architecture iteration 3](archive/architecture-iter3.md). |
-| B-044 | Persistence: logical protocol log | next | P1 | — | New `halbarad-persist` crate with SQLite/SeaORM, per-connection sessions, logical `protocol_events`, no-op capture, query/read API, and configurable retention (default 7 days/1 GiB). See [persistence plan](persistence.md). |
+| B-044 | Persistence: logical protocol log | done | P1 | — | `halbarad-persist` crate with SQLite/SeaORM, per-connection sessions, logical `protocol_events`, no-op capture, SeaORM reads, and configurable retention (default 7 days/1 GiB). See [persistence plan](persistence.md). |
 | B-045 | Persistence: raw protocol wire capture | deferred | P2 | B-044 | Opt-in socket-boundary raw bytes for exact wire replay and low-level protocol debugging; not part of the default capture path. |
 | B-046 | Structured outbound Telnet frames | queued | P2 | B-044 | Emit semantic outbound frames from `TelnetSession` instead of only encoded `Send` bytes, removing persistence re-parsing and improving protocol observability. |
+| B-047 | Persistence: logical replay CLI | queued | P2 | B-044 | Read a stored session and replay its logical event stream without a network connection; define comparison semantics first. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
@@ -73,9 +74,8 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 ## Near-term order
 
 1. B-007 engine continuation.
-2. B-044 logical protocol persistence.
-3. B-037/B-038 macros and configurable keymaps.
-4. B-039 reverse history search.
-5. B-006 extension layers when needed.
-6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+2. B-037/B-038 macros and configurable keymaps.
+3. B-039 reverse history search.
+4. B-006 extension layers when needed.
+5. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.

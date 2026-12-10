@@ -1,7 +1,11 @@
 use std::collections::VecDeque;
 use std::io;
+use std::sync::Arc;
 
 use crate::events::{ConnectionEvent, ServerLine, ServerPrompt};
+use crate::protocol::{
+    Origin, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason, SessionStart,
+};
 use crate::traits::{MudConnection, TerminalSize};
 use bytes::BytesMut;
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
@@ -10,6 +14,7 @@ use halbarad_telnet::session::{SessionConfig, TelnetSession};
 use halbarad_telnet::{
     CharacterEncoding, MccpEncoder, ServerLine as BufferServerLine, ServerOutputBuffer,
 };
+use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zeroize::Zeroize;
@@ -26,6 +31,9 @@ pub struct TelnetConnection {
     events: VecDeque<ConnectionEvent>,
     mccp3: Option<MccpEncoder>,
     encoding: CharacterEncoding,
+    sink: Option<Arc<dyn ProtocolSink>>,
+    session_id: Option<String>,
+    session_end_reason: SessionEndReason,
 }
 
 impl TelnetConnection {
@@ -38,6 +46,21 @@ impl TelnetConnection {
             events: VecDeque::new(),
             mccp3: None,
             encoding: CharacterEncoding::Utf8,
+            sink: None,
+            session_id: None,
+            session_end_reason: SessionEndReason::Normal,
+        }
+    }
+
+    fn record(&self, event: ProtocolEvent) {
+        if let (Some(sink), Some(session_id)) = (&self.sink, &self.session_id) {
+            sink.record(session_id, event);
+        }
+    }
+
+    fn end_captured_session(&mut self, reason: SessionEndReason) {
+        if let (Some(sink), Some(session_id)) = (&self.sink, self.session_id.take()) {
+            sink.end_session(&session_id, reason);
         }
     }
 
@@ -48,9 +71,16 @@ impl TelnetConnection {
                 "Telnet connection is not open",
             ));
         };
-        stream.write_all(bytes).await?;
-        stream.flush().await?;
-        Ok(())
+        let result = stream.write_all(bytes).await;
+        if result.is_err() {
+            self.session_end_reason = SessionEndReason::Error;
+            return result;
+        }
+        let result = stream.flush().await;
+        if result.is_err() {
+            self.session_end_reason = SessionEndReason::Error;
+        }
+        result
     }
 
     async fn write_outgoing(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -71,18 +101,53 @@ impl TelnetConnection {
         for event in events {
             match event {
                 TelnetEvent::Data(bytes) => self.push_data(&bytes),
-                TelnetEvent::Send(bytes) => self.write_outgoing(&bytes).await?,
-                TelnetEvent::Command(TelnetCommand::GoAhead) => {
-                    if let Some(prompt) = self.output.snapshot_prompt() {
-                        self.events
-                            .push_back(ConnectionEvent::ServerPrompt(ServerPrompt {
-                                text: prompt.text,
-                                generation: prompt.generation,
-                            }));
+                TelnetEvent::Send(bytes) => {
+                    self.record(
+                        ProtocolEvent::new(Origin::Client, ProtocolKind::TelnetSend)
+                            .with_payload(bytes.clone()),
+                    );
+                    self.write_outgoing(&bytes).await?;
+                }
+                TelnetEvent::Command(command) => {
+                    self.record(
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Command)
+                            .with_detail(json!({ "command": command.name() })),
+                    );
+                    if command == TelnetCommand::GoAhead {
+                        if let Some(prompt) = self.output.snapshot_prompt() {
+                            self.events
+                                .push_back(ConnectionEvent::ServerPrompt(ServerPrompt {
+                                    text: prompt.text,
+                                    generation: prompt.generation,
+                                }));
+                        }
+                        self.events.push_back(ConnectionEvent::Ready);
                     }
-                    self.events.push_back(ConnectionEvent::Ready);
+                }
+                TelnetEvent::Negotiation { command, option } => {
+                    self.record(
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Negotiation).with_detail(
+                            json!({
+                                "command": format!("{command:?}"),
+                                "option": option.name(),
+                                "option_byte": option.byte(),
+                            }),
+                        ),
+                    );
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
+                    let text = String::from_utf8_lossy(&payload).into_owned();
+                    let package = text.split_whitespace().next().unwrap_or("").to_owned();
+                    self.record(
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
+                            .with_payload(payload.clone())
+                            .with_detail(json!({
+                                "option": option.name(),
+                                "option_byte": option.byte(),
+                                "package": package,
+                                "text": text,
+                            })),
+                    );
                     if option == TelnetOption::Gmcp {
                         tracing::trace!(
                             direction = "in",
@@ -94,20 +159,42 @@ impl TelnetConnection {
                         .push_back(ConnectionEvent::Subnegotiation { option, payload });
                 }
                 TelnetEvent::EchoMode { enabled, sga } => {
+                    self.record(
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Echo)
+                            .with_detail(json!({ "enabled": enabled, "sga": sga })),
+                    );
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
                 }
                 TelnetEvent::GmcpReady => {
+                    self.record(ProtocolEvent::new(Origin::Server, ProtocolKind::GmcpReady));
                     self.events.push_back(ConnectionEvent::GmcpReady);
                 }
                 TelnetEvent::GmcpDisabled => {
+                    self.record(ProtocolEvent::new(
+                        Origin::Server,
+                        ProtocolKind::GmcpDisabled,
+                    ));
                     self.events.push_back(ConnectionEvent::GmcpDisabled);
                 }
                 TelnetEvent::Charset { encoding } => {
+                    self.record(
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Charset)
+                            .with_detail(json!({ "encoding": encoding.as_str() })),
+                    );
                     self.encoding = encoding;
                     self.events.push_back(ConnectionEvent::Charset(encoding));
                 }
                 TelnetEvent::Compression { enabled, option } => {
+                    self.record(
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Compression).with_detail(
+                            json!({
+                                "enabled": enabled,
+                                "option": option.name(),
+                                "option_byte": option.byte(),
+                            }),
+                        ),
+                    );
                     if option == halbarad_telnet::TelnetOption::Mccp3 {
                         self.mccp3 = enabled.then(MccpEncoder::new);
                     }
@@ -118,10 +205,13 @@ impl TelnetConnection {
                     )));
                 }
                 TelnetEvent::Error(error) => {
+                    self.record(
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Error)
+                            .with_detail(json!({ "message": error })),
+                    );
                     self.events
                         .push_back(ConnectionEvent::Status(format!("telnet error: {error}")));
                 }
-                TelnetEvent::Command(_) | TelnetEvent::Negotiation { .. } => {}
             }
         }
         Ok(())
@@ -130,6 +220,16 @@ impl TelnetConnection {
     fn push_data(&mut self, bytes: &[u8]) {
         let mut lines = Vec::<BufferServerLine>::new();
         let decoded = self.encoding.decode(bytes);
+        let (text, ansi) = strip_ansi(&String::from_utf8_lossy(&decoded));
+        self.record(
+            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+                .with_payload(bytes.to_vec())
+                .with_detail(json!({
+                    "text": text,
+                    "ansi": ansi,
+                    "encoding": self.encoding.as_str(),
+                })),
+        );
         self.output.feed(&decoded, &mut lines);
         for line in lines {
             self.events
@@ -150,8 +250,28 @@ impl TelnetConnection {
         }
     }
 
-    async fn send_wire(&mut self, line: &str) -> io::Result<()> {
+    async fn send_wire(&mut self, line: &str, secret: bool) -> io::Result<()> {
         let mut encoded = self.encoding.encode(line);
+        if secret {
+            self.record(
+                ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_detail(json!({
+                    "redacted": true,
+                    "bytes": encoded.len(),
+                    "channel": "line",
+                })),
+            );
+        } else {
+            let (text, ansi) = strip_ansi(line);
+            self.record(
+                ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
+                    .with_payload(encoded.clone())
+                    .with_detail(json!({
+                        "text": text,
+                        "ansi": ansi,
+                        "encoding": self.encoding.as_str(),
+                    })),
+            );
+        }
         let mut bytes = self.session.encode_client_data(&encoded);
         bytes.extend_from_slice(b"\r\n");
         encoded.zeroize();
@@ -181,9 +301,20 @@ impl MudConnection for TelnetConnection {
         self.input.clear();
         self.output.clear();
         self.events.clear();
+        self.session_end_reason = SessionEndReason::Normal;
+        self.session_id = self.sink.as_ref().and_then(|sink| {
+            sink.start_session(SessionStart {
+                endpoint: endpoint.to_owned(),
+                client_version: env!("CARGO_PKG_VERSION").to_owned(),
+            })
+        });
 
         let events = self.session.start();
-        self.handle_events(events).await?;
+        if let Err(error) = self.handle_events(events).await {
+            self.session_end_reason = SessionEndReason::Error;
+            self.end_captured_session(SessionEndReason::Error);
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -195,12 +326,12 @@ impl MudConnection for TelnetConnection {
         // makes any server text appended to the old prompt a fresh generation
         // instead of a same-generation prompt update.
         self.output.clear();
-        self.send_wire(line).await
+        self.send_wire(line, false).await
     }
 
     async fn send_secret(&mut self, line: &str) -> Result<(), Self::Error> {
         self.output.clear();
-        self.send_wire(line).await
+        self.send_wire(line, true).await
     }
 
     async fn send_gmcp(&mut self, message: &str) -> Result<(), Self::Error> {
@@ -209,6 +340,17 @@ impl MudConnection for TelnetConnection {
             return Ok(());
         }
         tracing::trace!(direction = "out", payload = %message, "gmcp payload");
+        let package = message.split_whitespace().next().unwrap_or("").to_owned();
+        self.record(
+            ProtocolEvent::new(Origin::Client, ProtocolKind::Subnegotiation)
+                .with_payload(message.as_bytes().to_vec())
+                .with_detail(json!({
+                    "option": TelnetOption::Gmcp.name(),
+                    "option_byte": TelnetOption::Gmcp.byte(),
+                    "package": package,
+                    "text": message,
+                })),
+        );
         let mut bytes = Vec::new();
         encode_subnegotiation(TelnetOption::Gmcp, message.as_bytes(), &mut bytes);
         let result = self.write_outgoing(&bytes).await;
@@ -218,6 +360,16 @@ impl MudConnection for TelnetConnection {
 
     async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
         let mut input = self.encoding.encode_bytes(bytes);
+        let (text, ansi) = strip_ansi(&String::from_utf8_lossy(&input));
+        self.record(
+            ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
+                .with_payload(input.clone())
+                .with_detail(json!({
+                    "text": text,
+                    "ansi": ansi,
+                    "encoding": self.encoding.as_str(),
+                })),
+        );
         let mut encoded = self.session.encode_client_data(&input);
         input.zeroize();
         let result = self.write_outgoing(&encoded).await;
@@ -255,7 +407,10 @@ impl MudConnection for TelnetConnection {
                     });
                 }
                 Ok(_) => {}
-                Err(_) => return None,
+                Err(_) => {
+                    self.session_end_reason = SessionEndReason::Error;
+                    return None;
+                }
             }
         }
     }
@@ -266,6 +421,7 @@ impl MudConnection for TelnetConnection {
     }
 
     async fn close(&mut self) -> Result<(), Self::Error> {
+        self.end_captured_session(self.session_end_reason);
         if let Some(mut stream) = self.stream.take() {
             let _ = stream.shutdown().await;
         }
@@ -275,6 +431,49 @@ impl MudConnection for TelnetConnection {
         self.events.clear();
         Ok(())
     }
+
+    fn set_protocol_sink(&mut self, sink: Option<Arc<dyn ProtocolSink>>) {
+        self.sink = sink;
+    }
+}
+
+fn strip_ansi(input: &str) -> (String, bool) {
+    let mut output = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    let mut ansi = false;
+
+    while let Some(ch) = chars.next() {
+        if ch != '\x1b' {
+            output.push(ch);
+            continue;
+        }
+        ansi = true;
+        match chars.next() {
+            Some('[') => {
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                while let Some(next) = chars.next() {
+                    if next == '\x07' {
+                        break;
+                    }
+                    if next == '\x1b' {
+                        if chars.peek() == Some(&'\\') {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            Some(_) | None => {}
+        }
+    }
+
+    (output, ansi)
 }
 
 #[cfg(test)]
@@ -476,5 +675,139 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(decoded.windows(7).any(|window| window == b"hello\r\n"));
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::protocol::{ProtocolEvent, ProtocolSink, SessionEndReason, SessionStart};
+
+    #[derive(Clone, Default)]
+    struct CaptureSink {
+        events: Arc<Mutex<Vec<(String, ProtocolEvent)>>>,
+        ended: Arc<Mutex<Vec<(String, SessionEndReason)>>>,
+    }
+
+    impl ProtocolSink for CaptureSink {
+        fn start_session(&self, _start: SessionStart) -> Option<String> {
+            Some("session".to_owned())
+        }
+
+        fn record(&self, session_id: &str, event: ProtocolEvent) {
+            self.events
+                .lock()
+                .unwrap()
+                .push((session_id.to_owned(), event));
+        }
+
+        fn end_session(&self, session_id: &str, reason: SessionEndReason) {
+            self.ended
+                .lock()
+                .unwrap()
+                .push((session_id.to_owned(), reason));
+        }
+    }
+
+    #[test]
+    fn strips_ansi_and_reports_presence() {
+        let (text, ansi) = strip_ansi("\x1b[31mred\x1b[0m\n");
+        assert_eq!(text, "red\n");
+        assert!(ansi);
+    }
+
+    #[test]
+    fn records_inbound_application_data() {
+        let sink = CaptureSink::default();
+        let mut connection = TelnetConnection::new();
+        connection.set_protocol_sink(Some(Arc::new(sink.clone())));
+        connection.session_id = Some("session".to_owned());
+
+        connection.push_data(b"\x1b[31mred\x1b[0m\n");
+
+        let events = sink.events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1.origin, Origin::Server);
+        assert_eq!(events[0].1.kind, ProtocolKind::ApplicationData);
+        assert_eq!(
+            events[0].1.payload.as_deref(),
+            Some(b"\x1b[31mred\x1b[0m\n".as_slice())
+        );
+        assert_eq!(events[0].1.detail.as_ref().unwrap()["text"], "red\n");
+        assert_eq!(events[0].1.detail.as_ref().unwrap()["ansi"], true);
+    }
+
+    #[tokio::test]
+    async fn records_outbound_telnet_frames_before_write() {
+        let sink = CaptureSink::default();
+        let mut connection = TelnetConnection::new();
+        connection.set_protocol_sink(Some(Arc::new(sink.clone())));
+        connection.session_id = Some("session".to_owned());
+
+        let _ = connection
+            .handle_events(vec![TelnetEvent::Send(vec![255, 251, 201])])
+            .await;
+
+        let events = sink.events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1.origin, Origin::Client);
+        assert_eq!(events[0].1.kind, ProtocolKind::TelnetSend);
+        assert_eq!(
+            events[0].1.payload.as_deref(),
+            Some([255, 251, 201].as_slice())
+        );
+    }
+
+    #[tokio::test]
+    async fn secret_send_records_redacted_marker() {
+        let sink = CaptureSink::default();
+        let mut connection = TelnetConnection::new();
+        connection.set_protocol_sink(Some(Arc::new(sink.clone())));
+        connection.session_id = Some("session".to_owned());
+
+        let _ = connection.send_wire("hunter2", true).await;
+
+        let events = sink.events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1.kind, ProtocolKind::Secret);
+        assert!(events[0].1.payload.is_none());
+        assert_eq!(events[0].1.detail.as_ref().unwrap()["redacted"], true);
+        assert_eq!(events[0].1.detail.as_ref().unwrap()["bytes"], 7);
+    }
+
+    #[tokio::test]
+    async fn close_preserves_error_end_reason() {
+        let sink = CaptureSink::default();
+        let mut connection = TelnetConnection::new();
+        connection.set_protocol_sink(Some(Arc::new(sink.clone())));
+        connection.session_id = Some("session".to_owned());
+        connection.session_end_reason = SessionEndReason::Error;
+
+        connection.close().await.unwrap();
+
+        let ended = sink.ended.lock().unwrap();
+        assert_eq!(
+            ended.as_slice(),
+            [("session".to_owned(), SessionEndReason::Error)]
+        );
+    }
+
+    #[tokio::test]
+    async fn close_ends_captured_session() {
+        let sink = CaptureSink::default();
+        let mut connection = TelnetConnection::new();
+        connection.set_protocol_sink(Some(Arc::new(sink.clone())));
+        connection.session_id = Some("session".to_owned());
+
+        connection.close().await.unwrap();
+
+        let ended = sink.ended.lock().unwrap();
+        assert_eq!(
+            ended.as_slice(),
+            [("session".to_owned(), SessionEndReason::Normal)]
+        );
+        assert!(connection.session_id.is_none());
     }
 }
