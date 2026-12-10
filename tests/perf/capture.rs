@@ -1,0 +1,84 @@
+use std::alloc::System;
+use std::time::Instant;
+
+use halbarad_connection::telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetOption};
+use halbarad_connection::{
+    Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason,
+    SessionStart,
+};
+use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
+
+#[global_allocator]
+static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+
+const EVENTS: usize = 100_000;
+
+struct DiscardSink;
+
+impl ProtocolSink for DiscardSink {
+    fn start_session(&self, _start: SessionStart) -> Option<String> {
+        Some("bench".to_owned())
+    }
+
+    fn record(&self, _session_id: &str, _event: ProtocolEvent) {}
+
+    fn end_session(&self, _session_id: &str, _reason: SessionEndReason) {}
+}
+
+fn application() -> ProtocolEvent {
+    ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+        .with_payload(b"\x1b[31mA dark room with a narrow passage.\x1b[0m\r\n".to_vec())
+        .with_detail(ProtocolDetail::ApplicationData {
+            encoding: CharacterEncoding::Utf8,
+        })
+}
+
+fn telnet_send() -> ProtocolEvent {
+    ProtocolEvent::new(Origin::Client, ProtocolKind::TelnetSend)
+        .with_payload(vec![255, 251, 201])
+        .with_frames(vec![OutboundFrame::Negotiation {
+            command: Negotiation::Will,
+            option: TelnetOption::Gmcp,
+        }])
+}
+
+fn subnegotiation() -> ProtocolEvent {
+    ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
+        .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
+        .with_detail(ProtocolDetail::Subnegotiation {
+            option: TelnetOption::Gmcp,
+        })
+}
+
+fn secret() -> ProtocolEvent {
+    ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_detail(ProtocolDetail::Secret {
+        bytes: 12,
+        channel: "line",
+    })
+}
+
+fn measure(name: &str, sink: &DiscardSink, build: fn() -> ProtocolEvent) {
+    let region = Region::new(GLOBAL);
+    let started = Instant::now();
+    for _ in 0..EVENTS {
+        sink.record("bench", build());
+    }
+    let elapsed = started.elapsed();
+    let stats = region.change();
+    println!(
+        "capture_{name}: events={EVENTS} ns_per_event={} allocations_per_event={:.2} bytes_per_event={:.2}",
+        elapsed.as_nanos() / EVENTS as u128,
+        stats.allocations as f64 / EVENTS as f64,
+        stats.bytes_allocated as f64 / EVENTS as f64,
+    );
+}
+
+#[test]
+#[ignore = "manual capture allocation measurement"]
+fn measures_capture_allocations() {
+    let sink = DiscardSink;
+    measure("application", &sink, application);
+    measure("telnet_send", &sink, telnet_send);
+    measure("subnegotiation", &sink, subnegotiation);
+    measure("secret", &sink, secret);
+}

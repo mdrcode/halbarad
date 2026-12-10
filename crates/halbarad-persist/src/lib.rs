@@ -15,7 +15,7 @@ mod writer;
 pub use config::{CaptureConfig, PersistConfig, QueueConfig, RetentionConfig};
 pub use entities::{protocol_logical, sessions};
 pub use migration::Migrator;
-pub use persist::Persist;
+pub use persist::{Persist, PersistStats};
 
 #[cfg(test)]
 mod tests {
@@ -143,6 +143,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stats_track_enqueued_and_written_commands() {
+        let persist = Persist::open(config()).await.unwrap();
+        let id = start(&persist);
+        persist.record(
+            &id,
+            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+                .with_payload(b"hello".to_vec()),
+        );
+        persist.end_session(&id, SessionEndReason::Normal);
+        persist.flush().await;
+
+        let stats = persist.stats();
+        assert!(stats.enabled);
+        assert!(stats.ready);
+        assert!(!stats.disabled);
+        assert_eq!(stats.enqueued, 3);
+        assert_eq!(stats.written, 3);
+        assert_eq!(stats.dropped, 0);
+        assert_eq!(stats.queued, 0);
+        assert_eq!(stats.queued_bytes, 0);
+        persist.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn overflow_disables_capture_without_blocking() {
         let persist = Persist::open(PersistConfig {
             queue: QueueConfig {
@@ -160,6 +184,7 @@ mod tests {
                 .with_payload(vec![b'x'; 1024]),
         );
         assert!(persist.is_disabled());
+        assert!(persist.stats().dropped > 0);
         persist.shutdown().await;
     }
 

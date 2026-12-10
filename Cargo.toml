@@ -17,6 +17,7 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+stats_alloc = "0.1"
 termlens = "0.11"
 tokio = { version = "1", features = ["rt", "macros"] }
 

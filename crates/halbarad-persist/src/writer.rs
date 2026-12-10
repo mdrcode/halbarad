@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use halbarad_connection::{ProtocolDetail, ProtocolEvent, SessionEndReason, SessionStart};
 use halbarad_telnet::OutboundFrame;
@@ -36,6 +36,10 @@ pub(crate) enum Command {
 }
 
 impl Command {
+    fn counted(&self) -> bool {
+        !matches!(self, Self::Flush { .. } | Self::Shutdown)
+    }
+
     fn size(&self) -> usize {
         match self {
             Self::Start { .. } => 256,
@@ -53,6 +57,10 @@ pub(crate) struct Shared {
     pub db: Mutex<Option<DatabaseConnection>>,
     pub tx: mpsc::Sender<Command>,
     pub queued_bytes: AtomicUsize,
+    pub queued_commands: AtomicUsize,
+    pub enqueued: AtomicU64,
+    pub written: AtomicU64,
+    pub dropped: AtomicU64,
     pub disabled: AtomicBool,
     pub ready: AtomicBool,
     pub ready_notify: Notify,
@@ -69,20 +77,25 @@ impl Shared {
         }
         let size = command.size();
         if size > self.queue.max_bytes {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
             self.disable("event exceeds queue byte cap");
             return false;
         }
         let previous = self.queued_bytes.fetch_add(size, Ordering::Relaxed);
         if previous.saturating_add(size) > self.queue.max_bytes {
             self.queued_bytes.fetch_sub(size, Ordering::Relaxed);
+            self.dropped.fetch_add(1, Ordering::Relaxed);
             self.disable("queue byte cap reached");
             return false;
         }
         if let Err(error) = self.tx.try_send(command) {
             self.queued_bytes.fetch_sub(size, Ordering::Relaxed);
+            self.dropped.fetch_add(1, Ordering::Relaxed);
             self.disable(&format!("queue rejected event: {error}"));
             return false;
         }
+        self.enqueued.fetch_add(1, Ordering::Relaxed);
+        self.queued_commands.fetch_add(1, Ordering::Relaxed);
         true
     }
 
@@ -121,9 +134,12 @@ pub(crate) async fn run(
             }
         }
         for command in &batch {
-            shared
-                .queued_bytes
-                .fetch_sub(command.size(), Ordering::Relaxed);
+            if command.counted() {
+                shared
+                    .queued_bytes
+                    .fetch_sub(command.size(), Ordering::Relaxed);
+                shared.queued_commands.fetch_sub(1, Ordering::Relaxed);
+            }
         }
         let mut acks = Vec::new();
         for command in &mut batch {
@@ -136,10 +152,12 @@ pub(crate) async fn run(
         let shutdown = batch
             .iter()
             .any(|command| matches!(command, Command::Shutdown));
+        let written = batch.iter().filter(|command| command.counted()).count() as u64;
         if let Err(error) = write_batch(&db, &mut seqs, batch).await {
             shared.disable(&format!("database write failed: {error}"));
             break;
         }
+        shared.written.fetch_add(written, Ordering::Relaxed);
         for ack in acks {
             let _ = ack.send(());
         }

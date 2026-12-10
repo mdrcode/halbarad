@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,6 +15,19 @@ use crate::config::{PersistConfig, database_path};
 use crate::migration::Migrator;
 use crate::retention;
 use crate::writer::{self, Command, Shared};
+
+/// Read-only persistence counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PersistStats {
+    pub enabled: bool,
+    pub ready: bool,
+    pub disabled: bool,
+    pub enqueued: u64,
+    pub written: u64,
+    pub dropped: u64,
+    pub queued: usize,
+    pub queued_bytes: usize,
+}
 
 /// Cheap cloneable persistence handle.
 #[derive(Clone)]
@@ -52,6 +65,10 @@ impl Persist {
             db: Mutex::new(None),
             tx,
             queued_bytes: AtomicUsize::new(0),
+            queued_commands: AtomicUsize::new(0),
+            enqueued: AtomicU64::new(0),
+            written: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
             disabled: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             ready_notify: Notify::new(),
@@ -100,6 +117,22 @@ impl Persist {
         self.inner
             .as_ref()
             .is_some_and(|inner| inner.ready.load(Ordering::Acquire))
+    }
+
+    pub fn stats(&self) -> PersistStats {
+        let Some(inner) = &self.inner else {
+            return PersistStats::default();
+        };
+        PersistStats {
+            enabled: true,
+            ready: inner.ready.load(Ordering::Acquire),
+            disabled: inner.disabled.load(Ordering::Relaxed),
+            enqueued: inner.enqueued.load(Ordering::Relaxed),
+            written: inner.written.load(Ordering::Relaxed),
+            dropped: inner.dropped.load(Ordering::Relaxed),
+            queued: inner.queued_commands.load(Ordering::Relaxed),
+            queued_bytes: inner.queued_bytes.load(Ordering::Relaxed),
+        }
     }
 
     pub fn is_disabled(&self) -> bool {

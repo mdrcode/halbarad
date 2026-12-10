@@ -248,6 +248,30 @@ Five runs with the persistence worker on its own OS thread:
 The worker thread also owns migrations, prune, and the database connection.
 Prune is delayed 30 seconds after startup instead of running during open.
 
+## B-052 results
+
+Capture-only benchmark (`tests/perf/capture.rs`), 100k events, no database:
+
+| Event | ns/event | Allocations/event | Bytes/event |
+|---|---:|---:|---:|
+| application data + ANSI | 26–80 | 1.00 | 45–46 |
+| `telnet_send` + frame | 46–97 | 2.00 | 35–43 |
+| subnegotiation | 23–43 | 1.00 | 32–33 |
+| secret marker | 2–4 | 0.00 | 0–1 |
+
+Frame timing under a 1 ms synthetic line flood (`tests/perf/pty.rs`), three
+runs:
+
+| Mode | p50 | p95 | p99 |
+|---|---:|---:|---:|
+| persistence on | 272–459 µs | 716–924 µs | 772–2041 µs |
+| persistence off | 211–229 µs | 439–465 µs | 510–606 µs |
+
+Persistence adds measurable frame-time tail latency under a synthetic flood,
+but the UI remains sub-millisecond at p50 in these runs. A later all-perf run
+measured on p50 184 µs / p99 468 µs and off p50 190 µs / p99 371 µs, so the
+synthetic flood is noisy. This is the load case to watch in future changes.
+
 ## Measurement plan
 
 Before and after B-050/B-051:

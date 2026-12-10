@@ -47,3 +47,95 @@ fn measures_keypress_to_render_timing() -> termlens::Result<()> {
     assert!(terminal.wait_exit()?.success());
     Ok(())
 }
+
+#[test]
+#[ignore = "manual persistence frame timing measurement"]
+fn measures_frame_timing_under_persistence_load() -> termlens::Result<()> {
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn run(enabled: bool) -> termlens::Result<Vec<Duration>> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = stop.clone();
+        let server = thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else {
+                return;
+            };
+            let mut sequence = 0u64;
+            while !server_stop.load(Ordering::Relaxed) {
+                if writeln!(socket, "\x1b[32mforest line {sequence}\x1b[0m\r").is_err() {
+                    break;
+                }
+                sequence += 1;
+                thread::sleep(Duration::from_millis(1));
+            }
+        });
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db: PathBuf =
+            std::env::temp_dir().join(format!("halbarad-perf-{}-{unique}.db", std::process::id()));
+        let mut builder = Terminal::builder()
+            .size(80, 24)
+            .env("TERM", "xterm-256color")
+            .env("HALBARAD_DB", &db)
+            .env("HALBARAD_PERSIST", if enabled { "1" } else { "0" })
+            .timeout(Duration::from_secs(10))
+            .arg(address.to_string());
+        if !enabled {
+            builder = builder.env("HALBARAD_PERSIST", "0");
+        }
+        let mut terminal = builder.spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+        terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+        terminal.wait_until(|screen| screen.row_text(20).contains('\u{276f}'))?;
+
+        let mut samples = Vec::new();
+        for _ in 0..30 {
+            let started = Instant::now();
+            terminal.send_str("x")?;
+            terminal.wait_until(|screen| screen.row_text(20).contains('x'))?;
+            samples.push(started.elapsed());
+            terminal.send(Key::Backspace)?;
+            terminal.wait_until(|screen| !screen.row_text(20).contains('x'))?;
+        }
+
+        terminal.send(Key::Ctrl('c'))?;
+        assert!(terminal.wait_exit()?.success());
+        stop.store(true, Ordering::Relaxed);
+        let _ = server.join();
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", db.display()));
+        }
+        Ok(samples)
+    }
+
+    fn report(name: &str, mut samples: Vec<Duration>) {
+        samples.sort_unstable();
+        let n = samples.len();
+        let percentile = |q: f64| {
+            let rank = ((n as f64 * q).ceil() as usize).saturating_sub(1);
+            samples[rank.min(n - 1)]
+        };
+        println!(
+            "frame_timing_{name}: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
+            percentile(0.50).as_micros(),
+            percentile(0.95).as_micros(),
+            percentile(0.99).as_micros(),
+            samples[n - 1].as_micros(),
+        );
+    }
+
+    report("persistence_on", run(true)?);
+    report("persistence_off", run(false)?);
+    Ok(())
+}

@@ -43,6 +43,18 @@ Persistence capture/writer throughput lives in `tests/perf/persist.rs`:
 cargo test --release --test perf measures_persistence_throughput -- --ignored --nocapture
 ```
 
+Capture-only allocation/timing:
+
+```sh
+cargo test --release --test perf measures_capture_allocations -- --ignored --nocapture
+```
+
+Persistence-load frame timing:
+
+```sh
+cargo test --release --test perf measures_frame_timing_under_persistence_load -- --ignored --nocapture
+```
+
 It reports `keypress_to_render` with `p50_duration_us`, `p95_duration_us`,
 `p99_duration_us`, and `max_duration_us`.
 

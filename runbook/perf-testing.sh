@@ -50,6 +50,16 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_persistence_throu
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^events:/p;/^enqueue:/p;/^drain:/p;/^total:/p;/^throughput:/p'
 
+echo "== capture allocations ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_capture_allocations \
+    -- --ignored --nocapture 2>&1 \
+    | sed -n '/^capture_/p'
+
+echo "== frame load ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_frame_timing_under_persistence_load \
+    -- --ignored --nocapture 2>&1 \
+    | sed -n '/^frame_timing_/p'
+
 echo "== trace ($PROFILE) =="
 rm -f "$LOG"
 tmux -L "$SOCK" new-session -d -s "$SESSION" -x 100 -y 30 \
