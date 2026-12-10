@@ -121,6 +121,12 @@ parsing fails, the raw frame is retained and `parse_error` is recorded.
 - `protocol_raw` is deferred and off.
 - Secret sends are redacted by default; raw secret capture requires explicit
   opt-in when `protocol_raw` lands.
+- Env vars plus defaults for B-044; config file later.
+- `HALBARAD_DB` overrides the database path; `HALBARAD_PERSIST=0` disables
+  persistence.
+- Default database lives in the platform data directory.
+- Create the data directory with mode `0700` and the database with `0600` on
+  Unix.
 
 ## Retention
 
@@ -178,6 +184,11 @@ RetentionConfig {
 - **Retention:** per-session size accounting; keep the newest completed session
   unconditionally; defaults are 7 days and 1 GiB.
 - **Raw wire:** deferred as B-045.
+- **Config:** env vars plus `PersistConfig` defaults; config file later.
+- **Database path:** platform data directory, `HALBARAD_DB` override.
+- **Permissions:** data directory `0700`, database `0600` on Unix.
+- **Read API:** raw SQL only for B-044; the schema is the public read contract.
+- **Replay:** deferred; storage and raw reads first.
 
 ## Phases
 
@@ -190,13 +201,8 @@ RetentionConfig {
 
 ## Open questions
 
-### Runtime and operations
-
-- Config source, database path, and file permissions.
-
 ### API and replay
 
-- Query/read API shape and pagination.
-- Logical replay semantics and when to add a replay CLI.
-- Postgres compatibility and migration strategy.
+- Exact raw SQL API shape and result row type.
+- Postgres compatibility and migration strategy under a raw-SQL read contract.
 - Test strategy for in-memory SQLite, redaction, ordering, and retention.
