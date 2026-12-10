@@ -8,21 +8,21 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
 use crate::config::QueueConfig;
-use crate::entities::{protocol_events, sessions};
+use crate::entities::{protocol_logical, sessions};
 use crate::util::now_micros;
 
 pub(crate) enum Command {
     Start {
-        id: String,
+        uuid: String,
         start: SessionStart,
         capture: String,
     },
     Event {
-        session_id: String,
+        session_uuid: String,
         event: ProtocolEvent,
     },
     End {
-        session_id: String,
+        session_uuid: String,
         reason: SessionEndReason,
     },
     Shutdown,
@@ -92,7 +92,7 @@ pub(crate) async fn run(
     mut rx: mpsc::Receiver<Command>,
     shared: std::sync::Arc<Shared>,
 ) {
-    let mut seqs = HashMap::new();
+    let mut seqs: HashMap<String, (i64, i64)> = HashMap::new();
     loop {
         let Some(first) = rx.recv().await else {
             break;
@@ -125,32 +125,40 @@ pub(crate) async fn run(
 
 async fn write_batch(
     db: &DatabaseConnection,
-    seqs: &mut HashMap<String, i64>,
+    seqs: &mut HashMap<String, (i64, i64)>,
     batch: Vec<Command>,
 ) -> Result<(), DbErr> {
     let mut next_seqs = std::mem::take(seqs);
     let result = db
-        .transaction::<_, HashMap<String, i64>, DbErr>(move |txn| {
+        .transaction::<_, HashMap<String, (i64, i64)>, DbErr>(move |txn| {
             Box::pin(async move {
                 for command in batch {
                     match command {
-                        Command::Start { id, start, capture } => {
-                            sessions::ActiveModel {
-                                id: Set(id.clone()),
+                        Command::Start {
+                            uuid,
+                            start,
+                            capture,
+                        } => {
+                            let session = sessions::ActiveModel {
+                                uuid: Set(uuid.clone()),
                                 started_at: Set(now_micros()),
                                 ended_at: Set(None),
                                 end_reason: Set(None),
                                 endpoint: Set(start.endpoint),
                                 client_version: Set(start.client_version),
                                 capture: Set(capture),
+                                ..Default::default()
                             }
                             .insert(txn)
                             .await?;
-                            next_seqs.insert(id, 0);
+                            next_seqs.insert(uuid, (session.id, 0));
                         }
-                        Command::Event { session_id, event } => {
-                            let Some(seq) = next_seqs.get_mut(&session_id) else {
-                                tracing::warn!(%session_id, "dropping event without session start");
+                        Command::Event {
+                            session_uuid,
+                            event,
+                        } => {
+                            let Some((session_id, seq)) = next_seqs.get_mut(&session_uuid) else {
+                                tracing::warn!(%session_uuid, "dropping event without session start");
                                 continue;
                             };
                             *seq += 1;
@@ -160,8 +168,8 @@ async fn write_batch(
                                 .map(|detail| serde_json::to_string(&detail))
                                 .transpose()
                                 .map_err(|error| DbErr::Custom(error.to_string()))?;
-                            protocol_events::ActiveModel {
-                                session_id: Set(session_id),
+                            protocol_logical::ActiveModel {
+                                session_id: Set(*session_id),
                                 seq: Set(*seq),
                                 origin: Set(event.origin.as_str().to_owned()),
                                 recorded_at: Set(now_micros()),
@@ -173,9 +181,16 @@ async fn write_batch(
                             .insert(txn)
                             .await?;
                         }
-                        Command::End { session_id, reason } => {
+                        Command::End {
+                            session_uuid,
+                            reason,
+                        } => {
+                            let Some((session_id, _)) = next_seqs.get(&session_uuid) else {
+                                tracing::warn!(%session_uuid, "dropping end without session start");
+                                continue;
+                            };
                             sessions::ActiveModel {
-                                id: Set(session_id),
+                                id: Set(*session_id),
                                 ended_at: Set(Some(now_micros())),
                                 end_reason: Set(Some(reason.as_str().to_owned())),
                                 ..Default::default()

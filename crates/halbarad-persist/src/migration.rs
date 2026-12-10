@@ -17,6 +17,7 @@ mod m20261209_000001_create_persistence_tables {
     enum Sessions {
         Table,
         Id,
+        Uuid,
         StartedAt,
         EndedAt,
         EndReason,
@@ -26,7 +27,7 @@ mod m20261209_000001_create_persistence_tables {
     }
 
     #[derive(DeriveIden)]
-    enum ProtocolEvents {
+    enum ProtocolLogical {
         Table,
         Id,
         SessionId,
@@ -51,9 +52,16 @@ mod m20261209_000001_create_persistence_tables {
                         .if_not_exists()
                         .col(
                             ColumnDef::new(Sessions::Id)
+                                .big_integer()
+                                .not_null()
+                                .auto_increment()
+                                .primary_key(),
+                        )
+                        .col(
+                            ColumnDef::new(Sessions::Uuid)
                                 .string()
                                 .not_null()
-                                .primary_key(),
+                                .unique_key(),
                         )
                         .col(ColumnDef::new(Sessions::StartedAt).big_integer().not_null())
                         .col(ColumnDef::new(Sessions::EndedAt).big_integer())
@@ -68,34 +76,38 @@ mod m20261209_000001_create_persistence_tables {
             manager
                 .create_table(
                     Table::create()
-                        .table(ProtocolEvents::Table)
+                        .table(ProtocolLogical::Table)
                         .if_not_exists()
                         .col(
-                            ColumnDef::new(ProtocolEvents::Id)
+                            ColumnDef::new(ProtocolLogical::Id)
                                 .big_integer()
                                 .not_null()
                                 .auto_increment()
                                 .primary_key(),
                         )
                         .col(
-                            ColumnDef::new(ProtocolEvents::SessionId)
-                                .string()
-                                .not_null(),
-                        )
-                        .col(ColumnDef::new(ProtocolEvents::Seq).big_integer().not_null())
-                        .col(ColumnDef::new(ProtocolEvents::Origin).string().not_null())
-                        .col(
-                            ColumnDef::new(ProtocolEvents::RecordedAt)
+                            ColumnDef::new(ProtocolLogical::SessionId)
                                 .big_integer()
                                 .not_null(),
                         )
-                        .col(ColumnDef::new(ProtocolEvents::Kind).string().not_null())
-                        .col(ColumnDef::new(ProtocolEvents::Payload).binary())
-                        .col(ColumnDef::new(ProtocolEvents::Detail).text())
+                        .col(
+                            ColumnDef::new(ProtocolLogical::Seq)
+                                .big_integer()
+                                .not_null(),
+                        )
+                        .col(ColumnDef::new(ProtocolLogical::Origin).string().not_null())
+                        .col(
+                            ColumnDef::new(ProtocolLogical::RecordedAt)
+                                .big_integer()
+                                .not_null(),
+                        )
+                        .col(ColumnDef::new(ProtocolLogical::Kind).string().not_null())
+                        .col(ColumnDef::new(ProtocolLogical::Payload).binary())
+                        .col(ColumnDef::new(ProtocolLogical::Detail).text())
                         .foreign_key(
                             ForeignKey::create()
-                                .name("fk_protocol_events_session")
-                                .from(ProtocolEvents::Table, ProtocolEvents::SessionId)
+                                .name("fk_protocol_logical_session")
+                                .from(ProtocolLogical::Table, ProtocolLogical::SessionId)
                                 .to(Sessions::Table, Sessions::Id)
                                 .on_delete(ForeignKeyAction::Cascade),
                         )
@@ -106,10 +118,10 @@ mod m20261209_000001_create_persistence_tables {
             manager
                 .create_index(
                     Index::create()
-                        .name("idx_protocol_events_session_seq")
-                        .table(ProtocolEvents::Table)
-                        .col(ProtocolEvents::SessionId)
-                        .col(ProtocolEvents::Seq)
+                        .name("idx_protocol_logical_session_seq")
+                        .table(ProtocolLogical::Table)
+                        .col(ProtocolLogical::SessionId)
+                        .col(ProtocolLogical::Seq)
                         .unique()
                         .to_owned(),
                 )
@@ -130,7 +142,7 @@ mod m20261209_000001_create_persistence_tables {
 
         async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
             manager
-                .drop_table(Table::drop().table(ProtocolEvents::Table).to_owned())
+                .drop_table(Table::drop().table(ProtocolLogical::Table).to_owned())
                 .await?;
             manager
                 .drop_table(Table::drop().table(Sessions::Table).to_owned())

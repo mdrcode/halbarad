@@ -13,7 +13,7 @@ mod util;
 mod writer;
 
 pub use config::{CaptureConfig, PersistConfig, QueueConfig, RetentionConfig};
-pub use entities::{protocol_events, sessions};
+pub use entities::{protocol_logical, sessions};
 pub use migration::Migrator;
 pub use persist::Persist;
 
@@ -63,9 +63,11 @@ mod tests {
         let db = persist.db().unwrap();
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].uuid, id);
         assert_eq!(sessions[0].end_reason.as_deref(), Some("normal"));
-        let events = protocol_events::Entity::find().all(&db).await.unwrap();
+        let events = protocol_logical::Entity::find().all(&db).await.unwrap();
         assert_eq!(events.len(), 1);
+        assert_eq!(events[0].session_id, sessions[0].id);
         assert_eq!(events[0].seq, 1);
         assert_eq!(events[0].kind, "application_data");
         assert_eq!(events[0].payload.as_deref(), Some(b"hello".as_slice()));
@@ -83,7 +85,7 @@ mod tests {
         persist.shutdown().await;
 
         let db = persist.db().unwrap();
-        let event = protocol_events::Entity::find()
+        let event = protocol_logical::Entity::find()
             .one(&db)
             .await
             .unwrap()
@@ -144,10 +146,10 @@ mod tests {
             .unwrap();
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].id, ids[2]);
-        let events = protocol_events::Entity::find().all(&db).await.unwrap();
+        assert_eq!(sessions[0].uuid, ids[2]);
+        let events = protocol_logical::Entity::find().all(&db).await.unwrap();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].session_id, ids[2]);
+        assert_eq!(events[0].session_id, sessions[0].id);
     }
 
     #[tokio::test]
@@ -171,7 +173,7 @@ mod tests {
             .unwrap();
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].id, second);
+        assert_eq!(sessions[0].uuid, second);
     }
 
     #[tokio::test]
@@ -304,7 +306,7 @@ mod end_to_end_tests {
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].end_reason.as_deref(), Some("normal"));
-        let events = protocol_events::Entity::find().all(&db).await.unwrap();
+        let events = protocol_logical::Entity::find().all(&db).await.unwrap();
         assert!(events.iter().any(|event| event.kind == "application_data"
             && event.payload.as_deref() == Some(b"hello\r\n")));
         assert!(events.iter().any(|event| event.kind == "telnet_send"));

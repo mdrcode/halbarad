@@ -112,7 +112,7 @@ impl ProtocolSink for Persist {
         let inner = self.inner.as_ref()?;
         let id = Uuid::now_v7().to_string();
         let command = Command::Start {
-            id: id.clone(),
+            uuid: id.clone(),
             start,
             capture: inner.capture.clone(),
         };
@@ -124,7 +124,7 @@ impl ProtocolSink for Persist {
             return;
         };
         inner.enqueue(Command::Event {
-            session_id: session_id.to_owned(),
+            session_uuid: session_id.to_owned(),
             event,
         });
     }
@@ -134,7 +134,7 @@ impl ProtocolSink for Persist {
             return;
         };
         inner.enqueue(Command::End {
-            session_id: session_id.to_owned(),
+            session_uuid: session_id.to_owned(),
             reason,
         });
     }

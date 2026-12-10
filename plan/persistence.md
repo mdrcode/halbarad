@@ -68,7 +68,8 @@ persist.db(); // SeaORM DatabaseConnection for callers
 
 ```text
 sessions                              -- client connection lifetime; shared by all datasets
-  id              TEXT PRIMARY KEY       -- UUIDv7
+  id              INTEGER PRIMARY KEY    -- internal row id
+  uuid            TEXT NOT NULL UNIQUE   -- UUIDv7 external identity
   started_at      INTEGER NOT NULL       -- unix microseconds
   ended_at        INTEGER
   end_reason      TEXT                   -- normal | error | NULL (unclean)
@@ -76,9 +77,9 @@ sessions                              -- client connection lifetime; shared by a
   client_version  TEXT NOT NULL
   capture         TEXT NOT NULL          -- JSON flags
 
-protocol_events
+protocol_logical
   id              INTEGER PRIMARY KEY
-  session_id      TEXT NOT NULL REFERENCES sessions(id)
+  session_id      INTEGER NOT NULL REFERENCES sessions(id)
   seq             INTEGER NOT NULL       -- per session, monotonic
   origin          TEXT NOT NULL          -- 'server' | 'client' | 'local'
   recorded_at     INTEGER NOT NULL       -- unix microseconds
@@ -163,11 +164,13 @@ RetentionConfig {
 - **Backpressure:** cap the queue at 64 MiB or 100k events, whichever comes
   first. On overflow, disable capture for the session and log.
 - **First slice:** storage, logical capture, retention, and SeaORM reads.
-- **Event shape:** one generic `protocol_events` table.
+- **Event shape:** one `protocol_logical` table; `protocol_raw` is a separate
+  future table.
 - **Session lifecycle:** `sessions` table only; no mirrored lifecycle events.
   Normal/error close sets `ended_at` and `end_reason`; a crash leaves
   `ended_at NULL`, which reads as unclean.
-- **Session IDs:** UUIDv7 text.
+- **Session IDs:** integer internal primary key plus a unique UUIDv7 `uuid`
+  external identity.
 - **Detail encoding:** per-kind JSON text in SQLite, JSONB-compatible for
   Postgres.
 - **`telnet_send`:** store frame bytes plus parsed frame metadata; parse in the

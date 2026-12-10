@@ -6,8 +6,10 @@ pub mod sessions {
     #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
     #[sea_orm(table_name = "sessions")]
     pub struct Model {
-        #[sea_orm(primary_key, auto_increment = false)]
-        pub id: String,
+        #[sea_orm(primary_key)]
+        pub id: i64,
+        #[sea_orm(unique)]
+        pub uuid: String,
         pub started_at: i64,
         pub ended_at: Option<i64>,
         pub end_reason: Option<String>,
@@ -18,28 +20,28 @@ pub mod sessions {
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {
-        #[sea_orm(has_many = "super::protocol_events::Entity")]
-        ProtocolEvents,
+        #[sea_orm(has_many = "super::protocol_logical::Entity")]
+        ProtocolLogical,
     }
 
-    impl Related<super::protocol_events::Entity> for Entity {
+    impl Related<super::protocol_logical::Entity> for Entity {
         fn to() -> RelationDef {
-            Relation::ProtocolEvents.def()
+            Relation::ProtocolLogical.def()
         }
     }
 
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-pub mod protocol_events {
+pub mod protocol_logical {
     use super::*;
 
     #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
-    #[sea_orm(table_name = "protocol_events")]
+    #[sea_orm(table_name = "protocol_logical")]
     pub struct Model {
         #[sea_orm(primary_key)]
         pub id: i64,
-        pub session_id: String,
+        pub session_id: i64,
         pub seq: i64,
         pub origin: String,
         pub recorded_at: i64,

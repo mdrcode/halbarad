@@ -8,7 +8,7 @@ use sea_orm::{
 use tracing::{info, warn};
 
 use crate::config::RetentionConfig;
-use crate::entities::{protocol_events, sessions};
+use crate::entities::{protocol_logical, sessions};
 use crate::util::now_micros;
 
 /// Prune whole completed sessions. The newest completed session always survives.
@@ -36,11 +36,11 @@ pub(crate) async fn prune(db: &DatabaseConnection, config: &RetentionConfig) -> 
         let too_old = session.ended_at.is_some_and(|ended| ended < cutoff);
         let fits = kept_bytes.saturating_add(size) <= config.max_bytes;
         if is_newest || (!deleting && !too_old && fits) {
-            keep.insert(session.id.clone());
+            keep.insert(session.id);
             kept_bytes = kept_bytes.saturating_add(size);
         } else {
             deleting = true;
-            delete.push(session.id.clone());
+            delete.push(session.id);
         }
     }
 
@@ -52,11 +52,11 @@ pub(crate) async fn prune(db: &DatabaseConnection, config: &RetentionConfig) -> 
     let transaction = db.transaction::<_, (), sea_orm::DbErr>(|txn| {
         Box::pin(async move {
             for id in &delete {
-                protocol_events::Entity::delete_many()
-                    .filter(protocol_events::Column::SessionId.eq(id))
+                protocol_logical::Entity::delete_many()
+                    .filter(protocol_logical::Column::SessionId.eq(*id))
                     .exec(txn)
                     .await?;
-                sessions::Entity::delete_by_id(id.clone()).exec(txn).await?;
+                sessions::Entity::delete_by_id(*id).exec(txn).await?;
             }
             Ok(())
         })
@@ -77,11 +77,11 @@ pub(crate) async fn prune(db: &DatabaseConnection, config: &RetentionConfig) -> 
 async fn session_sizes(
     db: &DatabaseConnection,
     sessions: &[sessions::Model],
-) -> Result<std::collections::HashMap<String, u64>> {
+) -> Result<std::collections::HashMap<i64, u64>> {
     let mut sizes = std::collections::HashMap::new();
     for session in sessions {
-        let events = protocol_events::Entity::find()
-            .filter(protocol_events::Column::SessionId.eq(&session.id))
+        let events = protocol_logical::Entity::find()
+            .filter(protocol_logical::Column::SessionId.eq(session.id))
             .all(db)
             .await?;
         let bytes = events.iter().fold(0u64, |total, event| {
@@ -100,7 +100,7 @@ async fn session_sizes(
                 )
         });
         let overhead = 512u64.saturating_add((events.len() as u64).saturating_mul(128));
-        sizes.insert(session.id.clone(), bytes.saturating_add(overhead));
+        sizes.insert(session.id, bytes.saturating_add(overhead));
     }
     Ok(sizes)
 }
