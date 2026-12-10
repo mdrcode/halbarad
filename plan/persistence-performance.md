@@ -233,6 +233,21 @@ Five runs with `insert_many` batches of up to 100 events:
 Batching removed the per-row statement overhead. Writer throughput improved
 roughly 8× over the post-B-050 path.
 
+## After B-049
+
+Five runs with the persistence worker on its own OS thread:
+
+| Metric | Range | After B-051 |
+|---|---:|---:|
+| Enqueue | 103–140 ns/event | 127–175 ns/event |
+| Enqueue batch | 5.2–7.0 ms | 6.4–8.8 ms |
+| Writer drain | 162–168 ms | 173–180 ms |
+| Total | 167–175 ms | 179–188 ms |
+| Throughput | 285k–300k events/s | 265k–279k events/s |
+
+The worker thread also owns migrations, prune, and the database connection.
+Prune is delayed 30 seconds after startup instead of running during open.
+
 ## Measurement plan
 
 Before and after B-050/B-051:

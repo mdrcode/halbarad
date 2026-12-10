@@ -68,7 +68,7 @@ where
 
         let result = runtime.block_on(async move {
             let persist = match persist_config {
-                Some(config) => match Persist::open(config).await {
+                Some(config) => match Persist::start(config) {
                     Ok(persist) => Some(persist),
                     Err(error) => {
                         tracing::error!(error = %error, "persistence disabled");

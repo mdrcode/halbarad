@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use halbarad_connection::{ProtocolDetail, ProtocolEvent, SessionEndReason, SessionStart};
@@ -8,7 +9,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde_json::{Value, json};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::config::QueueConfig;
 use crate::entities::{protocol_logical, sessions};
@@ -28,6 +29,9 @@ pub(crate) enum Command {
         session_uuid: String,
         reason: SessionEndReason,
     },
+    Flush {
+        ack: Option<oneshot::Sender<()>>,
+    },
     Shutdown,
 }
 
@@ -39,16 +43,20 @@ impl Command {
                 event.payload.as_ref().map_or(0, |payload| payload.len()) + 64
             }
             Self::End { .. } => 64,
+            Self::Flush { .. } => 8,
             Self::Shutdown => 8,
         }
     }
 }
 
 pub(crate) struct Shared {
-    pub db: DatabaseConnection,
+    pub db: Mutex<Option<DatabaseConnection>>,
     pub tx: mpsc::Sender<Command>,
     pub queued_bytes: AtomicUsize,
     pub disabled: AtomicBool,
+    pub ready: AtomicBool,
+    pub ready_notify: Notify,
+    pub open_error: Mutex<Option<String>>,
     pub done: Notify,
     pub queue: QueueConfig,
     pub capture: String,
@@ -83,6 +91,16 @@ impl Shared {
             tracing::error!(reason, "persistence disabled");
         }
     }
+
+    pub(crate) fn mark_ready(&self) {
+        self.ready.store(true, Ordering::Release);
+        self.ready_notify.notify_one();
+    }
+
+    pub(crate) fn mark_failed(&self, error: String) {
+        *self.open_error.lock().unwrap() = Some(error);
+        self.mark_ready();
+    }
 }
 
 pub(crate) async fn run(
@@ -107,12 +125,23 @@ pub(crate) async fn run(
                 .queued_bytes
                 .fetch_sub(command.size(), Ordering::Relaxed);
         }
+        let mut acks = Vec::new();
+        for command in &mut batch {
+            if let Command::Flush { ack } = command
+                && let Some(ack) = ack.take()
+            {
+                acks.push(ack);
+            }
+        }
         let shutdown = batch
             .iter()
             .any(|command| matches!(command, Command::Shutdown));
         if let Err(error) = write_batch(&db, &mut seqs, batch).await {
             shared.disable(&format!("database write failed: {error}"));
             break;
+        }
+        for ack in acks {
+            let _ = ack.send(());
         }
         if shutdown {
             break;
@@ -197,6 +226,7 @@ async fn write_batch(
                             .update(txn)
                             .await?;
                         }
+                        Command::Flush { .. } => {}
                         Command::Shutdown => {
                             flush_events(txn, &mut pending).await?;
                         }

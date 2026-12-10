@@ -1,12 +1,14 @@
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use halbarad_connection::{ProtocolEvent, ProtocolSink, SessionEndReason, SessionStart};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
-use tokio::sync::{Notify, mpsc};
+use tokio::runtime::Builder;
+use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::config::{PersistConfig, database_path};
@@ -20,26 +22,26 @@ pub struct Persist {
     inner: Option<Arc<Shared>>,
 }
 
+const PRUNE_DELAY: Duration = Duration::from_secs(30);
+
 impl Persist {
-    /// Open the database and start the background writer.
+    /// Open the database and wait for the worker to become ready.
     ///
-    /// Disabled configurations return a no-op handle. Database failures are
-    /// returned to the caller so it can decide whether to continue without
-    /// persistence.
+    /// Prefer [`Persist::start`] when startup must not block the caller.
     pub async fn open(config: PersistConfig) -> Result<Self> {
+        let persist = Self::start(config)?;
+        persist.wait_ready().await?;
+        Ok(persist)
+    }
+
+    /// Start the persistence worker without waiting for SQLite.
+    ///
+    /// Disabled configurations return a no-op handle. Capture commands are
+    /// queued while the worker opens the database and applies migrations.
+    pub fn start(config: PersistConfig) -> Result<Self> {
         if !config.is_capturing() {
             return Ok(Self { inner: None });
         }
-        ensure_parent(&config.database_url)?;
-        let mut options = ConnectOptions::new(config.database_url.clone());
-        options.max_connections(1);
-        let db = Database::connect(options)
-            .await
-            .with_context(|| format!("connect {}", config.database_url))?;
-        configure_db(&db).await?;
-        Migrator::up(&db, None).await?;
-        secure_database(&config.database_url);
-
         let capture = serde_json::json!({
             "protocol_logical": config.capture.protocol_logical,
             "protocol_raw": config.capture.protocol_raw,
@@ -47,46 +49,83 @@ impl Persist {
         .to_string();
         let (tx, rx) = mpsc::channel(config.queue.max_events.max(1));
         let shared = Arc::new(Shared {
-            db: db.clone(),
+            db: Mutex::new(None),
             tx,
             queued_bytes: AtomicUsize::new(0),
             disabled: AtomicBool::new(false),
+            ready: AtomicBool::new(false),
+            ready_notify: Notify::new(),
+            open_error: Mutex::new(None),
             done: Notify::new(),
             queue: config.queue.clone(),
             capture,
         });
-        tokio::spawn(writer::run(db.clone(), rx, shared.clone()));
-
-        if config.retention.prune_on_startup {
-            let retention = config.retention.clone();
-            tokio::spawn(async move {
-                if let Err(error) = retention::prune(&db, &retention).await {
-                    tracing::error!(error = %error, "persistence prune failed");
-                }
-            });
-        }
-
+        let worker = shared.clone();
+        std::thread::Builder::new()
+            .name("halbarad-persist".to_owned())
+            .spawn(move || run_worker(config, rx, worker))
+            .context("spawn persistence worker")?;
         Ok(Self {
             inner: Some(shared),
         })
     }
 
-    /// SeaORM connection for direct entity queries.
+    async fn wait_ready(&self) -> Result<()> {
+        let Some(inner) = &self.inner else {
+            return Ok(());
+        };
+        loop {
+            if let Some(error) = inner.open_error.lock().unwrap().clone() {
+                return Err(anyhow!(error));
+            }
+            if inner.ready.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            inner.ready_notify.notified().await;
+        }
+    }
+
+    /// SeaORM connection for direct entity queries, once the worker is ready.
     pub fn db(&self) -> Option<DatabaseConnection> {
-        self.inner.as_ref().map(|inner| inner.db.clone())
+        self.inner
+            .as_ref()
+            .and_then(|inner| inner.db.lock().unwrap().clone())
     }
 
     pub fn is_enabled(&self) -> bool {
         self.inner.is_some()
     }
 
+    pub fn is_ready(&self) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(|inner| inner.ready.load(Ordering::Acquire))
+    }
+
     pub fn is_disabled(&self) -> bool {
         self.inner
             .as_ref()
-            .is_some_and(|inner| inner.disabled.load(std::sync::atomic::Ordering::Relaxed))
+            .is_some_and(|inner| inner.disabled.load(Ordering::Relaxed))
     }
 
-    /// Drain queued writes and close the writer.
+    /// Wait until the worker has processed all commands queued so far.
+    pub async fn flush(&self) {
+        let Some(inner) = &self.inner else {
+            return;
+        };
+        let (ack, wait) = oneshot::channel();
+        if inner
+            .tx
+            .send(Command::Flush { ack: Some(ack) })
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let _ = wait.await;
+    }
+
+    /// Drain queued writes and close the worker.
     pub async fn shutdown(&self) {
         let Some(inner) = &self.inner else {
             return;
@@ -100,10 +139,11 @@ impl Persist {
 
     /// Run retention now. Useful for tests and manual maintenance.
     pub async fn prune_now(&self, config: &crate::RetentionConfig) -> Result<()> {
-        let Some(inner) = &self.inner else {
+        self.wait_ready().await?;
+        let Some(db) = self.db() else {
             return Ok(());
         };
-        retention::prune(&inner.db, config).await
+        retention::prune(&db, config).await
     }
 }
 
@@ -138,6 +178,55 @@ impl ProtocolSink for Persist {
             reason,
         });
     }
+}
+
+fn run_worker(config: PersistConfig, rx: mpsc::Receiver<Command>, shared: Arc<Shared>) {
+    let runtime = match Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            shared.mark_failed(format!("create persistence runtime: {error}"));
+            shared.done.notify_one();
+            return;
+        }
+    };
+    runtime.block_on(async move {
+        let db = match open_database(&config).await {
+            Ok(db) => db,
+            Err(error) => {
+                shared.mark_failed(format!("open persistence database: {error:#}"));
+                shared.done.notify_one();
+                return;
+            }
+        };
+        *shared.db.lock().unwrap() = Some(db.clone());
+        shared.mark_ready();
+
+        if config.retention.prune_on_startup {
+            let db = db.clone();
+            let retention = config.retention.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(PRUNE_DELAY).await;
+                if let Err(error) = retention::prune(&db, &retention).await {
+                    tracing::error!(error = %error, "persistence prune failed");
+                }
+            });
+        }
+
+        writer::run(db, rx, shared.clone()).await;
+    });
+}
+
+async fn open_database(config: &PersistConfig) -> Result<DatabaseConnection> {
+    ensure_parent(&config.database_url)?;
+    let mut options = ConnectOptions::new(config.database_url.clone());
+    options.max_connections(1);
+    let db = Database::connect(options)
+        .await
+        .with_context(|| format!("connect {}", config.database_url))?;
+    configure_db(&db).await?;
+    Migrator::up(&db, None).await?;
+    secure_database(&config.database_url);
+    Ok(db)
 }
 
 async fn configure_db(db: &DatabaseConnection) -> Result<()> {

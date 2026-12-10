@@ -183,6 +183,11 @@ RetentionConfig {
   needed later, add an `app_runs` table and link sessions to it.
 - **SQLite:** one writer per process, WAL mode, `busy_timeout = 5s`.
 - **Database failure:** log, disable capture, keep the MUD session alive.
+- **Worker isolation:** `Persist::start` spawns a dedicated OS thread with its
+  own current-thread runtime. Migrations, writer, and prune run there.
+  `Persist::open` waits for readiness; `Persist::start` does not.
+- **Maintenance:** startup prune is delayed 30 seconds. `Persist::flush` waits
+  for queued writes; `is_ready` exposes worker readiness.
 - **Retention:** age plus session count; keep the newest completed session
   unconditionally; defaults are 7 days and 100 sessions.
 - **Raw wire:** deferred as B-045.

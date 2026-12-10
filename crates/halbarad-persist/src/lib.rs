@@ -61,7 +61,7 @@ mod tests {
                 }),
         );
         persist.end_session(&id, SessionEndReason::Normal);
-        persist.shutdown().await;
+        persist.flush().await;
 
         let db = persist.db().unwrap();
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
@@ -74,6 +74,7 @@ mod tests {
         assert_eq!(events[0].seq, 1);
         assert_eq!(events[0].kind, "application_data");
         assert_eq!(events[0].payload.as_deref(), Some(b"hello".as_slice()));
+        persist.shutdown().await;
     }
 
     #[tokio::test]
@@ -88,7 +89,7 @@ mod tests {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
-        persist.shutdown().await;
+        persist.flush().await;
 
         let db = persist.db().unwrap();
         let event = protocol_logical::Entity::find()
@@ -101,6 +102,7 @@ mod tests {
         assert_eq!(detail["text"], "red\n");
         assert_eq!(detail["ansi"], true);
         assert_eq!(detail["encoding"], "UTF-8");
+        persist.shutdown().await;
     }
 
     #[tokio::test]
@@ -116,7 +118,7 @@ mod tests {
                     option: halbarad_telnet::TelnetOption::Gmcp,
                 }]),
         );
-        persist.shutdown().await;
+        persist.flush().await;
 
         let db = persist.db().unwrap();
         let event = protocol_logical::Entity::find()
@@ -128,6 +130,16 @@ mod tests {
             serde_json::from_str(event.detail.as_deref().unwrap()).unwrap();
         assert_eq!(detail["frames"][0]["type"], "negotiation");
         assert_eq!(detail["frames"][0]["option"], "GMCP");
+        persist.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn start_returns_before_the_worker_is_ready() {
+        let persist = Persist::start(config()).unwrap();
+        persist.flush().await;
+        assert!(persist.is_ready());
+        assert!(persist.db().is_some());
+        persist.shutdown().await;
     }
 
     #[tokio::test]
@@ -165,7 +177,7 @@ mod tests {
             persist.end_session(&id, SessionEndReason::Normal);
             ids.push(id);
         }
-        persist.shutdown().await;
+        persist.flush().await;
 
         let db = persist.db().unwrap();
         persist
@@ -183,6 +195,7 @@ mod tests {
         let events = protocol_logical::Entity::find().all(&db).await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].session_id, sessions[0].id);
+        persist.shutdown().await;
     }
 
     #[tokio::test]
@@ -192,7 +205,7 @@ mod tests {
         persist.end_session(&first, SessionEndReason::Normal);
         let second = start(&persist);
         persist.end_session(&second, SessionEndReason::Normal);
-        persist.shutdown().await;
+        persist.flush().await;
 
         let db = persist.db().unwrap();
         persist
@@ -207,6 +220,7 @@ mod tests {
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].uuid, second);
+        persist.shutdown().await;
     }
 
     #[tokio::test]
@@ -218,7 +232,7 @@ mod tests {
             persist.end_session(&id, SessionEndReason::Normal);
             ids.push(id);
         }
-        persist.shutdown().await;
+        persist.flush().await;
 
         let db = persist.db().unwrap();
         persist
@@ -235,6 +249,7 @@ mod tests {
         assert_eq!(sessions.len(), 2);
         assert_eq!(sessions[0].uuid, ids[1]);
         assert_eq!(sessions[1].uuid, ids[2]);
+        persist.shutdown().await;
     }
 
     #[tokio::test]
@@ -261,6 +276,7 @@ mod file_tests {
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ConnectionTrait, EntityTrait, Statement};
+    use sea_orm_migration::MigratorTrait;
 
     use super::*;
 
@@ -291,7 +307,7 @@ mod file_tests {
                 .with_payload(b"hello".to_vec()),
         );
         persist.end_session(&id, SessionEndReason::Normal);
-        persist.shutdown().await;
+        persist.flush().await;
 
         assert!(path.exists());
         let db = persist.db().unwrap();
@@ -312,6 +328,7 @@ mod file_tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        persist.shutdown().await;
     }
 
     #[tokio::test]
@@ -340,7 +357,7 @@ mod file_tests {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
-        persist.shutdown().await;
+        persist.flush().await;
 
         let db = persist.db().unwrap();
         let event = protocol_logical::Entity::find()
@@ -350,6 +367,32 @@ mod file_tests {
             .unwrap();
         assert_eq!(event.payload.as_deref(), Some("café 日本語".as_bytes()));
         assert!(event.detail.unwrap().contains("café 日本語"));
+        persist.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn migrations_apply_and_rollback() {
+        let directory = tempfile::tempdir().unwrap();
+        let url = crate::config::database_url_for_path(&directory.path().join("migrations.db"));
+        let db = sea_orm::Database::connect(url).await.unwrap();
+        Migrator::up(&db, None).await.unwrap();
+        let sessions = db
+            .query_one(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+            ))
+            .await
+            .unwrap();
+        assert!(sessions.is_some());
+        Migrator::down(&db, None).await.unwrap();
+        let sessions = db
+            .query_one(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+            ))
+            .await
+            .unwrap();
+        assert!(sessions.is_none());
     }
 
     #[tokio::test]
@@ -413,7 +456,7 @@ mod end_to_end_tests {
             }
         }
         connection.close().await.unwrap();
-        persist.shutdown().await;
+        persist.flush().await;
         server.await.unwrap();
 
         assert!(saw_line);
@@ -425,5 +468,6 @@ mod end_to_end_tests {
         assert!(events.iter().any(|event| event.kind == "application_data"
             && event.payload.as_deref() == Some(b"hello\r\n")));
         assert!(events.iter().any(|event| event.kind == "telnet_send"));
+        persist.shutdown().await;
     }
 }
