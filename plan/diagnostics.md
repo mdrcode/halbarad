@@ -205,7 +205,8 @@ RetentionConfig {
   `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
 - **Maintenance:** completed sessions are pruned 30 seconds after startup.
   `Diagnostics::flush` waits for queued writes; `is_ready` exposes worker
-  readiness.
+  readiness. `flush` and `shutdown` are bounded by a 20-second sanity timeout
+  and log an error on timeout or worker failure.
 - **Retention:** age plus session count; keep the newest completed session
   unconditionally; defaults are 7 days and 100 sessions.
 - **Raw wire:** deferred as B-045.

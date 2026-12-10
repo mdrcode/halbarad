@@ -9,6 +9,7 @@ use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::timeout;
 
 use crate::config::{DiagnosticsConfig, database_path};
 use crate::migration::Migrator;
@@ -35,6 +36,7 @@ pub struct Diagnostics {
 }
 
 const PRUNE_DELAY: Duration = Duration::from_secs(30);
+const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(20);
 
 impl Diagnostics {
     /// Open the database and wait for the worker to become ready.
@@ -150,23 +152,38 @@ impl Diagnostics {
     }
 
     /// Wait until the worker has processed all commands queued so far.
+    ///
+    /// This is bounded so a stuck worker cannot hang the caller forever.
     pub async fn flush(&self) {
         let Some(queue) = &self.inner else {
             return;
         };
         let (ack, wait) = oneshot::channel();
-        if queue
-            .tx
-            .send(Command::Flush { ack: Some(ack) })
-            .await
-            .is_err()
-        {
-            return;
+        let result = timeout(DIAGNOSTICS_TIMEOUT, async {
+            queue
+                .tx
+                .send(Command::Flush { ack: Some(ack) })
+                .await
+                .map_err(|error| error.to_string())?;
+            wait.await.map_err(|error| error.to_string())?;
+            Ok::<(), String>(())
+        })
+        .await;
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::error!(%error, "diagnostics flush failed"),
+            Err(_) => {
+                tracing::error!(
+                    timeout = ?DIAGNOSTICS_TIMEOUT,
+                    "diagnostics flush timed out"
+                );
+            }
         }
-        let _ = wait.await;
     }
 
     /// Drain queued writes and close the worker.
+    ///
+    /// This is bounded so a stuck worker cannot hang shutdown forever.
     pub async fn shutdown(&self) {
         let Some(queue) = &self.inner else {
             return;
@@ -178,13 +195,30 @@ impl Diagnostics {
         if *done.borrow() {
             return;
         }
-        let _ = queue.tx.send(Command::Shutdown).await;
-        loop {
-            if *done.borrow() {
-                return;
+        let result = timeout(DIAGNOSTICS_TIMEOUT, async {
+            queue
+                .tx
+                .send(Command::Shutdown)
+                .await
+                .map_err(|error| error.to_string())?;
+            loop {
+                if *done.borrow() {
+                    return Ok::<(), String>(());
+                }
+                if done.changed().await.is_err() {
+                    return Err("diagnostics worker stopped".to_owned());
+                }
             }
-            if done.changed().await.is_err() {
-                return;
+        })
+        .await;
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::error!(%error, "diagnostics shutdown failed"),
+            Err(_) => {
+                tracing::error!(
+                    timeout = ?DIAGNOSTICS_TIMEOUT,
+                    "diagnostics shutdown timed out"
+                );
             }
         }
     }
