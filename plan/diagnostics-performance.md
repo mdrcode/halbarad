@@ -28,6 +28,8 @@ diagnostics overhead and stays on the connection thread.
 - `ProtocolLogicalJournal` implements `ProtocolEmitter`.
 - Events carry owned `Bytes` payloads and typed `ProtocolDetail`.
 - The connection does not build JSON, strip ANSI, or parse outbound frames.
+- Emission is lazy: the connection does not build a `ProtocolEvent` when no emitter
+  or session is attached.
 - The diagnostics worker owns SQLite, migrations, retention, and prune.
 - `Diagnostics::start` returns without waiting for SQLite.
 - `Diagnostics::open` waits for worker readiness.
