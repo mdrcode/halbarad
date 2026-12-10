@@ -31,7 +31,7 @@ pub mod protocol;
 pub mod session;
 
 pub use charset::CharsetMessage;
-pub use codec::{TelnetCodec, TelnetEvent};
+pub use codec::{OutboundFrame, TelnetCodec, TelnetEvent};
 pub use encoding::CharacterEncoding;
 pub use mccp::{MccpDecoder, MccpEncoder, MccpError};
 pub use prompt::{ServerLine, ServerOutputBuffer, ServerPromptSnapshot};

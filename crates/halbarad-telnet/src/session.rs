@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use super::TelnetCodec;
 use super::charset::{self, CharsetMessage};
-use super::codec::{TelnetEvent, encode_data, encode_negotiation, encode_subnegotiation};
+use super::codec::{
+    OutboundFrame, TelnetEvent, encode_data, encode_negotiation, encode_subnegotiation,
+};
 use super::encoding::CharacterEncoding;
 use super::extensions::naws::Naws;
 use super::extensions::ttype;
@@ -331,22 +333,31 @@ impl TelnetSession {
                 }
                 self.remote_enabled.insert(TelnetOption::Mccp3);
                 let mut bytes = Vec::new();
+                let mut frames = Vec::new();
                 if !self.remote_offered.contains(&TelnetOption::Mccp3) {
                     self.remote_offered.insert(TelnetOption::Mccp3);
+                    frames.push(OutboundFrame::Negotiation {
+                        command: Negotiation::Do,
+                        option: TelnetOption::Mccp3,
+                    });
                     encode_negotiation(Negotiation::Do, TelnetOption::Mccp3, &mut bytes);
                 }
                 if !self.outgoing_mccp3 {
                     self.outgoing_mccp3 = true;
+                    frames.push(OutboundFrame::Subnegotiation {
+                        option: TelnetOption::Mccp3,
+                        payload: Vec::new(),
+                    });
                     encode_subnegotiation(TelnetOption::Mccp3, &[], &mut bytes);
                     if !bytes.is_empty() {
-                        events.push(TelnetEvent::Send(bytes));
+                        events.push(TelnetEvent::Send { frames, bytes });
                     }
                     events.push(TelnetEvent::Compression {
                         enabled: true,
                         option: TelnetOption::Mccp3,
                     });
                 } else if !bytes.is_empty() {
-                    events.push(TelnetEvent::Send(bytes));
+                    events.push(TelnetEvent::Send { frames, bytes });
                 }
             }
             Negotiation::Wont => {
@@ -526,7 +537,10 @@ fn send_negotiation(command: Negotiation, option: TelnetOption, events: &mut Vec
     }
     let mut bytes = Vec::new();
     encode_negotiation(command, option, &mut bytes);
-    events.push(TelnetEvent::Send(bytes));
+    events.push(TelnetEvent::Send {
+        frames: vec![OutboundFrame::Negotiation { command, option }],
+        bytes,
+    });
 }
 
 fn send_subnegotiation(option: TelnetOption, payload: &[u8], events: &mut Vec<TelnetEvent>) {
@@ -539,7 +553,13 @@ fn send_subnegotiation(option: TelnetOption, payload: &[u8], events: &mut Vec<Te
     }
     let mut bytes = Vec::new();
     encode_subnegotiation(option, payload, &mut bytes);
-    events.push(TelnetEvent::Send(bytes));
+    events.push(TelnetEvent::Send {
+        frames: vec![OutboundFrame::Subnegotiation {
+            option,
+            payload: payload.to_vec(),
+        }],
+        bytes,
+    });
 }
 
 fn send_gmcp_handshake(registry: &gmcp::Registry, events: &mut Vec<TelnetEvent>) {
@@ -567,11 +587,22 @@ mod tests {
     fn sent_bytes(events: &[TelnetEvent]) -> Vec<u8> {
         let mut bytes = Vec::new();
         for event in events {
-            if let TelnetEvent::Send(payload) = event {
+            if let TelnetEvent::Send { bytes: payload, .. } = event {
                 bytes.extend_from_slice(payload);
             }
         }
         bytes
+    }
+
+    #[test]
+    fn outbound_sends_carry_structured_frames() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        let events = session.start();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            TelnetEvent::Send { frames, .. }
+                if frames.iter().any(|frame| matches!(frame, OutboundFrame::Negotiation { .. }))
+        )));
     }
 
     #[test]

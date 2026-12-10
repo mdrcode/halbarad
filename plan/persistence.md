@@ -107,13 +107,13 @@ no mirrored `session_start` / `session_end` events.
 - `application_data`: `{ "text": "...", "ansi": bool, "encoding": "UTF-8" }`.
   `text` is a decoded preview with ANSI/control sequences stripped; `payload`
   remains exact.
-- `telnet_send`: `{ "frames": [...] }` plus `parse_error` on failure.
+- `telnet_send`: `{ "frames": [...] }` from structured outbound frames.
 - `subnegotiation`: `{ "option": "...", "package": "...", "text": "..." }`.
 - `negotiation`: `{ "command": "...", "option": "..." }`.
 - `secret`: `{ "redacted": true, "bytes": N, "channel": "line" }`.
 
-`telnet_send` frame parsing happens in the background persistence writer. If
-parsing fails, the raw frame is retained and `parse_error` is recorded.
+`telnet_send` frames are emitted structurally by `TelnetSession`; the writer
+only serializes their metadata. The encoded bytes remain the payload.
 
 ## Configuration
 
@@ -171,8 +171,8 @@ RetentionConfig {
   external identity.
 - **Detail encoding:** per-kind JSON text in SQLite, JSONB-compatible for
   Postgres.
-- **`telnet_send`:** store frame bytes plus parsed frame metadata; parse in the
-  background writer, never the connection hot path.
+- **`telnet_send`:** store frame bytes plus structured outbound frame metadata
+  emitted by `TelnetSession`; no writer-side re-parsing.
 - **`application_data`:** store decoded logical bytes; `detail.text` is an
   ANSI-stripped preview.
 - **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`.

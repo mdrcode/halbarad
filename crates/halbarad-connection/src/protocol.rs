@@ -4,6 +4,7 @@
 //! records here. Persistence implements [`ProtocolSink`]; other observers can
 //! implement it without depending on the database layer.
 
+use halbarad_telnet::OutboundFrame;
 use serde_json::Value;
 
 /// Which side produced a protocol record.
@@ -66,6 +67,7 @@ pub struct ProtocolEvent {
     pub origin: Origin,
     pub kind: ProtocolKind,
     pub payload: Option<Vec<u8>>,
+    pub frames: Option<Vec<OutboundFrame>>,
     pub detail: Option<Value>,
 }
 
@@ -75,12 +77,18 @@ impl ProtocolEvent {
             origin,
             kind,
             payload: None,
+            frames: None,
             detail: None,
         }
     }
 
     pub fn with_payload(mut self, payload: impl Into<Vec<u8>>) -> Self {
         self.payload = Some(payload.into());
+        self
+    }
+
+    pub fn with_frames(mut self, frames: Vec<OutboundFrame>) -> Self {
+        self.frames = Some(frames);
         self
     }
 

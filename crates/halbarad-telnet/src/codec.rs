@@ -3,6 +3,22 @@ use super::protocol::{
     DO, DONT, IAC, Negotiation, SB, SE, TelnetCommand, TelnetOption, WILL, WONT,
 };
 
+/// A semantic outbound frame. The encoded bytes travel alongside it so the
+/// connection can write without re-decoding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutboundFrame {
+    Negotiation {
+        command: Negotiation,
+        option: TelnetOption,
+    },
+    Subnegotiation {
+        option: TelnetOption,
+        payload: Vec<u8>,
+    },
+    Command(TelnetCommand),
+    Data(Vec<u8>),
+}
+
 /// Events emitted by the Telnet codec or negotiation session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TelnetEvent {
@@ -32,8 +48,12 @@ pub enum TelnetEvent {
     GmcpDisabled,
     /// Protocol-level error surfaced by a session layer.
     Error(String),
-    /// Bytes the session wants written back to the peer.
-    Send(Vec<u8>),
+    /// Bytes the session wants written back to the peer, plus their semantic
+    /// frames when known.
+    Send {
+        frames: Vec<OutboundFrame>,
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

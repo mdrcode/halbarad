@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use halbarad_connection::{ProtocolEvent, ProtocolKind, SessionEndReason, SessionStart};
-use halbarad_telnet::codec::{TelnetCodec, TelnetEvent};
+use halbarad_connection::{ProtocolEvent, SessionEndReason, SessionStart};
+use halbarad_telnet::OutboundFrame;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DbErr, Set, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -214,16 +214,13 @@ async fn write_batch(
     }
 }
 
-fn enrich_event(event: ProtocolEvent) -> ProtocolEvent {
-    if event.kind != ProtocolKind::TelnetSend {
-        return event;
-    }
-    let Some(payload) = event.payload.as_deref() else {
+fn enrich_event(mut event: ProtocolEvent) -> ProtocolEvent {
+    let Some(frames) = event.frames.take() else {
         return event;
     };
     let mut detail = event.detail.unwrap_or_else(|| json!({}));
     if let Some(object) = detail.as_object_mut() {
-        object.insert("frames".to_owned(), parse_frames(payload));
+        object.insert("frames".to_owned(), frames_json(frames));
     }
     ProtocolEvent {
         detail: Some(detail),
@@ -231,44 +228,27 @@ fn enrich_event(event: ProtocolEvent) -> ProtocolEvent {
     }
 }
 
-fn parse_frames(bytes: &[u8]) -> Value {
-    let mut events = Vec::new();
-    TelnetCodec::new().feed(bytes, &mut events);
+fn frames_json(frames: Vec<OutboundFrame>) -> Value {
     Value::Array(
-        events
+        frames
             .into_iter()
-            .map(|event| match event {
-                TelnetEvent::Data(data) => json!({ "type": "data", "bytes": data.len() }),
-                TelnetEvent::Command(command) => {
+            .map(|frame| match frame {
+                OutboundFrame::Data(data) => json!({ "type": "data", "bytes": data.len() }),
+                OutboundFrame::Command(command) => {
                     json!({ "type": "command", "command": command.name() })
                 }
-                TelnetEvent::Negotiation { command, option } => json!({
+                OutboundFrame::Negotiation { command, option } => json!({
                     "type": "negotiation",
                     "command": format!("{command:?}"),
                     "option": option.name(),
                     "option_byte": option.byte(),
                 }),
-                TelnetEvent::Subnegotiation { option, payload } => json!({
+                OutboundFrame::Subnegotiation { option, payload } => json!({
                     "type": "subnegotiation",
                     "option": option.name(),
                     "option_byte": option.byte(),
                     "bytes": payload.len(),
                 }),
-                TelnetEvent::EchoMode { enabled, sga } => {
-                    json!({ "type": "echo", "enabled": enabled, "sga": sga })
-                }
-                TelnetEvent::Charset { encoding } => {
-                    json!({ "type": "charset", "encoding": encoding.as_str() })
-                }
-                TelnetEvent::Compression { enabled, option } => json!({
-                    "type": "compression",
-                    "enabled": enabled,
-                    "option": option.name(),
-                }),
-                TelnetEvent::GmcpReady => json!({ "type": "gmcp_ready" }),
-                TelnetEvent::GmcpDisabled => json!({ "type": "gmcp_disabled" }),
-                TelnetEvent::Error(error) => json!({ "type": "error", "message": error }),
-                TelnetEvent::Send(bytes) => json!({ "type": "send", "bytes": bytes.len() }),
             })
             .collect(),
     )

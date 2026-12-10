@@ -74,13 +74,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn parses_telnet_send_frames_in_writer() {
+    async fn stores_structured_telnet_send_frames() {
         let persist = Persist::open(config()).await.unwrap();
         let id = start(&persist);
         persist.record(
             &id,
             ProtocolEvent::new(Origin::Client, ProtocolKind::TelnetSend)
-                .with_payload(vec![255, 251, 201]),
+                .with_payload(vec![255, 251, 201])
+                .with_frames(vec![halbarad_telnet::OutboundFrame::Negotiation {
+                    command: halbarad_telnet::Negotiation::Will,
+                    option: halbarad_telnet::TelnetOption::Gmcp,
+                }]),
         );
         persist.shutdown().await;
 

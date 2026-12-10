@@ -101,10 +101,11 @@ impl TelnetConnection {
         for event in events {
             match event {
                 TelnetEvent::Data(bytes) => self.push_data(&bytes),
-                TelnetEvent::Send(bytes) => {
+                TelnetEvent::Send { frames, bytes } => {
                     self.record(
                         ProtocolEvent::new(Origin::Client, ProtocolKind::TelnetSend)
-                            .with_payload(bytes.clone()),
+                            .with_payload(bytes.clone())
+                            .with_frames(frames),
                     );
                     self.write_outgoing(&bytes).await?;
                 }
@@ -747,7 +748,13 @@ mod capture_tests {
         connection.session_id = Some("session".to_owned());
 
         let _ = connection
-            .handle_events(vec![TelnetEvent::Send(vec![255, 251, 201])])
+            .handle_events(vec![TelnetEvent::Send {
+                frames: vec![halbarad_telnet::OutboundFrame::Negotiation {
+                    command: halbarad_telnet::Negotiation::Will,
+                    option: TelnetOption::Gmcp,
+                }],
+                bytes: vec![255, 251, 201],
+            }])
             .await;
 
         let events = sink.events.lock().unwrap();
