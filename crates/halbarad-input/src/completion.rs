@@ -19,9 +19,9 @@ impl Completion {
     ///
     /// Local commands and history words are available from the first typed
     /// character, but candidate words shorter than three graphemes are ignored
-    /// so single-letter prefixes do not flood the list with tiny words. The
-    /// current token is excluded, duplicates are dropped, and the result is
-    /// capped.
+    /// so single-letter prefixes do not flood the list with tiny words. Matching
+    /// is case-insensitive, but candidate spelling is preserved. The current
+    /// token is excluded, duplicates are dropped, and the result is capped.
     pub fn from_sources<'a>(
         text: &str,
         cursor: usize,
@@ -60,18 +60,20 @@ impl Completion {
     }
 
     pub fn common_prefix(&self) -> String {
-        let mut candidates = self.candidates.iter();
-        let Some(first) = candidates.next() else {
+        let Some(first) = self.candidates.first() else {
             return String::new();
         };
         let mut prefix = String::new();
-        for (index, ch) in first.chars().enumerate() {
+        for (index, ch) in first.char_indices() {
+            let end = index + ch.len_utf8();
+            let candidate_prefix = &first[..end];
+            let lower = candidate_prefix.to_lowercase();
             if self
                 .candidates
                 .iter()
-                .all(|candidate| candidate.chars().nth(index) == Some(ch))
+                .all(|candidate| candidate.to_lowercase().starts_with(&lower))
             {
-                prefix.push(ch);
+                prefix = candidate_prefix.to_owned();
             } else {
                 break;
             }
@@ -114,12 +116,16 @@ fn collect_candidates<'a>(
     min_word_graphemes: usize,
     candidates: &mut Vec<String>,
 ) {
+    let token_lower = token.to_lowercase();
     for source in sources {
         for word in source.split_whitespace() {
+            let word_lower = word.to_lowercase();
             if word.graphemes(true).count() < min_word_graphemes
-                || word == token
-                || !word.starts_with(token)
-                || candidates.iter().any(|candidate| candidate == word)
+                || word_lower == token_lower
+                || !word_lower.starts_with(&token_lower)
+                || candidates
+                    .iter()
+                    .any(|candidate| candidate.to_lowercase() == word_lower)
             {
                 continue;
             }
@@ -196,6 +202,21 @@ mod tests {
         };
         assert_eq!(range, 4..6);
         assert_eq!(candidate, "hello");
+    }
+
+    #[test]
+    fn matches_case_insensitively_and_preserves_spelling() {
+        let mut completion =
+            Completion::from_sources("LOO", 3, [], ["Look", "look", "loot"]).unwrap();
+        assert_eq!(completion.candidates(), ["Look", "loot"]);
+        assert_eq!(completion.select_next(), (0..3, "Look".to_owned()));
+        assert!(Completion::from_sources("Look", 4, [], ["look"]).is_none());
+        assert_eq!(
+            Completion::from_sources("l", 1, [], ["Look", "Loot"])
+                .unwrap()
+                .common_prefix(),
+            "Loo"
+        );
     }
 
     #[test]
