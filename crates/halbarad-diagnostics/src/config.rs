@@ -1,23 +1,23 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Capture toggles. Raw wire capture is deferred.
+/// Protocol journal toggles. Raw wire journaling is deferred.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CaptureConfig {
-    pub protocol_logical: bool,
-    pub protocol_raw: bool,
+pub struct JournalConfig {
+    pub logical: bool,
+    pub raw: bool,
 }
 
-impl Default for CaptureConfig {
+impl Default for JournalConfig {
     fn default() -> Self {
         Self {
-            protocol_logical: true,
-            protocol_raw: false,
+            logical: true,
+            raw: false,
         }
     }
 }
 
-/// Bounded writer queue. Overflow disables capture for the session.
+/// Bounded writer queue. Overflow disables journaling for the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueConfig {
     pub max_bytes: usize,
@@ -53,36 +53,36 @@ impl Default for RetentionConfig {
     }
 }
 
-/// Persistence configuration.
+/// Diagnostics configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PersistConfig {
+pub struct DiagnosticsConfig {
     pub enabled: bool,
     pub database_url: String,
-    pub capture: CaptureConfig,
+    pub journal: JournalConfig,
     pub queue: QueueConfig,
     pub retention: RetentionConfig,
 }
 
-impl Default for PersistConfig {
+impl Default for DiagnosticsConfig {
     fn default() -> Self {
         Self {
             enabled: true,
             database_url: default_database_url(),
-            capture: CaptureConfig::default(),
+            journal: JournalConfig::default(),
             queue: QueueConfig::default(),
             retention: RetentionConfig::default(),
         }
     }
 }
 
-impl PersistConfig {
+impl DiagnosticsConfig {
     /// Build configuration from environment overrides.
     ///
-    /// `HALBARAD_PERSIST=0` disables persistence. `HALBARAD_DB` accepts either a
-    /// SQLite URL or a filesystem path.
+    /// `HALBARAD_DIAGNOSTICS=0` disables diagnostics. `HALBARAD_DB` accepts
+    /// either a SQLite URL or a filesystem path.
     pub fn from_env() -> Self {
         let mut config = Self::default();
-        if let Some(value) = std::env::var_os("HALBARAD_PERSIST") {
+        if let Some(value) = std::env::var_os("HALBARAD_DIAGNOSTICS") {
             let value = value.to_string_lossy();
             config.enabled = !matches!(value.trim(), "0" | "false" | "off" | "no");
         }
@@ -110,8 +110,8 @@ impl PersistConfig {
         }
     }
 
-    pub fn is_capturing(&self) -> bool {
-        self.enabled && self.capture.protocol_logical
+    pub fn is_journaling(&self) -> bool {
+        self.enabled && self.journal.logical
     }
 }
 
@@ -154,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_config_does_not_capture() {
-        assert!(!PersistConfig::disabled().is_capturing());
+    fn disabled_config_does_not_journal() {
+        assert!(!DiagnosticsConfig::disabled().is_journaling());
     }
 }

@@ -19,7 +19,7 @@ pub(crate) enum Command {
     Start {
         uuid: String,
         start: SessionStart,
-        capture: String,
+        journal: String,
     },
     Event {
         session_uuid: String,
@@ -67,7 +67,7 @@ pub(crate) struct Shared {
     pub open_error: Mutex<Option<String>>,
     pub done: Notify,
     pub queue: QueueConfig,
-    pub capture: String,
+    pub journal: String,
 }
 
 impl Shared {
@@ -101,7 +101,7 @@ impl Shared {
 
     pub(crate) fn disable(&self, reason: &str) {
         if !self.disabled.swap(true, Ordering::Relaxed) {
-            tracing::error!(reason, "persistence disabled");
+            tracing::error!(reason, "diagnostics disabled");
         }
     }
 
@@ -183,7 +183,7 @@ async fn write_batch(
                         Command::Start {
                             uuid,
                             start,
-                            capture,
+                            journal,
                         } => {
                             flush_events(txn, &mut pending).await?;
                             let session = sessions::ActiveModel {
@@ -193,7 +193,7 @@ async fn write_batch(
                                 end_reason: Set(None),
                                 endpoint: Set(start.endpoint),
                                 client_version: Set(start.client_version),
-                                capture: Set(capture),
+                                journal: Set(journal),
                                 ..Default::default()
                             }
                             .insert(txn)

@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use serial_test::serial;
 use termlens::{Key, Terminal};
 
 fn harness() -> termlens::Result<Terminal> {
@@ -11,6 +12,7 @@ fn harness() -> termlens::Result<Terminal> {
 }
 
 #[test]
+#[serial]
 #[ignore = "manual interaction timing measurement"]
 fn measures_keypress_to_render_timing() -> termlens::Result<()> {
     let mut terminal = harness()?;
@@ -49,8 +51,9 @@ fn measures_keypress_to_render_timing() -> termlens::Result<()> {
 }
 
 #[test]
-#[ignore = "manual persistence frame timing measurement"]
-fn measures_frame_timing_under_persistence_load() -> termlens::Result<()> {
+#[serial]
+#[ignore = "manual diagnostics frame timing measurement"]
+fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
     use std::io::Write;
     use std::net::TcpListener;
     use std::path::PathBuf;
@@ -88,11 +91,11 @@ fn measures_frame_timing_under_persistence_load() -> termlens::Result<()> {
             .size(80, 24)
             .env("TERM", "xterm-256color")
             .env("HALBARAD_DB", &db)
-            .env("HALBARAD_PERSIST", if enabled { "1" } else { "0" })
+            .env("HALBARAD_DIAGNOSTICS", if enabled { "1" } else { "0" })
             .timeout(Duration::from_secs(10))
             .arg(address.to_string());
         if !enabled {
-            builder = builder.env("HALBARAD_PERSIST", "0");
+            builder = builder.env("HALBARAD_DIAGNOSTICS", "0");
         }
         let mut terminal = builder.spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
@@ -135,7 +138,7 @@ fn measures_frame_timing_under_persistence_load() -> termlens::Result<()> {
         );
     }
 
-    report("persistence_on", run(true)?);
-    report("persistence_off", run(false)?);
+    report("diagnostics_on", run(true)?);
+    report("diagnostics_off", run(false)?);
     Ok(())
 }

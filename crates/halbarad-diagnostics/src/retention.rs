@@ -62,7 +62,7 @@ pub(crate) async fn prune(db: &DatabaseConnection, config: &RetentionConfig) -> 
     info!(
         deleted = count,
         kept = completed.len().saturating_sub(count),
-        "pruned persistence sessions"
+        "pruned diagnostics sessions"
     );
     Ok(())
 }

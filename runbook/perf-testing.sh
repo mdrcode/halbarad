@@ -45,18 +45,18 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_keypress_to_rende
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^keypress_to_render:/p'
 
-echo "== persistence ($PROFILE) =="
-cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_persistence_throughput \
+echo "== diagnostics ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_diagnostics_throughput \
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^events:/p;/^enqueue:/p;/^drain:/p;/^total:/p;/^throughput:/p'
 
-echo "== capture allocations ($PROFILE) =="
-cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_capture_allocations \
+echo "== emission allocations ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_emission_allocations \
     -- --ignored --nocapture 2>&1 \
-    | sed -n '/^capture_/p'
+    | sed -n '/^emission_/p'
 
 echo "== frame load ($PROFILE) =="
-cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_frame_timing_under_persistence_load \
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_frame_timing_under_diagnostics_load \
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^frame_timing_/p'
 

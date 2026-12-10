@@ -15,7 +15,7 @@ pub mod sessions {
         pub end_reason: Option<String>,
         pub endpoint: String,
         pub client_version: String,
-        pub capture: String,
+        pub journal: String,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

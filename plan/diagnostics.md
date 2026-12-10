@@ -1,36 +1,39 @@
-# Persistence
+# Diagnostics
 
-**Status:** B-044 implemented; logical-first
-**Related:** `plan/backlog.md` B-044/B-045, `plan/persistence-performance.md`, `plan/seams.md`
-**Crate:** `crates/halbarad-persist`
+**Status:** B-044 implemented; logical protocol journal
+**Related:** `plan/backlog.md` B-044/B-045, `plan/diagnostics-performance.md`, `plan/seams.md`
+**Crate:** `crates/halbarad-diagnostics`
 
 ## Goal
 
-Provide a local store for audit, debugging, analysis, and replay. The first
-capture mode is `protocol_logical`: a decoded protocol event stream. Exact raw
-wire capture is deferred.
+Provide a local diagnostic record of how Halbarad sessions and the application
+have behaved. The first journal is `ProtocolLogicalJournal`: a decoded protocol
+event stream. Exact raw wire journaling is deferred.
+
+This crate is for diagnostics, not general user-data persistence. Completion
+history, aliases, macros, and preferences belong in separate stores.
 
 ## Scope
 
-### Now: `protocol_logical`
+### Now: `ProtocolLogicalJournal`
 
-- `halbarad-persist` crate.
-- `Persist` facade with a cheap cloneable handle.
+- `halbarad-diagnostics` crate.
+- `Diagnostics` service with a cheap cloneable handle.
 - SQLite via SeaORM and migrations.
 - One session per connection.
 - Session metadata plus logical protocol events.
-- Background writer task; gameplay never waits on the database.
-- Query/read API; no replay CLI yet.
+- Background worker; gameplay never waits on the database.
+- SeaORM read access; no replay CLI yet.
 
-### Deferred: `protocol_raw`
+### Deferred: `ProtocolRawJournal`
 
 Exact socket-boundary bytes for wire-accurate replay and low-level protocol
-debugging. Kept as backlog B-045. It is a separate opt-in capture mode, not the
+debugging. Kept as backlog B-045. It is a separate opt-in journal, not the
 default storage foundation.
 
-## Logical capture boundary
+## Logical journal boundary
 
-Capture at the connection/protocol boundary:
+Emit at the connection/protocol boundary:
 
 - inbound `TelnetEvent`s after MCCP/Telnet decoding
 - outbound negotiation, subnegotiation, compression, echo, and charset events
@@ -41,28 +44,31 @@ Capture at the connection/protocol boundary:
 This preserves protocol semantics without promising exact compression bytes,
 IAC escaping, fragmentation, or wire replay.
 
-## Facade
+## Service
 
 ```rust
-let persist = Persist::open(PersistConfig {
+let diagnostics = Diagnostics::start(DiagnosticsConfig {
     database_url: "sqlite://halbarad.db".into(),
-    capture: CaptureConfig {
-        protocol_logical: true,
-        protocol_raw: false,
+    journal: JournalConfig {
+        logical: true,
+        raw: false,
     },
     retention: RetentionConfig::default(),
     ..Default::default()
-}).await?;
+})?;
 
-connection.set_protocol_sink(persist.clone());
-persist.db(); // SeaORM DatabaseConnection for callers
+connection.set_protocol_emitter(Some(Arc::new(
+    diagnostics.logical_journal()
+)));
 ```
 
 - Disabled configuration returns a no-op handle.
-- `record` uses a queue and never blocks the shell.
-- The writer task batches inserts into transactions.
+- `ProtocolLogicalJournal` implements `ProtocolEmitter`.
+- `emit` uses a queue and never blocks the shell.
+- The worker batches inserts into transactions.
 - `shutdown().await` drains the queue and closes the session.
-- Database failure logs and disables persistence, not the MUD session.
+- Database failure logs and disables journaling, not the MUD session.
+- `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
 
 ## Draft schema
 
@@ -75,7 +81,7 @@ sessions                              -- client connection lifetime; shared by a
   end_reason      TEXT                   -- normal | error | NULL (unclean)
   endpoint        TEXT NOT NULL
   client_version  TEXT NOT NULL
-  capture         TEXT NOT NULL          -- JSON flags
+  journal         TEXT NOT NULL          -- JSON flags
 
 protocol_logical
   id              INTEGER PRIMARY KEY
@@ -112,21 +118,20 @@ no mirrored `session_start` / `session_end` events.
 - `negotiation`: `{ "command": "...", "option": "..." }`.
 - `secret`: `{ "redacted": true, "bytes": N, "channel": "line" }`.
 
-`telnet_send` frames are emitted structurally by `TelnetSession`; the writer
+`telnet_send` frames are emitted structurally by `TelnetSession`; the worker
 only serializes their metadata. The encoded bytes remain the payload.
 
 ## Configuration
 
-- Central `PersistConfig`.
-- Per-dataset capture flags; disabled datasets are no-ops.
+- Central `DiagnosticsConfig`.
+- Per-journal flags; disabled journals are no-ops.
 - SQLite path/URL first, Postgres URL later.
-- `protocol_raw` is deferred and off.
-- Secret sends are redacted by default; raw secret capture requires explicit
-  opt-in when `protocol_raw` lands.
+- `JournalConfig.raw` is deferred and off.
+- Secret sends are redacted by default; raw secret journaling requires explicit
+  opt-in when `ProtocolRawJournal` lands.
 - Env vars plus defaults for B-044; config file later.
-- `HALBARAD_DB` overrides the database path; `HALBARAD_PERSIST=0` disables
-  persistence. `HALBARAD_RETENTION_DAYS` and
-  `HALBARAD_RETENTION_SESSIONS` override retention.
+- `HALBARAD_DB` overrides the database path; `HALBARAD_DIAGNOSTICS=0` disables
+  diagnostics.
 - Default database lives in the platform data directory.
 - Create the data directory with mode `0700` and the database with `0600` on
   Unix.
@@ -156,12 +161,12 @@ RetentionConfig {
 
 ## Decisions
 
-- **Default:** capture `protocol_logical` for real MUD connections; off for
+- **Default:** journal `ProtocolLogicalJournal` for real MUD connections; off for
   demo/in-memory.
 - **Secrets:** redact client secret sends by default.
 - **Backpressure:** cap the queue at 64 MiB or 100k events, whichever comes
-  first. On overflow, disable capture for the session and log.
-- **First slice:** storage, logical capture, retention, and SeaORM reads.
+  first. On overflow, disable journaling for the session and log.
+- **First slice:** storage, logical journaling, retention, and SeaORM reads.
 - **Event shape:** one `protocol_logical` table; `protocol_raw` is a separate
   future table.
 - **Session lifecycle:** `sessions` table only; no mirrored lifecycle events.
@@ -172,7 +177,7 @@ RetentionConfig {
 - **Detail encoding:** per-kind JSON text in SQLite, JSONB-compatible for
   Postgres.
 - **`telnet_send`:** store frame bytes plus structured outbound frame metadata
-  emitted by `TelnetSession`; no writer-side re-parsing.
+  emitted by `TelnetSession`; no worker-side re-parsing.
 - **`application_data`:** store decoded logical bytes; `detail.text` is an
   ANSI-stripped preview.
 - **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`.
@@ -182,12 +187,12 @@ RetentionConfig {
   user identity. Reconnecting creates a new session. If app-level grouping is
   needed later, add an `app_runs` table and link sessions to it.
 - **SQLite:** one writer per process, WAL mode, `busy_timeout = 5s`.
-- **Database failure:** log, disable capture, keep the MUD session alive.
-- **Worker isolation:** `Persist::start` spawns a dedicated OS thread with its
-  own current-thread runtime. Migrations, writer, and prune run there.
-  `Persist::open` waits for readiness; `Persist::start` does not.
-- **Maintenance:** startup prune is delayed 30 seconds. `Persist::flush` waits
-  for queued writes; `is_ready` exposes worker readiness.
+- **Database failure:** log, disable journaling, keep the MUD session alive.
+- **Worker isolation:** `Diagnostics::start` spawns a dedicated OS thread with
+  its own current-thread runtime. Migrations, writer, and prune run there.
+  `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
+- **Maintenance:** startup prune is delayed 30 seconds. `Diagnostics::flush`
+  waits for queued writes; `is_ready` exposes worker readiness.
 - **Retention:** age plus session count; keep the newest completed session
   unconditionally; defaults are 7 days and 100 sessions.
 - **Raw wire:** deferred as B-045.
@@ -199,24 +204,21 @@ RetentionConfig {
   forced termination leaves the session unclean.
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
   behavior; temp-file SQLite for retention and vacuum.
-- **Config:** env vars plus `PersistConfig` defaults; config file later.
+- **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
 - **Database path:** platform data directory, `HALBARAD_DB` override.
 - **Permissions:** data directory `0700`, database `0600` on Unix.
-- **Text encoding:** SQLite database encoding is explicitly UTF-8 before
-  migrations. `detail` and other text columns store UTF-8 JSON/text; `payload`
-  stays a BLOB so raw bytes are never encoding-transformed.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
 - **Replay:** deferred; storage and SeaORM reads first.
 
 ## Phases
 
-1. Crate, config, no-op facade, SeaORM setup, migrations, in-memory SQLite tests. Done.
-2. Logical capture in the connection adapter plus session lifecycle. Done.
+1. Crate, config, no-op service, SeaORM setup, migrations, in-memory SQLite tests. Done.
+2. Logical journaling in the connection adapter plus session lifecycle. Done.
 3. SeaORM read access. Done.
-4. Semantic/app event capture and analysis tables.
+4. Semantic/app event journals and analysis tables.
 5. Postgres backend.
-6. Optional `protocol_raw` capture and exact replay tooling.
+6. Optional `ProtocolRawJournal` and exact replay tooling.
 
 ## Open questions
 

@@ -1,5 +1,5 @@
 mod perf {
-    mod capture;
-    mod persist;
+    mod diagnostics;
+    mod emission;
     mod pty;
 }

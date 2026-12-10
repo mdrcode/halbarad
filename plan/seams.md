@@ -134,7 +134,7 @@ rows and drop them from both the screen and scrollback.
 ### App-owned logical transcript
 
 Terminal scrollback is the user-facing history, but it is not queryable by the
-app. Keep a logical transcript for AI context, search, persistence, and replay.
+app. Keep a logical transcript for AI context, search, diagnostics, and replay.
 The two are related, not identical.
 
 ## Options considered

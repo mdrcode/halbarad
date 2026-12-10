@@ -4,21 +4,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use halbarad_connection::{ProtocolEvent, ProtocolSink, SessionEndReason, SessionStart};
+use halbarad_connection::{ProtocolEmitter, ProtocolEvent, SessionEndReason, SessionStart};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 use tokio::runtime::Builder;
 use tokio::sync::{Notify, mpsc, oneshot};
-use uuid::Uuid;
 
-use crate::config::{PersistConfig, database_path};
+use crate::config::{DiagnosticsConfig, database_path};
 use crate::migration::Migrator;
 use crate::retention;
 use crate::writer::{self, Command, Shared};
 
-/// Read-only persistence counters.
+/// Read-only diagnostics counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PersistStats {
+pub struct DiagnosticsStats {
     pub enabled: bool,
     pub ready: bool,
     pub disabled: bool,
@@ -29,35 +28,35 @@ pub struct PersistStats {
     pub queued_bytes: usize,
 }
 
-/// Cheap cloneable persistence handle.
+/// Cheap cloneable diagnostics handle.
 #[derive(Clone)]
-pub struct Persist {
+pub struct Diagnostics {
     inner: Option<Arc<Shared>>,
 }
 
 const PRUNE_DELAY: Duration = Duration::from_secs(30);
 
-impl Persist {
+impl Diagnostics {
     /// Open the database and wait for the worker to become ready.
     ///
-    /// Prefer [`Persist::start`] when startup must not block the caller.
-    pub async fn open(config: PersistConfig) -> Result<Self> {
-        let persist = Self::start(config)?;
-        persist.wait_ready().await?;
-        Ok(persist)
+    /// Prefer [`Diagnostics::start`] when startup must not block the caller.
+    pub async fn open(config: DiagnosticsConfig) -> Result<Self> {
+        let diagnostics = Self::start(config)?;
+        diagnostics.wait_ready().await?;
+        Ok(diagnostics)
     }
 
-    /// Start the persistence worker without waiting for SQLite.
+    /// Start the diagnostics worker without waiting for SQLite.
     ///
-    /// Disabled configurations return a no-op handle. Capture commands are
+    /// Disabled configurations return a no-op handle. Journal commands are
     /// queued while the worker opens the database and applies migrations.
-    pub fn start(config: PersistConfig) -> Result<Self> {
-        if !config.is_capturing() {
+    pub fn start(config: DiagnosticsConfig) -> Result<Self> {
+        if !config.is_journaling() {
             return Ok(Self { inner: None });
         }
-        let capture = serde_json::json!({
-            "protocol_logical": config.capture.protocol_logical,
-            "protocol_raw": config.capture.protocol_raw,
+        let journal = serde_json::json!({
+            "logical": config.journal.logical,
+            "raw": config.journal.raw,
         })
         .to_string();
         let (tx, rx) = mpsc::channel(config.queue.max_events.max(1));
@@ -75,16 +74,22 @@ impl Persist {
             open_error: Mutex::new(None),
             done: Notify::new(),
             queue: config.queue.clone(),
-            capture,
+            journal,
         });
         let worker = shared.clone();
         std::thread::Builder::new()
-            .name("halbarad-persist".to_owned())
+            .name("halbarad-diagnostics".to_owned())
             .spawn(move || run_worker(config, rx, worker))
-            .context("spawn persistence worker")?;
+            .context("spawn diagnostics worker")?;
         Ok(Self {
             inner: Some(shared),
         })
+    }
+
+    pub fn logical_journal(&self) -> crate::ProtocolLogicalJournal {
+        crate::ProtocolLogicalJournal {
+            inner: self.inner.clone(),
+        }
     }
 
     async fn wait_ready(&self) -> Result<()> {
@@ -119,11 +124,11 @@ impl Persist {
             .is_some_and(|inner| inner.ready.load(Ordering::Acquire))
     }
 
-    pub fn stats(&self) -> PersistStats {
+    pub fn stats(&self) -> DiagnosticsStats {
         let Some(inner) = &self.inner else {
-            return PersistStats::default();
+            return DiagnosticsStats::default();
         };
-        PersistStats {
+        DiagnosticsStats {
             enabled: true,
             ready: inner.ready.load(Ordering::Acquire),
             disabled: inner.disabled.load(Ordering::Relaxed),
@@ -180,44 +185,25 @@ impl Persist {
     }
 }
 
-impl ProtocolSink for Persist {
+impl ProtocolEmitter for Diagnostics {
     fn start_session(&self, start: SessionStart) -> Option<String> {
-        let inner = self.inner.as_ref()?;
-        let id = Uuid::now_v7().to_string();
-        let command = Command::Start {
-            uuid: id.clone(),
-            start,
-            capture: inner.capture.clone(),
-        };
-        inner.enqueue(command).then_some(id)
+        self.logical_journal().start_session(start)
     }
 
-    fn record(&self, session_id: &str, event: ProtocolEvent) {
-        let Some(inner) = self.inner.as_ref() else {
-            return;
-        };
-        inner.enqueue(Command::Event {
-            session_uuid: session_id.to_owned(),
-            event,
-        });
+    fn emit(&self, session_id: &str, event: ProtocolEvent) {
+        self.logical_journal().emit(session_id, event);
     }
 
     fn end_session(&self, session_id: &str, reason: SessionEndReason) {
-        let Some(inner) = self.inner.as_ref() else {
-            return;
-        };
-        inner.enqueue(Command::End {
-            session_uuid: session_id.to_owned(),
-            reason,
-        });
+        self.logical_journal().end_session(session_id, reason);
     }
 }
 
-fn run_worker(config: PersistConfig, rx: mpsc::Receiver<Command>, shared: Arc<Shared>) {
+fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Arc<Shared>) {
     let runtime = match Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
-            shared.mark_failed(format!("create persistence runtime: {error}"));
+            shared.mark_failed(format!("create diagnostics runtime: {error}"));
             shared.done.notify_one();
             return;
         }
@@ -226,7 +212,7 @@ fn run_worker(config: PersistConfig, rx: mpsc::Receiver<Command>, shared: Arc<Sh
         let db = match open_database(&config).await {
             Ok(db) => db,
             Err(error) => {
-                shared.mark_failed(format!("open persistence database: {error:#}"));
+                shared.mark_failed(format!("open diagnostics database: {error:#}"));
                 shared.done.notify_one();
                 return;
             }
@@ -240,7 +226,7 @@ fn run_worker(config: PersistConfig, rx: mpsc::Receiver<Command>, shared: Arc<Sh
             tokio::spawn(async move {
                 tokio::time::sleep(PRUNE_DELAY).await;
                 if let Err(error) = retention::prune(&db, &retention).await {
-                    tracing::error!(error = %error, "persistence prune failed");
+                    tracing::error!(error = %error, "diagnostics prune failed");
                 }
             });
         }
@@ -249,7 +235,7 @@ fn run_worker(config: PersistConfig, rx: mpsc::Receiver<Command>, shared: Arc<Sh
     });
 }
 
-async fn open_database(config: &PersistConfig) -> Result<DatabaseConnection> {
+async fn open_database(config: &DiagnosticsConfig) -> Result<DatabaseConnection> {
     ensure_parent(&config.database_url)?;
     let mut options = ConnectOptions::new(config.database_url.clone());
     options.max_connections(1);

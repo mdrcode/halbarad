@@ -4,7 +4,7 @@
 //! terminal's normal screen, keeps finished transcript in native scrollback, and
 //! redraws only the live dock/live tail.
 //!
-//! It must not depend on the application, MUD protocol, AI, or persistence.
+//! It must not depend on the application, MUD protocol, AI, or diagnostics.
 
 pub mod dock;
 pub mod help;

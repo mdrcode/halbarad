@@ -1,13 +1,13 @@
-//! Protocol capture seam.
+//! Protocol emission seam.
 //!
 //! The connection adapter owns the protocol boundary and emits normalized
-//! records here. Persistence implements [`ProtocolSink`]; other observers can
+//! events here. Diagnostics journals implement [`ProtocolEmitter`]; other observers can
 //! implement it without depending on the database layer.
 
 use bytes::Bytes;
 use halbarad_telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetCommand, TelnetOption};
 
-/// Which side produced a protocol record.
+/// Which side produced a protocol event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Server,
@@ -61,7 +61,7 @@ impl ProtocolKind {
     }
 }
 
-/// Typed metadata for a protocol record. Formatting belongs to the persistence
+/// Typed metadata for a protocol event. Formatting belongs to the diagnostics
 /// writer, not the connection loop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProtocolDetail {
@@ -98,7 +98,7 @@ pub enum ProtocolDetail {
     },
 }
 
-/// A normalized protocol record.
+/// A normalized protocol event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProtocolEvent {
     pub origin: Origin,
@@ -161,9 +161,9 @@ impl SessionEndReason {
 /// Synchronous, non-blocking protocol observer.
 ///
 /// Implementations must not block the connection loop. `start_session` returns
-/// the generated session id, or `None` when capture is disabled.
-pub trait ProtocolSink: Send + Sync {
+/// the generated session id, or `None` when journaling is disabled.
+pub trait ProtocolEmitter: Send + Sync {
     fn start_session(&self, start: SessionStart) -> Option<String>;
-    fn record(&self, session_id: &str, event: ProtocolEvent);
+    fn emit(&self, session_id: &str, event: ProtocolEvent);
     fn end_session(&self, session_id: &str, reason: SessionEndReason);
 }

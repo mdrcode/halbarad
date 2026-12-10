@@ -1,5 +1,5 @@
 [package]
-name = "halbarad-persist"
+name = "halbarad-diagnostics"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

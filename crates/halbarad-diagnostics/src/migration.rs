@@ -5,12 +5,12 @@ pub struct Migrator;
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         vec![Box::new(
-            m20261209_000001_create_persistence_tables::Migration,
+            m20261209_000001_create_diagnostics_tables::Migration,
         )]
     }
 }
 
-mod m20261209_000001_create_persistence_tables {
+mod m20261209_000001_create_diagnostics_tables {
     use super::*;
 
     #[derive(DeriveIden)]
@@ -23,7 +23,7 @@ mod m20261209_000001_create_persistence_tables {
         EndReason,
         Endpoint,
         ClientVersion,
-        Capture,
+        Journal,
     }
 
     #[derive(DeriveIden)]
@@ -68,7 +68,7 @@ mod m20261209_000001_create_persistence_tables {
                         .col(ColumnDef::new(Sessions::EndReason).string())
                         .col(ColumnDef::new(Sessions::Endpoint).string().not_null())
                         .col(ColumnDef::new(Sessions::ClientVersion).string().not_null())
-                        .col(ColumnDef::new(Sessions::Capture).string().not_null())
+                        .col(ColumnDef::new(Sessions::Journal).string().not_null())
                         .to_owned(),
                 )
                 .await?;

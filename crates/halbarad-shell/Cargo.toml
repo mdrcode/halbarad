@@ -11,7 +11,7 @@ futures-util = "0.3"
 halbarad-connection = { path = "../halbarad-connection" }
 halbarad-engine = { path = "../halbarad-engine" }
 halbarad-input = { path = "../halbarad-input" }
-halbarad-persist = { path = "../halbarad-persist" }
+halbarad-diagnostics = { path = "../halbarad-diagnostics" }
 halbarad-renderer = { path = "../halbarad-renderer" }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
 tracing.workspace = true

@@ -10,9 +10,9 @@ use halbarad_renderer::TerminalGuard;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
-use halbarad_connection::{ConnectionEvent, MudConnection, ProtocolSink, TerminalSize};
+use halbarad_connection::{ConnectionEvent, MudConnection, ProtocolEmitter, TerminalSize};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
-use halbarad_persist::{Persist, PersistConfig};
 
 use super::config::ShellConfig;
 use super::keymap::{InputAction, KeyContext, input_action};
@@ -25,7 +25,7 @@ use super::submit::{SubmitOutcome, submit};
 pub struct TerminalShell<C, E> {
     endpoint: String,
     config: ShellConfig,
-    persist_config: Option<PersistConfig>,
+    diagnostics_config: Option<DiagnosticsConfig>,
     marker: PhantomData<(C, E)>,
 }
 
@@ -38,13 +38,13 @@ impl<C, E> TerminalShell<C, E> {
         Self {
             endpoint: endpoint.into(),
             config,
-            persist_config: None,
+            diagnostics_config: None,
             marker: PhantomData,
         }
     }
 
-    pub fn with_persistence(mut self, config: PersistConfig) -> Self {
-        self.persist_config = Some(config);
+    pub fn with_diagnostics(mut self, config: DiagnosticsConfig) -> Self {
+        self.diagnostics_config = Some(config);
         self
     }
 }
@@ -64,22 +64,23 @@ where
             .build()?;
         let endpoint = self.endpoint.clone();
         let config = self.config.clone();
-        let persist_config = self.persist_config.clone();
+        let diagnostics_config = self.diagnostics_config.clone();
 
         let result = runtime.block_on(async move {
-            let persist = match persist_config {
-                Some(config) => match Persist::start(config) {
-                    Ok(persist) => Some(persist),
+            let diagnostics = match diagnostics_config {
+                Some(config) => match Diagnostics::start(config) {
+                    Ok(diagnostics) => Some(diagnostics),
                     Err(error) => {
-                        tracing::error!(error = %error, "persistence disabled");
+                        tracing::error!(error = %error, "diagnostics disabled");
                         None
                     }
                 },
                 None => None,
             };
-            if let Some(persist) = &persist {
+            if let Some(diagnostics) = &diagnostics {
+                let journal = diagnostics.logical_journal();
                 connection
-                    .set_protocol_sink(Some(Arc::new(persist.clone()) as Arc<dyn ProtocolSink>));
+                    .set_protocol_emitter(Some(Arc::new(journal) as Arc<dyn ProtocolEmitter>));
             }
 
             let result = async {
@@ -103,8 +104,8 @@ where
             }
             .await;
 
-            if let Some(persist) = persist {
-                persist.shutdown().await;
+            if let Some(diagnostics) = diagnostics {
+                diagnostics.shutdown().await;
             }
 
             result

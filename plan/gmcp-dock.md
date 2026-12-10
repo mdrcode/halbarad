@@ -63,7 +63,7 @@ Group self conditions in `cda09d9`.
 
 ## Observed but unused
 
-These appeared in a real GMCP capture. None are currently rendered.
+These appeared in a real GMCP trace. None are currently rendered.
 
 | Signal | Observed values | Candidate use |
 |---|---|---|

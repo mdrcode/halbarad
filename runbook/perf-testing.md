@@ -37,22 +37,22 @@ benchmark. It measures keypress to composer render, with no server involvement.
 cargo test --test perf measures_keypress_to_render_timing -- --ignored --nocapture
 ```
 
-Persistence capture/writer throughput lives in `tests/perf/persist.rs`:
+Diagnostics journal writer throughput lives in `tests/perf/diagnostics.rs`:
 
 ```sh
-cargo test --release --test perf measures_persistence_throughput -- --ignored --nocapture
+cargo test --release --test perf measures_diagnostics_throughput -- --ignored --nocapture
 ```
 
-Capture-only allocation/timing:
+Emission-only allocation/timing:
 
 ```sh
-cargo test --release --test perf measures_capture_allocations -- --ignored --nocapture
+cargo test --release --test perf measures_emission_allocations -- --ignored --nocapture
 ```
 
-Persistence-load frame timing:
+Diagnostics-load frame timing:
 
 ```sh
-cargo test --release --test perf measures_frame_timing_under_persistence_load -- --ignored --nocapture
+cargo test --release --test perf measures_frame_timing_under_diagnostics_load -- --ignored --nocapture
 ```
 
 It reports `keypress_to_render` with `p50_duration_us`, `p95_duration_us`,
@@ -87,7 +87,7 @@ metric="frame_render" duration_us=... rows=...
 `event_kind=prompt` is a live server prompt, `line` is a completed server line,
 and `raw_line` is the generic/demo connection line.
 
-Capture manually with:
+Record manually with:
 
 ```sh
 HALBARAD_LOG=/tmp/halbarad-latency.log \

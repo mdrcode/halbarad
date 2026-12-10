@@ -1,26 +1,28 @@
-//! Local persistence for Halbarad.
+//! Local diagnostics for Halbarad.
 //!
 //! The first slice stores logical protocol events in SQLite through SeaORM.
-//! Connections emit normalized records through `halbarad_connection::ProtocolSink`;
+//! Connections emit normalized records through `halbarad_connection::ProtocolEmitter`;
 //! this crate owns the queue, writer, migrations, retention, and SeaORM facade.
 
 mod config;
+mod diagnostics;
 mod entities;
+mod journal;
 mod migration;
-mod persist;
 mod retention;
 mod util;
 mod writer;
 
-pub use config::{CaptureConfig, PersistConfig, QueueConfig, RetentionConfig};
+pub use config::{DiagnosticsConfig, JournalConfig, QueueConfig, RetentionConfig};
+pub use diagnostics::{Diagnostics, DiagnosticsStats};
 pub use entities::{protocol_logical, sessions};
+pub use journal::ProtocolLogicalJournal;
 pub use migration::Migrator;
-pub use persist::{Persist, PersistStats};
 
 #[cfg(test)]
 mod tests {
     use halbarad_connection::{
-        Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason,
+        Origin, ProtocolDetail, ProtocolEmitter, ProtocolEvent, ProtocolKind, SessionEndReason,
         SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
@@ -28,31 +30,31 @@ mod tests {
 
     use super::*;
 
-    fn config() -> PersistConfig {
-        PersistConfig {
+    fn config() -> DiagnosticsConfig {
+        DiagnosticsConfig {
             database_url: "sqlite::memory:".to_owned(),
             retention: RetentionConfig {
                 prune_on_startup: false,
                 ..RetentionConfig::default()
             },
-            ..PersistConfig::default()
+            ..DiagnosticsConfig::default()
         }
     }
 
-    fn start(persist: &Persist) -> String {
-        persist
+    fn start(diagnostics: &Diagnostics) -> String {
+        diagnostics
             .start_session(SessionStart {
                 endpoint: "test:4000".to_owned(),
                 client_version: "test".to_owned(),
             })
-            .expect("capture enabled")
+            .expect("journaling enabled")
     }
 
     #[tokio::test]
     async fn writes_session_and_events() {
-        let persist = Persist::open(config()).await.unwrap();
-        let id = start(&persist);
-        persist.record(
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
+        let id = start(&diagnostics);
+        diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec())
@@ -60,10 +62,10 @@ mod tests {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
-        persist.end_session(&id, SessionEndReason::Normal);
-        persist.flush().await;
+        diagnostics.end_session(&id, SessionEndReason::Normal);
+        diagnostics.flush().await;
 
-        let db = persist.db().unwrap();
+        let db = diagnostics.db().unwrap();
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].uuid, id);
@@ -74,14 +76,14 @@ mod tests {
         assert_eq!(events[0].seq, 1);
         assert_eq!(events[0].kind, "application_data");
         assert_eq!(events[0].payload.as_deref(), Some(b"hello".as_slice()));
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn formats_application_detail_in_writer() {
-        let persist = Persist::open(config()).await.unwrap();
-        let id = start(&persist);
-        persist.record(
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
+        let id = start(&diagnostics);
+        diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"\x1b[31mred\x1b[0m\n".to_vec())
@@ -89,9 +91,9 @@ mod tests {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
-        persist.flush().await;
+        diagnostics.flush().await;
 
-        let db = persist.db().unwrap();
+        let db = diagnostics.db().unwrap();
         let event = protocol_logical::Entity::find()
             .one(&db)
             .await
@@ -102,14 +104,14 @@ mod tests {
         assert_eq!(detail["text"], "red\n");
         assert_eq!(detail["ansi"], true);
         assert_eq!(detail["encoding"], "UTF-8");
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn stores_structured_telnet_send_frames() {
-        let persist = Persist::open(config()).await.unwrap();
-        let id = start(&persist);
-        persist.record(
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
+        let id = start(&diagnostics);
+        diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Client, ProtocolKind::TelnetSend)
                 .with_payload(vec![255, 251, 201])
@@ -118,9 +120,9 @@ mod tests {
                     option: halbarad_telnet::TelnetOption::Gmcp,
                 }]),
         );
-        persist.flush().await;
+        diagnostics.flush().await;
 
-        let db = persist.db().unwrap();
+        let db = diagnostics.db().unwrap();
         let event = protocol_logical::Entity::find()
             .one(&db)
             .await
@@ -130,31 +132,31 @@ mod tests {
             serde_json::from_str(event.detail.as_deref().unwrap()).unwrap();
         assert_eq!(detail["frames"][0]["type"], "negotiation");
         assert_eq!(detail["frames"][0]["option"], "GMCP");
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn start_returns_before_the_worker_is_ready() {
-        let persist = Persist::start(config()).unwrap();
-        persist.flush().await;
-        assert!(persist.is_ready());
-        assert!(persist.db().is_some());
-        persist.shutdown().await;
+        let diagnostics = Diagnostics::start(config()).unwrap();
+        diagnostics.flush().await;
+        assert!(diagnostics.is_ready());
+        assert!(diagnostics.db().is_some());
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn stats_track_enqueued_and_written_commands() {
-        let persist = Persist::open(config()).await.unwrap();
-        let id = start(&persist);
-        persist.record(
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
+        let id = start(&diagnostics);
+        diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
-        persist.end_session(&id, SessionEndReason::Normal);
-        persist.flush().await;
+        diagnostics.end_session(&id, SessionEndReason::Normal);
+        diagnostics.flush().await;
 
-        let stats = persist.stats();
+        let stats = diagnostics.stats();
         assert!(stats.enabled);
         assert!(stats.ready);
         assert!(!stats.disabled);
@@ -163,12 +165,12 @@ mod tests {
         assert_eq!(stats.dropped, 0);
         assert_eq!(stats.queued, 0);
         assert_eq!(stats.queued_bytes, 0);
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
-    async fn overflow_disables_capture_without_blocking() {
-        let persist = Persist::open(PersistConfig {
+    async fn overflow_disables_journaling_without_blocking() {
+        let diagnostics = Diagnostics::open(DiagnosticsConfig {
             queue: QueueConfig {
                 max_bytes: 512,
                 max_events: 8,
@@ -177,35 +179,35 @@ mod tests {
         })
         .await
         .unwrap();
-        let id = start(&persist);
-        persist.record(
+        let id = start(&diagnostics);
+        diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(vec![b'x'; 1024]),
         );
-        assert!(persist.is_disabled());
-        assert!(persist.stats().dropped > 0);
-        persist.shutdown().await;
+        assert!(diagnostics.is_disabled());
+        assert!(diagnostics.stats().dropped > 0);
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn retention_keeps_newest_when_max_sessions_is_one() {
-        let persist = Persist::open(config()).await.unwrap();
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
         let mut ids = Vec::new();
         for _ in 0..3 {
-            let id = start(&persist);
-            persist.record(
+            let id = start(&diagnostics);
+            diagnostics.emit(
                 &id,
                 ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                     .with_payload(vec![b'x'; 128]),
             );
-            persist.end_session(&id, SessionEndReason::Normal);
+            diagnostics.end_session(&id, SessionEndReason::Normal);
             ids.push(id);
         }
-        persist.flush().await;
+        diagnostics.flush().await;
 
-        let db = persist.db().unwrap();
-        persist
+        let db = diagnostics.db().unwrap();
+        diagnostics
             .prune_now(&RetentionConfig {
                 max_sessions: 1,
                 max_age: std::time::Duration::from_secs(86_400),
@@ -220,20 +222,20 @@ mod tests {
         let events = protocol_logical::Entity::find().all(&db).await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].session_id, sessions[0].id);
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn retention_removes_old_sessions_but_keeps_newest() {
-        let persist = Persist::open(config()).await.unwrap();
-        let first = start(&persist);
-        persist.end_session(&first, SessionEndReason::Normal);
-        let second = start(&persist);
-        persist.end_session(&second, SessionEndReason::Normal);
-        persist.flush().await;
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
+        let first = start(&diagnostics);
+        diagnostics.end_session(&first, SessionEndReason::Normal);
+        let second = start(&diagnostics);
+        diagnostics.end_session(&second, SessionEndReason::Normal);
+        diagnostics.flush().await;
 
-        let db = persist.db().unwrap();
-        persist
+        let db = diagnostics.db().unwrap();
+        diagnostics
             .prune_now(&RetentionConfig {
                 max_sessions: 100,
                 max_age: std::time::Duration::ZERO,
@@ -245,22 +247,22 @@ mod tests {
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].uuid, second);
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn retention_keeps_max_sessions() {
-        let persist = Persist::open(config()).await.unwrap();
+        let diagnostics = Diagnostics::open(config()).await.unwrap();
         let mut ids = Vec::new();
         for _ in 0..3 {
-            let id = start(&persist);
-            persist.end_session(&id, SessionEndReason::Normal);
+            let id = start(&diagnostics);
+            diagnostics.end_session(&id, SessionEndReason::Normal);
             ids.push(id);
         }
-        persist.flush().await;
+        diagnostics.flush().await;
 
-        let db = persist.db().unwrap();
-        persist
+        let db = diagnostics.db().unwrap();
+        diagnostics
             .prune_now(&RetentionConfig {
                 max_sessions: 2,
                 max_age: std::time::Duration::from_secs(86_400),
@@ -274,16 +276,18 @@ mod tests {
         assert_eq!(sessions.len(), 2);
         assert_eq!(sessions[0].uuid, ids[1]);
         assert_eq!(sessions[1].uuid, ids[2]);
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn disabled_config_is_a_noop() {
-        let persist = Persist::open(PersistConfig::disabled()).await.unwrap();
-        assert!(!persist.is_enabled());
-        assert!(persist.db().is_none());
+        let diagnostics = Diagnostics::open(DiagnosticsConfig::disabled())
+            .await
+            .unwrap();
+        assert!(!diagnostics.is_enabled());
+        assert!(diagnostics.db().is_none());
         assert!(
-            persist
+            diagnostics
                 .start_session(SessionStart {
                     endpoint: "test:4000".to_owned(),
                     client_version: "test".to_owned(),
@@ -296,7 +300,7 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use halbarad_connection::{
-        Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason,
+        Origin, ProtocolDetail, ProtocolEmitter, ProtocolEvent, ProtocolKind, SessionEndReason,
         SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
@@ -310,32 +314,32 @@ mod file_tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("with space").join("halbarad.db");
         let url = crate::config::database_url_for_path(&path);
-        let persist = Persist::open(PersistConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: url,
             retention: RetentionConfig {
                 prune_on_startup: false,
                 ..RetentionConfig::default()
             },
-            ..PersistConfig::default()
+            ..DiagnosticsConfig::default()
         })
         .await
         .unwrap();
-        let id = persist
+        let id = diagnostics
             .start_session(SessionStart {
                 endpoint: "test:4000".to_owned(),
                 client_version: "test".to_owned(),
             })
             .unwrap();
-        persist.record(
+        diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
-        persist.end_session(&id, SessionEndReason::Normal);
-        persist.flush().await;
+        diagnostics.end_session(&id, SessionEndReason::Normal);
+        diagnostics.flush().await;
 
         assert!(path.exists());
-        let db = persist.db().unwrap();
+        let db = diagnostics.db().unwrap();
         let encoding: String = db
             .query_one(Statement::from_string(
                 db.get_database_backend(),
@@ -353,28 +357,28 @@ mod file_tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
     async fn round_trips_utf8_text() {
-        let persist = Persist::open(PersistConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: "sqlite::memory:".to_owned(),
             retention: RetentionConfig {
                 prune_on_startup: false,
                 ..RetentionConfig::default()
             },
-            ..PersistConfig::default()
+            ..DiagnosticsConfig::default()
         })
         .await
         .unwrap();
-        let id = persist
+        let id = diagnostics
             .start_session(SessionStart {
                 endpoint: "test:4000".to_owned(),
                 client_version: "test".to_owned(),
             })
             .unwrap();
-        persist.record(
+        diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload("café 日本語".as_bytes())
@@ -382,9 +386,9 @@ mod file_tests {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
-        persist.flush().await;
+        diagnostics.flush().await;
 
-        let db = persist.db().unwrap();
+        let db = diagnostics.db().unwrap();
         let event = protocol_logical::Entity::find()
             .one(&db)
             .await
@@ -392,7 +396,7 @@ mod file_tests {
             .unwrap();
         assert_eq!(event.payload.as_deref(), Some("café 日本語".as_bytes()));
         assert!(event.detail.unwrap().contains("café 日本語"));
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 
     #[tokio::test]
@@ -422,18 +426,18 @@ mod file_tests {
 
     #[tokio::test]
     async fn shutdown_is_idempotent() {
-        let persist = Persist::open(PersistConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: "sqlite::memory:".to_owned(),
             retention: RetentionConfig {
                 prune_on_startup: false,
                 ..RetentionConfig::default()
             },
-            ..PersistConfig::default()
+            ..DiagnosticsConfig::default()
         })
         .await
         .unwrap();
-        persist.shutdown().await;
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
+        diagnostics.shutdown().await;
     }
 }
 
@@ -449,7 +453,7 @@ mod end_to_end_tests {
     use super::*;
 
     #[tokio::test]
-    async fn captures_a_real_telnet_connection() {
+    async fn journals_a_real_telnet_connection() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -457,22 +461,22 @@ mod end_to_end_tests {
             let mut buffer = [0u8; 1024];
             let _ = stream.read(&mut buffer).await;
             stream.write_all(b"hello\r\n").await.unwrap();
-            let mut sink = Vec::new();
-            let _ = stream.read_to_end(&mut sink).await;
+            let mut received = Vec::new();
+            let _ = stream.read_to_end(&mut received).await;
         });
 
-        let persist = Persist::open(PersistConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: "sqlite::memory:".to_owned(),
             retention: RetentionConfig {
                 prune_on_startup: false,
                 ..RetentionConfig::default()
             },
-            ..PersistConfig::default()
+            ..DiagnosticsConfig::default()
         })
         .await
         .unwrap();
         let mut connection = TelnetConnection::new();
-        connection.set_protocol_sink(Some(Arc::new(persist.clone())));
+        connection.set_protocol_emitter(Some(Arc::new(diagnostics.clone())));
         connection.connect(&address.to_string()).await.unwrap();
 
         let mut saw_line = false;
@@ -484,10 +488,10 @@ mod end_to_end_tests {
         }
         connection.close().await.unwrap();
         server.await.unwrap();
-        persist.flush().await;
+        diagnostics.flush().await;
 
         assert!(saw_line);
-        let db = persist.db().unwrap();
+        let db = diagnostics.db().unwrap();
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].end_reason.as_deref(), Some("normal"));
@@ -495,6 +499,6 @@ mod end_to_end_tests {
         assert!(events.iter().any(|event| event.kind == "application_data"
             && event.payload.as_deref() == Some(b"hello\r\n")));
         assert!(events.iter().any(|event| event.kind == "telnet_send"));
-        persist.shutdown().await;
+        diagnostics.shutdown().await;
     }
 }

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::protocol::ProtocolSink;
+use crate::protocol::ProtocolEmitter;
 
 /// Dimensions reported to the peer.
 ///
@@ -58,6 +58,6 @@ pub trait MudConnection {
     /// Close and release the connection.
     fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// Attach a logical protocol observer. Transports without capture ignore it.
-    fn set_protocol_sink(&mut self, _sink: Option<Arc<dyn ProtocolSink>>) {}
+    /// Attach a logical protocol emitter. Transports without journaling ignore it.
+    fn set_protocol_emitter(&mut self, _emitter: Option<Arc<dyn ProtocolEmitter>>) {}
 }

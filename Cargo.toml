@@ -10,19 +10,20 @@ anyhow = "1"
 halbarad-engine = { path = "crates/halbarad-engine" }
 halbarad-renderer = { path = "crates/halbarad-renderer" }
 halbarad-connection = { path = "crates/halbarad-connection" }
-halbarad-persist = { path = "crates/halbarad-persist" }
+halbarad-diagnostics = { path = "crates/halbarad-diagnostics" }
 halbarad-shell = { path = "crates/halbarad-shell" }
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+serial_test = "3"
 stats_alloc = "0.1"
 termlens = "0.11"
 tokio = { version = "1", features = ["rt", "macros"] }
 
 [workspace]
-members = ["crates/halbarad-connection", "crates/halbarad-engine", "crates/halbarad-input", "crates/halbarad-persist", "crates/halbarad-renderer", "crates/halbarad-shell", "crates/halbarad-telnet"]
+members = ["crates/halbarad-connection", "crates/halbarad-engine", "crates/halbarad-input", "crates/halbarad-diagnostics", "crates/halbarad-renderer", "crates/halbarad-shell", "crates/halbarad-telnet"]
 resolver = "3"
 
 [workspace.package]
