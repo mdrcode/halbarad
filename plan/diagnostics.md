@@ -80,7 +80,7 @@ sessions                              -- client connection lifetime; shared by a
   uuid            TEXT NOT NULL UNIQUE   -- UUIDv7 external identity
   started_at      INTEGER NOT NULL       -- unix microseconds
   ended_at        INTEGER
-  end_reason      TEXT                   -- normal | error | NULL (unclean)
+  end_reason      TEXT                   -- normal | error | NULL until startup reap
   endpoint        TEXT NOT NULL
   client_version  TEXT NOT NULL
   journal         TEXT NOT NULL          -- JSON flags
@@ -153,7 +153,7 @@ RetentionConfig {
 - Always keep the newest completed session.
 - Keep the newest `max_sessions` completed sessions.
 - Apply `max_age` to completed sessions, but never remove the newest.
-- Delete older sessions whole, in a transaction.
+- Delete sessions in one SQL statement; foreign-key cascade removes events.
 - No per-session byte accounting and no event scans.
 - Run completed-session pruning in a background task at startup; never block the
   shell.
@@ -172,7 +172,7 @@ RetentionConfig {
   future table.
 - **Session lifecycle:** `sessions` table only; no mirrored lifecycle events.
   Normal/error close sets `ended_at` and `end_reason`; a crash leaves
-  `ended_at NULL`, which reads as unclean.
+  `ended_at NULL`, and the next startup marks it error-ended.
 - **Session IDs:** integer internal primary key plus a unique UUIDv7 `uuid`
   external identity.
 - **Detail encoding:** per-kind JSON text in SQLite, JSONB-compatible for
@@ -200,10 +200,12 @@ RetentionConfig {
 - **Worker isolation:** `Diagnostics::start` spawns a dedicated OS thread with
   its own current-thread runtime. Migrations, writer, and prune run there.
   `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
-- **Maintenance:** completed sessions are pruned 30 seconds after startup.
-  `Diagnostics::flush` waits for queued writes; `is_ready` exposes worker
-  readiness. `flush` and `shutdown` are bounded by a 20-second sanity timeout
-  and log an error on timeout or worker failure.
+- **Maintenance:** startup reaps sessions left open by a previous process, then
+  completed sessions are pruned 30 seconds after startup. `Diagnostics::flush`
+  waits for queued writes; `is_ready` exposes worker readiness. `flush` and
+  `shutdown` are bounded by a 20-second sanity timeout and log an error on
+  timeout or worker failure. The reap assumes one diagnostics process per
+  database.
 - **Retention:** age plus session count; keep the newest completed session
   unconditionally; defaults are 7 days and 100 sessions.
 - **Raw wire:** deferred as B-045.
@@ -212,7 +214,8 @@ RetentionConfig {
 - **Session creation:** create the session row only after a successful connect;
   failed connects leave no session.
 - **Shutdown:** graceful shutdown drains the queue and closes any open sessions
-  with an error reason; forced termination leaves the session unclean.
+  with an error reason; forced termination leaves the session open until the
+  next startup reaps it.
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
   behavior; temp-file SQLite for file database and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.

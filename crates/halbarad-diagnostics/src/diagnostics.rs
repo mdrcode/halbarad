@@ -266,6 +266,10 @@ fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Ar
         };
         *shared.db.lock().unwrap() = Some(db.clone());
 
+        if let Err(error) = retention::reap_open_sessions(&db).await {
+            tracing::error!(error = %error, "diagnostics open-session reap failed");
+        }
+
         if config.retention.prune_on_startup {
             let db = db.clone();
             let retention = config.retention.clone();
