@@ -3,7 +3,7 @@
 **Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
 editing/history/paste/undo, grapheme-aware display/editing, input completion, GMCP liveness/name chrome, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic Telnet shell implemented
-**Last updated:** 2026-12-08
+**Last updated:** 2026-12-09
 **Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
 `crates/halbarad-renderer`, `crates/halbarad-input`, `crates/halbarad-telnet`,
 `crates/halbarad-connection`
@@ -226,9 +226,6 @@ Implemented:
 - `InMemoryConnection` and `DemoEngine` live in `src/demo.rs`; the demo engine
   owns `/stream` and otherwise delegates to `SessionEngine`.
 - The root app supplies `ShellConfig` help/banner text, including `/stream`.
-- **2026-12-07** — Split the dock layout into `halbarad-renderer` and extracted
-  the shell into `halbarad-shell`; prompt, status, banner, and help are now
-  injected via `ShellConfig`.
 - `halbarad-engine` owns `SessionEngine`, `ShellAction`, engine events, and the
   `MudEngine` port. `SessionEngine` is a Telnet session engine, not a
   transport-neutral gameplay engine: it consumes `ConnectionEvent` and Telnet
@@ -245,6 +242,13 @@ Implemented:
 - `halbarad-connection` owns `MudConnection` and the async `TelnetConnection`
   adapter. It re-exports the protocol core as `telnet` for existing engine and
   shell imports.
+- GMCP is state-only: Core handshake/liveness, typed `Char`, `Room`, `Room.Chars`,
+  `Group`, and `Comm.Channel` state, dynamic `Core.Supports.Add/Remove`, and a
+  `WONT GMCP` reset that blanks the dock. GMCP RTT ping is intentionally absent:
+  MUME replies on its game-loop tick, so the value measures application latency,
+  not network RTT. `Comm.Channel.Text` is parsed but deliberately not rendered;
+  room data is textual/status only, with no mapping. See `plan/gmcp-dock.md` and
+  backlog B-026–B-041.
 - `ServerOutputBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
   sequences survive. A cell grid supports ANSI cursor movement/overwrite,
@@ -350,178 +354,3 @@ deferred until the simple spike proves where it breaks.
 - Landscape survey:
   <https://nohzafk.github.io/posts/2026-09-28-how-coding-agents-draw-the-input-box>
 - Signature Flicker: <https://steipete.me/posts/2025/signature-flicker>
-
-## Update log
-
-- **2026-12-06** — Accepted main-screen renderer direction; extracted research
-  from AQ-11; created renderer crate foundation and spike plan.
-- **2026-12-06** — Implemented the first renderer slice: append-only history,
-  reflowable live tail, width-aware wrapping, relative live cursor placement,
-  synchronized output, unit tests, and PTY smoke examples. PTY checks confirmed
-  history reached scrollback, old live rows were cleared, the cursor stayed in
-  the composer, help toggled by changing live height, and submitted input
-  persisted after the live tail was cleared.
-- **2026-12-06** — Implemented `PinnedRenderer`: row-accounted history, a dock
-  anchored to the bottom, full-screen scroll into native scrollback, dock
-  growth/shrink without overwriting history, and cursor placement inside the
-  dock. PTY stress check passed with 18 history rows, a growth to five dock rows,
-  three appended rows, and a shrink back to one row; no history was lost and no
-  stale dock rows remained.
-- **2026-12-06** — Added ANSI SGR-aware text measurement, truncation, and
-  wrapping. SGR sequences are preserved and zero-width; other control sequences
-  are stripped; styled lines terminate with a reset. The interactive spike now
-  uses styled history, help, composer prompt, and status; PTY check passed with
-  ANSI sequences present.
-- **2026-12-06** — Added `Composer` with Unicode-safe editing and cursor
-  rendering; wired left/right/home/end, delete, word operations, Ctrl-U/K, and
-  cursor-aware submit into the interactive spike. PTY check inserted at a moved
-  cursor and confirmed the edited text reached history.
-- **2026-12-06** — Added `InputHistory` with Up/Down recall and draft
-  restoration; wired it into the interactive spike. PTY check restored an
-  unsubmitted draft after recalling a previous command.
-- **2026-12-06** — Added bracketed-paste handling. Pasted multiline text is
-  normalized to one logical line before insertion. PTY check pasted a two-line
-  payload and submitted it as `hello world`.
-- **2026-12-06** — Added `StreamBuffer` and a PTY streaming demo: complete chunks
-  settle into history while the partial tail remains in the dock. Added bounded
-  composer undo/redo with Ctrl-Z/Ctrl-Y; unit and PTY checks passed.
-- **2026-12-06** — Added `HelpPane` with wrapping and viewport scrolling, and
-  wired F1 plus PageUp/PageDown into the interactive spike. PTY check scrolled a
-  tall help pane while keeping the status dock pinned and history scrolled into
-  native scrollback.
-- **2026-12-06** — Implemented `TerminalShell` with
-  terminal lifecycle guards, render/input loop, dock composition, and in-memory
-  connection/echo engine. Root `cargo run` now launches the shell. PTY check
-  exercised submit, stream settlement, help, and shutdown.
-- **2026-12-06** — Added `/stream <count>` bulk mode for scrollback performance
-  testing, capped at 100,000 lines. PTY check generated 5,000 lines in ~0.16s and
-  captured all 5,000 from scrollback plus the visible tail.
-- **2026-12-06** — Made `TerminalShell` generic over connection/engine, switched
-  to a tokio-driven loop, and added a plain-text TCP line adapter with a
-  cancellation-safe read buffer. Root CLI selects in-memory or `host:port` TCP.
-  PTY checks passed for TCP echo, split-packet reads, local `/stream` bulk mode,
-  and shutdown.
-- **2026-12-06** — Added the `halbarad-telnet` crate: fragmented codec,
-  negotiation state, NAWS, TTYPE, GMCP/TTYPE/NAWS helpers, raw extension events,
-  and option vocabulary for common MUD extensions. Added async root
-  `TelnetConnection`; at that point Telnet was the default CLI endpoint and
-  `tcp://` selected raw lines. PTY checks passed for NAWS, TTYPE IS, GMCP
-  negotiation, split packets, line echo, and shutdown. (The raw TCP adapter was
-  later removed when the engine became mandatory.)
-- **2026-12-06** — Introduced typed `ConnectionEvent`s and IAC GA handling:
-  GA flushes a partial MUD prompt into a live dock line and marks the server
-  ready; the next complete line clears the prompt. Subnegotiation events now
-  reach the engine. PTY check confirmed the prompt stayed out of history.
-- **2026-12-06** — Added `ServerOutputBuffer` prompt replacement: bare CR replaces,
-  CRLF completes, backspace edits, ANSI erase clears, and SGR is preserved
-  across fragmented input. PTY check replaced `HP: 100>` with `HP: 80>` and
-  dropped erased prompt garbage.
-- **2026-12-06** — Completed cursor-position prompt redraw with a cell grid:
-  CSI A/B/C/D/G/H/f, overwrite, erase-in-line/display, SGR cells, wide chars,
-  and UTF-8 fragmentation. PTY check edited `ABC` to `AXC` to `ZXC` in place.
-- **2026-12-06** — Fixed paging with a bare Enter: submitting an empty line now
-  flushes the pending trailing prompt/partial line to history before sending
-  CRLF, so the next server chunk starts on a fresh line. PTY check kept
-  `trailing text` and `next chunk` separate.
-- **2026-12-06** — Added secure password input: prompt detection/`/password`,
-  masked composer, no transcript/history/undo, `send_secret`, zeroization, and
-  automatic prompt clearing. PTY check confirmed stars only, no secret in raw
-  output, clean `Login accepted`, and `password sent` status.
-- **2026-12-06** — Wired Telnet ECHO/SGA negotiation into secret mode: accept
-  WILL ECHO, emit echo state, mask line-mode server-owned echo, and restore on
-  WONT ECHO. PTY check confirmed DO/DONT ECHO, masked input without prompt
-  heuristics, and no secret in raw output.
-- **2026-12-06** — Replaced `EchoEngine` with stateful `SessionEngine`: readiness,
-  ECHO/SGA, password prompts, and GMCP status are engine policy now. Tests
-  cover state transitions and narrow prompt detection.
-- **2026-12-06** — Added MCCP2 server-to-client decompression: streaming zlib,
-  zlib stream-end fallback, DONT on decompression failure, and compression
-  status events. MCCP3 is client-to-server and remains queued as B-019.
-- **2026-12-06** — Added typed MSDP (scalars/tables/arrays/value lists) and MSSP
-  parsing; `SessionEngine` stores decoded extension state and reports summaries.
-- **2026-12-06** — Moved local input policy into `SessionEngine`: `/password`,
-  `/stream`, `/quit`, normal submissions, and secret submission are engine
-  actions. PTY check confirmed echo, stream, masked secret, and quit paths.
-- **2026-12-06** — Separated demo behavior from session policy: `/stream`,
-  `InMemoryConnection`, and `DemoEngine` now live in `src/demo.rs`; split the
-  shell into `actions`, `state`, and `run`, and moved terminal lifecycle and
-  character-key encoding into `halbarad-renderer`.
-- **2026-12-06** — Added MCCP3 client-to-server compression: handshake, outgoing
-  zlib encoder, compressed negotiation/app bytes, and server-requested stop.
-  End-to-end TCP test decoded compressed client data on the server side.
-- **2026-12-06** — Preserved OSC 8 hyperlinks through wrapping and history
-  rendering; other OSC controls remain stripped. Markdown styling remains.
-- **2026-12-06** — Added termlens PTY integration tests and documented optional
-  tmux/termless/native-GUI harness tiers in `runbook/headless-harness.md`; B-002 is
-  complete and B-003 is unblocked.
-- **2026-12-06** — Implemented resize redraw: dock reflow at the new size,
-  history scrolled before dock growth, cursor clamped, and stale dock rows
-  cleared. Termlens tests cover growth and shrink to the new bottom row.
-- **2026-12-06** — Added multiline composer and in-composer selection:
-  Shift/Alt-Enter and Ctrl-J newline insertion, line-based Home/End/Up/Down,
-  shift-arrow selection, selection-aware editing, selection rendering, and
-  multiline paste. Termlens covers paste and submission.
-- **2026-12-06** — Implemented character-at-a-time ECHO+SGA mode with raw
-  `send_bytes`, key/arrow/paste encoding, composer hiding, and an end-to-end
-  Telnet test that captures raw client keys.
-- **2026-12-06** — Added `runbook/compatibility-matrix.md` with the terminal
-  matrix/runbook; termlens vt100 baseline passes, native rows remain manual.
-- **2026-12-06** — Fixed password state regression: repeated password prompts no
-  longer re-enter secret mode or clear typed input, and a subsequent normal
-  prompt exits masked mode. Added an auto-prompt local-Telnet regression test.
-- **2026-12-06** — Password prompts now override ECHO+SGA character mode (MUME
-  enables both for login), keeping the masked line composer. Character-mode
-  cursors anchor to the live prompt instead of the status row.
-- **2026-12-06** — Question-shaped and credential prompts are persisted to
-  history while ordinary MUD status prompts stay live; repeated prompt repaints
-  are deduplicated.
-- **2026-12-06** — Overrode prompt-arrival persistence: the current live prompt
-  is echoed into history on submit instead. This applies to normal and secret
-  submissions.
-- **2026-12-06** — Deduplicated an immediately re-sent prompt after submit:
-  suppress an exact repeat, trim a repeated prefix, and suppress a completed
-  prompt line that duplicates the just-echoed live prompt.
-- **2026-12-06** — Changed prompt echo to one line: the live prompt and submitted
-  input are joined (`prompt input`); no-prompt submissions keep `> input`.
-  Secret submissions echo the prompt alone.
-- **2026-12-06** — Replaced string prompt dedupe with transport prompt
-  generations. `ServerOutputBuffer` tags prompts and completed lines; the shell
-  commits a generation on submit and suppresses only that generation. Added
-  `/prompt-echo inline|separate|off` (`PromptEchoPolicy`).
-- **2026-12-06** — Added RFC 2066 CHARSET negotiation for MUME and other
-  servers: UTF-8 preferred, ISO-8859-1/US-ASCII fallback, decoded at the
-  connection boundary; outgoing text uses the negotiated encoding.
-- **2026-12-06** — Fixed swallowed appended prompts: sending a line now clears
-  the local prompt buffer, so MUME/MMapper text appended to the old prompt
-  (`Account password:`) gets a fresh generation and renders instead of being
-  suppressed as a committed prompt update.
-- **2026-12-07** — Made display, composer editing, masking, and prompt cells
-  grapheme-aware; whole-cluster width fixes emoji sequences, variation
-  selectors, skin tones, ZWJ families, and flags.
-- **2026-12-07** — Added input completion: local commands and history words,
-  Tab cycling, Esc cancellation, and a top-chrome candidate carousel.
-- **2026-12-07** — Added GMCP Core liveness: negotiation-ready event,
-  `Core.KeepAlive`, and typed `Char` chrome.
-- **2026-12-07** — Removed GMCP RTT ping: MUME replies on its game-loop tick, so
-  the value measures application latency, not network RTT.
-- **2026-12-07** — Added `Room.Chars` state: Set/Add/Update/Remove with flags,
-  positions, fighting/riding references, and array fields.
-- **2026-12-07** — Added `Group` state: Set/Add/Update/Remove, self member lookup,
-  and explicit `snared` reading.
-- **2026-12-07** — Added Group condition HUD: poison, snared, bashed, blind,
-  slept, wound, hungry, and thirsty render on the status row; `waiting` is
-  intentionally omitted.
-- **2026-12-07** — Added a compact Room.Chars “room:” second status row with
-  `H` hidden, target as a no-space name prefix, and Nerd Font fighting markers with `YOU` when fighting you; identical labels fold as `Nx` and sort target → fighting you → fighting → rest.
-- **2026-12-07** — Made the live dock order configurable through `DockSlot`;
-  row reservation, geometry, and cursor placement are derived from the order.
-- **2026-12-07** — Added a GMCP package registry advertising `Core 1` + `Char 1`,
-  typed `Char.Vitals`/`Char.StatusVars` decoding, and a configurable vitals HUD.
-- **2026-12-07** — Added readline word-editing aliases: Alt/Ctrl-Backspace,
-  Alt-D, Alt/Ctrl-Delete, Alt-B/F, and Alt-Left/Right.
-- **2026-12-09** — Added GMCP `Room.Info` decoding and template exposure
-  (`{room}`, `{area}`, `{terrain}`, `{exits}`, `{room_suffix}`); added dynamic
-  `Core.Supports.Add`/`Remove` messages and `/gmcp <module> on|off` lifecycle.
-- **2026-12-09** — Reworked completion policy: case-insensitive matching,
-  common-prefix extension, four-grapheme auto-preview, history navigation reset
-  on edits, no non-empty history fallback, and Esc restoring the original token.
