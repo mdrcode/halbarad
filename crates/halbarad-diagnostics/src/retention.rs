@@ -1,7 +1,6 @@
 use anyhow::Result;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    TransactionTrait,
+    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use tracing::info;
 
@@ -40,7 +39,7 @@ pub(crate) async fn prune(db: &DatabaseConnection, config: &RetentionConfig) -> 
     }
 
     let count = delete.len();
-    delete_sessions(db, delete, config.vacuum).await?;
+    delete_sessions(db, delete).await?;
 
     info!(
         deleted = count,
@@ -54,11 +53,7 @@ fn cutoff(config: &RetentionConfig) -> i64 {
     now_micros().saturating_sub(i64::try_from(config.max_age.as_micros()).unwrap_or(i64::MAX))
 }
 
-async fn delete_sessions(
-    db: &DatabaseConnection,
-    ids: Vec<i64>,
-    vacuum: bool,
-) -> Result<(), sea_orm::DbErr> {
+async fn delete_sessions(db: &DatabaseConnection, ids: Vec<i64>) -> Result<(), sea_orm::DbErr> {
     let transaction = db.transaction::<_, (), sea_orm::DbErr>(|txn| {
         Box::pin(async move {
             for id in ids {
@@ -74,9 +69,5 @@ async fn delete_sessions(
     transaction
         .await
         .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
-
-    if vacuum {
-        db.execute_unprepared("PRAGMA incremental_vacuum").await?;
-    }
     Ok(())
 }

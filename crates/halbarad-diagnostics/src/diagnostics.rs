@@ -301,8 +301,6 @@ async fn configure_db(db: &DatabaseConnection) -> Result<()> {
     db.execute_unprepared("PRAGMA busy_timeout = 5000").await?;
     db.execute_unprepared("PRAGMA journal_mode = WAL").await?;
     db.execute_unprepared("PRAGMA synchronous = NORMAL").await?;
-    db.execute_unprepared("PRAGMA auto_vacuum = INCREMENTAL")
-        .await?;
     Ok(())
 }
 

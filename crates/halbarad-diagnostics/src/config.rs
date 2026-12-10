@@ -33,7 +33,6 @@ pub struct RetentionConfig {
     pub max_age: Duration,
     pub max_sessions: usize,
     pub prune_on_startup: bool,
-    pub vacuum: bool,
 }
 
 impl Default for RetentionConfig {
@@ -42,7 +41,6 @@ impl Default for RetentionConfig {
             max_age: Duration::from_secs(7 * 24 * 60 * 60),
             max_sessions: 100,
             prune_on_startup: true,
-            vacuum: true,
         }
     }
 }

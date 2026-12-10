@@ -293,7 +293,6 @@ mod tests {
                 max_sessions: 1,
                 max_age: std::time::Duration::from_secs(86_400),
                 prune_on_startup: false,
-                vacuum: true,
             })
             .await
             .unwrap();
@@ -321,7 +320,6 @@ mod tests {
                 max_sessions: 100,
                 max_age: std::time::Duration::ZERO,
                 prune_on_startup: false,
-                vacuum: true,
             })
             .await
             .unwrap();
@@ -348,7 +346,6 @@ mod tests {
                 max_sessions: 2,
                 max_age: std::time::Duration::from_secs(86_400),
                 prune_on_startup: false,
-                vacuum: true,
             })
             .await
             .unwrap();

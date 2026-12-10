@@ -144,7 +144,6 @@ RetentionConfig {
     max_age: Duration,       // default 7 days
     max_sessions: usize,     // default 100
     prune_on_startup: bool,  // default true
-    vacuum: bool,            // incremental, after pruning
 }
 ```
 
@@ -154,7 +153,7 @@ RetentionConfig {
 - Always keep the newest completed session.
 - Keep the newest `max_sessions` completed sessions.
 - Apply `max_age` to completed sessions, but never remove the newest.
-- Delete older sessions whole, in a transaction, then run incremental vacuum.
+- Delete older sessions whole, in a transaction.
 - No per-session byte accounting and no event scans.
 - Run completed-session pruning in a background task at startup; never block the
   shell.
