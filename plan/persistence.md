@@ -101,6 +101,19 @@ session lifecycle and client-local errors. Session lifecycle is mirrored into
 the event stream as `session_start` / `session_end`; the `sessions` table remains
 the authoritative lifecycle record.
 
+`detail` is per-kind JSON:
+
+- `application_data`: `{ "text": "...", "ansi": bool, "encoding": "UTF-8" }`.
+  `text` is a decoded preview with ANSI/control sequences stripped; `payload`
+  remains exact.
+- `telnet_send`: `{ "frames": [...] }` plus `parse_error` on failure.
+- `subnegotiation`: `{ "option": "...", "package": "...", "text": "..." }`.
+- `negotiation`: `{ "command": "...", "option": "..." }`.
+- `secret`: `{ "redacted": true, "bytes": N, "channel": "line" }`.
+
+`telnet_send` frame parsing happens in the background persistence writer. If
+parsing fails, the raw frame is retained and `parse_error` is recorded.
+
 ## Configuration
 
 - Central `PersistConfig`.
@@ -141,7 +154,14 @@ RetentionConfig {
 - **Session lifecycle:** mirrored as `session_start` / `session_end` events
   (`origin = local`); the `sessions` table remains authoritative.
 - **Session IDs:** UUIDv7 text.
-- **Detail encoding:** JSON text in SQLite, JSONB-compatible for Postgres.
+- **Detail encoding:** per-kind JSON text in SQLite, JSONB-compatible for
+  Postgres.
+- **`telnet_send`:** store frame bytes plus parsed frame metadata; parse in the
+  background writer, never the connection hot path.
+- **`application_data`:** store decoded logical bytes; `detail.text` is an
+  ANSI-stripped preview.
+- **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`.
+- **Secrets:** `secret` event with null payload and redaction metadata.
 - **Session granularity:** one session per connection. A session is exactly one
   client connection lifetime, from connect to close. It is not an app run or a
   user identity. Reconnecting creates a new session. If app-level grouping is
@@ -159,14 +179,6 @@ RetentionConfig {
 6. Optional `protocol_raw` capture and exact replay tooling.
 
 ## Open questions
-
-### Blocking schema decisions
-
-- Exact `detail` JSON shape for each event kind.
-- Whether `telnet_send` stores only frame bytes, parsed frame metadata, or both.
-- Whether outbound GMCP is `subnegotiation` or `application_data`.
-- `application_data` payload encoding: decoded bytes vs negotiated text.
-- Secret marker shape and how normal input containing credentials is handled.
 
 ### Runtime and operations
 
