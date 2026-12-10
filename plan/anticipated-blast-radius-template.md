@@ -174,8 +174,8 @@ SQLite (mode=ro)
   → stdout
 ```
 
-`main.rs` dispatches `halbarad replay ...` before treating the first argument as
-an endpoint.
+`main.rs` dispatches `halbarad session ...` before treating the first argument
+as an endpoint.
 
 ### Deferred
 

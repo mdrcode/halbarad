@@ -57,7 +57,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .build()?;
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("replay") => {
+        Some("session") => {
             runtime
                 .block_on(replay::run(&args[2..]))
                 .map_err(|error| -> Box<dyn Error> {

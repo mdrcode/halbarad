@@ -69,9 +69,9 @@ async fn seed(url: &str) -> String {
     id
 }
 
-fn replay(url: &str, args: &[&str]) -> std::process::Output {
+fn session(url: &str, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_halbarad"))
-        .arg("replay")
+        .arg("session")
         .arg("--db")
         .arg(url)
         .args(args)
@@ -86,7 +86,7 @@ async fn renders_transcript_from_stored_session() {
     let url = format!("sqlite://{}?mode=rwc", path.display());
     let id = seed(&url).await;
 
-    let output = replay(&url, &["--latest"]);
+    let output = session(&url, &["replay", "--latest"]);
     assert!(
         output.status.success(),
         "{}",
@@ -105,12 +105,27 @@ async fn lists_sessions() {
     let url = format!("sqlite://{}?mode=rwc", path.display());
     let id = seed(&url).await;
 
-    let output = replay(&url, &["--list"]);
+    let output = session(&url, &["list"]);
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(&id));
     assert!(stdout.contains("test:4000"));
     assert!(stdout.contains("5"));
+}
+
+#[tokio::test]
+async fn lists_sessions_as_json() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("replay.db");
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let id = seed(&url).await;
+
+    let output = session(&url, &["list", "--json"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let sessions: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(sessions[0]["uuid"], id);
+    assert_eq!(sessions[0]["event_count"], 5);
 }
 
 #[tokio::test]
@@ -120,7 +135,7 @@ async fn emits_jsonl_without_payload_by_default() {
     let url = format!("sqlite://{}?mode=rwc", path.display());
     seed(&url).await;
 
-    let output = replay(&url, &["--latest", "--format", "json"]);
+    let output = session(&url, &["replay", "--latest", "--format", "json"]);
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(r#""preview":"red\n""#));
@@ -134,7 +149,7 @@ async fn emits_engine_state() {
     let url = format!("sqlite://{}?mode=rwc", path.display());
     seed(&url).await;
 
-    let output = replay(&url, &["--latest", "--format", "engine"]);
+    let output = session(&url, &["simulate", "--latest", "--format", "state"]);
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("final state="));
@@ -144,13 +159,26 @@ async fn emits_engine_state() {
 }
 
 #[tokio::test]
+async fn emits_engine_actions() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("replay.db");
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    seed(&url).await;
+
+    let output = session(&url, &["simulate", "--latest", "--format", "actions"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("actions="));
+}
+
+#[tokio::test]
 async fn unknown_session_fails() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("replay.db");
     let url = format!("sqlite://{}?mode=rwc", path.display());
     seed(&url).await;
 
-    let output = replay(&url, &["missing-session"]);
+    let output = session(&url, &["replay", "missing-session"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("session not found"));
 }

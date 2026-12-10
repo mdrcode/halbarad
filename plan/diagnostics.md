@@ -81,33 +81,41 @@ connection.set_protocol_emitter(Some(Arc::new(
 - Database failure logs and disables journaling, not the MUD session.
 - `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
 
-## Replay CLI
+## Session CLI
 
-`halbarad replay` reads the existing SQLite file with `mode=ro`. It does not
+`halbarad session` reads the existing SQLite file with `mode=ro`. It does not
 start the writer, apply migrations, prune sessions, or mutate the database.
 
 ```sh
-halbarad replay --list
-halbarad replay --latest
-halbarad replay <session-uuid>
-halbarad replay --latest --format transcript
-halbarad replay --latest --format events --client
-halbarad replay --latest --format json
-halbarad replay --latest --format engine
-halbarad replay --latest --ansi
+halbarad session list
+halbarad session list --limit 50 --json
+halbarad session replay --latest
+halbarad session replay <session-uuid> --format transcript
+halbarad session replay --latest --format events --client
+halbarad session replay --latest --format json
+halbarad session simulate --latest --format state
+halbarad session simulate --latest --format actions
+halbarad session simulate --latest --format json
+halbarad session replay --latest --ansi
 ```
 
-- `transcript` reconstructs lines and prompts with `ServerOutputBuffer`.
-- `events` emits one human-readable line per logical event.
-- `json` emits JSONL, one object per event.
-- `engine` projects events through `SessionEngine` and prints resulting
-  actions and state.
-- `--client` includes client-origin events; server events are the default.
-- `--ansi` emits raw server application bytes and requires transcript format.
-- `--payload` adds payload hex to events/JSON output.
+- `list` shows recent sessions; `--json` emits a JSON array.
+- `replay` reads logical events only; it does not run the engine.
+  - `transcript` reconstructs lines and prompts with `ServerOutputBuffer`.
+  - `events` emits one human-readable line per logical event.
+  - `json` emits JSONL, one object per event.
+- `simulate` runs the current `SessionEngine` over recorded server events.
+  - `state` prints a state snapshot per event and a final state.
+  - `actions` prints `ShellAction`s per event.
+  - `json` emits JSONL with actions and structured state.
+  - It does not simulate user input, local commands, or ticks.
+- `--client` includes client-origin events in replay; server events are the
+  default.
+- `--ansi` emits raw server application bytes and requires replay transcript.
+- `--payload` adds payload hex to replay events/JSON output.
 - `--timing`/`--speed` use recorded event timestamps.
-- `--db` accepts a path or SQLite URL; otherwise `HALBARAD_DB` and the platform
-  data path are used.
+- `--db` is a global session option accepting a path or SQLite URL; otherwise
+  `HALBARAD_DB` and the platform data path are used.
 
 The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
 from `halbarad-diagnostics`. `ReplaySource` projects stored events into

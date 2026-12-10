@@ -13,31 +13,44 @@ pub async fn run(args: &[String]) -> Result<()> {
         print_help();
         return Ok(());
     }
-    let args = ReplayArgs::parse(args)?;
-    let store = match &args.db {
+    let cli = SessionCli::parse(args)?;
+    let store = match &cli.db {
         Some(db) => SessionStore::open_read_only(db).await?,
         None => SessionStore::open_default().await?,
     };
     let mut out = io::stdout().lock();
 
-    if args.list {
-        let sessions = store.list_sessions(20).await?;
-        print_session_list(&mut out, &sessions)?;
-        return Ok(());
-    }
-
-    let session = load_selected(&store, &args).await?;
-    match args.format {
-        Format::Transcript => render_transcript(&mut out, &session, &args).await?,
-        Format::Events => print_events(&mut out, &session, &args)?,
-        Format::Json => print_json(&mut out, &session, &args)?,
-        Format::Engine => render_engine(&mut out, &session, &args)?,
+    match cli.command {
+        SessionCommand::List(args) => {
+            let sessions = store.list_sessions(args.limit).await?;
+            if args.json {
+                print_session_list_json(&mut out, &sessions)?;
+            } else {
+                print_session_list(&mut out, &sessions)?;
+            }
+        }
+        SessionCommand::Replay(args) => {
+            let session = load_selected(&store, args.latest, args.session.as_deref()).await?;
+            match args.format {
+                Format::Transcript => render_transcript(&mut out, &session, &args).await?,
+                Format::Events => print_events(&mut out, &session, &args)?,
+                Format::Json => print_json(&mut out, &session, &args)?,
+            }
+        }
+        SessionCommand::Simulate(args) => {
+            let session = load_selected(&store, args.latest, args.session.as_deref()).await?;
+            render_engine(&mut out, &session, args.format)?;
+        }
     }
     Ok(())
 }
 
-async fn load_selected(store: &SessionStore, args: &ReplayArgs) -> Result<ReplaySession> {
-    if args.latest {
+async fn load_selected(
+    store: &SessionStore,
+    latest: bool,
+    session: Option<&str>,
+) -> Result<ReplaySession> {
+    if latest {
         let sessions = store.list_sessions(1).await?;
         let latest = sessions
             .first()
@@ -47,11 +60,29 @@ async fn load_selected(store: &SessionStore, args: &ReplayArgs) -> Result<Replay
             .await?
             .context("latest session disappeared");
     }
-    let uuid = args.session.as_deref().context("missing session UUID")?;
+    let uuid = session.context("missing session UUID")?;
     store
         .load_session(uuid)
         .await?
         .with_context(|| format!("session not found: {uuid}"))
+}
+
+fn print_session_list_json(out: &mut impl Write, sessions: &[SessionSummary]) -> Result<()> {
+    let values: Vec<Value> = sessions
+        .iter()
+        .map(|session| {
+            json!({
+                "uuid": session.uuid,
+                "endpoint": session.endpoint,
+                "started_at": session.started_at,
+                "ended_at": session.ended_at,
+                "end_reason": session.end_reason,
+                "event_count": session.event_count,
+            })
+        })
+        .collect();
+    writeln!(out, "{}", Value::Array(values))?;
+    Ok(())
 }
 
 fn print_session_list(out: &mut impl Write, sessions: &[SessionSummary]) -> Result<()> {
@@ -286,12 +317,16 @@ impl Default for ReplaySource {
     }
 }
 
-fn render_engine(out: &mut impl Write, session: &ReplaySession, args: &ReplayArgs) -> Result<()> {
+fn render_engine(
+    out: &mut impl Write,
+    session: &ReplaySession,
+    format: SimulateFormat,
+) -> Result<()> {
     print_header(out, session)?;
     let mut source = ReplaySource::new();
     let mut engine = SessionEngine::new();
     for event in &session.events {
-        if !args.client && event.origin == "client" {
+        if event.origin == "client" {
             continue;
         }
         let projected = source.connection_events(event);
@@ -302,17 +337,50 @@ fn render_engine(out: &mut impl Write, session: &ReplaySession, args: &ReplayArg
         for connection_event in projected {
             actions.extend(engine.apply(EngineEvent::Connection(connection_event)));
         }
-        writeln!(
-            out,
-            "seq={} t=+{:.3}s kind={} actions={:?} state={}",
-            event.seq,
-            relative_seconds(session, event.recorded_at),
-            event.kind,
-            actions,
-            engine_state(&engine),
-        )?;
+        match format {
+            SimulateFormat::State => writeln!(
+                out,
+                "seq={} t=+{:.3}s kind={} state={}",
+                event.seq,
+                relative_seconds(session, event.recorded_at),
+                event.kind,
+                engine_state(&engine),
+            )?,
+            SimulateFormat::Actions => writeln!(
+                out,
+                "seq={} t=+{:.3}s kind={} actions={actions:?}",
+                event.seq,
+                relative_seconds(session, event.recorded_at),
+                event.kind,
+            )?,
+            SimulateFormat::Json => {
+                let actions: Vec<String> =
+                    actions.iter().map(|action| format!("{action:?}")).collect();
+                writeln!(
+                    out,
+                    "{}",
+                    json!({
+                        "seq": event.seq,
+                        "recorded_at": event.recorded_at,
+                        "kind": event.kind,
+                        "actions": actions,
+                        "state": engine_state_json(&engine),
+                    }),
+                )?;
+            }
+        }
     }
-    writeln!(out, "final state={}", engine_state(&engine))?;
+    match format {
+        SimulateFormat::State => writeln!(out, "final state={}", engine_state(&engine))?,
+        SimulateFormat::Actions => {}
+        SimulateFormat::Json => {
+            writeln!(
+                out,
+                "{}",
+                json!({ "final": true, "state": engine_state_json(&engine) }),
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -335,6 +403,22 @@ fn engine_state(engine: &SessionEngine) -> String {
         engine.msdp().is_some(),
         engine.mssp().is_some(),
     )
+}
+
+fn engine_state_json(engine: &SessionEngine) -> Value {
+    json!({
+        "ready": engine.is_ready(),
+        "echo": format!("{:?}", engine.echo()),
+        "gmcp": engine.gmcp_package(),
+        "char": engine.char_name().is_some(),
+        "vitals": engine.vitals().is_some_and(|vitals| !vitals.is_empty()),
+        "room": engine.room_info().and_then(|room| room.name()),
+        "room_chars": engine.room_chars().len(),
+        "group": engine.group().len(),
+        "channels": engine.comm_channels().len(),
+        "msdp": engine.msdp().is_some(),
+        "mssp": engine.mssp().is_some(),
+    })
 }
 
 fn print_events(out: &mut impl Write, session: &ReplaySession, args: &ReplayArgs) -> Result<()> {
@@ -480,13 +564,33 @@ enum Format {
     Transcript,
     Events,
     Json,
-    Engine,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SimulateFormat {
+    State,
+    Actions,
+    Json,
+}
+
+struct SessionCli {
+    db: Option<String>,
+    command: SessionCommand,
+}
+
+enum SessionCommand {
+    List(ListArgs),
+    Replay(ReplayArgs),
+    Simulate(SimulateArgs),
+}
+
+struct ListArgs {
+    limit: usize,
+    json: bool,
 }
 
 struct ReplayArgs {
-    db: Option<String>,
     latest: bool,
-    list: bool,
     format: Format,
     client: bool,
     ansi: bool,
@@ -496,12 +600,75 @@ struct ReplayArgs {
     session: Option<String>,
 }
 
+struct SimulateArgs {
+    latest: bool,
+    format: SimulateFormat,
+    session: Option<String>,
+}
+
+impl SessionCli {
+    fn parse(args: &[String]) -> Result<Self> {
+        let mut db = None;
+        let mut rest = Vec::new();
+        let mut index = 0;
+        while index < args.len() {
+            if args[index] == "--db" {
+                index += 1;
+                db = Some(
+                    args.get(index)
+                        .context("--db requires a path or sqlite URL")?
+                        .clone(),
+                );
+            } else {
+                rest.push(args[index].clone());
+            }
+            index += 1;
+        }
+        let command_name = rest.first().context("missing session command")?;
+        let command_args = &rest[1..];
+        let command = match command_name.as_str() {
+            "list" => SessionCommand::List(ListArgs::parse(command_args)?),
+            "replay" => SessionCommand::Replay(ReplayArgs::parse(command_args)?),
+            "simulate" => SessionCommand::Simulate(SimulateArgs::parse(command_args)?),
+            other => bail!("unknown session command: {other}"),
+        };
+        Ok(Self { db, command })
+    }
+}
+
+impl ListArgs {
+    fn parse(args: &[String]) -> Result<Self> {
+        let mut parsed = Self {
+            limit: 20,
+            json: false,
+        };
+        let mut index = 0;
+        while index < args.len() {
+            match args[index].as_str() {
+                "--limit" => {
+                    index += 1;
+                    parsed.limit = args
+                        .get(index)
+                        .context("--limit requires a positive number")?
+                        .parse()
+                        .context("--limit requires a positive number")?;
+                    if parsed.limit == 0 {
+                        bail!("--limit requires a positive number");
+                    }
+                }
+                "--json" => parsed.json = true,
+                value => bail!("unknown list option: {value}"),
+            }
+            index += 1;
+        }
+        Ok(parsed)
+    }
+}
+
 impl ReplayArgs {
     fn parse(args: &[String]) -> Result<Self> {
         let mut parsed = Self {
-            db: None,
             latest: false,
-            list: false,
             format: Format::Transcript,
             client: false,
             ansi: false,
@@ -513,25 +680,15 @@ impl ReplayArgs {
         let mut index = 0;
         while index < args.len() {
             match args[index].as_str() {
-                "--db" => {
-                    index += 1;
-                    parsed.db = Some(
-                        args.get(index)
-                            .context("--db requires a path or sqlite URL")?
-                            .clone(),
-                    );
-                }
                 "--latest" => parsed.latest = true,
-                "--list" => parsed.list = true,
                 "--format" => {
                     index += 1;
                     parsed.format = match args.get(index).map(String::as_str) {
                         Some("transcript") => Format::Transcript,
                         Some("events") => Format::Events,
                         Some("json") => Format::Json,
-                        Some("engine") => Format::Engine,
-                        Some(other) => bail!("unknown format: {other}"),
-                        None => bail!("--format requires transcript, events, json, or engine"),
+                        Some(other) => bail!("unknown replay format: {other}"),
+                        None => bail!("--format requires transcript, events, or json"),
                     };
                 }
                 "--client" => parsed.client = true,
@@ -549,7 +706,7 @@ impl ReplayArgs {
                         bail!("--speed requires a positive number");
                     }
                 }
-                value if value.starts_with('-') => bail!("unknown option: {value}"),
+                value if value.starts_with('-') => bail!("unknown replay option: {value}"),
                 value => {
                     if parsed.session.is_some() {
                         bail!("multiple session UUIDs provided");
@@ -559,16 +716,7 @@ impl ReplayArgs {
             }
             index += 1;
         }
-
-        if parsed.list && (parsed.latest || parsed.session.is_some()) {
-            bail!("--list cannot be combined with --latest or a session UUID");
-        }
-        if parsed.latest && parsed.session.is_some() {
-            bail!("--latest cannot be combined with a session UUID");
-        }
-        if !parsed.list && !parsed.latest && parsed.session.is_none() {
-            bail!("specify a session UUID, --latest, or --list");
-        }
+        validate_selection(parsed.latest, parsed.session.as_deref())?;
         if parsed.ansi && parsed.format != Format::Transcript {
             bail!("--ansi requires --format transcript");
         }
@@ -579,21 +727,81 @@ impl ReplayArgs {
     }
 }
 
+impl SimulateArgs {
+    fn parse(args: &[String]) -> Result<Self> {
+        let mut parsed = Self {
+            latest: false,
+            format: SimulateFormat::State,
+            session: None,
+        };
+        let mut index = 0;
+        while index < args.len() {
+            match args[index].as_str() {
+                "--latest" => parsed.latest = true,
+                "--format" => {
+                    index += 1;
+                    parsed.format = match args.get(index).map(String::as_str) {
+                        Some("state") => SimulateFormat::State,
+                        Some("actions") => SimulateFormat::Actions,
+                        Some("json") => SimulateFormat::Json,
+                        Some(other) => bail!("unknown simulate format: {other}"),
+                        None => bail!("--format requires state, actions, or json"),
+                    };
+                }
+                value if value.starts_with('-') => bail!("unknown simulate option: {value}"),
+                value => {
+                    if parsed.session.is_some() {
+                        bail!("multiple session UUIDs provided");
+                    }
+                    parsed.session = Some(value.to_owned());
+                }
+            }
+            index += 1;
+        }
+        validate_selection(parsed.latest, parsed.session.as_deref())?;
+        Ok(parsed)
+    }
+}
+
+fn validate_selection(latest: bool, session: Option<&str>) -> Result<()> {
+    if latest && session.is_some() {
+        bail!("--latest cannot be combined with a session UUID");
+    }
+    if !latest && session.is_none() {
+        bail!("specify a session UUID or --latest");
+    }
+    Ok(())
+}
+
 fn print_help() {
     println!(
-        "Usage: halbarad replay [options] [SESSION_UUID]
+        "Usage: halbarad session [--db <path|url>] <COMMAND> [OPTIONS]
 
-Options:
+Commands:
+  list       List stored sessions
+  replay     Replay logical protocol events; no engine
+  simulate   Run the current engine over recorded server events
+
+Global options:
   --db <path|url>       Diagnostics database override
-  --list                List recent sessions
+  -h, --help            Show this help
+
+Replay options:
   --latest              Replay the newest session
-  --format <format>     transcript (default), events, json, or engine
+  --format <format>     transcript (default), events, or json
   --client              Include client-origin events
   --ansi                Emit raw server application bytes (transcript only)
   --payload             Include payload hex (events/json only)
   --timing              Respect recorded event timing
   --speed <factor>      Playback speed multiplier with --timing
-  -h, --help            Show this help"
+
+Simulate options:
+  --latest              Simulate the newest session
+  --format <format>     state (default), actions, or json
+
+List options:
+  --limit <n>           Number of sessions, default 20
+  --json                Emit JSON"
     );
 }
 
@@ -654,9 +862,7 @@ mod tests {
 
     fn args() -> ReplayArgs {
         ReplayArgs {
-            db: None,
             latest: false,
-            list: false,
             format: Format::Transcript,
             client: false,
             ansi: false,
@@ -681,13 +887,24 @@ mod tests {
     #[test]
     fn renders_engine_state() {
         let mut output = Vec::new();
-        let mut args = args();
-        args.format = Format::Engine;
-        render_engine(&mut output, &session(), &args).unwrap();
+        render_engine(&mut output, &session(), SimulateFormat::State).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("final state="));
         assert!(output.contains("ready=true"));
         assert!(output.contains("echo=None"));
+    }
+
+    #[test]
+    fn renders_engine_actions_and_json() {
+        let mut actions = Vec::new();
+        render_engine(&mut actions, &session(), SimulateFormat::Actions).unwrap();
+        assert!(String::from_utf8(actions).unwrap().contains("actions="));
+
+        let mut json = Vec::new();
+        render_engine(&mut json, &session(), SimulateFormat::Json).unwrap();
+        let json = String::from_utf8(json).unwrap();
+        assert!(json.contains(r#""final":true"#));
+        assert!(json.contains(r#""state""#));
     }
 
     #[test]
@@ -724,5 +941,42 @@ mod tests {
         .unwrap();
         assert!(parsed.latest);
         assert_eq!(parsed.format, Format::Json);
+    }
+
+    #[test]
+    fn parses_session_commands() {
+        let cli = SessionCli::parse(&[
+            "--db".to_owned(),
+            "db.sqlite".to_owned(),
+            "list".to_owned(),
+            "--limit".to_owned(),
+            "5".to_owned(),
+            "--json".to_owned(),
+        ])
+        .unwrap();
+        assert_eq!(cli.db.as_deref(), Some("db.sqlite"));
+        assert!(matches!(
+            cli.command,
+            SessionCommand::List(ListArgs {
+                limit: 5,
+                json: true
+            })
+        ));
+
+        let cli = SessionCli::parse(&[
+            "simulate".to_owned(),
+            "--latest".to_owned(),
+            "--format".to_owned(),
+            "actions".to_owned(),
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            SessionCommand::Simulate(SimulateArgs {
+                latest: true,
+                format: SimulateFormat::Actions,
+                ..
+            })
+        ));
     }
 }
