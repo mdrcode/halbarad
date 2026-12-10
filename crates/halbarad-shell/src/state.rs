@@ -62,6 +62,7 @@ impl ShellState {
                 self.input.secret = enabled;
                 self.input.completion = None;
                 self.input.history.reset_navigation();
+                self.input.clear_preview_suppression();
                 self.input.composer.set_sensitive(enabled);
                 self.display.status = if enabled {
                     "password input (masked)".to_owned()
@@ -73,6 +74,7 @@ impl ShellState {
                 self.input.character_mode = enabled;
                 self.input.completion = None;
                 self.input.history.reset_navigation();
+                self.input.clear_preview_suppression();
                 if enabled {
                     self.input.secret = false;
                     self.input.composer.set_sensitive(false);
@@ -126,7 +128,10 @@ impl ShellState {
 
         match action {
             Quit => return InputOutcome::Quit,
-            Submit => return InputOutcome::Submit,
+            Submit => {
+                self.input.clear_preview_suppression();
+                return InputOutcome::Submit;
+            }
             ToggleHelp => self.display.help.toggle(),
             HelpPageUp => self.display.help.scroll_up(5),
             HelpPageDown => self.display.help.scroll_down(5),
@@ -228,7 +233,20 @@ impl ShellState {
                 }
             }
         }
+        if !matches!(
+            action,
+            Tab | Escape | ToggleHelp | HelpPageUp | HelpPageDown
+        ) {
+            self.refresh_completion_preview();
+        }
         InputOutcome::Continue
+    }
+
+    pub(super) fn refresh_completion_preview(&mut self) {
+        self.input.refresh_preview(
+            &self.config.completions,
+            self.config.completion_preview_chars,
+        );
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {

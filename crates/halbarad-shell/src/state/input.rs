@@ -20,6 +20,7 @@ pub(crate) struct InputState {
     pub(crate) secret: bool,
     pub(crate) character_mode: bool,
     pub(crate) completion: Option<Completion>,
+    preview_suppressed: Option<String>,
 }
 
 impl InputState {
@@ -32,12 +33,14 @@ impl InputState {
             secret: false,
             character_mode: false,
             completion: None,
+            preview_suppressed: None,
         }
     }
 
     pub(super) fn tab(&mut self, completions: &[String]) {
         if self.composer.is_empty() {
             self.completion = None;
+            self.preview_suppressed = None;
             if let Some(text) = self.history.previous_entry(self.composer.text()) {
                 self.composer.set_text(&text);
             }
@@ -53,7 +56,42 @@ impl InputState {
             }
             return;
         }
+        self.preview_suppressed = None;
         self.complete(completions);
+    }
+
+    pub(super) fn refresh_preview(&mut self, completions: &[String], min_chars: usize) {
+        if min_chars == 0 || self.secret || self.character_mode || self.history.is_navigating() {
+            self.completion = None;
+            return;
+        }
+        let Some(token) = Completion::token(self.composer.text(), self.composer.cursor()) else {
+            self.completion = None;
+            self.preview_suppressed = None;
+            return;
+        };
+        let key = token.to_lowercase();
+        if self.preview_suppressed.as_deref() == Some(key.as_str()) {
+            self.completion = None;
+            return;
+        }
+        self.preview_suppressed = None;
+        if Completion::token_graphemes(self.composer.text(), self.composer.cursor())
+            .unwrap_or_default()
+            < min_chars
+        {
+            self.completion = None;
+            return;
+        }
+        if self.completion.is_some() {
+            return;
+        }
+        self.completion = Completion::from_sources(
+            self.composer.text(),
+            self.composer.cursor(),
+            completions.iter().map(String::as_str),
+            self.history.entries(),
+        );
     }
 
     pub(super) fn complete(&mut self, completions: &[String]) {
@@ -91,7 +129,13 @@ impl InputState {
         };
         let (range, original) = completion.cancel();
         self.composer.replace_range(range, &original);
+        self.preview_suppressed =
+            Completion::token(self.composer.text(), self.composer.cursor()).map(str::to_lowercase);
         true
+    }
+
+    pub(super) fn clear_preview_suppression(&mut self) {
+        self.preview_suppressed = None;
     }
 
     pub(super) fn mode(&self) -> &'static str {
@@ -161,6 +205,69 @@ mod tests {
         input.tab(&[]);
         assert_eq!(input.composer.text(), " ");
         assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn preview_requires_threshold_and_candidates() {
+        let mut input = InputState::new();
+        input.history.record("north");
+
+        input.composer.set_text("nor");
+        input.refresh_preview(&[], 4);
+        assert!(input.completion.is_none());
+
+        input.composer.set_text("nort");
+        input.refresh_preview(&[], 4);
+        assert!(input.completion.is_some());
+        assert_eq!(input.composer.text(), "nort");
+    }
+
+    #[test]
+    fn preview_is_suppressed_until_the_token_changes() {
+        let mut input = InputState::new();
+        input.history.record("north");
+        input.composer.set_text("nort");
+        input.refresh_preview(&[], 4);
+        assert!(input.cancel_completion());
+
+        input.refresh_preview(&[], 4);
+        assert!(input.completion.is_none());
+
+        input.composer.set_text("nortx");
+        input.refresh_preview(&[], 4);
+        assert!(input.completion.is_none());
+
+        input.composer.set_text("nort");
+        input.refresh_preview(&[], 4);
+        assert!(input.completion.is_some());
+    }
+
+    #[test]
+    fn preview_is_disabled_in_secret_and_character_modes() {
+        let mut input = InputState::new();
+        input.history.record("north");
+        input.composer.set_text("nort");
+
+        input.secret = true;
+        input.refresh_preview(&[], 4);
+        assert!(input.completion.is_none());
+
+        input.secret = false;
+        input.character_mode = true;
+        input.refresh_preview(&[], 4);
+        assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn tab_accepts_a_preview_without_prior_insertion() {
+        let mut input = InputState::new();
+        input.history.record("north");
+        input.composer.set_text("nort");
+        input.refresh_preview(&[], 4);
+        assert_eq!(input.composer.text(), "nort");
+
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), "north");
     }
 
     #[test]

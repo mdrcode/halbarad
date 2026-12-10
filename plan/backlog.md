@@ -4,7 +4,7 @@
 **Last updated:** 2026-12-09
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
-`plan/gmcp-dock.md`
+`plan/gmcp-dock.md`, `plan/input-completion.md`
 
 This is the consolidated work list. Design documents remain authoritative for
 architecture and rationale; this file owns priority, status, and dependencies.
@@ -46,7 +46,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-033 | Type engine-to-shell presentation actions | done | P2 | — | `ShellAction::Status` carries `StatusEvent`; shell formats protocol/transport statuses and owns user-facing wording. |
 | B-034 | Decide legacy Renderer and StreamBuffer ownership | done | P2 | B-030 | Retired the unused `Renderer` and moved `StreamBuffer` into shell; renderer now owns only production drawing primitives. |
 | B-035 | Compound input and history recall | done | P2 | B-030 | Semicolon-delimited commands preserve joined history; Tab plus Ctrl-P/N provide backward recall. |
-| B-036 | Input completion | done | P1 | B-023 | Shell-supplied local commands and history words; matching is case-insensitive while preserving candidate spelling. Candidate words shorter than three graphemes are skipped, but single-character prefixes are allowed. First Tab extends the common prefix; subsequent Tabs cycle. Tab uses history on an empty line or while history navigation is active, but editing resets history navigation. Esc restores the original token. Candidates render right-aligned in the top chrome using a muted template, with no extra dock row; the selected candidate is underlined, and secret/character modes disable completion. |
+| B-036 | Input completion | done | P1 | B-023 | Case-insensitive token completion over local commands and history words, with common-prefix extension, Tab cycling, four-grapheme auto-preview, and history-safe invalidation. See [input completion plan](input-completion.md). |
 | B-037 | Input macros | queued | P2 | B-030 | Expand configured macros before compound splitting and engine submission. |
 | B-038 | Configurable keymaps | queued | P2 | B-031 | Data-driven bindings for edit, history, submit, and navigation actions. |
 | B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |

@@ -47,6 +47,15 @@ impl Completion {
         })
     }
 
+    pub fn token(text: &str, cursor: usize) -> Option<&str> {
+        let (start, end) = token_range(text, cursor)?;
+        Some(&text[start..end])
+    }
+
+    pub fn token_graphemes(text: &str, cursor: usize) -> Option<usize> {
+        Self::token(text, cursor).map(|token| token.graphemes(true).count())
+    }
+
     pub fn candidates(&self) -> &[String] {
         &self.candidates
     }

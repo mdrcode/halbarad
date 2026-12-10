@@ -48,6 +48,9 @@ pub struct ShellConfig {
     pub compound_delimiter: char,
     /// Command names offered as local completion candidates.
     pub completions: Vec<String>,
+    /// Show the completion carousel automatically once the token reaches this
+    /// many graphemes. Zero disables automatic preview.
+    pub completion_preview_chars: usize,
     pub status: String,
     pub banner: String,
     pub help: Vec<String>,
@@ -72,6 +75,7 @@ impl Default for ShellConfig {
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
             completions: local_command_names().map(str::to_owned).collect(),
+            completion_preview_chars: 4,
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
             help: default_help(),
@@ -150,6 +154,7 @@ mod tests {
         assert!(config.conditions_template.contains("{conditions}"));
         assert!(config.room_chars_template.contains("{chars}"));
         assert!(config.completion_template.contains("{completion}"));
+        assert_eq!(config.completion_preview_chars, 4);
         assert!(config.title_template.contains("{threat}"));
         assert!(config.title_template.contains("{mud_suffix}"));
         assert!(config.title_template.contains("{name_suffix}"));

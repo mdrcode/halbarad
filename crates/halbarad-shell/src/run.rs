@@ -241,6 +241,7 @@ where
                             state.input.completion = None;
                             state.input.history.reset_navigation();
                             state.input.composer.insert_paste(&text);
+                            state.refresh_completion_preview();
                         }
                         dirty = true;
                     }

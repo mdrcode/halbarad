@@ -179,13 +179,12 @@ Implemented:
 - Readline-compatible word editing: Ctrl-W and Alt/Ctrl-Backspace delete left,
   Alt-D and Alt/Ctrl-Delete delete right, and Ctrl/Alt-B/F move by word. Ctrl-Z/Y
   remain undo/redo rather than readline suspend/yank.
-- Input completion: shell-supplied local commands plus history words; candidate
-  words shorter than three graphemes are skipped, while one-character prefixes
-  are allowed. Tab falls back to history only when the composer is empty.
-  Tab starts/cycles, Esc cancels, and candidates render right-aligned in the
-  top chrome without adding a dock row. Unselected candidates use the muted
-  completion template; the selected candidate is underlined.
-  Secret and character modes do not complete.
+- Input completion: case-insensitive local-command and history-word candidates,
+  common-prefix extension, Tab cycling, four-grapheme auto-preview, and Esc
+  restoring the original token. History navigation resets on edits. Candidates
+  render right-aligned in the top chrome without adding a dock row; the selected
+  candidate is underlined. Secret and character modes do not complete. See
+  `plan/input-completion.md`.
 - Grapheme-aware editing and display: cursor movement, deletion, selection,
   masking, width, truncation, and wrapping operate on extended grapheme
   clusters; prompt cells store emoji sequences as one cell.
@@ -524,5 +523,5 @@ deferred until the simple spike proves where it breaks.
   (`{room}`, `{area}`, `{terrain}`, `{exits}`, `{room_suffix}`); added dynamic
   `Core.Supports.Add`/`Remove` messages and `/gmcp <module> on|off` lifecycle.
 - **2026-12-09** — Reworked completion policy: case-insensitive matching,
-  common-prefix extension, history navigation reset on edits, no non-empty
-  history fallback, and Esc restoring the original token.
+  common-prefix extension, four-grapheme auto-preview, history navigation reset
+  on edits, no non-empty history fallback, and Esc restoring the original token.

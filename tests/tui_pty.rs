@@ -142,6 +142,28 @@ fn editing_a_recalled_history_entry_disables_tab_history_mode() -> termlens::Res
 }
 
 #[test]
+fn auto_preview_appears_after_four_characters() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("north")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: north"))?;
+    terminal.send(Key::Ctrl('u'))?;
+
+    terminal.send_str("nort")?;
+    terminal.wait_until(|screen| screen.row_text(19).contains("north"))?;
+    assert!(terminal.screen().row_text(20).contains("nort"));
+
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("north"))?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn tab_completes_local_commands() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
