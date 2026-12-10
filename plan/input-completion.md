@@ -117,3 +117,32 @@ Blank or whitespace-only input clears stale completion.
 - Empty-line, whitespace-only, stale-completion, and history-fallback policy.
 - Auto-preview threshold, suppression until token change, and mode gating.
 - PTY coverage for common-prefix/cycle/Escape and auto-preview.
+
+## Open test gaps
+
+No confirmed completion bugs from the current audit. The remaining risk is
+mostly missing coverage, with one Unicode correctness edge.
+
+### Test coverage gaps
+
+- Preview suppression through real key sequences: Escape, backspace, retype,
+  and cursor movement within and across tokens.
+- Preview plus history navigation: recall, edit, preview, then Tab.
+- Preview after paste.
+- Carousel removal/repaint after Escape, submit, and token shrink.
+- Secret and character modes through the PTY path, not just direct flag setup.
+- History reset after every editing action: backspace, delete, word deletes,
+  undo/redo, paste, and cursor movement.
+
+### Product/UX gaps
+
+- Commands are collected before history and the candidate cap is 8, so commands
+  can crowd out history completions. This is intentional but untested as a
+  product policy.
+- No fuzzy matching, sorting, quoting, or multi-word completion.
+
+### Potential correctness risk
+
+- Unicode case-insensitive matching and common-prefix casing. `to_lowercase`
+  can change character counts, and the common-prefix path needs explicit
+  coverage for non-ASCII candidates and cursor placement.
