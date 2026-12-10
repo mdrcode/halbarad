@@ -12,7 +12,6 @@ use halbarad_telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetComma
 pub enum Origin {
     Server,
     Client,
-    Local,
 }
 
 impl Origin {
@@ -20,7 +19,6 @@ impl Origin {
         match self {
             Self::Server => "server",
             Self::Client => "client",
-            Self::Local => "local",
         }
     }
 }

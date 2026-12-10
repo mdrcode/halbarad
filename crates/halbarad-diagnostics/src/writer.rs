@@ -12,7 +12,6 @@ use sea_orm::{
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::config::QueueConfig;
 use crate::entities::{protocol_logical, sessions};
 use crate::util::now_micros;
 
@@ -54,36 +53,10 @@ impl Command {
     fn is_control(&self) -> bool {
         matches!(self, Self::End { .. } | Self::Shutdown)
     }
-
-    fn size(&self) -> usize {
-        match self {
-            Self::Start { start, journal, .. } => {
-                256 + start.endpoint.len() + start.client_version.len() + journal.len()
-            }
-            Self::Event { event, .. } => {
-                let payload = event.payload.as_ref().map_or(0, |payload| payload.len());
-                let frames = event.frames.as_ref().map_or(0, |frames| {
-                    frames
-                        .iter()
-                        .map(|frame| match frame {
-                            OutboundFrame::Data(data) => data.len(),
-                            OutboundFrame::Subnegotiation { payload, .. } => payload.len(),
-                            OutboundFrame::Command(_) | OutboundFrame::Negotiation { .. } => 0,
-                        })
-                        .sum::<usize>()
-                });
-                payload + frames + 64
-            }
-            Self::End { .. } => 64,
-            Self::Flush { .. } => 8,
-            Self::Shutdown => 8,
-        }
-    }
 }
 
 pub(crate) struct Shared {
     pub db: Mutex<Option<DatabaseConnection>>,
-    pub queued_bytes: AtomicUsize,
     pub queued_commands: AtomicUsize,
     pub enqueued: AtomicU64,
     pub written: AtomicU64,
@@ -92,7 +65,6 @@ pub(crate) struct Shared {
     pub ready: watch::Sender<ReadyState>,
     pub open_error: Mutex<Option<String>>,
     pub done: watch::Sender<bool>,
-    pub queue: QueueConfig,
     pub journal: String,
 }
 
@@ -125,28 +97,13 @@ pub(crate) struct Queue {
 
 impl Queue {
     pub(crate) fn enqueue(&self, command: Command) -> bool {
-        let control = command.is_control();
-        if self.shared.disabled.load(Ordering::Relaxed) && !control {
-            return false;
-        }
-        let size = command.size();
-        if !control && size > self.shared.queue.max_bytes {
-            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
-            self.shared.disable("event exceeds queue byte cap");
-            return false;
-        }
-        let previous = self.shared.queued_bytes.fetch_add(size, Ordering::Relaxed);
-        if !control && previous.saturating_add(size) > self.shared.queue.max_bytes {
-            self.shared.queued_bytes.fetch_sub(size, Ordering::Relaxed);
-            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
-            self.shared.disable("queue byte cap reached");
+        if self.shared.disabled.load(Ordering::Relaxed) && !command.is_control() {
             return false;
         }
 
         self.shared.enqueued.fetch_add(1, Ordering::Relaxed);
         self.shared.queued_commands.fetch_add(1, Ordering::Relaxed);
         if let Err(error) = self.tx.try_send(command) {
-            self.shared.queued_bytes.fetch_sub(size, Ordering::Relaxed);
             self.shared.queued_commands.fetch_sub(1, Ordering::Relaxed);
             self.shared.enqueued.fetch_sub(1, Ordering::Relaxed);
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
@@ -177,9 +134,6 @@ pub(crate) async fn run(
         }
         for command in &batch {
             if command.counted() {
-                shared
-                    .queued_bytes
-                    .fetch_sub(command.size(), Ordering::Relaxed);
                 shared.queued_commands.fetch_sub(1, Ordering::Relaxed);
             }
         }
@@ -373,7 +327,7 @@ fn detail_json(detail: &ProtocolDetail, payload: Option<&[u8]>) -> Value {
             })
         }
         ProtocolDetail::Negotiation { command, option } => json!({
-            "command": format!("{command:?}"),
+            "command": command.name(),
             "option": option.name(),
             "option_byte": option.byte(),
         }),
@@ -456,13 +410,12 @@ fn frames_json(frames: Vec<OutboundFrame>) -> Value {
         frames
             .into_iter()
             .map(|frame| match frame {
-                OutboundFrame::Data(data) => json!({ "type": "data", "bytes": data.len() }),
                 OutboundFrame::Command(command) => {
                     json!({ "type": "command", "command": command.name() })
                 }
                 OutboundFrame::Negotiation { command, option } => json!({
                     "type": "negotiation",
-                    "command": format!("{command:?}"),
+                    "command": command.name(),
                     "option": option.name(),
                     "option_byte": option.byte(),
                 }),
@@ -475,4 +428,60 @@ fn frames_json(frames: Vec<OutboundFrame>) -> Value {
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+    use halbarad_connection::{Origin, ProtocolKind};
+    use tokio::sync::{mpsc, watch};
+
+    use super::*;
+
+    fn shared() -> Arc<Shared> {
+        Arc::new(Shared {
+            db: Mutex::new(None),
+            queued_commands: AtomicUsize::new(0),
+            enqueued: AtomicU64::new(0),
+            written: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            disabled: AtomicBool::new(false),
+            ready: watch::channel(ReadyState::Pending).0,
+            open_error: Mutex::new(None),
+            done: watch::channel(false).0,
+            journal: "{}".to_owned(),
+        })
+    }
+
+    fn event() -> Command {
+        Command::Event {
+            session_uuid: "session".to_owned(),
+            event: ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData),
+            recorded_at_micros: 0,
+        }
+    }
+
+    #[test]
+    fn queue_overflow_disables_and_end_bypasses() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let shared = shared();
+        let queue = Queue {
+            tx,
+            shared: shared.clone(),
+        };
+
+        assert!(queue.enqueue(event()));
+        assert!(!queue.enqueue(event()));
+        assert!(shared.disabled.load(Ordering::Relaxed));
+
+        let _ = rx.try_recv();
+        assert!(queue.enqueue(Command::End {
+            session_uuid: "session".to_owned(),
+            reason: SessionEndReason::Normal,
+            ended_at_micros: 0,
+        }));
+        assert!(matches!(rx.try_recv(), Ok(Command::End { .. })));
+    }
 }

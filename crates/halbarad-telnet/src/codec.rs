@@ -16,7 +16,6 @@ pub enum OutboundFrame {
         payload: Vec<u8>,
     },
     Command(TelnetCommand),
-    Data(Vec<u8>),
 }
 
 /// Events emitted by the Telnet codec or negotiation session.

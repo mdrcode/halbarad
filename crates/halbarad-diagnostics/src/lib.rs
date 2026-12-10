@@ -167,37 +167,6 @@ mod tests {
         assert_eq!(stats.written, 3);
         assert_eq!(stats.dropped, 0);
         assert_eq!(stats.queued, 0);
-        assert_eq!(stats.queued_bytes, 0);
-        diagnostics.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn overflow_still_records_session_end() {
-        let diagnostics = Diagnostics::open(DiagnosticsConfig {
-            queue: QueueConfig {
-                max_bytes: 512,
-                max_events: 8,
-            },
-            ..config()
-        })
-        .await
-        .unwrap();
-        let id = start(&diagnostics);
-        diagnostics.emit(
-            &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(vec![b'x'; 1024]),
-        );
-        assert!(diagnostics.is_disabled());
-        assert!(diagnostics.stats().dropped > 0);
-
-        diagnostics.end_session(&id, SessionEndReason::Normal);
-        diagnostics.flush().await;
-
-        let db = diagnostics.db().unwrap();
-        let sessions = sessions::Entity::find().all(&db).await.unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].end_reason.as_deref(), Some("normal"));
         diagnostics.shutdown().await;
     }
 

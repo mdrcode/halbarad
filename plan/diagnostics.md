@@ -39,7 +39,7 @@ Emit at the connection/protocol boundary:
 - outbound negotiation, subnegotiation, compression, echo, and charset events
 - outbound application data from `send_line`, `send_bytes`, and `send_gmcp`
 - session lifecycle
-- origin (`server`, `client`, or `local`), monotonic sequence, and timestamp
+- origin (`server` or `client`), monotonic sequence, and timestamp
 
 This preserves protocol semantics without promising exact compression bytes,
 IAC escaping, fragmentation, or wire replay.
@@ -51,7 +51,6 @@ let diagnostics = Diagnostics::start(DiagnosticsConfig {
     database_url: "sqlite://halbarad.db".into(),
     journal: JournalConfig {
         logical: true,
-        raw: false,
     },
     retention: RetentionConfig::default(),
     ..Default::default()
@@ -90,7 +89,7 @@ protocol_logical
   id              INTEGER PRIMARY KEY
   session_id      INTEGER NOT NULL REFERENCES sessions(id)
   seq             INTEGER NOT NULL       -- per session, monotonic
-  origin          TEXT NOT NULL          -- 'server' | 'client' | 'local'
+  origin          TEXT NOT NULL          -- 'server' | 'client'
   recorded_at     INTEGER NOT NULL       -- unix microseconds
   kind            TEXT NOT NULL
   payload         BLOB                   -- application bytes or JSON
@@ -129,7 +128,6 @@ only serializes their metadata. The encoded bytes remain the payload.
 - Central `DiagnosticsConfig`.
 - Per-journal flags; disabled journals are no-ops.
 - SQLite path/URL first, Postgres URL later.
-- `JournalConfig.raw` is deferred and off.
 - Protocol secret input is redacted by default; raw secret journaling requires
   explicit opt-in when `ProtocolRawJournal` lands.
 - Env vars plus defaults for B-044; config file later.
@@ -160,7 +158,6 @@ RetentionConfig {
 - Apply `max_age` to completed sessions, but never remove the newest.
 - Delete older sessions whole, in a transaction, then run incremental vacuum.
 - No per-session byte accounting and no event scans.
-- Prune stale open sessions at startup, before the first new session.
 - Run completed-session pruning in a background task at startup; never block the
   shell.
 
@@ -169,10 +166,10 @@ RetentionConfig {
 - **Default:** journal `ProtocolLogicalJournal` for real MUD connections; off for
   demo/in-memory.
 - **Secrets:** elide protocol secret input by default.
-- **Backpressure:** cap the queue at 64 MiB or 100k events, whichever comes
-  first. On overflow, disable journaling for the session and log. Lifecycle
-  `End` and `Shutdown` commands bypass the disabled flag; shutdown closes any
-  still-open sessions with an error reason.
+- **Backpressure:** cap the queue at 100k events. On overflow, disable
+  journaling for the session and log. Lifecycle `End` and `Shutdown` commands
+  bypass the disabled flag; shutdown closes any still-open sessions with an
+  error reason.
 - **First slice:** storage, logical journaling, retention, and SeaORM reads.
 - **Event shape:** one `protocol_logical` table; `protocol_raw` is a separate
   future table.
@@ -203,9 +200,9 @@ RetentionConfig {
 - **Worker isolation:** `Diagnostics::start` spawns a dedicated OS thread with
   its own current-thread runtime. Migrations, writer, and prune run there.
   `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
-- **Maintenance:** stale open sessions are pruned before readiness; completed
-  sessions are pruned 30 seconds after startup. `Diagnostics::flush` waits for
-  queued writes; `is_ready` exposes worker readiness.
+- **Maintenance:** completed sessions are pruned 30 seconds after startup.
+  `Diagnostics::flush` waits for queued writes; `is_ready` exposes worker
+  readiness.
 - **Retention:** age plus session count; keep the newest completed session
   unconditionally; defaults are 7 days and 100 sessions.
 - **Raw wire:** deferred as B-045.
@@ -214,8 +211,7 @@ RetentionConfig {
 - **Session creation:** create the session row only after a successful connect;
   failed connects leave no session.
 - **Shutdown:** graceful shutdown drains the queue and closes any open sessions
-  with an error reason; forced termination leaves the session unclean until the
-  next startup stale-session prune.
+  with an error reason; forced termination leaves the session unclean.
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
   behavior; temp-file SQLite for file permissions and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.

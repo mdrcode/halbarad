@@ -124,6 +124,15 @@ impl Negotiation {
             Self::Dont => DONT,
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Will => "WILL",
+            Self::Wont => "WONT",
+            Self::Do => "DO",
+            Self::Dont => "DONT",
+        }
+    }
 }
 
 /// Common Telnet/MUD options. Unknown options are preserved as `Other`.

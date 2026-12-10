@@ -26,7 +26,6 @@ pub struct DiagnosticsStats {
     pub written: u64,
     pub dropped: u64,
     pub queued: usize,
-    pub queued_bytes: usize,
 }
 
 /// Cheap cloneable diagnostics handle.
@@ -57,13 +56,11 @@ impl Diagnostics {
         }
         let journal = serde_json::json!({
             "logical": config.journal.logical,
-            "raw": config.journal.raw,
         })
         .to_string();
         let (tx, rx) = mpsc::channel(config.queue.max_events.max(1));
         let shared = Arc::new(Shared {
             db: Mutex::new(None),
-            queued_bytes: AtomicUsize::new(0),
             queued_commands: AtomicUsize::new(0),
             enqueued: AtomicU64::new(0),
             written: AtomicU64::new(0),
@@ -72,7 +69,6 @@ impl Diagnostics {
             ready: watch::channel(ReadyState::Pending).0,
             open_error: Mutex::new(None),
             done: watch::channel(false).0,
-            queue: config.queue.clone(),
             journal,
         });
         let queue = Arc::new(Queue {
@@ -144,7 +140,6 @@ impl Diagnostics {
             written: queue.shared.written.load(Ordering::Relaxed),
             dropped: queue.shared.dropped.load(Ordering::Relaxed),
             queued: queue.shared.queued_commands.load(Ordering::Relaxed),
-            queued_bytes: queue.shared.queued_bytes.load(Ordering::Relaxed),
         }
     }
 
@@ -239,9 +234,6 @@ fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Ar
         *shared.db.lock().unwrap() = Some(db.clone());
 
         if config.retention.prune_on_startup {
-            if let Err(error) = retention::prune_stale_open(&db, &config.retention).await {
-                tracing::error!(error = %error, "diagnostics stale-session prune failed");
-            }
             let db = db.clone();
             let retention = config.retention.clone();
             tokio::spawn(async move {

@@ -14,7 +14,6 @@ fn config() -> DiagnosticsConfig {
     DiagnosticsConfig {
         database_url: "sqlite::memory:".to_owned(),
         queue: QueueConfig {
-            max_bytes: 256 * 1024 * 1024,
             max_events: EVENTS * 2,
         },
         retention: RetentionConfig {

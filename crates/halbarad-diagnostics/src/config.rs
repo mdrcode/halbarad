@@ -5,29 +5,23 @@ use std::time::Duration;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JournalConfig {
     pub logical: bool,
-    pub raw: bool,
 }
 
 impl Default for JournalConfig {
     fn default() -> Self {
-        Self {
-            logical: true,
-            raw: false,
-        }
+        Self { logical: true }
     }
 }
 
 /// Bounded writer queue. Overflow disables journaling for the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueConfig {
-    pub max_bytes: usize,
     pub max_events: usize,
 }
 
 impl Default for QueueConfig {
     fn default() -> Self {
         Self {
-            max_bytes: 64 * 1024 * 1024,
             max_events: 100_000,
         }
     }
