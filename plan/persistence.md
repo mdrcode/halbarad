@@ -104,9 +104,20 @@ gmcp_ready, gmcp_disabled, error, session_start, session_end
 
 ## Retention
 
+Retention is fully configurable through `RetentionConfig`:
+
+```rust
+RetentionConfig {
+    max_age: Duration,       // default 7 days
+    max_bytes: u64,          // default 1 GiB
+    prune_on_startup: bool,  // default true
+    vacuum: VacuumPolicy,    // incremental, after pruning
+}
+```
+
 - One SQLite database in the platform data directory.
-- Keep the newest sessions within both limits: 7 days and 1 GiB.
-- Prune oldest sessions at startup and periodically.
+- Keep the newest sessions within both configured limits.
+- Prune oldest completed sessions; never prune the active session.
 - SQLite WAL mode plus incremental vacuum after pruning.
 - Never block the shell on pruning or vacuuming.
 
@@ -119,7 +130,7 @@ gmcp_ready, gmcp_disabled, error, session_start, session_end
   capture on memory pressure. This is the main operational risk.
 - **First slice:** storage plus query/read API.
 - **Session granularity:** one session per connection.
-- **Retention:** 7 days and 1 GiB.
+- **Retention:** configurable; defaults are 7 days and 1 GiB.
 - **Raw wire:** deferred as B-045.
 
 ## Phases
