@@ -1,0 +1,140 @@
+# Persistence
+
+**Status:** accepted direction; logical-first
+**Related:** `plan/backlog.md` B-044/B-045, `plan/seams.md`
+**Proposed crate:** `crates/halbarad-persist`
+
+## Goal
+
+Provide a local store for audit, debugging, analysis, and replay. The first
+capture mode is `protocol_logical`: a decoded protocol event stream. Exact raw
+wire capture is deferred.
+
+## Scope
+
+### Now: `protocol_logical`
+
+- New `halbarad-persist` crate.
+- `Persist` facade with a cheap cloneable handle.
+- SQLite via SeaORM and migrations.
+- One session per connection.
+- Session metadata plus logical protocol events.
+- Background writer task; gameplay never waits on the database.
+- Query/read API; no replay CLI yet.
+
+### Deferred: `protocol_raw`
+
+Exact socket-boundary bytes for wire-accurate replay and low-level protocol
+debugging. Kept as backlog B-045. It is a separate opt-in capture mode, not the
+default storage foundation.
+
+## Logical capture boundary
+
+Capture at the connection/protocol boundary:
+
+- inbound `TelnetEvent`s after MCCP/Telnet decoding
+- outbound negotiation, subnegotiation, compression, echo, and charset events
+- outbound application data from `send_line`, `send_bytes`, and `send_gmcp`
+- session lifecycle
+- direction, monotonic sequence, and timestamp
+
+This preserves protocol semantics without promising exact compression bytes,
+IAC escaping, fragmentation, or wire replay.
+
+## Facade
+
+```rust
+let persist = Persist::open(PersistConfig {
+    database_url: "sqlite://halbarad.db".into(),
+    capture: CaptureConfig {
+        protocol_logical: true,
+        protocol_raw: false,
+    },
+    retention: RetentionConfig::default(),
+    ..Default::default()
+}).await?;
+
+connection.set_protocol_sink(persist.clone());
+```
+
+- Disabled configuration returns a no-op handle.
+- `record` uses a queue and never blocks the shell.
+- The writer task batches inserts into transactions.
+- `shutdown().await` drains the queue and closes the session.
+- Database failure logs and disables persistence, not the MUD session.
+
+## Draft schema
+
+```text
+sessions
+  id              TEXT PRIMARY KEY
+  started_at      INTEGER NOT NULL       -- unix microseconds
+  ended_at        INTEGER
+  endpoint        TEXT NOT NULL
+  client_version  TEXT NOT NULL
+  capture         TEXT NOT NULL          -- JSON flags
+
+protocol_events
+  id              INTEGER PRIMARY KEY
+  session_id      TEXT NOT NULL REFERENCES sessions(id)
+  seq             INTEGER NOT NULL       -- per session, monotonic
+  direction       TEXT NOT NULL          -- 'in' | 'out' | 'local'
+  recorded_at     INTEGER NOT NULL       -- unix microseconds
+  kind            TEXT NOT NULL
+  payload         BLOB                   -- application bytes or JSON
+  detail          TEXT                   -- optional JSON metadata
+  UNIQUE(session_id, seq)
+```
+
+Initial `kind` values:
+
+```text
+data, negotiation, subnegotiation, compression, echo, charset,
+gmcp_ready, gmcp_disabled, error, session_start, session_end
+```
+
+## Configuration
+
+- Central `PersistConfig`.
+- Per-dataset capture flags; disabled datasets are no-ops.
+- SQLite path/URL first, Postgres URL later.
+- `protocol_raw` is deferred and off.
+- Secret sends are redacted by default; raw secret capture requires explicit
+  opt-in when `protocol_raw` lands.
+
+## Retention
+
+- One SQLite database in the platform data directory.
+- Keep the newest sessions within both limits: 7 days and 1 GiB.
+- Prune oldest sessions at startup and periodically.
+- SQLite WAL mode plus incremental vacuum after pruning.
+- Never block the shell on pruning or vacuuming.
+
+## Decisions
+
+- **Default:** capture `protocol_logical` for real MUD connections; off for
+  demo/in-memory.
+- **Secrets:** redact client secret sends by default.
+- **Backpressure:** unbounded queue for now; track queue depth and disable
+  capture on memory pressure. This is the main operational risk.
+- **First slice:** storage plus query/read API.
+- **Session granularity:** one session per connection.
+- **Retention:** 7 days and 1 GiB.
+- **Raw wire:** deferred as B-045.
+
+## Phases
+
+1. Crate, config, no-op facade, SeaORM setup, migrations, in-memory SQLite tests.
+2. Logical capture in the connection adapter plus session lifecycle.
+3. Query/read API.
+4. Semantic/app event capture and analysis tables.
+5. Postgres backend.
+6. Optional `protocol_raw` capture and exact replay tooling.
+
+## Open questions
+
+- Exact logical event schema and payload encoding.
+- Whether to capture `TelnetEvent::Send` frames as logical events or only their
+  decoded negotiation/subnegotiation sources.
+- When to add a minimal replay/read CLI.
+- Retention defaults after real usage data.
