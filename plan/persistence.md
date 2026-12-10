@@ -89,9 +89,14 @@ protocol_events
 Initial `kind` values:
 
 ```text
-data, negotiation, subnegotiation, compression, echo, charset,
-gmcp_ready, gmcp_disabled, error, session_start, session_end
+application_data, telnet_send, negotiation, subnegotiation, compression,
+echo, charset, gmcp_ready, gmcp_disabled, secret, error, session_start,
+session_end
 ```
+
+`application_data` is decoded application bytes; `direction` distinguishes
+inbound from outbound. `telnet_send` is an encoded, uncompressed outbound
+Telnet frame. `secret` is a redacted client-send marker.
 
 ## Configuration
 
