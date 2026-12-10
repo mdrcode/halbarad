@@ -1,0 +1,188 @@
+# Persistence Performance and Overhead
+
+**Status:** assessment; implementation pending
+**Related:** `plan/persistence.md`, backlog B-049–B-052
+
+## Summary
+
+Persistence is non-blocking, but the current capture path is not cheap on the
+main thread. Every event does decode/formatting/JSON work, copies payloads, and
+serializes its detail twice. The writer then inserts one row per event.
+
+The target is:
+
+```text
+connection thread:
+  construct owned event
+  move event into channel
+
+writer thread:
+  decode previews
+  strip ANSI
+  parse Telnet frames
+  serialize detail once
+  batch database inserts
+```
+
+The UI still needs its own decode and line assembly. That work is not
+persistence overhead and should stay where it is.
+
+## Current main-thread work
+
+### Inbound `application_data`
+
+For each `TelnetEvent::Data` chunk:
+
+1. `CharacterEncoding::decode` for the UI.
+2. `String::from_utf8_lossy` for the persistence preview.
+3. `strip_ansi`, which always allocates a new `String`.
+4. `bytes.to_vec()` for the event payload.
+5. `json!` builds a `serde_json::Value` map plus text/encoding strings.
+6. `Command::size` calls `detail.to_string()`.
+7. `mpsc::try_send` moves the command.
+
+### Outbound `application_data`
+
+For `send_line` / `send_bytes`:
+
+1. Encode text to the negotiated charset.
+2. `strip_ansi` for the preview.
+3. Clone the encoded bytes into the event payload.
+4. Build a JSON `Value`.
+5. Serialize that value again for queue-size accounting.
+6. Encode Telnet escaping and write.
+
+### `telnet_send`
+
+1. Clone frame bytes into the event payload.
+2. Writer parses the frames and builds JSON.
+
+### `subnegotiation`
+
+1. Clone payload into the event.
+2. Build lossy text and package strings.
+3. Build a JSON `Value`.
+4. Serialize it again for queue-size accounting.
+5. The payload is also moved into `ConnectionEvent`, so both consumers hold
+   copies.
+
+### `send_gmcp`
+
+1. Copy message bytes into the event.
+2. Build package/text strings.
+3. Build and serialize JSON for queue-size accounting.
+
+## Main-thread overhead
+
+| Cost | Location | Notes |
+|---|---|---|
+| Payload copy | connection | `bytes.clone()` / `to_vec()` per event |
+| ANSI strip | connection | always allocates a new string |
+| UTF-8 preview | connection | `from_utf8_lossy` + string handling |
+| JSON tree | connection | `serde_json::Value` per event |
+| JSON serialization | connection | `Command::size` calls `detail.to_string()` |
+| JSON serialization again | writer | `write_batch` serializes detail again |
+| Dynamic dispatch | connection | one `ProtocolSink::record` call |
+| Channel send | connection | `mpsc::try_send` |
+
+The worst item is the double JSON serialization. The second worst is building a
+JSON tree on the connection thread at all.
+
+## Writer overhead
+
+- One SeaORM `INSERT` per event inside a transaction.
+- `enrich_event` parses `telnet_send` frames.
+- `serde_json::to_string` per event.
+- `now_micros` per event.
+- `seq` maintained in memory per session.
+- Session start/end updates are separate rows.
+
+Batching currently limits transaction count, but not statement count.
+
+## Startup and maintenance
+
+- `Persist::open` connects, configures, and migrates on the shell runtime before
+  the MUD connection starts.
+- Writer and prune are spawned on the same current-thread runtime.
+- Prune now reads only `sessions`, which is good, but deletion and vacuum still
+  run on the UI runtime.
+- Migrations are cheap today but can become table rewrites later.
+
+## Target design
+
+### 1. Owned, typed events
+
+```rust
+pub struct ProtocolEvent {
+    pub origin: Origin,
+    pub kind: ProtocolKind,
+    pub payload: Option<Bytes>,
+    pub detail: Option<ProtocolDetail>,
+}
+
+pub enum ProtocolDetail {
+    ApplicationData { encoding: CharacterEncoding },
+    TelnetSend,
+    Negotiation { command: Negotiation, option: TelnetOption },
+    Subnegotiation { option: TelnetOption },
+    Compression { enabled: bool, option: TelnetOption },
+    Echo { enabled: bool, sga: bool },
+    Charset { encoding: CharacterEncoding },
+    Command { command: TelnetCommand },
+    Secret { bytes: usize, channel: &'static str },
+    Error { message: String },
+}
+```
+
+No `serde_json` in the connection crate. No preview strings on the connection
+thread.
+
+### 2. Move, do not copy
+
+- Use `bytes::Bytes` for payloads.
+- Convert `Vec<u8>` with `Bytes::from(vec)` so the allocation moves.
+- Move `TelnetEvent::Data` / `Send` payloads into the event.
+- For `subnegotiation`, share the payload between UI and persistence with
+  `Bytes`/`Arc` instead of cloning.
+- `Command::size` uses payload length plus a fixed metadata estimate; it never
+  serializes.
+
+### 3. Writer owns formatting
+
+- Decode application data using the event encoding.
+- Strip ANSI in the writer.
+- Derive GMCP package/text in the writer.
+- Parse `telnet_send` frames in the writer.
+- Serialize `ProtocolDetail` once, directly to the stored string.
+
+### 4. Batch inserts
+
+- Collect event `ActiveModel`s per transaction.
+- Use `insert_many` in bounded chunks.
+- Keep session start/end updates ordered relative to event batches.
+
+### 5. Isolate startup and maintenance
+
+- Dedicated persistence OS thread with its own Tokio runtime.
+- Connection can start while the writer opens/migrates, with a bounded startup
+  queue.
+- Prune after startup, never during `Persist::open`.
+- Expose readiness/health.
+
+## Measurement plan
+
+Before and after B-050/B-051:
+
+- Capture-only benchmark: construct and enqueue N events with no database.
+- Measure allocations per event.
+- Measure p50/p99 main-thread time for `record`.
+- Measure writer throughput with batches of 1/100/500 events.
+- Measure UI frame time while a large session is written.
+- Verify queue-overflow behavior under load.
+
+## Backlog mapping
+
+- **B-049:** isolate runtime and schedule maintenance.
+- **B-050:** zero-copy typed capture path.
+- **B-051:** batch writer and single-pass detail serialization.
+- **B-052:** persistence overhead benchmarks and instrumentation.

@@ -1,7 +1,7 @@
 # Persistence
 
 **Status:** B-044 implemented; logical-first
-**Related:** `plan/backlog.md` B-044/B-045, `plan/seams.md`
+**Related:** `plan/backlog.md` B-044/B-045, `plan/persistence-performance.md`, `plan/seams.md`
 **Crate:** `crates/halbarad-persist`
 
 ## Goal
