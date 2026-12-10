@@ -125,7 +125,8 @@ parsing fails, the raw frame is retained and `parse_error` is recorded.
   opt-in when `protocol_raw` lands.
 - Env vars plus defaults for B-044; config file later.
 - `HALBARAD_DB` overrides the database path; `HALBARAD_PERSIST=0` disables
-  persistence.
+  persistence. `HALBARAD_RETENTION_DAYS` and
+  `HALBARAD_RETENTION_SESSIONS` override retention.
 - Default database lives in the platform data directory.
 - Create the data directory with mode `0700` and the database with `0600` on
   Unix.
@@ -137,7 +138,7 @@ Retention is fully configurable through `RetentionConfig`:
 ```rust
 RetentionConfig {
     max_age: Duration,       // default 7 days
-    max_bytes: u64,          // default 1 GiB
+    max_sessions: usize,     // default 100
     prune_on_startup: bool,  // default true
     vacuum: VacuumPolicy,    // incremental, after pruning
 }
@@ -146,14 +147,11 @@ RetentionConfig {
 - One SQLite database in the platform data directory.
 - Prune only completed sessions; never prune the active session.
 - Never delete individual events or split a session during pruning.
-- Always keep the newest completed session, even if it alone exceeds
-  `max_bytes`.
-- Compute per-session size as `SUM(length(payload) + length(detail))` plus a
-  fixed row overhead.
-- Walk newest to oldest, keeping sessions while the cumulative size fits
-  `max_bytes`; delete older sessions whole.
+- Always keep the newest completed session.
+- Keep the newest `max_sessions` completed sessions.
 - Apply `max_age` to completed sessions, but never remove the newest.
-- Delete in a transaction, then run incremental vacuum.
+- Delete older sessions whole, in a transaction, then run incremental vacuum.
+- No per-session byte accounting and no event scans.
 - Run pruning in a background task at startup; never block the shell.
 
 ## Decisions
@@ -185,8 +183,8 @@ RetentionConfig {
   needed later, add an `app_runs` table and link sessions to it.
 - **SQLite:** one writer per process, WAL mode, `busy_timeout = 5s`.
 - **Database failure:** log, disable capture, keep the MUD session alive.
-- **Retention:** per-session size accounting; keep the newest completed session
-  unconditionally; defaults are 7 days and 1 GiB.
+- **Retention:** age plus session count; keep the newest completed session
+  unconditionally; defaults are 7 days and 100 sessions.
 - **Raw wire:** deferred as B-045.
 - **Postgres:** use SeaORM throughout; only revisit if a needed query is not
   expressible in SeaORM.

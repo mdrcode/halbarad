@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retention_keeps_newest_session_whole() {
+    async fn retention_keeps_newest_when_max_sessions_is_one() {
         let persist = Persist::open(config()).await.unwrap();
         let mut ids = Vec::new();
         for index in 0..3 {
@@ -137,7 +137,7 @@ mod tests {
         let db = persist.db().unwrap();
         persist
             .prune_now(&RetentionConfig {
-                max_bytes: 600,
+                max_sessions: 1,
                 max_age: std::time::Duration::from_secs(86_400),
                 prune_on_startup: false,
                 vacuum: true,
@@ -164,7 +164,7 @@ mod tests {
         let db = persist.db().unwrap();
         persist
             .prune_now(&RetentionConfig {
-                max_bytes: u64::MAX,
+                max_sessions: 100,
                 max_age: std::time::Duration::ZERO,
                 prune_on_startup: false,
                 vacuum: true,
@@ -174,6 +174,34 @@ mod tests {
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].uuid, second);
+    }
+
+    #[tokio::test]
+    async fn retention_keeps_max_sessions() {
+        let persist = Persist::open(config()).await.unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let id = start(&persist);
+            persist.end_session(&id, SessionEndReason::Normal);
+            ids.push(id);
+        }
+        persist.shutdown().await;
+
+        let db = persist.db().unwrap();
+        persist
+            .prune_now(&RetentionConfig {
+                max_sessions: 2,
+                max_age: std::time::Duration::from_secs(86_400),
+                prune_on_startup: false,
+                vacuum: true,
+            })
+            .await
+            .unwrap();
+        let mut sessions = sessions::Entity::find().all(&db).await.unwrap();
+        sessions.sort_by_key(|session| session.id);
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].uuid, ids[1]);
+        assert_eq!(sessions[1].uuid, ids[2]);
     }
 
     #[tokio::test]

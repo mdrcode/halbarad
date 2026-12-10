@@ -37,7 +37,7 @@ impl Default for QueueConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetentionConfig {
     pub max_age: Duration,
-    pub max_bytes: u64,
+    pub max_sessions: usize,
     pub prune_on_startup: bool,
     pub vacuum: bool,
 }
@@ -46,7 +46,7 @@ impl Default for RetentionConfig {
     fn default() -> Self {
         Self {
             max_age: Duration::from_secs(7 * 24 * 60 * 60),
-            max_bytes: 1024 * 1024 * 1024,
+            max_sessions: 100,
             prune_on_startup: true,
             vacuum: true,
         }
@@ -97,8 +97,8 @@ impl PersistConfig {
         if let Some(days) = env_u64("HALBARAD_RETENTION_DAYS") {
             config.retention.max_age = Duration::from_secs(days.saturating_mul(86_400));
         }
-        if let Some(bytes) = env_u64("HALBARAD_RETENTION_BYTES") {
-            config.retention.max_bytes = bytes;
+        if let Some(sessions) = env_u64("HALBARAD_RETENTION_SESSIONS") {
+            config.retention.max_sessions = usize::try_from(sessions).unwrap_or(usize::MAX);
         }
         config
     }
