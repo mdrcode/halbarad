@@ -52,24 +52,6 @@ impl GmcpSession {
         self.package.as_deref()
     }
 
-    pub(super) fn command(&mut self, args: &str) -> Vec<ShellAction> {
-        let mut parts = args.split_whitespace();
-        let (Some(name), Some(state), None) = (parts.next(), parts.next(), parts.next()) else {
-            return vec![ShellAction::Status(StatusEvent::Text(format!(
-                "usage: {}",
-                crate::commands::LocalCommand::Gmcp.usage()
-            )))];
-        };
-        match state {
-            "on" => self.set_module(name, true),
-            "off" => self.set_module(name, false),
-            _ => vec![ShellAction::Status(StatusEvent::Text(format!(
-                "usage: {}",
-                crate::commands::LocalCommand::Gmcp.usage()
-            )))],
-        }
-    }
-
     pub(super) fn set_module(&mut self, name: &str, enabled: bool) -> Vec<ShellAction> {
         let Some(module) = GMCP_MODULES
             .iter()

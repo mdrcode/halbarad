@@ -179,6 +179,24 @@ impl SessionEngine {
         self.gmcp.tick(now)
     }
 
+    fn gmcp_command(&mut self, args: &str) -> Vec<ShellAction> {
+        let mut parts = args.split_whitespace();
+        let (Some(module), Some(state), None) = (parts.next(), parts.next(), parts.next()) else {
+            return vec![ShellAction::Status(StatusEvent::Text(format!(
+                "usage: {}",
+                LocalCommand::Gmcp.usage()
+            )))];
+        };
+        match state {
+            "on" => self.gmcp.set_module(module, true),
+            "off" => self.gmcp.set_module(module, false),
+            _ => vec![ShellAction::Status(StatusEvent::Text(format!(
+                "usage: {}",
+                LocalCommand::Gmcp.usage()
+            )))],
+        }
+    }
+
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
         if let Some((command, args)) = LocalCommand::parse(line) {
             return match command {
@@ -189,7 +207,7 @@ impl SessionEngine {
                     ],
                     None => vec![ShellAction::Status(StatusEvent::PromptEchoUsage)],
                 },
-                LocalCommand::Gmcp => self.gmcp.command(args),
+                LocalCommand::Gmcp => self.gmcp_command(args),
                 LocalCommand::Password => self.policy.password_input(),
                 LocalCommand::Quit => vec![ShellAction::Quit],
             };

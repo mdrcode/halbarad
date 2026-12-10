@@ -26,11 +26,6 @@ enum Fighting {
     Other,
 }
 
-#[cfg(test)]
-pub(super) fn room_chars_label(template: &str, chars: &RoomChars) -> String {
-    room_chars_label_with_room(template, chars, None)
-}
-
 pub(super) fn room_chars_label_with_room(
     template: &str,
     chars: &RoomChars,
@@ -116,17 +111,6 @@ fn mud_label(name: &str) -> &str {
     name.split_once(" - ")
         .map_or(name, |(short, _)| short)
         .trim()
-}
-
-#[cfg(test)]
-pub(super) fn title_label(
-    template: &str,
-    chars: &RoomChars,
-    mud: Option<&str>,
-    name: Option<&str>,
-    vitals: Option<&CharVitals>,
-) -> String {
-    title_label_with_room(template, chars, None, mud, name, vitals)
 }
 
 pub(super) fn title_label_with_room(
@@ -330,6 +314,20 @@ pub(super) fn is_blank_line(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn room_chars_label(template: &str, chars: &RoomChars) -> String {
+        room_chars_label_with_room(template, chars, None)
+    }
+
+    fn title_label(
+        template: &str,
+        chars: &RoomChars,
+        mud: Option<&str>,
+        name: Option<&str>,
+        vitals: Option<&CharVitals>,
+    ) -> String {
+        title_label_with_room(template, chars, None, mud, name, vitals)
+    }
 
     #[test]
     fn name_labels_use_the_configured_template() {
