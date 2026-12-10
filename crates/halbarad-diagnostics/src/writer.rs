@@ -1,33 +1,44 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use halbarad_connection::{ProtocolDetail, ProtocolEvent, SessionEndReason, SessionStart};
-use halbarad_telnet::OutboundFrame;
+use halbarad_telnet::{OutboundFrame, TelnetOption};
 use sea_orm::{
     ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
     TransactionTrait,
 };
 use serde_json::{Value, json};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::config::QueueConfig;
 use crate::entities::{protocol_logical, sessions};
 use crate::util::now_micros;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadyState {
+    Pending,
+    Ready,
+    Failed,
+}
 
 pub(crate) enum Command {
     Start {
         uuid: String,
         start: SessionStart,
         journal: String,
+        started_at_micros: i64,
     },
     Event {
         session_uuid: String,
         event: ProtocolEvent,
+        recorded_at_micros: i64,
     },
     End {
         session_uuid: String,
         reason: SessionEndReason,
+        ended_at_micros: i64,
     },
     Flush {
         ack: Option<oneshot::Sender<()>>,
@@ -40,11 +51,28 @@ impl Command {
         !matches!(self, Self::Flush { .. } | Self::Shutdown)
     }
 
+    fn is_control(&self) -> bool {
+        matches!(self, Self::End { .. } | Self::Shutdown)
+    }
+
     fn size(&self) -> usize {
         match self {
-            Self::Start { .. } => 256,
+            Self::Start { start, journal, .. } => {
+                256 + start.endpoint.len() + start.client_version.len() + journal.len()
+            }
             Self::Event { event, .. } => {
-                event.payload.as_ref().map_or(0, |payload| payload.len()) + 64
+                let payload = event.payload.as_ref().map_or(0, |payload| payload.len());
+                let frames = event.frames.as_ref().map_or(0, |frames| {
+                    frames
+                        .iter()
+                        .map(|frame| match frame {
+                            OutboundFrame::Data(data) => data.len(),
+                            OutboundFrame::Subnegotiation { payload, .. } => payload.len(),
+                            OutboundFrame::Command(_) | OutboundFrame::Negotiation { .. } => 0,
+                        })
+                        .sum::<usize>()
+                });
+                payload + frames + 64
             }
             Self::End { .. } => 64,
             Self::Flush { .. } => 8,
@@ -55,50 +83,21 @@ impl Command {
 
 pub(crate) struct Shared {
     pub db: Mutex<Option<DatabaseConnection>>,
-    pub tx: mpsc::Sender<Command>,
     pub queued_bytes: AtomicUsize,
     pub queued_commands: AtomicUsize,
     pub enqueued: AtomicU64,
     pub written: AtomicU64,
     pub dropped: AtomicU64,
     pub disabled: AtomicBool,
-    pub ready: AtomicBool,
-    pub ready_notify: Notify,
+    pub ready: watch::Sender<ReadyState>,
     pub open_error: Mutex<Option<String>>,
-    pub done: Notify,
+    pub done: watch::Sender<bool>,
     pub queue: QueueConfig,
     pub journal: String,
+    pub redact_gmcp_auth: bool,
 }
 
 impl Shared {
-    pub(crate) fn enqueue(&self, command: Command) -> bool {
-        if self.disabled.load(Ordering::Relaxed) {
-            return false;
-        }
-        let size = command.size();
-        if size > self.queue.max_bytes {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-            self.disable("event exceeds queue byte cap");
-            return false;
-        }
-        let previous = self.queued_bytes.fetch_add(size, Ordering::Relaxed);
-        if previous.saturating_add(size) > self.queue.max_bytes {
-            self.queued_bytes.fetch_sub(size, Ordering::Relaxed);
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-            self.disable("queue byte cap reached");
-            return false;
-        }
-        if let Err(error) = self.tx.try_send(command) {
-            self.queued_bytes.fetch_sub(size, Ordering::Relaxed);
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-            self.disable(&format!("queue rejected event: {error}"));
-            return false;
-        }
-        self.enqueued.fetch_add(1, Ordering::Relaxed);
-        self.queued_commands.fetch_add(1, Ordering::Relaxed);
-        true
-    }
-
     pub(crate) fn disable(&self, reason: &str) {
         if !self.disabled.swap(true, Ordering::Relaxed) {
             tracing::error!(reason, "diagnostics disabled");
@@ -106,20 +105,63 @@ impl Shared {
     }
 
     pub(crate) fn mark_ready(&self) {
-        self.ready.store(true, Ordering::Release);
-        self.ready_notify.notify_one();
+        self.ready.send_replace(ReadyState::Ready);
     }
 
     pub(crate) fn mark_failed(&self, error: String) {
         *self.open_error.lock().unwrap() = Some(error);
-        self.mark_ready();
+        self.ready.send_replace(ReadyState::Failed);
+    }
+
+    pub(crate) fn finish(&self) {
+        self.done.send_replace(true);
+    }
+}
+
+pub(crate) struct Queue {
+    pub tx: mpsc::Sender<Command>,
+    pub shared: Arc<Shared>,
+}
+
+impl Queue {
+    pub(crate) fn enqueue(&self, command: Command) -> bool {
+        let control = command.is_control();
+        if self.shared.disabled.load(Ordering::Relaxed) && !control {
+            return false;
+        }
+        let size = command.size();
+        if !control && size > self.shared.queue.max_bytes {
+            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            self.shared.disable("event exceeds queue byte cap");
+            return false;
+        }
+        let previous = self.shared.queued_bytes.fetch_add(size, Ordering::Relaxed);
+        if !control && previous.saturating_add(size) > self.shared.queue.max_bytes {
+            self.shared.queued_bytes.fetch_sub(size, Ordering::Relaxed);
+            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            self.shared.disable("queue byte cap reached");
+            return false;
+        }
+
+        self.shared.enqueued.fetch_add(1, Ordering::Relaxed);
+        self.shared.queued_commands.fetch_add(1, Ordering::Relaxed);
+        if let Err(error) = self.tx.try_send(command) {
+            self.shared.queued_bytes.fetch_sub(size, Ordering::Relaxed);
+            self.shared.queued_commands.fetch_sub(1, Ordering::Relaxed);
+            self.shared.enqueued.fetch_sub(1, Ordering::Relaxed);
+            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            self.shared
+                .disable(&format!("queue rejected event: {error}"));
+            return false;
+        }
+        true
     }
 }
 
 pub(crate) async fn run(
     db: DatabaseConnection,
     mut rx: mpsc::Receiver<Command>,
-    shared: std::sync::Arc<Shared>,
+    shared: Arc<Shared>,
 ) {
     let mut seqs: HashMap<String, (i64, i64)> = HashMap::new();
     loop {
@@ -152,12 +194,16 @@ pub(crate) async fn run(
         let shutdown = batch
             .iter()
             .any(|command| matches!(command, Command::Shutdown));
-        let written = batch.iter().filter(|command| command.counted()).count() as u64;
-        if let Err(error) = write_batch(&db, &mut seqs, batch).await {
-            shared.disable(&format!("database write failed: {error}"));
-            break;
+        match write_batch(&db, &mut seqs, batch, shared.redact_gmcp_auth).await {
+            Ok((next, written)) => {
+                seqs = next;
+                shared.written.fetch_add(written, Ordering::Relaxed);
+            }
+            Err(error) => {
+                shared.disable(&format!("database write failed: {error}"));
+                break;
+            }
         }
-        shared.written.fetch_add(written, Ordering::Relaxed);
         for ack in acks {
             let _ = ack.send(());
         }
@@ -165,30 +211,33 @@ pub(crate) async fn run(
             break;
         }
     }
-    shared.done.notify_one();
+    shared.finish();
 }
 
 async fn write_batch(
     db: &DatabaseConnection,
     seqs: &mut HashMap<String, (i64, i64)>,
     batch: Vec<Command>,
-) -> Result<(), DbErr> {
+    redact_gmcp_auth: bool,
+) -> Result<(HashMap<String, (i64, i64)>, u64), DbErr> {
     let mut next_seqs = std::mem::take(seqs);
     let result = db
-        .transaction::<_, HashMap<String, (i64, i64)>, DbErr>(move |txn| {
+        .transaction::<_, (HashMap<String, (i64, i64)>, u64), DbErr>(move |txn| {
             Box::pin(async move {
                 let mut pending = Vec::new();
+                let mut written = 0u64;
                 for command in batch {
                     match command {
                         Command::Start {
                             uuid,
                             start,
                             journal,
+                            started_at_micros,
                         } => {
                             flush_events(txn, &mut pending).await?;
                             let session = sessions::ActiveModel {
                                 uuid: Set(uuid.clone()),
-                                started_at: Set(now_micros()),
+                                started_at: Set(started_at_micros),
                                 ended_at: Set(None),
                                 end_reason: Set(None),
                                 endpoint: Set(start.endpoint),
@@ -199,10 +248,12 @@ async fn write_batch(
                             .insert(txn)
                             .await?;
                             next_seqs.insert(uuid, (session.id, 0));
+                            written += 1;
                         }
                         Command::Event {
                             session_uuid,
                             event,
+                            recorded_at_micros,
                         } => {
                             let Some((session_id, seq)) = next_seqs.get_mut(&session_uuid) else {
                                 tracing::warn!(%session_uuid, "dropping event without session start");
@@ -211,17 +262,18 @@ async fn write_batch(
                             *seq += 1;
                             let origin = event.origin;
                             let kind = event.kind;
-                            let (payload, detail) = event_detail(event);
+                            let (payload, detail) = event_detail(event, redact_gmcp_auth);
                             pending.push(protocol_logical::ActiveModel {
                                 session_id: Set(*session_id),
                                 seq: Set(*seq),
                                 origin: Set(origin.as_str().to_owned()),
-                                recorded_at: Set(now_micros()),
+                                recorded_at: Set(recorded_at_micros),
                                 kind: Set(kind.as_str().to_owned()),
                                 payload: Set(payload.map(|bytes| bytes.to_vec())),
                                 detail: Set(detail),
                                 ..Default::default()
                             });
+                            written += 1;
                             if pending.len() >= 100 {
                                 flush_events(txn, &mut pending).await?;
                             }
@@ -229,37 +281,53 @@ async fn write_batch(
                         Command::End {
                             session_uuid,
                             reason,
+                            ended_at_micros,
                         } => {
                             flush_events(txn, &mut pending).await?;
-                            let Some((session_id, _)) = next_seqs.get(&session_uuid) else {
+                            let Some((session_id, _)) = next_seqs.remove(&session_uuid) else {
                                 tracing::warn!(%session_uuid, "dropping end without session start");
                                 continue;
                             };
                             sessions::ActiveModel {
-                                id: Set(*session_id),
-                                ended_at: Set(Some(now_micros())),
+                                id: Set(session_id),
+                                ended_at: Set(Some(ended_at_micros)),
                                 end_reason: Set(Some(reason.as_str().to_owned())),
                                 ..Default::default()
                             }
                             .update(txn)
                             .await?;
+                            written += 1;
                         }
                         Command::Flush { .. } => {}
                         Command::Shutdown => {
                             flush_events(txn, &mut pending).await?;
+                            let open: Vec<i64> =
+                                next_seqs.values().map(|(session_id, _)| *session_id).collect();
+                            let ended_at = now_micros();
+                            for session_id in open {
+                                sessions::ActiveModel {
+                                    id: Set(session_id),
+                                    ended_at: Set(Some(ended_at)),
+                                    end_reason: Set(Some(
+                                        SessionEndReason::Error.as_str().to_owned(),
+                                    )),
+                                    ..Default::default()
+                                }
+                                .update(txn)
+                                .await?;
+                                written += 1;
+                            }
+                            next_seqs.clear();
                         }
                     }
                 }
                 flush_events(txn, &mut pending).await?;
-                Ok(next_seqs)
+                Ok((next_seqs, written))
             })
         })
         .await;
     match result {
-        Ok(next) => {
-            *seqs = next;
-            Ok(())
-        }
+        Ok(value) => Ok(value),
         Err(error) => Err(DbErr::Custom(error.to_string())),
     }
 }
@@ -278,12 +346,20 @@ async fn flush_events(
     Ok(())
 }
 
-fn event_detail(mut event: ProtocolEvent) -> (Option<bytes::Bytes>, Option<String>) {
+fn event_detail(
+    mut event: ProtocolEvent,
+    redact_gmcp_auth: bool,
+) -> (Option<bytes::Bytes>, Option<String>) {
     let payload = event.payload;
-    let mut detail = event
-        .detail
-        .take()
-        .map(|detail| detail_json(&detail, payload.as_deref()));
+    let redacted = redact_gmcp_auth && is_sensitive_gmcp(event.detail.as_ref(), payload.as_deref());
+    let detail_payload = payload.as_deref();
+    let mut detail = event.detail.take().map(|detail| {
+        if redacted {
+            redacted_detail_json(&detail, detail_payload)
+        } else {
+            detail_json(&detail, detail_payload)
+        }
+    });
     if let Some(frames) = event.frames.take() {
         let mut value = detail.take().unwrap_or_else(|| json!({}));
         if let Some(object) = value.as_object_mut() {
@@ -291,7 +367,45 @@ fn event_detail(mut event: ProtocolEvent) -> (Option<bytes::Bytes>, Option<Strin
         }
         detail = Some(value);
     }
+    let payload = if redacted { None } else { payload };
     (payload, detail.map(|value| value.to_string()))
+}
+
+fn is_sensitive_gmcp(detail: Option<&ProtocolDetail>, payload: Option<&[u8]>) -> bool {
+    let Some(ProtocolDetail::Subnegotiation {
+        option: TelnetOption::Gmcp,
+    }) = detail
+    else {
+        return false;
+    };
+    let Some(payload) = payload else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(payload);
+    let Some(package) = text.split_whitespace().next() else {
+        return false;
+    };
+    let package = package.to_ascii_lowercase();
+    ["login", "auth", "password", "account"]
+        .iter()
+        .any(|needle| package.contains(needle))
+}
+
+fn redacted_detail_json(detail: &ProtocolDetail, payload: Option<&[u8]>) -> Value {
+    match detail {
+        ProtocolDetail::Subnegotiation { option } => {
+            let text = String::from_utf8_lossy(payload.unwrap_or_default());
+            let package = text.split_whitespace().next().unwrap_or("").to_owned();
+            json!({
+                "option": option.name(),
+                "option_byte": option.byte(),
+                "package": package,
+                "redacted": true,
+                "bytes": payload.map_or(0, |payload| payload.len()),
+            })
+        }
+        _ => detail_json(detail, payload),
+    }
 }
 
 fn detail_json(detail: &ProtocolDetail, payload: Option<&[u8]>) -> Value {

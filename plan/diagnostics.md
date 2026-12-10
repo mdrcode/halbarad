@@ -52,6 +52,7 @@ let diagnostics = Diagnostics::start(DiagnosticsConfig {
     journal: JournalConfig {
         logical: true,
         raw: false,
+        redact_gmcp_auth: true,
     },
     retention: RetentionConfig::default(),
     ..Default::default()
@@ -69,8 +70,7 @@ connection.set_protocol_emitter(Some(Arc::new(
   configuration or dependency.
 - `emit` uses a queue and never blocks the shell.
 - The worker batches inserts into transactions.
-- `shutdown().await` drains the queue and closes the session; `shutdown_blocking`
-  is for synchronous composition roots.
+- `shutdown().await` drains the queue and closes open sessions.
 - Database failure logs and disables journaling, not the MUD session.
 - `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
 
@@ -106,11 +106,11 @@ application_data, telnet_send, negotiation, subnegotiation, compression,
 echo, charset, gmcp_ready, gmcp_disabled, command, secret, error
 ```
 
-`application_data` is decoded application bytes; `origin` is `server` for
-inbound and `client` for outbound. `telnet_send` is an encoded, uncompressed
-outbound Telnet frame. `secret` is a redacted client-send marker. `local` is for
-client-local errors. The `sessions` table is the sole lifecycle record; there are
-no mirrored `session_start` / `session_end` events.
+`application_data` is encoded application bytes; `detail.text` is the decoded
+preview. `origin` is `server` for inbound and `client` for outbound.
+`telnet_send` is an encoded, uncompressed outbound Telnet frame. `secret` is a
+redacted client-send marker. The `sessions` table is the sole lifecycle record;
+there are no mirrored `session_start` / `session_end` events.
 
 `detail` is per-kind JSON:
 
@@ -118,7 +118,9 @@ no mirrored `session_start` / `session_end` events.
   `text` is a decoded preview with ANSI/control sequences stripped; `payload`
   remains exact.
 - `telnet_send`: `{ "frames": [...] }` from structured outbound frames.
-- `subnegotiation`: `{ "option": "...", "package": "...", "text": "..." }`.
+- `subnegotiation`: `{ "option": "...", "package": "...", "text": "..." }`;
+  sensitive GMCP login/auth packages store `{ "redacted": true, "bytes": N }`
+  and a null payload by default.
 - `negotiation`: `{ "command": "...", "option": "..." }`.
 - `secret`: `{ "redacted": true, "bytes": N, "channel": "line" }`.
 
@@ -131,8 +133,10 @@ only serializes their metadata. The encoded bytes remain the payload.
 - Per-journal flags; disabled journals are no-ops.
 - SQLite path/URL first, Postgres URL later.
 - `JournalConfig.raw` is deferred and off.
-- Secret sends are redacted by default; raw secret journaling requires explicit
-  opt-in when `ProtocolRawJournal` lands.
+- Secret sends are redacted by default. Sensitive GMCP login/auth
+  subnegotiations are redacted by default via
+  `JournalConfig.redact_gmcp_auth`; raw secret journaling requires explicit opt-in
+  when `ProtocolRawJournal` lands.
 - Env vars plus defaults for B-044; config file later.
 - `HALBARAD_DB` overrides the database path; `HALBARAD_DIAGNOSTICS=0` disables
   diagnostics.
@@ -149,7 +153,7 @@ RetentionConfig {
     max_age: Duration,       // default 7 days
     max_sessions: usize,     // default 100
     prune_on_startup: bool,  // default true
-    vacuum: VacuumPolicy,    // incremental, after pruning
+    vacuum: bool,            // incremental, after pruning
 }
 ```
 
@@ -161,15 +165,20 @@ RetentionConfig {
 - Apply `max_age` to completed sessions, but never remove the newest.
 - Delete older sessions whole, in a transaction, then run incremental vacuum.
 - No per-session byte accounting and no event scans.
-- Run pruning in a background task at startup; never block the shell.
+- Prune stale open sessions at startup, before the first new session.
+- Run completed-session pruning in a background task at startup; never block the
+  shell.
 
 ## Decisions
 
 - **Default:** journal `ProtocolLogicalJournal` for real MUD connections; off for
   demo/in-memory.
-- **Secrets:** redact client secret sends by default.
+- **Secrets:** redact client secret sends and sensitive GMCP login/auth
+  subnegotiations by default.
 - **Backpressure:** cap the queue at 64 MiB or 100k events, whichever comes
-  first. On overflow, disable journaling for the session and log.
+  first. On overflow, disable journaling for the session and log. Lifecycle
+  `End` and `Shutdown` commands bypass the disabled flag; shutdown closes any
+  still-open sessions with an error reason.
 - **First slice:** storage, logical journaling, retention, and SeaORM reads.
 - **Event shape:** one `protocol_logical` table; `protocol_raw` is a separate
   future table.
@@ -182,9 +191,10 @@ RetentionConfig {
   Postgres.
 - **`telnet_send`:** store frame bytes plus structured outbound frame metadata
   emitted by `TelnetSession`; no worker-side re-parsing.
-- **`application_data`:** store decoded logical bytes; `detail.text` is an
-  ANSI-stripped preview.
-- **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`.
+- **`application_data`:** store encoded application bytes; `detail.text` is a
+  decoded, ANSI-stripped preview.
+- **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`; sensitive
+  auth/login packages are redacted by default.
 - **Secrets:** `secret` event with null payload and redaction metadata.
 - **Session granularity:** one session per connection. A session is exactly one
   client connection lifetime, from connect to close. It is not an app run or a
@@ -195,8 +205,9 @@ RetentionConfig {
 - **Worker isolation:** `Diagnostics::start` spawns a dedicated OS thread with
   its own current-thread runtime. Migrations, writer, and prune run there.
   `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
-- **Maintenance:** startup prune is delayed 30 seconds. `Diagnostics::flush`
-  waits for queued writes; `is_ready` exposes worker readiness.
+- **Maintenance:** stale open sessions are pruned before readiness; completed
+  sessions are pruned 30 seconds after startup. `Diagnostics::flush` waits for
+  queued writes; `is_ready` exposes worker readiness.
 - **Retention:** age plus session count; keep the newest completed session
   unconditionally; defaults are 7 days and 100 sessions.
 - **Raw wire:** deferred as B-045.
@@ -204,10 +215,11 @@ RetentionConfig {
   expressible in SeaORM.
 - **Session creation:** create the session row only after a successful connect;
   failed connects leave no session.
-- **Shutdown:** graceful shutdown drains the queue and sets `ended_at`;
-  forced termination leaves the session unclean.
+- **Shutdown:** graceful shutdown drains the queue and closes any open sessions
+  with an error reason; forced termination leaves the session unclean until the
+  next startup stale-session prune.
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
-  behavior; temp-file SQLite for retention and vacuum.
+  behavior; temp-file SQLite for file permissions and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
 - **Database path:** platform data directory, `HALBARAD_DB` override.
 - **Permissions:** data directory `0700`, database `0600` on Unix.

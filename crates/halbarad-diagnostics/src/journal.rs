@@ -3,43 +3,47 @@ use std::sync::Arc;
 use halbarad_connection::{ProtocolEmitter, ProtocolEvent, SessionEndReason, SessionStart};
 use uuid::Uuid;
 
-use crate::writer::{Command, Shared};
+use crate::util::now_micros;
+use crate::writer::{Command, Queue};
 
 /// Append-only logical protocol journal.
 #[derive(Clone)]
 pub struct ProtocolLogicalJournal {
-    pub(crate) inner: Option<Arc<Shared>>,
+    pub(crate) inner: Option<Arc<Queue>>,
 }
 
 impl ProtocolEmitter for ProtocolLogicalJournal {
     fn start_session(&self, start: SessionStart) -> Option<String> {
-        let inner = self.inner.as_ref()?;
+        let queue = self.inner.as_ref()?;
         let id = Uuid::now_v7().to_string();
         let command = Command::Start {
             uuid: id.clone(),
             start,
-            journal: inner.journal.clone(),
+            journal: queue.shared.journal.clone(),
+            started_at_micros: now_micros(),
         };
-        inner.enqueue(command).then_some(id)
+        queue.enqueue(command).then_some(id)
     }
 
     fn emit(&self, session_id: &str, event: ProtocolEvent) {
-        let Some(inner) = self.inner.as_ref() else {
+        let Some(queue) = self.inner.as_ref() else {
             return;
         };
-        inner.enqueue(Command::Event {
+        queue.enqueue(Command::Event {
             session_uuid: session_id.to_owned(),
             event,
+            recorded_at_micros: now_micros(),
         });
     }
 
     fn end_session(&self, session_id: &str, reason: SessionEndReason) {
-        let Some(inner) = self.inner.as_ref() else {
+        let Some(queue) = self.inner.as_ref() else {
             return;
         };
-        inner.enqueue(Command::End {
+        queue.enqueue(Command::End {
             session_uuid: session_id.to_owned(),
             reason,
+            ended_at_micros: now_micros(),
         });
     }
 }

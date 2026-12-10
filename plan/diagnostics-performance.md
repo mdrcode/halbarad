@@ -106,8 +106,9 @@ watch.
 ## Remaining watch items
 
 - Frame-time tail under sustained diagnostics load.
-- Worker lifecycle if a handle is dropped without `shutdown`.
-- Periodic retention; prune currently runs once, 30 seconds after startup.
+- Periodic retention; completed-session prune currently runs once, 30 seconds after startup.
+- Worker exits after draining when the last handle is dropped; explicit
+  `shutdown` still closes open sessions and waits for the queue.
 
 ## Backlog mapping
 

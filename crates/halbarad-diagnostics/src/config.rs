@@ -6,6 +6,7 @@ use std::time::Duration;
 pub struct JournalConfig {
     pub logical: bool,
     pub raw: bool,
+    pub redact_gmcp_auth: bool,
 }
 
 impl Default for JournalConfig {
@@ -13,6 +14,7 @@ impl Default for JournalConfig {
         Self {
             logical: true,
             raw: false,
+            redact_gmcp_auth: true,
         }
     }
 }

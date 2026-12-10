@@ -8,18 +8,19 @@ use halbarad_connection::{ProtocolEmitter, ProtocolEvent, SessionEndReason, Sess
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 use tokio::runtime::Builder;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::config::{DiagnosticsConfig, database_path};
 use crate::migration::Migrator;
 use crate::retention;
-use crate::writer::{self, Command, Shared};
+use crate::writer::{self, Command, Queue, ReadyState, Shared};
 
 /// Read-only diagnostics counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiagnosticsStats {
     pub enabled: bool,
     pub ready: bool,
+    pub failed: bool,
     pub disabled: bool,
     pub enqueued: u64,
     pub written: u64,
@@ -31,7 +32,7 @@ pub struct DiagnosticsStats {
 /// Cheap cloneable diagnostics handle.
 #[derive(Clone)]
 pub struct Diagnostics {
-    inner: Option<Arc<Shared>>,
+    inner: Option<Arc<Queue>>,
 }
 
 const PRUNE_DELAY: Duration = Duration::from_secs(30);
@@ -57,33 +58,35 @@ impl Diagnostics {
         let journal = serde_json::json!({
             "logical": config.journal.logical,
             "raw": config.journal.raw,
+            "redact_gmcp_auth": config.journal.redact_gmcp_auth,
         })
         .to_string();
         let (tx, rx) = mpsc::channel(config.queue.max_events.max(1));
         let shared = Arc::new(Shared {
             db: Mutex::new(None),
-            tx,
             queued_bytes: AtomicUsize::new(0),
             queued_commands: AtomicUsize::new(0),
             enqueued: AtomicU64::new(0),
             written: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             disabled: AtomicBool::new(false),
-            ready: AtomicBool::new(false),
-            ready_notify: Notify::new(),
+            ready: watch::channel(ReadyState::Pending).0,
             open_error: Mutex::new(None),
-            done: Notify::new(),
+            done: watch::channel(false).0,
             queue: config.queue.clone(),
             journal,
+            redact_gmcp_auth: config.journal.redact_gmcp_auth,
+        });
+        let queue = Arc::new(Queue {
+            tx,
+            shared: shared.clone(),
         });
         let worker = shared.clone();
         std::thread::Builder::new()
             .name("halbarad-diagnostics".to_owned())
             .spawn(move || run_worker(config, rx, worker))
             .context("spawn diagnostics worker")?;
-        Ok(Self {
-            inner: Some(shared),
-        })
+        Ok(Self { inner: Some(queue) })
     }
 
     pub fn logical_journal(&self) -> crate::ProtocolLogicalJournal {
@@ -93,17 +96,22 @@ impl Diagnostics {
     }
 
     async fn wait_ready(&self) -> Result<()> {
-        let Some(inner) = &self.inner else {
+        let Some(queue) = &self.inner else {
             return Ok(());
         };
+        let mut ready = queue.shared.ready.subscribe();
         loop {
-            if let Some(error) = inner.open_error.lock().unwrap().clone() {
+            if let Some(error) = queue.shared.open_error.lock().unwrap().clone() {
                 return Err(anyhow!(error));
             }
-            if inner.ready.load(Ordering::Acquire) {
-                return Ok(());
+            match *ready.borrow() {
+                ReadyState::Ready => return Ok(()),
+                ReadyState::Failed => return Err(anyhow!("diagnostics worker failed")),
+                ReadyState::Pending => {}
             }
-            inner.ready_notify.notified().await;
+            if ready.changed().await.is_err() {
+                return Err(anyhow!("diagnostics worker stopped"));
+            }
         }
     }
 
@@ -111,7 +119,7 @@ impl Diagnostics {
     pub fn db(&self) -> Option<DatabaseConnection> {
         self.inner
             .as_ref()
-            .and_then(|inner| inner.db.lock().unwrap().clone())
+            .and_then(|queue| queue.shared.db.lock().unwrap().clone())
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -121,38 +129,40 @@ impl Diagnostics {
     pub fn is_ready(&self) -> bool {
         self.inner
             .as_ref()
-            .is_some_and(|inner| inner.ready.load(Ordering::Acquire))
+            .is_some_and(|queue| *queue.shared.ready.borrow() == ReadyState::Ready)
     }
 
     pub fn stats(&self) -> DiagnosticsStats {
-        let Some(inner) = &self.inner else {
+        let Some(queue) = &self.inner else {
             return DiagnosticsStats::default();
         };
+        let ready = *queue.shared.ready.borrow();
         DiagnosticsStats {
             enabled: true,
-            ready: inner.ready.load(Ordering::Acquire),
-            disabled: inner.disabled.load(Ordering::Relaxed),
-            enqueued: inner.enqueued.load(Ordering::Relaxed),
-            written: inner.written.load(Ordering::Relaxed),
-            dropped: inner.dropped.load(Ordering::Relaxed),
-            queued: inner.queued_commands.load(Ordering::Relaxed),
-            queued_bytes: inner.queued_bytes.load(Ordering::Relaxed),
+            ready: ready == ReadyState::Ready,
+            failed: ready == ReadyState::Failed,
+            disabled: queue.shared.disabled.load(Ordering::Relaxed),
+            enqueued: queue.shared.enqueued.load(Ordering::Relaxed),
+            written: queue.shared.written.load(Ordering::Relaxed),
+            dropped: queue.shared.dropped.load(Ordering::Relaxed),
+            queued: queue.shared.queued_commands.load(Ordering::Relaxed),
+            queued_bytes: queue.shared.queued_bytes.load(Ordering::Relaxed),
         }
     }
 
     pub fn is_disabled(&self) -> bool {
         self.inner
             .as_ref()
-            .is_some_and(|inner| inner.disabled.load(Ordering::Relaxed))
+            .is_some_and(|queue| queue.shared.disabled.load(Ordering::Relaxed))
     }
 
     /// Wait until the worker has processed all commands queued so far.
     pub async fn flush(&self) {
-        let Some(inner) = &self.inner else {
+        let Some(queue) = &self.inner else {
             return;
         };
         let (ack, wait) = oneshot::channel();
-        if inner
+        if queue
             .tx
             .send(Command::Flush { ack: Some(ack) })
             .await
@@ -165,34 +175,25 @@ impl Diagnostics {
 
     /// Drain queued writes and close the worker.
     pub async fn shutdown(&self) {
-        let Some(inner) = &self.inner else {
+        let Some(queue) = &self.inner else {
             return;
         };
-        if inner.tx.is_closed() {
+        if queue.tx.is_closed() {
             return;
         }
-        let _ = inner.tx.send(Command::Shutdown).await;
-        inner.done.notified().await;
-    }
-
-    /// Drain queued writes and close the worker from a synchronous context.
-    ///
-    /// Use [`Diagnostics::shutdown`] inside a Tokio runtime.
-    pub fn shutdown_blocking(&self) {
-        let Some(inner) = &self.inner else {
-            return;
-        };
-        if inner.tx.is_closed() {
+        let mut done = queue.shared.done.subscribe();
+        if *done.borrow() {
             return;
         }
-        let runtime = match Builder::new_current_thread().enable_all().build() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                tracing::error!(error = %error, "diagnostics shutdown runtime");
+        let _ = queue.tx.send(Command::Shutdown).await;
+        loop {
+            if *done.borrow() {
                 return;
             }
-        };
-        runtime.block_on(self.shutdown());
+            if done.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Run retention now. Useful for tests and manual maintenance.
@@ -224,7 +225,7 @@ fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Ar
         Ok(runtime) => runtime,
         Err(error) => {
             shared.mark_failed(format!("create diagnostics runtime: {error}"));
-            shared.done.notify_one();
+            shared.finish();
             return;
         }
     };
@@ -233,14 +234,16 @@ fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Ar
             Ok(db) => db,
             Err(error) => {
                 shared.mark_failed(format!("open diagnostics database: {error:#}"));
-                shared.done.notify_one();
+                shared.finish();
                 return;
             }
         };
         *shared.db.lock().unwrap() = Some(db.clone());
-        shared.mark_ready();
 
         if config.retention.prune_on_startup {
+            if let Err(error) = retention::prune_stale_open(&db, &config.retention).await {
+                tracing::error!(error = %error, "diagnostics stale-session prune failed");
+            }
             let db = db.clone();
             let retention = config.retention.clone();
             tokio::spawn(async move {
@@ -251,6 +254,7 @@ fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Ar
             });
         }
 
+        shared.mark_ready();
         writer::run(db, rx, shared.clone()).await;
     });
 }

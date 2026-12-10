@@ -46,13 +46,23 @@ where
     C::Error: Error + 'static,
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
-    /// Run the interface until shutdown.
-    pub fn run(&mut self, mut engine: E, mut connection: C) -> Result<(), Box<dyn Error>> {
-        tracing::info!(endpoint = %self.endpoint, "shell starting");
-        let _guard = TerminalGuard::enter()?;
+    /// Run the interface until shutdown, creating a private runtime.
+    pub fn run(&mut self, engine: E, connection: C) -> Result<(), Box<dyn Error>> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
+        self.run_on(&runtime, engine, connection)
+    }
+
+    /// Run the interface until shutdown on a caller-owned runtime.
+    pub fn run_on(
+        &mut self,
+        runtime: &tokio::runtime::Runtime,
+        mut engine: E,
+        mut connection: C,
+    ) -> Result<(), Box<dyn Error>> {
+        tracing::info!(endpoint = %self.endpoint, "shell starting");
+        let _guard = TerminalGuard::enter()?;
         let endpoint = self.endpoint.clone();
         let config = self.config.clone();
 

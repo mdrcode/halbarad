@@ -12,6 +12,7 @@ halbarad-renderer = { path = "crates/halbarad-renderer" }
 halbarad-connection = { path = "crates/halbarad-connection" }
 halbarad-diagnostics = { path = "crates/halbarad-diagnostics" }
 halbarad-shell = { path = "crates/halbarad-shell" }
+tokio = { version = "1", features = ["rt", "time", "net", "io-util"] }
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true

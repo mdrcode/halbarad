@@ -51,13 +51,16 @@ fn shell_config(demo: bool) -> ShellConfig {
 fn main() -> Result<(), Box<dyn Error>> {
     let _telemetry = telemetry::init()?;
     telemetry::install_panic_hook();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
     match std::env::args().nth(1) {
         None => {
             let mut shell = TerminalShell::<InMemoryConnection, DemoEngine>::with_config(
                 "in-memory",
                 shell_config(true),
             );
-            shell.run(DemoEngine::new(), InMemoryConnection::new())
+            shell.run_on(&runtime, DemoEngine::new(), InMemoryConnection::new())
         }
         Some(endpoint) => {
             let endpoint = endpoint.strip_prefix("telnet://").unwrap_or(&endpoint);
@@ -80,9 +83,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 endpoint,
                 shell_config(false),
             );
-            let result = shell.run(SessionEngine::new(), connection);
+            let result = shell.run_on(&runtime, SessionEngine::new(), connection);
             if let Some(diagnostics) = diagnostics {
-                diagnostics.shutdown_blocking();
+                runtime.block_on(diagnostics.shutdown());
             }
             result
         }
