@@ -160,8 +160,26 @@ RetentionConfig {
 
 ## Open questions
 
-- Exact logical event schema and payload encoding.
-- Whether to capture `TelnetEvent::Send` frames as logical events or only their
-  decoded negotiation/subnegotiation sources.
-- When to add a minimal replay/read CLI.
-- Retention defaults after real usage data.
+### Blocking schema decisions
+
+- Exact `detail` JSON shape for each event kind.
+- Whether `telnet_send` stores only frame bytes, parsed frame metadata, or both.
+- Whether outbound GMCP is `subnegotiation` or `application_data`.
+- `application_data` payload encoding: decoded bytes vs negotiated text.
+- Secret marker shape and how normal input containing credentials is handled.
+
+### Runtime and operations
+
+- Unbounded queue memory cap and the threshold that disables capture.
+- SQLite multi-process/locking behavior and busy-timeout policy.
+- Disk-full/corrupt-database failure policy and status reporting.
+- Session end on crash, failed connect, and forced shutdown.
+- Retention size accounting: database file size vs logical payload bytes.
+- Config source, database path, and file permissions.
+
+### API and replay
+
+- Query/read API shape and pagination.
+- Logical replay semantics and when to add a replay CLI.
+- Postgres compatibility and migration strategy.
+- Test strategy for in-memory SQLite, redaction, ordering, and retention.
