@@ -9,7 +9,7 @@ use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
 use crate::commands::LocalCommand;
 use crate::events::{EngineEvent, PromptEchoPolicy};
-use crate::gmcp::{CharName, CharStatusVars, CharVitals, CommChannel, Group, RoomChars};
+use crate::gmcp::{CharName, CharStatusVars, CharVitals, CommChannel, Group, RoomChars, RoomInfo};
 use gmcp_session::GmcpSession;
 pub use prompt_policy::EchoMode;
 use prompt_policy::PromptPolicy;
@@ -56,6 +56,10 @@ impl SessionEngine {
 
     pub fn status_vars(&self) -> Option<&CharStatusVars> {
         self.gmcp.status_vars()
+    }
+
+    pub fn room_info(&self) -> Option<&RoomInfo> {
+        self.gmcp.room_info()
     }
 
     pub fn room_chars(&self) -> &RoomChars {
@@ -185,6 +189,7 @@ impl SessionEngine {
                     ],
                     None => vec![ShellAction::Status(StatusEvent::PromptEchoUsage)],
                 },
+                LocalCommand::Gmcp => self.gmcp.command(args),
                 LocalCommand::Password => self.policy.password_input(),
                 LocalCommand::Quit => vec![ShellAction::Quit],
             };
@@ -374,19 +379,69 @@ mod tests {
     }
 
     #[test]
-    fn tracks_gmcp_package() {
+    fn tracks_room_info() {
         let mut engine = SessionEngine::new();
+        let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Room.Info {"num":123,"name":"On a hill","area":"Barren hills","terrain":"hills","exits":{"n":122,"s":124}}"#.to_vec(),
+        });
+        let [ShellAction::Gmcp(view)] = actions.as_slice() else {
+            panic!("expected a GMCP view");
+        };
+        let room = view.room_info.as_ref().expect("room info");
+        assert_eq!(room.name(), Some("On a hill"));
+        assert_eq!(room.area(), Some("Barren hills"));
+        assert_eq!(room.terrain(), Some("hills"));
+        assert_eq!(room.exits_label(), "n,s");
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Subnegotiation {
-                option: TelnetOption::Gmcp,
-                payload: b"Room.Info {}".to_vec(),
-            }),
-            [ShellAction::Status(StatusEvent::Gmcp(
-                "Room.Info".to_owned()
-            ))]
+            engine.room_info().and_then(|room| room.name()),
+            Some("On a hill")
         );
         assert_eq!(engine.gmcp_package(), Some("Room.Info"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
+    }
+
+    #[test]
+    fn toggles_gmcp_module_support_and_clears_state() {
+        let mut engine = SessionEngine::new();
+        let actions = engine.apply(EngineEvent::Input("/gmcp Room.Chars off".to_owned()));
+        assert!(actions.contains(&ShellAction::SendGmcp(
+            "Core.Supports.Remove [\"Room.Chars\"]".to_owned()
+        )));
+        assert!(actions.contains(&ShellAction::Status(StatusEvent::Text(
+            "gmcp Room.Chars: off".to_owned()
+        ))));
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Room.Chars.Set [{"id":1,"name":"guard"}]"#.to_vec(),
+        }));
+        assert_eq!(
+            actions,
+            [ShellAction::Status(StatusEvent::Gmcp(
+                "Room.Chars.Set".to_owned()
+            ))]
+        );
+        assert!(engine.room_chars().is_empty());
+
+        let actions = engine.apply(EngineEvent::Input("/gmcp Room.Chars on".to_owned()));
+        assert!(actions.contains(&ShellAction::SendGmcp(
+            "Core.Supports.Add [\"Room.Chars 1\"]".to_owned()
+        )));
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Room.Chars.Set [{"id":1,"name":"guard"}]"#.to_vec(),
+        }));
+        assert!(matches!(actions.as_slice(), [ShellAction::Gmcp(_)]));
+        assert_eq!(engine.room_chars().len(), 1);
+
+        let actions = engine.apply(EngineEvent::Input("/gmcp Core off".to_owned()));
+        assert_eq!(
+            actions,
+            [ShellAction::Status(StatusEvent::Text(
+                "gmcp: Core cannot be disabled".to_owned()
+            ))]
+        );
     }
 
     #[test]

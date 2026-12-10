@@ -520,3 +520,6 @@ deferred until the simple spike proves where it breaks.
   typed `Char.Vitals`/`Char.StatusVars` decoding, and a configurable vitals HUD.
 - **2026-12-07** — Added readline word-editing aliases: Alt/Ctrl-Backspace,
   Alt-D, Alt/Ctrl-Delete, Alt-B/F, and Alt-Left/Right.
+- **2026-12-09** — Added GMCP `Room.Info` decoding and template exposure
+  (`{room}`, `{area}`, `{terrain}`, `{exits}`, `{room_suffix}`); added dynamic
+  `Core.Supports.Add`/`Remove` messages and `/gmcp <module> on|off` lifecycle.

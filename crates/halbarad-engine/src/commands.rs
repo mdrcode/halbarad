@@ -2,6 +2,7 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalCommand {
+    Gmcp,
     Password,
     PromptEcho,
     Quit,
@@ -16,6 +17,12 @@ pub struct LocalCommandSpec {
 }
 
 pub const LOCAL_COMMANDS: &[LocalCommandSpec] = &[
+    LocalCommandSpec {
+        command: LocalCommand::Gmcp,
+        name: "/gmcp",
+        args: "<module> on|off",
+        summary: "GMCP module lifecycle",
+    },
     LocalCommandSpec {
         command: LocalCommand::Password,
         name: "/password",
@@ -42,7 +49,7 @@ impl LocalCommand {
         let spec = LOCAL_COMMANDS.iter().find(|spec| spec.name == name)?;
         let args = args.trim();
         match spec.command {
-            Self::PromptEcho => Some((Self::PromptEcho, args)),
+            Self::Gmcp | Self::PromptEcho => Some((spec.command, args)),
             Self::Password | Self::Quit if line == spec.name => Some((spec.command, "")),
             Self::Password | Self::Quit => None,
         }
@@ -105,6 +112,10 @@ mod tests {
             Some((LocalCommand::PromptEcho, "separate"))
         );
         assert_eq!(
+            LocalCommand::parse("/gmcp Room.Chars off"),
+            Some((LocalCommand::Gmcp, "Room.Chars off"))
+        );
+        assert_eq!(
             LocalCommand::parse("/prompt-echo"),
             Some((LocalCommand::PromptEcho, ""))
         );
@@ -115,6 +126,7 @@ mod tests {
     #[test]
     fn every_command_has_a_spec() {
         for command in [
+            LocalCommand::Gmcp,
             LocalCommand::Password,
             LocalCommand::PromptEcho,
             LocalCommand::Quit,

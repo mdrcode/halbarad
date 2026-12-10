@@ -23,8 +23,9 @@ pub struct ShellConfig {
     pub vitals_template: String,
     /// Template for active Group conditions. Empty hides them.
     pub conditions_template: String,
-    /// Template for the current room occupants. Empty leaves a blank reserved
-    /// row so the dock height stays stable.
+    /// Template for the current room occupants. `{room}`, `{area}`, `{terrain}`,
+    /// and `{exits}` expose `Room.Info`. Empty leaves a blank reserved row so the
+    /// dock height stays stable.
     pub room_chars_template: String,
     /// Template for the completion carousel. Empty hides it.
     pub completion_template: String,
@@ -38,7 +39,8 @@ pub struct ShellConfig {
     /// (shown bare, e.g. `Fine Warm Tired`).
     /// Individual `{hp}`, `{hp-string}`, `{maxhp}`, `{mana}`, `{mana-string}`,
     /// `{maxmana}`, `{moves}`, `{mp-string}`, and `{maxmoves}` values are also
-    /// available.
+    /// available. `{room}`, `{area}`, `{terrain}`, `{exits}`, and `{room_suffix}`
+    /// expose `Room.Info`.
     pub title_template: String,
     /// Ordered live-dock sections below the stream/help area.
     pub dock_order: DockOrder,

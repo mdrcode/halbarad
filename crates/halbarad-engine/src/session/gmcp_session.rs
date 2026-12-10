@@ -1,5 +1,7 @@
 //! GMCP session state and lifecycle.
 
+use std::collections::BTreeSet;
+
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::telnet::extensions::{msdp, mssp};
 use halbarad_connection::telnet::gmcp;
@@ -7,16 +9,17 @@ use halbarad_connection::telnet::gmcp;
 use crate::actions::{ShellAction, StatusEvent};
 use crate::gmcp::{
     CHAR_NAME, CHAR_STATUS_VARS, CHAR_VITALS, COMM_CHANNEL_LIST, COMM_CHANNEL_TEXT, CharName,
-    CharStatusVars, CharVitals, CommChannel, Conditions, GROUP_ADD, GROUP_REMOVE, GROUP_SET,
-    GROUP_UPDATE, GmcpParser, GmcpState, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE, ROOM_CHARS_SET,
-    ROOM_CHARS_UPDATE, RoomChars, comm_channel_enable, parse_char_name, parse_char_status_vars,
-    parse_char_vitals, parse_comm_channel_list, parse_comm_text, parse_group_id, parse_group_set,
-    parse_group_update, parse_room_char_id, parse_room_char_update, parse_room_chars_set,
+    CharStatusVars, CharVitals, CommChannel, Conditions, GMCP_MODULES, GROUP_ADD, GROUP_REMOVE,
+    GROUP_SET, GROUP_UPDATE, GmcpParser, GmcpState, Group, ROOM_CHARS_ADD, ROOM_CHARS_REMOVE,
+    ROOM_CHARS_SET, ROOM_CHARS_UPDATE, ROOM_INFO, RoomChars, RoomInfo, comm_channel_enable,
+    parse_char_name, parse_char_status_vars, parse_char_vitals, parse_comm_channel_list,
+    parse_comm_text, parse_group_id, parse_group_set, parse_group_update, parse_room_char_id,
+    parse_room_char_update, parse_room_chars_set, parse_room_info,
 };
 
 pub(super) const KEEPALIVE_INTERVAL_MS: u64 = 60_000;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct GmcpSession {
     pub(super) package: Option<String>,
     pub(super) ready: bool,
@@ -24,11 +27,112 @@ pub(super) struct GmcpSession {
     pub(super) state: GmcpState,
     pub(super) msdp: Option<msdp::Msdp>,
     pub(super) mssp: Option<mssp::Mssp>,
+    enabled: BTreeSet<&'static str>,
+}
+
+impl Default for GmcpSession {
+    fn default() -> Self {
+        Self {
+            package: None,
+            ready: false,
+            keepalive_at: None,
+            state: GmcpState::default(),
+            msdp: None,
+            mssp: None,
+            enabled: GMCP_MODULES
+                .iter()
+                .map(|module| module.package.name)
+                .collect(),
+        }
+    }
 }
 
 impl GmcpSession {
     pub(super) fn package(&self) -> Option<&str> {
         self.package.as_deref()
+    }
+
+    pub(super) fn command(&mut self, args: &str) -> Vec<ShellAction> {
+        let mut parts = args.split_whitespace();
+        let (Some(name), Some(state), None) = (parts.next(), parts.next(), parts.next()) else {
+            return vec![ShellAction::Status(StatusEvent::Text(format!(
+                "usage: {}",
+                crate::commands::LocalCommand::Gmcp.usage()
+            )))];
+        };
+        match state {
+            "on" => self.set_module(name, true),
+            "off" => self.set_module(name, false),
+            _ => vec![ShellAction::Status(StatusEvent::Text(format!(
+                "usage: {}",
+                crate::commands::LocalCommand::Gmcp.usage()
+            )))],
+        }
+    }
+
+    pub(super) fn set_module(&mut self, name: &str, enabled: bool) -> Vec<ShellAction> {
+        let Some(module) = GMCP_MODULES
+            .iter()
+            .find(|module| module.package.name.eq_ignore_ascii_case(name))
+        else {
+            return vec![ShellAction::Status(StatusEvent::Text(format!(
+                "gmcp: unknown module {name}"
+            )))];
+        };
+        let package = module.package.name;
+        if package.eq_ignore_ascii_case("Core") && !enabled {
+            return vec![ShellAction::Status(StatusEvent::Text(
+                "gmcp: Core cannot be disabled".to_owned(),
+            ))];
+        }
+        let currently_enabled = self.enabled.contains(package);
+        if currently_enabled == enabled {
+            return vec![ShellAction::Status(StatusEvent::Text(format!(
+                "gmcp {package}: {}",
+                if enabled { "on" } else { "off" }
+            )))];
+        }
+
+        let mut actions = Vec::new();
+        if enabled {
+            self.enabled.insert(package);
+            actions.push(ShellAction::SendGmcp(gmcp::core::supports_add(&[
+                module.package
+            ])));
+        } else {
+            self.enabled.remove(package);
+            self.clear_module(module.parser);
+            actions.push(ShellAction::SendGmcp(gmcp::core::supports_remove(&[
+                package,
+            ])));
+            actions.push(self.action());
+        }
+        actions.push(ShellAction::Status(StatusEvent::Text(format!(
+            "gmcp {package}: {}",
+            if enabled { "on" } else { "off" }
+        ))));
+        actions
+    }
+
+    fn clear_module(&mut self, parser: GmcpParser) {
+        match parser {
+            GmcpParser::Core => {}
+            GmcpParser::Char => {
+                self.state.char_name = None;
+                self.state.vitals = None;
+                self.state.status_vars = None;
+            }
+            GmcpParser::Room => self.state.room_info = None,
+            GmcpParser::RoomChars => self.state.room_chars = RoomChars::default(),
+            GmcpParser::Group => {
+                self.state.group = Group::default();
+                self.state.conditions = Conditions::default();
+            }
+            GmcpParser::CommChannel => {
+                self.state.comm_channels.clear();
+                self.state.comm_enabled.clear();
+            }
+        }
     }
 
     pub(super) fn char_name(&self) -> Option<&CharName> {
@@ -41,6 +145,10 @@ impl GmcpSession {
 
     pub(super) fn status_vars(&self) -> Option<&CharStatusVars> {
         self.state.status_vars.as_ref()
+    }
+
+    pub(super) fn room_info(&self) -> Option<&RoomInfo> {
+        self.state.room_info.as_ref()
     }
 
     pub(super) fn room_chars(&self) -> &RoomChars {
@@ -70,6 +178,10 @@ impl GmcpSession {
         self.keepalive_at = None;
         self.package = None;
         self.state = GmcpState::default();
+        self.enabled = GMCP_MODULES
+            .iter()
+            .map(|module| module.package.name)
+            .collect();
         vec![
             ShellAction::Gmcp(self.state.view()),
             ShellAction::Status(StatusEvent::Gmcp("disabled".to_owned())),
@@ -105,8 +217,18 @@ impl GmcpSession {
         {
             tracing::trace!(package = %message.package, "gmcp message");
             self.package = Some(message.package.to_owned());
-            match crate::gmcp::module_for(message.package).map(|module| module.parser) {
-                Some(GmcpParser::Char) => {
+            let Some(module) = crate::gmcp::module_for(message.package) else {
+                return Some(vec![ShellAction::Status(StatusEvent::Gmcp(
+                    message.package.to_owned(),
+                ))]);
+            };
+            if !self.enabled.contains(module.package.name) {
+                return Some(vec![ShellAction::Status(StatusEvent::Gmcp(
+                    message.package.to_owned(),
+                ))]);
+            }
+            match module.parser {
+                GmcpParser::Char => {
                     if message.package.eq_ignore_ascii_case(CHAR_NAME)
                         && let Some(name) = parse_char_name(message.json)
                     {
@@ -129,7 +251,15 @@ impl GmcpSession {
                         return Some(Vec::new());
                     }
                 }
-                Some(GmcpParser::RoomChars) => {
+                GmcpParser::Room => {
+                    if message.package.eq_ignore_ascii_case(ROOM_INFO)
+                        && let Some(room) = parse_room_info(message.json)
+                    {
+                        self.state.room_info = Some(room);
+                        return Some(vec![self.action()]);
+                    }
+                }
+                GmcpParser::RoomChars => {
                     if message.package.eq_ignore_ascii_case(ROOM_CHARS_SET)
                         && let Some(chars) = parse_room_chars_set(message.json)
                     {
@@ -155,7 +285,7 @@ impl GmcpSession {
                         return Some(vec![self.action()]);
                     }
                 }
-                Some(GmcpParser::CommChannel) => {
+                GmcpParser::CommChannel => {
                     if message.package.eq_ignore_ascii_case(COMM_CHANNEL_LIST)
                         && let Some(channels) = parse_comm_channel_list(message.json)
                     {
@@ -176,7 +306,7 @@ impl GmcpSession {
                         return Some(vec![ShellAction::CommText(text)]);
                     }
                 }
-                Some(GmcpParser::Group) => {
+                GmcpParser::Group => {
                     if message.package.eq_ignore_ascii_case(GROUP_SET)
                         && let Some(group) = parse_group_set(message.json)
                     {
@@ -202,9 +332,7 @@ impl GmcpSession {
                         return Some(self.group_actions());
                     }
                 }
-                Some(GmcpParser::Core)
-                    if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) =>
-                {
+                GmcpParser::Core if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) => {
                     let reason = gmcp::core::goodbye_reason(message.json)
                         .unwrap_or_else(|| message.json.trim_matches('"').to_owned());
                     let mut actions = Vec::new();

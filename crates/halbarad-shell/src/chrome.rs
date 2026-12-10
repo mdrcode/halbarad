@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use halbarad_engine::{CharVitals, Conditions, RoomChars, RoomValue, VITALS_FIELDS};
+use halbarad_engine::{CharVitals, Conditions, RoomChars, RoomInfo, RoomValue, VITALS_FIELDS};
 use halbarad_input::{Completion, display_width};
 
 use super::config::expand_template;
@@ -26,7 +26,16 @@ enum Fighting {
     Other,
 }
 
+#[cfg(test)]
 pub(super) fn room_chars_label(template: &str, chars: &RoomChars) -> String {
+    room_chars_label_with_room(template, chars, None)
+}
+
+pub(super) fn room_chars_label_with_room(
+    template: &str,
+    chars: &RoomChars,
+    room: Option<&RoomInfo>,
+) -> String {
     let mut groups: HashMap<String, (usize, u64, RoomCharOrder)> = HashMap::new();
     for (id, character) in chars.iter() {
         let Some(RoomValue::Text(name)) = character.get("name") else {
@@ -69,7 +78,10 @@ pub(super) fn room_chars_label(template: &str, chars: &RoomChars) -> String {
             .and_modify(|(count, _, _)| *count += 1)
             .or_insert((1, id, order));
     }
-    if groups.is_empty() {
+    let uses_room = ["{room}", "{area}", "{terrain}", "{exits}"]
+        .iter()
+        .any(|placeholder| template.contains(placeholder));
+    if groups.is_empty() && !uses_room {
         return String::new();
     }
     let mut groups = groups.into_iter().collect::<Vec<_>>();
@@ -84,7 +96,20 @@ pub(super) fn room_chars_label(template: &str, chars: &RoomChars) -> String {
             }
         })
         .collect::<Vec<_>>();
-    expand_template(template, &[("chars", &names.join(", "))])
+    let room_name = room.and_then(RoomInfo::name).unwrap_or("");
+    let room_area = room.and_then(RoomInfo::area).unwrap_or("");
+    let room_terrain = room.and_then(RoomInfo::terrain).unwrap_or("");
+    let room_exits = room.map(RoomInfo::exits_label).unwrap_or_default();
+    expand_template(
+        template,
+        &[
+            ("chars", &names.join(", ")),
+            ("room", room_name),
+            ("area", room_area),
+            ("terrain", room_terrain),
+            ("exits", &room_exits),
+        ],
+    )
 }
 
 fn mud_label(name: &str) -> &str {
@@ -93,9 +118,21 @@ fn mud_label(name: &str) -> &str {
         .trim()
 }
 
+#[cfg(test)]
 pub(super) fn title_label(
     template: &str,
     chars: &RoomChars,
+    mud: Option<&str>,
+    name: Option<&str>,
+    vitals: Option<&CharVitals>,
+) -> String {
+    title_label_with_room(template, chars, None, mud, name, vitals)
+}
+
+pub(super) fn title_label_with_room(
+    template: &str,
+    chars: &RoomChars,
+    room: Option<&RoomInfo>,
     mud: Option<&str>,
     name: Option<&str>,
     vitals: Option<&CharVitals>,
@@ -147,6 +184,15 @@ pub(super) fn title_label(
     } else {
         format!(" [{vitals}]")
     };
+    let room_name = room.and_then(RoomInfo::name).unwrap_or("");
+    let room_area = room.and_then(RoomInfo::area).unwrap_or("");
+    let room_terrain = room.and_then(RoomInfo::terrain).unwrap_or("");
+    let room_exits = room.map(RoomInfo::exits_label).unwrap_or_default();
+    let room_suffix = if room_name.is_empty() {
+        String::new()
+    } else {
+        format!(" - {room_name}")
+    };
     expand_template(
         template,
         &[
@@ -169,6 +215,11 @@ pub(super) fn title_label(
             ("maxmoves", maxmoves.as_deref().unwrap_or("")),
             ("vitals", &vitals),
             ("vitals_suffix", &vitals_suffix),
+            ("room", room_name),
+            ("area", room_area),
+            ("terrain", room_terrain),
+            ("exits", &room_exits),
+            ("room_suffix", &room_suffix),
         ],
     )
 }
@@ -386,6 +437,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(attacker_names(&chars), ["b", "c"]);
+    }
+
+    #[test]
+    fn room_placeholders_use_room_info() {
+        let room = halbarad_engine::gmcp::parse_room_info(
+            r#"{"name":"On a hill","area":"Barren hills","terrain":"hills","exits":{"n":1,"s":2}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            title_label_with_room(
+                "{room} | {area} | {terrain} | {exits}{room_suffix}",
+                &RoomChars::default(),
+                Some(&room),
+                None,
+                None,
+                None
+            ),
+            "On a hill | Barren hills | hills | n,s - On a hill"
+        );
+        assert_eq!(
+            room_chars_label_with_room("{room}: {chars}", &RoomChars::default(), Some(&room)),
+            "On a hill: "
+        );
+        assert_eq!(
+            room_chars_label_with_room("room: {chars}", &RoomChars::default(), Some(&room)),
+            ""
+        );
     }
 
     #[test]

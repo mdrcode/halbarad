@@ -20,6 +20,24 @@ pub fn keepalive() -> String {
     KEEPALIVE.to_owned()
 }
 
+pub fn supports_add(packages: &[super::Package]) -> String {
+    let packages = packages
+        .iter()
+        .map(|package| format!("\"{} {}\"", package.name, package.version))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("Core.Supports.Add [{packages}]")
+}
+
+pub fn supports_remove(names: &[&str]) -> String {
+    let names = names
+        .iter()
+        .map(|name| format!("\"{name}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("Core.Supports.Remove [{names}]")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,7 +48,7 @@ mod tests {
             handshake("1.2.3", &super::super::Registry::default()),
             [
                 "Core.Hello {\"Client\":\"Halbarad\",\"Version\":\"1.2.3\"}".to_owned(),
-                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room.Chars 1\",\"Group 1\",\"Comm.Channel 1\"]".to_owned()
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Room.Chars 1\",\"Group 1\",\"Comm.Channel 1\"]".to_owned()
             ]
         );
     }
@@ -46,6 +64,18 @@ mod tests {
         assert_eq!(
             registry.supports_set(),
             "Core.Supports.Set [\"Core 1\",\"Comm.Channel 1\"]"
+        );
+    }
+
+    #[test]
+    fn builds_dynamic_support_messages() {
+        assert_eq!(
+            supports_add(&[super::super::ROOM]),
+            "Core.Supports.Add [\"Room 1\"]"
+        );
+        assert_eq!(
+            supports_remove(&["Room", "Room.Chars"]),
+            "Core.Supports.Remove [\"Room\",\"Room.Chars\"]"
         );
     }
 

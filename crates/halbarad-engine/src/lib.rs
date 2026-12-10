@@ -23,7 +23,8 @@ pub use commands::{
 pub use events::{EngineEvent, PromptEchoPolicy};
 pub use gmcp::{
     CharName, CharStatusVars, CharVitals, CommChannel, CommTalkerType, CommText, Conditions,
-    GmcpView, Group, GroupChar, RoomChar, RoomChars, RoomValue, VITALS_FIELDS, VitalsValue,
+    GmcpView, Group, GroupChar, RoomChar, RoomChars, RoomInfo, RoomValue, VITALS_FIELDS,
+    VitalsValue,
 };
 pub use session::{EchoMode, SessionEngine};
 pub use traits::MudEngine;

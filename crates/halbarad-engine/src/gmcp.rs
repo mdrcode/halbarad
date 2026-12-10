@@ -9,6 +9,7 @@ use serde_json::Value;
 pub const CHAR_NAME: &str = "Char.Name";
 pub const CHAR_VITALS: &str = "Char.Vitals";
 pub const CHAR_STATUS_VARS: &str = "Char.StatusVars";
+pub const ROOM_INFO: &str = "Room.Info";
 pub const ROOM_CHARS_SET: &str = "Room.Chars.Set";
 pub const ROOM_CHARS_ADD: &str = "Room.Chars.Add";
 pub const ROOM_CHARS_UPDATE: &str = "Room.Chars.Update";
@@ -25,6 +26,7 @@ pub const COMM_CHANNEL_TEXT: &str = "Comm.Channel.Text";
 pub enum GmcpParser {
     Core,
     Char,
+    Room,
     RoomChars,
     Group,
     CommChannel,
@@ -46,6 +48,10 @@ pub const GMCP_MODULES: &[GmcpModule] = &[
     GmcpModule {
         package: gmcp::CHAR,
         parser: GmcpParser::Char,
+    },
+    GmcpModule {
+        package: gmcp::ROOM,
+        parser: GmcpParser::Room,
     },
     GmcpModule {
         package: gmcp::ROOM_CHARS,
@@ -84,6 +90,7 @@ pub enum RoomValue {
     Bool(bool),
     Null,
     Array(Vec<String>),
+    Object(BTreeMap<String, RoomValue>),
 }
 
 /// One character in the room, keyed by MUME's character id.
@@ -103,6 +110,54 @@ impl RoomChar {
 
     pub fn merge(&mut self, update: RoomChar) {
         self.fields.extend(update.fields);
+    }
+}
+
+/// Current room metadata from `Room.Info`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoomInfo {
+    fields: BTreeMap<String, RoomValue>,
+}
+
+impl RoomInfo {
+    pub fn get(&self, key: &str) -> Option<&RoomValue> {
+        self.fields.get(key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &RoomValue)> {
+        self.fields.iter().map(|(key, value)| (key.as_str(), value))
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.text("name")
+    }
+
+    pub fn area(&self) -> Option<&str> {
+        self.text("area").or_else(|| self.text("zone"))
+    }
+
+    pub fn terrain(&self) -> Option<&str> {
+        self.text("terrain").or_else(|| self.text("environment"))
+    }
+
+    pub fn exits(&self) -> Option<&BTreeMap<String, RoomValue>> {
+        match self.get("exits") {
+            Some(RoomValue::Object(exits)) => Some(exits),
+            _ => None,
+        }
+    }
+
+    pub fn exits_label(&self) -> String {
+        self.exits()
+            .map(|exits| exits.keys().cloned().collect::<Vec<_>>().join(","))
+            .unwrap_or_default()
+    }
+
+    fn text(&self, key: &str) -> Option<&str> {
+        match self.get(key) {
+            Some(RoomValue::Text(value)) => Some(value),
+            _ => None,
+        }
     }
 }
 
@@ -449,6 +504,7 @@ pub(crate) struct GmcpState {
     pub(crate) char_name: Option<CharName>,
     pub(crate) vitals: Option<CharVitals>,
     pub(crate) status_vars: Option<CharStatusVars>,
+    pub(crate) room_info: Option<RoomInfo>,
     pub(crate) room_chars: RoomChars,
     pub(crate) group: Group,
     pub(crate) conditions: Conditions,
@@ -462,6 +518,7 @@ impl GmcpState {
             char_name: self.char_name.clone(),
             vitals: self.vitals.clone(),
             conditions: self.conditions.clone(),
+            room_info: self.room_info.clone(),
             room_chars: self.room_chars.clone(),
         }
     }
@@ -473,6 +530,7 @@ pub struct GmcpView {
     pub char_name: Option<CharName>,
     pub vitals: Option<CharVitals>,
     pub conditions: Conditions,
+    pub room_info: Option<RoomInfo>,
     pub room_chars: RoomChars,
 }
 
@@ -542,6 +600,17 @@ pub fn parse_char_status_vars(json: &str) -> Option<CharStatusVars> {
     )
 }
 
+pub fn parse_room_info(json: &str) -> Option<RoomInfo> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let object = value.as_object()?;
+    Some(RoomInfo {
+        fields: object
+            .iter()
+            .filter_map(|(key, value)| room_value(value).map(|value| (key.clone(), value)))
+            .collect(),
+    })
+}
+
 pub fn parse_room_chars_set(json: &str) -> Option<RoomChars> {
     let value: Value = serde_json::from_str(json).ok()?;
     let chars = value.as_array()?;
@@ -583,7 +652,12 @@ fn room_value(value: &Value) -> Option<RoomValue> {
                 .map(str::to_owned)
                 .collect(),
         ),
-        _ => return None,
+        Value::Object(values) => RoomValue::Object(
+            values
+                .iter()
+                .filter_map(|(key, value)| room_value(value).map(|value| (key.clone(), value)))
+                .collect(),
+        ),
     })
 }
 
@@ -694,6 +768,25 @@ mod tests {
         assert_eq!(vars.get("race").map(String::as_str), Some("Troll"));
         assert_eq!(vars.get("level").map(String::as_str), Some("42"));
         assert_eq!(vars.get("flying").map(String::as_str), Some("false"));
+    }
+
+    #[test]
+    fn parses_room_info_and_aliases() {
+        let room = parse_room_info(
+            r#"{"num":123,"name":"On a hill","zone":"Barren hills","environment":"hills","exits":{"n":122,"s":124},"coord":{"x":4,"y":7}}"#,
+        )
+        .unwrap();
+        assert_eq!(room.name(), Some("On a hill"));
+        assert_eq!(room.area(), Some("Barren hills"));
+        assert_eq!(room.terrain(), Some("hills"));
+        assert_eq!(room.exits_label(), "n,s");
+        assert_eq!(
+            room.get("coord"),
+            Some(&RoomValue::Object(BTreeMap::from([
+                ("x".to_owned(), RoomValue::Number(4)),
+                ("y".to_owned(), RoomValue::Number(7)),
+            ])))
+        );
     }
 
     #[test]

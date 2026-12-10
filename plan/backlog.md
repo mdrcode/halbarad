@@ -1,7 +1,7 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-08
+**Last updated:** 2026-12-09
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
 `plan/gmcp-dock.md`
@@ -30,7 +30,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-015 | Secure masked password input | done | P0 | — | Auto/`/password`, masked composer, no history/transcript, secret send path, zeroization; repeated prompts idempotent, normal prompts exit masking, and submit echoes prompt+input inline (prompt alone for secrets). |
 | B-016 | Telnet ECHO-driven secret mode | done | P0 | B-015 | Accept WILL ECHO, emit echo/SGA state, mask line-mode server-owned echo, restore on WONT ECHO. |
 | B-017 | Character-at-a-time ECHO+SGA mode | done | P1 | B-016 | Raw key send path, composer hidden, key/arrow/paste encoding, termlens ECHO+SGA test; password prompts override character mode. |
-| B-021 | Prompt generations and echo policy | done | P1 | B-015 | `ServerOutputBuffer` tags live prompts and completed lines; shell suppresses only the committed generation; `/prompt-echo inline|separate|off`. |
+| B-021 | Prompt generations and echo policy | done | P1 | B-015 | `ServerOutputBuffer` tags live prompts and completed lines; shell suppresses only the committed generation; `/prompt-echo inline\|separate\|off`. |
 | B-002 | Headless real-terminal test harness | done | P0 | — | Termlens PTY integration tests; tmux/termless/native-GUI plan in `runbook/headless-harness.md`. |
 | B-003 | Renderer resize policy and cursor anchoring | done | P1 | B-002 | Bottom-anchored dock redraw; history scrolled before dock growth; cursor clamped; termlens resize tests. |
 | B-004 | MCCP2 decompression | done | P1 | — | Server-to-client zlib stream with stream-end fallback; MCCP3 is client-to-server and tracked separately. |
@@ -38,8 +38,8 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-005 | Typed MSDP/MSSP decoding | done | P1 | — | MSDP scalars/tables/arrays/value lists and MSSP repeated variables; `SessionEngine` stores decoded state. |
 | B-026 | GMCP Core handshake and Goodbye | done | P1 | — | Client sends spec-shaped `Core.Hello` and `Core.Supports.Set ["Core 1"]`; server `Core.Goodbye` is decoded and shown. |
 | B-027 | GMCP Core liveness | done | P2 | B-026 | Engine sends `Core.KeepAlive` every 60s. GMCP RTT ping was removed: MUME replies on its game-loop tick, so app RTT is not network latency. |
-| B-028 | GMCP dynamic support lists | queued | P2 | B-026 | Package/version registry and settable `Core.Supports.Set` list are in place. Runtime `Core.Supports.Add` / `Remove` wire changes and module lifecycle remain. |
-| B-029 | GMCP gameplay packages | active | P1 | B-028 | `Char`, `Room.Chars`, and `Group` state are decoded. The status row shows Group self conditions (`snared`, `poison`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`), excluding `waiting`. `Comm.Channel` is decoded and rendered; `Room.Info` remains. See [GMCP dock plan](gmcp-dock.md). |
+| B-028 | GMCP dynamic support lists | done | P2 | B-026 | `Core.Supports.Add`/`Remove` wire messages, per-module enable/disable lifecycle, and `/gmcp <module> on\|off`; disabled modules clear their state and ignore traffic. |
+| B-029 | GMCP gameplay packages | done | P1 | B-028 | `Char`, `Room`, `Room.Chars`, and `Group` state are decoded. `Room.Info` exposes name/area/terrain/exits via title and room-row template placeholders. Group conditions and `Comm.Channel` are surfaced as before. See [GMCP dock plan](gmcp-dock.md). |
 | B-030 | Extract input model from renderer | done | P2 | — | `halbarad-input` owns `Composer`, `ComposerView`, `InputHistory`, `LiveCursor`, and text metrics; renderer and shell consume it without a cycle. |
 | B-031 | Move raw key encoding into shell | done | P2 | B-030 | `character_input` now lives beside `keymap`; renderer no longer exports terminal key bytes. |
 | B-032 | Split ShellState by responsibility | done | P2 | B-031 | `ShellState` now groups `InputState` and `DisplayState`; prompt tracking lives in `prompt.rs`, ready for completion and macro work. |

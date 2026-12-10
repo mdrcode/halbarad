@@ -10,8 +10,8 @@ use halbarad_renderer::{
 };
 
 use crate::chrome::{
-    blank_leader, completion_line, conditions_label, name_label, room_chars_label, title_label,
-    vitals_label,
+    blank_leader, completion_line, conditions_label, name_label, room_chars_label_with_room,
+    title_label_with_room, vitals_label,
 };
 use crate::config::{ShellConfig, expand_template};
 use crate::stream::StreamBuffer;
@@ -65,9 +65,10 @@ impl DisplayState {
 
     fn title_text(&self, config: &ShellConfig) -> String {
         let name = self.gmcp.char_name.as_ref().and_then(|name| name.label());
-        title_label(
+        title_label_with_room(
             &config.title_template,
             &self.gmcp.room_chars,
+            self.gmcp.room_info.as_ref(),
             self.mud_name.as_deref(),
             name,
             self.gmcp.vitals.as_ref(),
@@ -84,9 +85,10 @@ impl DisplayState {
     }
 
     pub(super) fn reset_title(&mut self, config: &ShellConfig) -> Result<(), Box<dyn Error>> {
-        let title = title_label(
+        let title = title_label_with_room(
             &config.title_template,
             &halbarad_engine::RoomChars::default(),
+            None,
             None,
             None,
             None,
@@ -108,7 +110,11 @@ impl DisplayState {
     }
 
     pub(super) fn room_chars_text(&self, config: &ShellConfig) -> Option<String> {
-        let text = room_chars_label(&config.room_chars_template, &self.gmcp.room_chars);
+        let text = room_chars_label_with_room(
+            &config.room_chars_template,
+            &self.gmcp.room_chars,
+            self.gmcp.room_info.as_ref(),
+        );
         (!text.is_empty()).then_some(text)
     }
 

@@ -1,7 +1,7 @@
 # GMCP Dock Surface
 
 **Status:** living plan; implemented surface, deferred candidates, and basic Comm.Channel support  
-**Last updated:** 2026-12-07  
+**Last updated:** 2026-12-09
 **Related:** `plan/backlog.md` B-029, `plan/seams.md`  
 **Code:** `crates/halbarad-engine/src/gmcp.rs`,
 `crates/halbarad-shell/src/state.rs`, `crates/halbarad-shell/src/config.rs`,
@@ -14,9 +14,11 @@
 | `Char.Name` | Decoded only | Hidden by default; set `name_template` to re-enable the top-right name |
 | `Char.Vitals` | Status row, left | `{mood} {position}` template; all decoded vitals fields are available to the template |
 | `Group` self conditions | Status row, left after vitals | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
+| `Room.Info` | Engine state + template placeholders | `num`, `name`, `area`/`zone`, `terrain`/`environment`, `exits`, `coord`, and `details` are decoded; `{room}`, `{area}`, `{terrain}`, `{exits}`, and `{room_suffix}` are available in title and room-row templates |
 | `Room.Chars` | Secondary status row, right | `room: {chars}` with compact markers, folding, and combat ordering |
 | `Comm.Channel` | Engine/shell seam only | All advertised channels are enabled; `Comm.Channel.Text` is parsed and delivered to the shell, which deliberately discards it for now |
 | `WONT GMCP` | All GMCP surfaces | Resets the `GmcpState` aggregate and emits one empty `GmcpView`; the dock blanks naturally |
+| `/gmcp <module> on\|off` | Dynamic support lifecycle | Sends `Core.Supports.Add`/`Remove`, clears disabled module state, and ignores traffic for disabled modules |
 | `Group` members | Not surfaced | Members and their fields are decoded and stored |
 | `Char.StatusVars` | Not surfaced | Stored by the engine; no shell action or template yet |
 
