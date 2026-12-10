@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use halbarad_connection::telnet::{CharacterEncoding, TelnetOption, prompt::ServerOutputBuffer};
 use halbarad_connection::{ConnectionEvent, ServerLine, ServerPrompt};
 use halbarad_diagnostics::{ReplaySession, SessionStore, SessionSummary};
-use halbarad_engine::{EngineEvent, MudEngine, SessionEngine};
+use halbarad_engine::{EchoMode, EngineEvent, MudEngine, SessionEngine};
 use serde_json::{Map, Value, json};
 
 pub async fn run(args: &[String]) -> Result<()> {
@@ -92,13 +92,13 @@ fn print_session_list(out: &mut impl Write, sessions: &[SessionSummary]) -> Resu
     }
     writeln!(
         out,
-        "{:<38}  {:<24}  {:>14}  {:>8}  END",
-        "SESSION", "ENDPOINT", "STARTED (unix)", "EVENTS"
+        "{:<38}  {:<24}  {:<27}  {:>8}  END",
+        "SESSION", "ENDPOINT", "STARTED (UTC)", "EVENTS"
     )?;
     for session in sessions {
         writeln!(
             out,
-            "{:<38}  {:<24}  {:>14}  {:>8}  {}",
+            "{:<38}  {:<24}  {:<27}  {:>8}  {}",
             session.uuid,
             session.endpoint,
             format_epoch(session.started_at),
@@ -390,9 +390,9 @@ fn engine_state(engine: &SessionEngine) -> String {
         .and_then(|room| room.name())
         .unwrap_or("-");
     format!(
-        "ready={} echo={:?} gmcp={:?} char={} vitals={} room={} room_chars={} group={} channels={} msdp={} mssp={}",
+        "ready={} echo={} gmcp={:?} char={} vitals={} room={} room_chars={} group={} channels={} msdp={} mssp={}",
         engine.is_ready(),
-        engine.echo(),
+        echo_state(engine.echo()),
         engine.gmcp_package(),
         engine.char_name().is_some(),
         engine.vitals().is_some_and(|vitals| !vitals.is_empty()),
@@ -405,10 +405,25 @@ fn engine_state(engine: &SessionEngine) -> String {
     )
 }
 
+fn echo_state(echo: Option<EchoMode>) -> &'static str {
+    match echo {
+        None => "none",
+        Some(EchoMode { enabled: false, .. }) => "client",
+        Some(EchoMode {
+            enabled: true,
+            sga: false,
+        }) => "masked",
+        Some(EchoMode {
+            enabled: true,
+            sga: true,
+        }) => "character",
+    }
+}
+
 fn engine_state_json(engine: &SessionEngine) -> Value {
     json!({
         "ready": engine.is_ready(),
-        "echo": format!("{:?}", engine.echo()),
+        "echo": echo_state(engine.echo()),
         "gmcp": engine.gmcp_package(),
         "char": engine.char_name().is_some(),
         "vitals": engine.vitals().is_some_and(|vitals| !vitals.is_empty()),
@@ -530,11 +545,31 @@ fn seconds(micros: i64) -> f64 {
 }
 
 fn format_epoch(micros: i64) -> String {
-    format!(
-        "{}.{:06}",
-        micros.div_euclid(1_000_000),
-        micros.rem_euclid(1_000_000)
-    )
+    let seconds = micros.div_euclid(1_000_000);
+    let millis = micros.rem_euclid(1_000_000) / 1_000;
+    let days = seconds.div_euclid(86_400);
+    let day_seconds = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = day_seconds / 3_600;
+    let minute = (day_seconds % 3_600) / 60;
+    let second = day_seconds % 60;
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{millis:03} UTC")
+}
+
+/// Convert days since the Unix epoch to a civil UTC date.
+fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
+    let year = year + i64::from(month <= 2);
+    (year, month as u32, day as u32)
 }
 
 async fn wait_for_event(args: &ReplayArgs, previous: Option<i64>, recorded_at: i64) {
@@ -891,7 +926,42 @@ mod tests {
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("final state="));
         assert!(output.contains("ready=true"));
-        assert!(output.contains("echo=None"));
+        assert!(output.contains("echo=none"));
+    }
+
+    #[test]
+    fn formats_utc_timestamps() {
+        assert_eq!(format_epoch(0), "1970-01-01 00:00:00.000 UTC");
+        assert_eq!(
+            format_epoch(1_704_067_200_123_456),
+            "2024-01-01 00:00:00.123 UTC"
+        );
+    }
+
+    #[test]
+    fn formats_echo_modes() {
+        assert_eq!(echo_state(None), "none");
+        assert_eq!(
+            echo_state(Some(EchoMode {
+                enabled: false,
+                sga: false
+            })),
+            "client"
+        );
+        assert_eq!(
+            echo_state(Some(EchoMode {
+                enabled: true,
+                sga: false
+            })),
+            "masked"
+        );
+        assert_eq!(
+            echo_state(Some(EchoMode {
+                enabled: true,
+                sga: true
+            })),
+            "character"
+        );
     }
 
     #[test]
