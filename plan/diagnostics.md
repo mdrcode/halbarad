@@ -64,9 +64,13 @@ connection.set_protocol_emitter(Some(Arc::new(
 
 - Disabled configuration returns a no-op handle.
 - `ProtocolLogicalJournal` implements `ProtocolEmitter`.
+- The app is the composition root: it creates `Diagnostics`, injects the
+  journal into the connection, and owns shutdown. The shell has no diagnostics
+  configuration or dependency.
 - `emit` uses a queue and never blocks the shell.
 - The worker batches inserts into transactions.
-- `shutdown().await` drains the queue and closes the session.
+- `shutdown().await` drains the queue and closes the session; `shutdown_blocking`
+  is for synchronous composition roots.
 - Database failure logs and disables journaling, not the MUD session.
 - `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
 

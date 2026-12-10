@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::io::{self, Write};
 use std::marker::PhantomData;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
@@ -10,8 +9,7 @@ use halbarad_renderer::TerminalGuard;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::Zeroize;
 
-use halbarad_connection::{ConnectionEvent, MudConnection, ProtocolEmitter, TerminalSize};
-use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
+use halbarad_connection::{ConnectionEvent, MudConnection, TerminalSize};
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
 
 use super::config::ShellConfig;
@@ -25,7 +23,6 @@ use super::submit::{SubmitOutcome, submit};
 pub struct TerminalShell<C, E> {
     endpoint: String,
     config: ShellConfig,
-    diagnostics_config: Option<DiagnosticsConfig>,
     marker: PhantomData<(C, E)>,
 }
 
@@ -38,14 +35,8 @@ impl<C, E> TerminalShell<C, E> {
         Self {
             endpoint: endpoint.into(),
             config,
-            diagnostics_config: None,
             marker: PhantomData,
         }
-    }
-
-    pub fn with_diagnostics(mut self, config: DiagnosticsConfig) -> Self {
-        self.diagnostics_config = Some(config);
-        self
     }
 }
 
@@ -64,25 +55,8 @@ where
             .build()?;
         let endpoint = self.endpoint.clone();
         let config = self.config.clone();
-        let diagnostics_config = self.diagnostics_config.clone();
 
         let result = runtime.block_on(async move {
-            let diagnostics = match diagnostics_config {
-                Some(config) => match Diagnostics::start(config) {
-                    Ok(diagnostics) => Some(diagnostics),
-                    Err(error) => {
-                        tracing::error!(error = %error, "diagnostics disabled");
-                        None
-                    }
-                },
-                None => None,
-            };
-            if let Some(diagnostics) = &diagnostics {
-                let journal = diagnostics.logical_journal();
-                connection
-                    .set_protocol_emitter(Some(Arc::new(journal) as Arc<dyn ProtocolEmitter>));
-            }
-
             let result = async {
                 connection.connect(&endpoint).await?;
 
@@ -98,16 +72,12 @@ where
                     let _ = state.display.renderer.push_history(&remaining);
                 }
                 let _ = state.display.renderer.clear_live();
-                let _ = connection.close().await;
 
                 result
             }
             .await;
 
-            if let Some(diagnostics) = diagnostics {
-                diagnostics.shutdown().await;
-            }
-
+            let _ = connection.close().await;
             result
         });
 

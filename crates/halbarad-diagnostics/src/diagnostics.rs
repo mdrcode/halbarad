@@ -175,6 +175,26 @@ impl Diagnostics {
         inner.done.notified().await;
     }
 
+    /// Drain queued writes and close the worker from a synchronous context.
+    ///
+    /// Use [`Diagnostics::shutdown`] inside a Tokio runtime.
+    pub fn shutdown_blocking(&self) {
+        let Some(inner) = &self.inner else {
+            return;
+        };
+        if inner.tx.is_closed() {
+            return;
+        }
+        let runtime = match Builder::new_current_thread().enable_all().build() {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                tracing::error!(error = %error, "diagnostics shutdown runtime");
+                return;
+            }
+        };
+        runtime.block_on(self.shutdown());
+    }
+
     /// Run retention now. Useful for tests and manual maintenance.
     pub async fn prune_now(&self, config: &crate::RetentionConfig) -> Result<()> {
         self.wait_ready().await?;

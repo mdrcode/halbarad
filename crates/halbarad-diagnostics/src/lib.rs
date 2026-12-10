@@ -439,6 +439,21 @@ mod file_tests {
         diagnostics.shutdown().await;
         diagnostics.shutdown().await;
     }
+
+    #[test]
+    fn shutdown_blocking_closes_worker() {
+        let diagnostics = Diagnostics::start(DiagnosticsConfig {
+            database_url: "sqlite::memory:".to_owned(),
+            retention: RetentionConfig {
+                prune_on_startup: false,
+                ..RetentionConfig::default()
+            },
+            ..DiagnosticsConfig::default()
+        })
+        .unwrap();
+        diagnostics.shutdown_blocking();
+        diagnostics.shutdown_blocking();
+    }
 }
 
 #[cfg(test)]

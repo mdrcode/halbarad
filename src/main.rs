@@ -1,10 +1,11 @@
 use std::error::Error;
+use std::sync::Arc;
 
 use halbarad::SessionEngine;
 use halbarad::TelnetConnection;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
-use halbarad::{ShellConfig, TerminalShell};
-use halbarad_diagnostics::DiagnosticsConfig;
+use halbarad::{MudConnection, ProtocolEmitter, ShellConfig, TerminalShell};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_renderer::{DockChrome, RuleChrome};
 
 mod telemetry;
@@ -60,12 +61,30 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Some(endpoint) => {
             let endpoint = endpoint.strip_prefix("telnet://").unwrap_or(&endpoint);
+            let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
+                Ok(diagnostics) => Some(diagnostics),
+                Err(error) => {
+                    tracing::error!(error = %error, "diagnostics disabled");
+                    None
+                }
+            };
+            let mut connection = TelnetConnection::new();
+            if let Some(diagnostics) = &diagnostics
+                && diagnostics.is_enabled()
+            {
+                let emitter: Arc<dyn ProtocolEmitter> = Arc::new(diagnostics.logical_journal());
+                connection.set_protocol_emitter(Some(emitter));
+            }
+
             let mut shell = TerminalShell::<TelnetConnection, SessionEngine>::with_config(
                 endpoint,
                 shell_config(false),
-            )
-            .with_diagnostics(DiagnosticsConfig::from_env());
-            shell.run(SessionEngine::new(), TelnetConnection::new())
+            );
+            let result = shell.run(SessionEngine::new(), connection);
+            if let Some(diagnostics) = diagnostics {
+                diagnostics.shutdown_blocking();
+            }
+            result
         }
     }
 }

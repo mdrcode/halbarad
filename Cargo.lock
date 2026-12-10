@@ -834,7 +834,6 @@ dependencies = [
  "crossterm",
  "futures-util",
  "halbarad-connection",
- "halbarad-diagnostics",
  "halbarad-engine",
  "halbarad-input",
  "halbarad-renderer",
