@@ -195,6 +195,11 @@ RetentionConfig {
   decoded, ANSI-stripped preview.
 - **Outbound GMCP:** stored as `subnegotiation` with `option = GMCP`; sensitive
   auth/login packages are redacted by default.
+- **Outbound send fidelity:** accepted/abandoned. The logical journal records
+  outbound events at emission time, before the socket write completes; it is an
+  attempted event, not a delivery guarantee. MCCP encoder failures may leave the
+  session end reason normal. Revisit only if replay or delivery semantics require
+  it.
 - **Secrets:** `secret` event with null payload and redaction metadata.
 - **Session granularity:** one session per connection. A session is exactly one
   client connection lifetime, from connect to close. It is not an app run or a
