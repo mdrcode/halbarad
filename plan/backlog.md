@@ -24,6 +24,8 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 | ID | Item | Status | Priority | Depends on | Notes |
 |---|---|---|---|---|---|
+| B-048 | Diagnostics: storage inventory and platform paths | queued | P2 | B-044 | Document exactly what is stored where: SQLite sessions/protocol_logical, WAL/SHM files, telemetry logs, config, and future raw journals. Include macOS/Linux/Windows default directories, `HALBARAD_DB` overrides, permissions, retention, and a data-classification/secret review. |
+| B-047 | Diagnostics: logical replay CLI | queued | P2 | B-044 | Read a stored session and replay its logical journal without a network connection; define comparison semantics first. |
 | B-001 | Common MUD prompt replacement | done | P0 | — | `\r`, CRLF, backspace, ANSI erase, SGR, fragmented sequences. |
 | B-013 | ANSI cursor-position prompt redraw | done | P1 | B-001 | Cell grid, CSI A/B/C/D/G/H/f, overwrite, erase, wide chars. |
 | B-014 | Bare-enter flush of trailing partial line | done | P0 | — | Empty submit commits the pending prompt line before sending CRLF. |
@@ -57,8 +59,6 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-044 | Diagnostics: logical protocol journal | done | P1 | — | `halbarad-diagnostics` crate with SQLite/SeaORM, per-connection sessions, `ProtocolLogicalJournal`, no-op journaling, SeaORM reads, and configurable retention (default 7 days/100 sessions). See [diagnostics plan](diagnostics.md). |
 | B-045 | Diagnostics: raw protocol journal | deferred | P2 | B-044 | Opt-in socket-boundary raw bytes for exact wire replay and low-level protocol debugging; not part of the default logical journal path. |
 | B-046 | Structured outbound Telnet frames | done | P2 | B-044 | Emit semantic outbound frames from `TelnetSession` instead of only encoded `Send` bytes, removing diagnostics re-parsing and improving protocol observability. |
-| B-047 | Diagnostics: logical replay CLI | queued | P2 | B-044 | Read a stored session and replay its logical journal without a network connection; define comparison semantics first. |
-| B-048 | Diagnostics: storage inventory and platform paths | queued | P2 | B-044 | Document exactly what is stored where: SQLite sessions/protocol_logical, WAL/SHM files, telemetry logs, config, and future raw journals. Include macOS/Linux/Windows default directories, `HALBARAD_DB` overrides, permissions, retention, and a data-classification/secret review. |
 | B-049 | Diagnostics: isolate runtime and schedule maintenance | done | P2 | B-044 | Move migrations, writer, and prune work off the UI thread/runtime. Schedule prune after startup, expose readiness/health status, and add migration upgrade/rollback tests for expensive schema changes. |
 | B-050 | Diagnostics: zero-copy typed emission path | done | P2 | B-044 | Replace main-thread JSON/ANSI/preview work and payload copies with owned `Bytes` payloads and typed meta enums; move formatting, ANSI stripping, GMCP parsing, and frame parsing into the worker. See [performance assessment](diagnostics-performance.md). |
 | B-051 | Diagnostics: batch writer and single-pass serialization | done | P2 | B-050 | Use `insert_many` for event batches, serialize meta once, and remove queue-size JSON serialization. Measure writer throughput before/after. |
@@ -80,9 +80,11 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 ## Near-term order
 
-1. B-007 engine continuation.
-2. B-037/B-038 macros and configurable keymaps.
-3. B-039 reverse history search.
-4. B-006 extension layers when needed.
-5. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+1. B-048 diagnostics storage inventory and platform paths.
+2. B-047 diagnostics logical replay CLI.
+3. B-007 engine continuation.
+4. B-037/B-038 macros and configurable keymaps.
+5. B-039 reverse history search.
+6. B-006 extension layers when needed.
+7. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.
