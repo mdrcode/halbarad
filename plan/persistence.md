@@ -199,6 +199,9 @@ RetentionConfig {
 - **Config:** env vars plus `PersistConfig` defaults; config file later.
 - **Database path:** platform data directory, `HALBARAD_DB` override.
 - **Permissions:** data directory `0700`, database `0600` on Unix.
+- **Text encoding:** SQLite database encoding is explicitly UTF-8 before
+  migrations. `detail` and other text columns store UTF-8 JSON/text; `payload`
+  stays a BLOB so raw bytes are never encoding-transformed.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
 - **Replay:** deferred; storage and SeaORM reads first.

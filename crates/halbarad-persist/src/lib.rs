@@ -197,6 +197,7 @@ mod file_tests {
     use halbarad_connection::{
         Origin, ProtocolEvent, ProtocolKind, ProtocolSink, SessionEndReason, SessionStart,
     };
+    use sea_orm::{ConnectionTrait, EntityTrait, Statement};
 
     use super::*;
 
@@ -230,12 +231,60 @@ mod file_tests {
         persist.shutdown().await;
 
         assert!(path.exists());
+        let db = persist.db().unwrap();
+        let encoding: String = db
+            .query_one(Statement::from_string(
+                db.get_database_backend(),
+                "PRAGMA encoding",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "encoding")
+            .unwrap();
+        assert_eq!(encoding, "UTF-8");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[tokio::test]
+    async fn round_trips_utf8_text() {
+        let persist = Persist::open(PersistConfig {
+            database_url: "sqlite::memory:".to_owned(),
+            retention: RetentionConfig {
+                prune_on_startup: false,
+                ..RetentionConfig::default()
+            },
+            ..PersistConfig::default()
+        })
+        .await
+        .unwrap();
+        let id = persist
+            .start_session(SessionStart {
+                endpoint: "test:4000".to_owned(),
+                client_version: "test".to_owned(),
+            })
+            .unwrap();
+        persist.record(
+            &id,
+            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+                .with_payload("café 日本語".as_bytes())
+                .with_detail(serde_json::json!({"text": "café 日本語"})),
+        );
+        persist.shutdown().await;
+
+        let db = persist.db().unwrap();
+        let event = protocol_logical::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.payload.as_deref(), Some("café 日本語".as_bytes()));
+        assert!(event.detail.unwrap().contains("café 日本語"));
     }
 
     #[tokio::test]

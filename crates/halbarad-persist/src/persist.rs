@@ -141,6 +141,8 @@ impl ProtocolSink for Persist {
 }
 
 async fn configure_db(db: &DatabaseConnection) -> Result<()> {
+    // SQLite's default is UTF-8, but set it explicitly before any tables exist.
+    db.execute_unprepared("PRAGMA encoding = 'UTF-8'").await?;
     db.execute_unprepared("PRAGMA foreign_keys = ON").await?;
     db.execute_unprepared("PRAGMA busy_timeout = 5000").await?;
     db.execute_unprepared("PRAGMA journal_mode = WAL").await?;
