@@ -227,6 +227,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_open_sets_failed_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let blocker = directory.path().join("blocked");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let url = crate::config::database_url_for_path(&blocker.join("halbarad.db"));
+        let diagnostics = Diagnostics::start(DiagnosticsConfig {
+            database_url: url,
+            ..config()
+        })
+        .unwrap();
+
+        diagnostics.flush().await;
+        assert!(diagnostics.stats().failed);
+        diagnostics.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn concurrent_shutdown_does_not_hang() {
         let diagnostics = Arc::new(Diagnostics::open(config()).await.unwrap());
         let first = diagnostics.clone();

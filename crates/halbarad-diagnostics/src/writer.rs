@@ -109,6 +109,7 @@ impl Shared {
     }
 
     pub(crate) fn mark_failed(&self, error: String) {
+        tracing::error!(error = %error, "diagnostics worker failed");
         *self.open_error.lock().unwrap() = Some(error);
         self.ready.send_replace(ReadyState::Failed);
     }
