@@ -41,9 +41,14 @@ trap cleanup EXIT
 cargo build ${CARGO_FLAGS:+"$CARGO_FLAGS"} --quiet
 
 echo "== synthetic ($PROFILE) =="
-cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test tui_pty measures_keypress_to_render_timing \
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_keypress_to_render_timing \
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^keypress_to_render:/p'
+
+echo "== persistence ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_persistence_throughput \
+    -- --ignored --nocapture 2>&1 \
+    | sed -n '/^events:/p;/^enqueue:/p;/^drain:/p;/^total:/p;/^throughput:/p'
 
 echo "== trace ($PROFILE) =="
 rm -f "$LOG"

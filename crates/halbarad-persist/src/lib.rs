@@ -432,7 +432,8 @@ mod end_to_end_tests {
             let mut buffer = [0u8; 1024];
             let _ = stream.read(&mut buffer).await;
             stream.write_all(b"hello\r\n").await.unwrap();
-            let _ = stream.shutdown().await;
+            let mut sink = Vec::new();
+            let _ = stream.read_to_end(&mut sink).await;
         });
 
         let persist = Persist::open(PersistConfig {
@@ -453,11 +454,12 @@ mod end_to_end_tests {
         while let Some(event) = connection.next_event().await {
             if matches!(event, ConnectionEvent::ServerLine(_)) {
                 saw_line = true;
+                break;
             }
         }
         connection.close().await.unwrap();
-        persist.flush().await;
         server.await.unwrap();
+        persist.flush().await;
 
         assert!(saw_line);
         let db = persist.db().unwrap();

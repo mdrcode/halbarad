@@ -181,7 +181,7 @@ the writer performs decoding, preview formatting, and detail serialization.
 Command:
 
 ```bash
-cargo run -p halbarad-persist --release --example persist_bench
+cargo test --release --test perf measures_persistence_throughput -- --ignored --nocapture
 ```
 
 Workload: 50,000 `application_data` events, 256-byte payload, JSON detail,

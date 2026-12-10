@@ -1,15 +1,10 @@
-//! Lightweight capture/writer baseline.
-//!
-//! Run with:
-//! `cargo run -p halbarad-persist --release --example persist_bench`
-
 use std::time::Instant;
 
+use halbarad_connection::telnet::CharacterEncoding;
 use halbarad_connection::{
     Origin, ProtocolDetail, ProtocolEvent, ProtocolKind, ProtocolSink, SessionStart,
 };
 use halbarad_persist::{Persist, PersistConfig, QueueConfig, RetentionConfig};
-use halbarad_telnet::CharacterEncoding;
 use tokio::runtime::Builder;
 
 const EVENTS: usize = 50_000;
@@ -37,9 +32,11 @@ fn event() -> ProtocolEvent {
         })
 }
 
-fn main() -> anyhow::Result<()> {
-    let runtime = Builder::new_current_thread().enable_all().build()?;
-    let persist = runtime.block_on(Persist::open(config()))?;
+#[test]
+#[ignore = "manual persistence throughput measurement"]
+fn measures_persistence_throughput() {
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+    let persist = runtime.block_on(Persist::open(config())).unwrap();
     let id = persist
         .start_session(SessionStart {
             endpoint: "bench:4000".to_owned(),
@@ -72,5 +69,4 @@ fn main() -> anyhow::Result<()> {
         EVENTS as f64 / total.as_secs_f64()
     );
     println!("disabled: {}", persist.is_disabled());
-    Ok(())
 }

@@ -30,11 +30,17 @@ Use `--debug` to select debug explicitly.
 
 ## Synthetic benchmark
 
-`tests/tui_pty.rs::measures_keypress_to_render_timing` is an ignored, manual PTY
+`tests/perf/pty.rs::measures_keypress_to_render_timing` is an ignored, manual PTY
 benchmark. It measures keypress to composer render, with no server involvement.
 
 ```sh
-cargo test --test tui_pty measures_keypress_to_render_timing -- --ignored --nocapture
+cargo test --test perf measures_keypress_to_render_timing -- --ignored --nocapture
+```
+
+Persistence capture/writer throughput lives in `tests/perf/persist.rs`:
+
+```sh
+cargo test --release --test perf measures_persistence_throughput -- --ignored --nocapture
 ```
 
 It reports `keypress_to_render` with `p50_duration_us`, `p95_duration_us`,
