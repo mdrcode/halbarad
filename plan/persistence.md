@@ -142,7 +142,10 @@ RetentionConfig {
   (`origin = local`); the `sessions` table remains authoritative.
 - **Session IDs:** UUIDv7 text.
 - **Detail encoding:** JSON text in SQLite, JSONB-compatible for Postgres.
-- **Session granularity:** one session per connection.
+- **Session granularity:** one session per connection. A session is exactly one
+  client connection lifetime, from connect to close. It is not an app run or a
+  user identity. Reconnecting creates a new session. If app-level grouping is
+  needed later, add an `app_runs` table and link sessions to it.
 - **Retention:** configurable; defaults are 7 days and 1 GiB.
 - **Raw wire:** deferred as B-045.
 
