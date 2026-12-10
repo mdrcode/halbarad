@@ -55,6 +55,7 @@ let persist = Persist::open(PersistConfig {
 }).await?;
 
 connection.set_protocol_sink(persist.clone());
+persist.db(); // SeaORM DatabaseConnection for callers
 ```
 
 - Disabled configuration returns a no-op handle.
@@ -184,11 +185,20 @@ RetentionConfig {
 - **Retention:** per-session size accounting; keep the newest completed session
   unconditionally; defaults are 7 days and 1 GiB.
 - **Raw wire:** deferred as B-045.
+- **Postgres:** use SeaORM throughout; only revisit if a needed query is not
+  expressible in SeaORM.
+- **Session creation:** create the session row only after a successful connect;
+  failed connects leave no session.
+- **Shutdown:** graceful shutdown drains the queue and sets `ended_at`;
+  forced termination leaves the session unclean.
+- **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
+  behavior; temp-file SQLite for retention and vacuum.
 - **Config:** env vars plus `PersistConfig` defaults; config file later.
 - **Database path:** platform data directory, `HALBARAD_DB` override.
 - **Permissions:** data directory `0700`, database `0600` on Unix.
-- **Read API:** raw SQL only for B-044; the schema is the public read contract.
-- **Replay:** deferred; storage and raw reads first.
+- **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
+  SeaORM queries directly.
+- **Replay:** deferred; storage and SeaORM reads first.
 
 ## Phases
 
@@ -203,6 +213,4 @@ RetentionConfig {
 
 ### API and replay
 
-- Exact raw SQL API shape and result row type.
-- Postgres compatibility and migration strategy under a raw-SQL read contract.
-- Test strategy for in-memory SQLite, redaction, ordering, and retention.
+- Logical replay semantics and when to add a replay CLI.
