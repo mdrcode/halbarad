@@ -70,6 +70,7 @@ sessions                              -- client connection lifetime; shared by a
   id              TEXT PRIMARY KEY       -- UUIDv7
   started_at      INTEGER NOT NULL       -- unix microseconds
   ended_at        INTEGER
+  end_reason      TEXT                   -- normal | error | NULL (unclean)
   endpoint        TEXT NOT NULL
   client_version  TEXT NOT NULL
   capture         TEXT NOT NULL          -- JSON flags
@@ -90,16 +91,14 @@ Initial `kind` values:
 
 ```text
 application_data, telnet_send, negotiation, subnegotiation, compression,
-echo, charset, gmcp_ready, gmcp_disabled, secret, error, session_start,
-session_end
+echo, charset, gmcp_ready, gmcp_disabled, secret, error
 ```
 
 `application_data` is decoded application bytes; `origin` is `server` for
 inbound and `client` for outbound. `telnet_send` is an encoded, uncompressed
 outbound Telnet frame. `secret` is a redacted client-send marker. `local` is for
-session lifecycle and client-local errors. Session lifecycle is mirrored into
-the event stream as `session_start` / `session_end`; the `sessions` table remains
-the authoritative lifecycle record.
+client-local errors. The `sessions` table is the sole lifecycle record; there are
+no mirrored `session_start` / `session_end` events.
 
 `detail` is per-kind JSON:
 
@@ -137,22 +136,30 @@ RetentionConfig {
 ```
 
 - One SQLite database in the platform data directory.
-- Keep the newest sessions within both configured limits.
-- Prune oldest completed sessions; never prune the active session.
-- SQLite WAL mode plus incremental vacuum after pruning.
-- Never block the shell on pruning or vacuuming.
+- Prune only completed sessions; never prune the active session.
+- Never delete individual events or split a session during pruning.
+- Always keep the newest completed session, even if it alone exceeds
+  `max_bytes`.
+- Compute per-session size as `SUM(length(payload) + length(detail))` plus a
+  fixed row overhead.
+- Walk newest to oldest, keeping sessions while the cumulative size fits
+  `max_bytes`; delete older sessions whole.
+- Apply `max_age` to completed sessions, but never remove the newest.
+- Delete in a transaction, then run incremental vacuum.
+- Run pruning in a background task at startup; never block the shell.
 
 ## Decisions
 
 - **Default:** capture `protocol_logical` for real MUD connections; off for
   demo/in-memory.
 - **Secrets:** redact client secret sends by default.
-- **Backpressure:** unbounded queue for now; track queue depth and disable
-  capture on memory pressure. This is the main operational risk.
+- **Backpressure:** cap the queue at 64 MiB or 100k events, whichever comes
+  first. On overflow, disable capture for the session and log.
 - **First slice:** storage plus query/read API.
 - **Event shape:** one generic `protocol_events` table.
-- **Session lifecycle:** mirrored as `session_start` / `session_end` events
-  (`origin = local`); the `sessions` table remains authoritative.
+- **Session lifecycle:** `sessions` table only; no mirrored lifecycle events.
+  Normal/error close sets `ended_at` and `end_reason`; a crash leaves
+  `ended_at NULL`, which reads as unclean.
 - **Session IDs:** UUIDv7 text.
 - **Detail encoding:** per-kind JSON text in SQLite, JSONB-compatible for
   Postgres.
@@ -166,7 +173,10 @@ RetentionConfig {
   client connection lifetime, from connect to close. It is not an app run or a
   user identity. Reconnecting creates a new session. If app-level grouping is
   needed later, add an `app_runs` table and link sessions to it.
-- **Retention:** configurable; defaults are 7 days and 1 GiB.
+- **SQLite:** one writer per process, WAL mode, `busy_timeout = 5s`.
+- **Database failure:** log, disable capture, keep the MUD session alive.
+- **Retention:** per-session size accounting; keep the newest completed session
+  unconditionally; defaults are 7 days and 1 GiB.
 - **Raw wire:** deferred as B-045.
 
 ## Phases
@@ -182,11 +192,6 @@ RetentionConfig {
 
 ### Runtime and operations
 
-- Unbounded queue memory cap and the threshold that disables capture.
-- SQLite multi-process/locking behavior and busy-timeout policy.
-- Disk-full/corrupt-database failure policy and status reporting.
-- Session end on crash, failed connect, and forced shutdown.
-- Retention size accounting: database file size vs logical payload bytes.
 - Config source, database path, and file permissions.
 
 ### API and replay
