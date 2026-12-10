@@ -1,7 +1,7 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-09
+**Last updated:** 2026-12-10
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
 `plan/gmcp-dock.md`, `plan/input-completion.md`, `plan/diagnostics.md`
@@ -64,6 +64,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-051 | Diagnostics: batch writer and single-pass serialization | done | P2 | B-050 | Use `insert_many` for event batches, serialize detail once, and remove queue-size JSON serialization. Measure writer throughput before/after. |
 | B-052 | Diagnostics: overhead benchmarks and instrumentation | done | P2 | B-044 | Add emission allocation/timing benchmarks, writer throughput benchmarks, queue-overflow tests, and UI frame-time measurements under diagnostics load. |
 | B-053 | Test: consolidate performance harnesses | done | P2 | — | Move the render PTY benchmark and diagnostics throughput benchmark into the shared `tests/perf` target; update the perf runbook. |
+| B-054 | Observability: audit tracing for warnings and errors | queued | P2 | — | Audit fallible paths for swallowed errors and missing `tracing::warn!`/`tracing::error!`: ignored `Result`s, background task failures, config/database startup failures, and degraded paths. Log at the source; callers need not inspect every status. Avoid per-event or expected-condition noise. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
