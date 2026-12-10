@@ -67,7 +67,7 @@ connection.set_protocol_sink(persist.clone());
 
 ```text
 sessions
-  id              TEXT PRIMARY KEY
+  id              TEXT PRIMARY KEY       -- UUIDv7
   started_at      INTEGER NOT NULL       -- unix microseconds
   ended_at        INTEGER
   endpoint        TEXT NOT NULL
@@ -97,7 +97,9 @@ session_end
 `application_data` is decoded application bytes; `origin` is `server` for
 inbound and `client` for outbound. `telnet_send` is an encoded, uncompressed
 outbound Telnet frame. `secret` is a redacted client-send marker. `local` is for
-session lifecycle and client-local errors.
+session lifecycle and client-local errors. Session lifecycle is mirrored into
+the event stream as `session_start` / `session_end`; the `sessions` table remains
+the authoritative lifecycle record.
 
 ## Configuration
 
@@ -135,6 +137,11 @@ RetentionConfig {
 - **Backpressure:** unbounded queue for now; track queue depth and disable
   capture on memory pressure. This is the main operational risk.
 - **First slice:** storage plus query/read API.
+- **Event shape:** one generic `protocol_events` table.
+- **Session lifecycle:** mirrored as `session_start` / `session_end` events
+  (`origin = local`); the `sessions` table remains authoritative.
+- **Session IDs:** UUIDv7 text.
+- **Detail encoding:** JSON text in SQLite, JSONB-compatible for Postgres.
 - **Session granularity:** one session per connection.
 - **Retention:** configurable; defaults are 7 days and 1 GiB.
 - **Raw wire:** deferred as B-045.
