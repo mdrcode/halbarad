@@ -4,11 +4,11 @@ use std::sync::Arc;
 use halbarad::SessionEngine;
 use halbarad::TelnetConnection;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
+use halbarad::replay;
 use halbarad::{MudConnection, ProtocolEmitter, ShellConfig, TerminalShell};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_renderer::{DockChrome, RuleChrome};
 
-mod replay;
 mod telemetry;
 
 fn shell_config(demo: bool) -> ShellConfig {

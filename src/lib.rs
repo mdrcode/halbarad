@@ -5,6 +5,7 @@
 //! state lives in `halbarad-input`; terminal plumbing lives in `halbarad-renderer`.
 
 pub mod demo;
+pub mod replay;
 
 pub use demo::{DemoEngine, InMemoryConnection};
 pub use halbarad_connection::{

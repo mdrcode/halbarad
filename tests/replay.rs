@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use halbarad_connection::telnet::CharacterEncoding;
+use halbarad_connection::telnet::{CharacterEncoding, TelnetOption};
 use halbarad_connection::{
     Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
     SessionStart,
@@ -51,6 +51,18 @@ async fn seed(url: &str) -> String {
             },
         ),
     );
+    diagnostics.emit(
+        &id,
+        ProtocolEvent::new(Origin::Server, ProtocolKind::GmcpReady),
+    );
+    diagnostics.emit(
+        &id,
+        ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
+            .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
+            .with_meta(ProtocolMeta::Subnegotiation {
+                option: TelnetOption::Gmcp,
+            }),
+    );
     diagnostics.end_session(&id, SessionEndReason::Normal);
     diagnostics.flush().await;
     diagnostics.shutdown().await;
@@ -98,7 +110,7 @@ async fn lists_sessions() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(&id));
     assert!(stdout.contains("test:4000"));
-    assert!(stdout.contains("3"));
+    assert!(stdout.contains("5"));
 }
 
 #[tokio::test]
@@ -113,6 +125,22 @@ async fn emits_jsonl_without_payload_by_default() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(r#""preview":"red\n""#));
     assert!(!stdout.contains("payload_hex"));
+}
+
+#[tokio::test]
+async fn emits_engine_state() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("replay.db");
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    seed(&url).await;
+
+    let output = replay(&url, &["--latest", "--format", "engine"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("final state="));
+    assert!(stdout.contains("ready=true"));
+    assert!(stdout.contains("room=A dark room"));
+    assert!(stdout.contains(r#"gmcp=Some("Room.Info")"#));
 }
 
 #[tokio::test]

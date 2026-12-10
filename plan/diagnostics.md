@@ -24,8 +24,7 @@ history, aliases, macros, and preferences belong in separate stores.
 - One session per connection.
 - Session metadata plus logical protocol events.
 - Background worker; gameplay never waits on the database.
-- SeaORM read access and headless replay CLI; engine-state replay remains a
-  follow-up.
+- SeaORM read access and headless replay CLI, including engine-state replay.
 
 ### Deferred: TUI session playback
 
@@ -92,12 +91,15 @@ halbarad replay <session-uuid>
 halbarad replay --latest --format transcript
 halbarad replay --latest --format events --client
 halbarad replay --latest --format json
+halbarad replay --latest --format engine
 halbarad replay --latest --ansi
 ```
 
 - `transcript` reconstructs lines and prompts with `ServerOutputBuffer`.
 - `events` emits one human-readable line per logical event.
 - `json` emits JSONL, one object per event.
+- `engine` projects events through `SessionEngine` and prints resulting
+  actions and state.
 - `--client` includes client-origin events; server events are the default.
 - `--ansi` emits raw server application bytes and requires transcript format.
 - `--payload` adds payload hex to events/JSON output.
@@ -106,7 +108,8 @@ halbarad replay --latest --ansi
   data path are used.
 
 The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
-from `halbarad-diagnostics`. Engine-state replay remains a follow-up.
+from `halbarad-diagnostics`. `ReplaySource` projects stored events into
+`ConnectionEvent`s for engine replay and future TUI playback.
 
 ## Draft schema
 
@@ -279,6 +282,6 @@ RetentionConfig {
 
 ### API and replay
 
-- Headless replay canonical comparison rules and engine-state replay.
+- Headless replay canonical comparison rules.
 - TUI playback fidelity and whether terminal geometry/config snapshots are
   needed (B-055).

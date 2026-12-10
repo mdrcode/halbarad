@@ -111,8 +111,8 @@ blast radius is acceptable.
 ### Scope
 
 Read-only replay of a stored logical session: list sessions, load events, emit a
-canonical transcript or event/JSON stream. No TUI, no engine replay, no raw wire
-replay, no schema changes.
+canonical transcript, event/JSON stream, or engine state/actions. No TUI, no raw
+wire replay, no schema changes.
 
 ### Expected file diff
 
@@ -181,6 +181,5 @@ an endpoint.
 
 - B-055 TUI playback
 - B-045 raw wire replay
-- engine-state replay
-- `--compare`
+- canonical `--compare` tooling
 - terminal geometry
