@@ -267,10 +267,13 @@ runs:
 | persistence on | 272–459 µs | 716–924 µs | 772–2041 µs |
 | persistence off | 211–229 µs | 439–465 µs | 510–606 µs |
 
-Persistence adds measurable frame-time tail latency under a synthetic flood,
-but the UI remains sub-millisecond at p50 in these runs. A later all-perf run
-measured on p50 184 µs / p99 468 µs and off p50 190 µs / p99 371 µs, so the
-synthetic flood is noisy. This is the load case to watch in future changes.
+Persistence adds measurable tail latency under a synthetic flood. The
+`keypress_to_render` p50 stayed under one millisecond, but that number includes
+PTY input delivery, the shell event loop, rendering, and terminal-emulator
+observation; it is not persistence overhead. Persistence enqueue itself is
+roughly 100 ns/event. A later all-perf run measured total p50 184 µs / p99
+468 µs with persistence and p50 190 µs / p99 371 µs without it, so the
+synthetic flood is noisy. The tail is the part to watch.
 
 ## Measurement plan
 
