@@ -121,6 +121,9 @@ The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
 from `halbarad-diagnostics`. `ReplaySource` projects stored events into
 `ConnectionEvent`s for headless engine simulation.
 
+See [Session CLI](../runbook/session-cli.md) for command examples and format
+details.
+
 ## Draft schema
 
 ```text
