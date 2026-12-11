@@ -3,12 +3,19 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use mlua::{Function, Lua, LuaOptions, StdLib};
+use mlua::{Function, Lua, LuaOptions, StdLib, VmState};
 
 use crate::rule::{Matcher, Rule};
 use crate::{ScriptAction, ScriptEvent};
+
+const MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
+const CALLBACK_TIME_LIMIT: Duration = Duration::from_millis(100);
+const LOAD_TIME_LIMIT: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct HostState {
@@ -30,11 +37,23 @@ struct Timer {
     callback: Function,
 }
 
+struct TimeoutGuard {
+    deadline_ms: Arc<AtomicU64>,
+}
+
+impl Drop for TimeoutGuard {
+    fn drop(&mut self) {
+        self.deadline_ms.store(u64::MAX, Ordering::Relaxed);
+    }
+}
+
 /// One Luau VM and its loaded canonical paths.
 pub(crate) struct ScriptHost {
     lua: Lua,
     state: Rc<RefCell<HostState>>,
     loaded: HashSet<PathBuf>,
+    started: Instant,
+    deadline_ms: Arc<AtomicU64>,
 }
 
 impl ScriptHost {
@@ -48,13 +67,44 @@ impl ScriptHost {
             | StdLib::BUFFER
             | StdLib::VECTOR;
         let lua = Lua::new_with(libs, LuaOptions::default()).context("create Luau state")?;
+        lua.globals()
+            .raw_set("require", mlua::Value::Nil)
+            .context("disable Luau require")?;
+        let memory_limit = lua.used_memory().saturating_add(MEMORY_LIMIT_BYTES);
+        lua.set_memory_limit(memory_limit)
+            .context("set script memory limit")?;
+
+        let started = Instant::now();
+        let deadline_ms = Arc::new(AtomicU64::new(u64::MAX));
+        let interrupt_deadline = Arc::clone(&deadline_ms);
+        lua.set_interrupt(move |_| {
+            let now = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            if now > interrupt_deadline.load(Ordering::Relaxed) {
+                Err(mlua::Error::runtime("script time limit exceeded"))
+            } else {
+                Ok(VmState::Continue)
+            }
+        });
+
         let state = Rc::new(RefCell::new(HostState::default()));
         install_api(&lua, &state)?;
         Ok(Self {
             lua,
             state,
             loaded: HashSet::new(),
+            started,
+            deadline_ms,
         })
+    }
+
+    fn timeout(&self, limit: Duration) -> TimeoutGuard {
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let limit = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+        self.deadline_ms
+            .store(now.saturating_add(limit), Ordering::Relaxed);
+        TimeoutGuard {
+            deadline_ms: Arc::clone(&self.deadline_ms),
+        }
     }
 
     /// Load a script file. The same canonical path can only be loaded once.
@@ -124,10 +174,19 @@ impl ScriptHost {
     }
 
     fn load_source_inner(&mut self, path: &Path, source: &str) -> anyhow::Result<()> {
-        let rules_len = self.state.borrow().rules.len();
-        let actions_len = self.state.borrow().actions.len();
+        let (rules_len, aliases_len, timers_len, actions_len, next_rule_id) = {
+            let state = self.state.borrow();
+            (
+                state.rules.len(),
+                state.aliases.len(),
+                state.timers.len(),
+                state.actions.len(),
+                state.next_rule_id,
+            )
+        };
         self.state.borrow_mut().current_source = path.display().to_string();
 
+        let _timeout = self.timeout(LOAD_TIME_LIMIT);
         let result = self
             .lua
             .load(source)
@@ -139,7 +198,10 @@ impl ScriptHost {
         if let Err(error) = result {
             let mut state = self.state.borrow_mut();
             state.rules.truncate(rules_len);
+            state.aliases.truncate(aliases_len);
+            state.timers.truncate(timers_len);
             state.actions.truncate(actions_len);
+            state.next_rule_id = next_rule_id;
             return Err(error).with_context(|| format!("load script {}", path.display()));
         }
         Ok(())
@@ -176,6 +238,7 @@ impl ScriptHost {
         captures: &[String],
         line: &str,
     ) {
+        let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
         let table = match self.lua.create_table() {
             Ok(table) => table,
             Err(error) => {
@@ -221,6 +284,7 @@ impl ScriptHost {
         };
 
         for timer in due {
+            let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
             if let Err(error) = timer.callback.call::<()>(()) {
                 tracing::error!(
                     timer = timer.id,
@@ -516,5 +580,78 @@ mod tests {
             host.on_event(&line("hello")),
             [ScriptAction::Print("file".to_owned())]
         );
+    }
+
+    #[test]
+    fn load_timeout_rolls_back_all_registrations() {
+        let mut host = ScriptHost::new().unwrap();
+        let result = host.load_source(
+            "bad.luau",
+            r#"
+                alias_literal("go", function() echo("alias") end)
+                after(0, function() echo("timer") end)
+                while true do end
+            "#,
+        );
+        assert!(result.is_err());
+        assert_eq!(host.on_input("go"), None);
+        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+    }
+
+    #[test]
+    fn callback_timeout_does_not_stop_other_triggers() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "loop.luau",
+            r#"
+                trigger_literal("go", function() while true do end end)
+                trigger_literal("go", function() echo("after") end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&line("go")),
+            [ScriptAction::Print("after".to_owned())]
+        );
+    }
+
+    #[test]
+    fn timer_timeout_is_bounded() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "timer.luau",
+            r#"after(0, function() while true do end end)"#,
+        )
+        .unwrap();
+
+        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+    }
+
+    #[test]
+    fn sandbox_excludes_host_capabilities() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "sandbox.luau",
+            r#"
+                trigger_literal("sandbox", function()
+                    if os ~= nil then echo("os") end
+                    if io ~= nil then echo("io") end
+                    if package ~= nil then echo("package") end
+                    if debug ~= nil then echo("debug") end
+                    if require ~= nil then echo("require") end
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert!(host.on_event(&line("sandbox")).is_empty());
+    }
+
+    #[test]
+    fn memory_limit_is_enforced() {
+        let mut host = ScriptHost::new().unwrap();
+        let result = host.load_source("memory.luau", r#"string.rep("x", 128 * 1024 * 1024)"#);
+        assert!(result.is_err());
     }
 }
