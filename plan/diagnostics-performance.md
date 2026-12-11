@@ -55,8 +55,13 @@ cargo test --release --test perf measures_emission_allocations -- --ignored --no
 Frame timing under diagnostics load:
 
 ```bash
-cargo test --release --test perf measures_frame_timing_under_diagnostics_load -- --ignored --nocapture
+HALBARAD_PERF_SAMPLES=30000 \
+  cargo test --release --test perf measures_frame_timing_under_diagnostics_load \
+  -- --ignored --nocapture
 ```
+
+This separate test reports `frame_timing_diagnostics_on` and
+`frame_timing_diagnostics_off`; it is not a `halbarad::latency` trace metric.
 
 ## Writer throughput
 

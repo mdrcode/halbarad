@@ -5,11 +5,15 @@
 
 ## Purpose
 
-Repeatable latency measurements for the interactive shell. Two layers:
+Repeatable latency and overhead measurements for the interactive shell. UI
+latency has two layers:
 
 1. A PTY synthetic benchmark for `keypress_to_render`.
-2. Trace metrics from a shell session, demo or real MUD, for `submit_to_send`,
-   `frame_render`, and `server_event_to_render`.
+2. Trace metrics from the automated demo shell, or manually from a real MUD, for
+   `submit_to_send`, `frame_render`, and `server_event_to_render`.
+
+The runbook also runs the separate diagnostics writer, emission, and
+diagnostics-load frame tests.
 
 ## Quick run
 
@@ -169,8 +173,8 @@ Latest run (2026-12-11), default sample count:
 | `server_event_to_render:raw_line` | 30 | 3164 | 6437 | 6473 | 6473 | 158 | 367 | 556 | 556 |
 | `submit_to_send` | 30 | 309 | 3577 | 4522 | 4522 | 149 | 260 | 319 | 319 |
 
-Use `HALBARAD_PERF_SAMPLES=30000` for stable tail percentiles. Do not compare
-values across profiles.
+Use `HALBARAD_PERF_SAMPLES=30000` for stable tail percentiles of the PTY
+metrics. Do not compare values across profiles.
 
 ## Rules
 
