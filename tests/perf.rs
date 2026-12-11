@@ -1,5 +1,5 @@
 mod perf {
     mod diagnostics;
-    mod emission;
+    mod protocol_events;
     mod pty;
 }

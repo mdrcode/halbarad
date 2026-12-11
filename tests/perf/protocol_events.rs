@@ -67,7 +67,7 @@ fn measure(name: &str, emitter: &DiscardEmitter, build: fn() -> ProtocolEvent) {
     let elapsed = started.elapsed();
     let stats = region.change();
     println!(
-        "emission_{name}: events={EVENTS} ns_per_event={} allocations_per_event={:.2} bytes_per_event={:.2}",
+        "protocol_event_{name}: events={EVENTS} ns_per_event={} allocations_per_event={:.2} bytes_per_event={:.2}",
         elapsed.as_nanos() / EVENTS as u128,
         stats.allocations as f64 / EVENTS as f64,
         stats.bytes_allocated as f64 / EVENTS as f64,
@@ -76,8 +76,8 @@ fn measure(name: &str, emitter: &DiscardEmitter, build: fn() -> ProtocolEvent) {
 
 #[test]
 #[serial]
-#[ignore = "manual emission allocation measurement"]
-fn measures_emission_allocations() {
+#[ignore = "manual protocol event overhead measurement"]
+fn measures_protocol_event_overhead() {
     let emitter = DiscardEmitter;
     measure("application", &emitter, application);
     measure("telnet_send", &emitter, telnet_send);

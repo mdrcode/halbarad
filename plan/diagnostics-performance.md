@@ -46,10 +46,10 @@ Writer throughput:
 cargo test --release --test perf measures_diagnostics_throughput -- --ignored --nocapture
 ```
 
-Emission allocation/timing:
+Protocol event overhead:
 
 ```bash
-cargo test --release --test perf measures_emission_allocations -- --ignored --nocapture
+cargo test --release --test perf measures_protocol_event_overhead -- --ignored --nocapture
 ```
 
 Frame timing under diagnostics load:
@@ -78,9 +78,9 @@ in-memory SQLite, queue pre-sized above the batch.
 The main-thread enqueue cost dropped roughly 3–5×. Writer throughput improved
 roughly 8–9×.
 
-## Emission allocations
+## Protocol event overhead
 
-Emission-only benchmark: 100,000 events, no database.
+Protocol-event-only benchmark: 100,000 events, no database.
 
 | Event | ns/event | Allocations/event | Bytes/event |
 |---|---:|---:|---:|

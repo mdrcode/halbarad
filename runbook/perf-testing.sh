@@ -38,10 +38,10 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_diagnostics_throu
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^events:/p;/^enqueue:/p;/^drain:/p;/^total:/p;/^throughput:/p'
 
-echo "== emission allocations ($PROFILE) =="
-cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_emission_allocations \
+echo "== protocol event overhead ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_protocol_event_overhead \
     -- --ignored --nocapture 2>&1 \
-    | sed -n '/^emission_/p'
+    | sed -n '/^protocol_event_/p'
 
 echo "== frame load ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_frame_timing_under_diagnostics_load \

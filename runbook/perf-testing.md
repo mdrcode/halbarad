@@ -12,8 +12,8 @@ latency has two layers:
 2. Trace metrics from the automated demo shell, or manually from a real MUD, for
    `submit_to_send`, `frame_render`, and `server_event_to_render`.
 
-The runbook also runs the separate diagnostics writer, emission, and
-diagnostics-load frame tests.
+The runbook also runs the separate diagnostics writer, protocol-event overhead,
+and diagnostics-load frame tests.
 
 ## Quick run
 
@@ -22,7 +22,8 @@ diagnostics-load frame tests.
 ```
 
 Requires `cargo`. The script builds the selected profile and runs the synthetic,
-diagnostics, emission, frame-load, and trace tests. It defaults to debug.
+diagnostics, protocol-event overhead, frame-load, and trace tests. It defaults
+to debug.
 
 ```sh
 ./runbook/perf-testing.sh --release
@@ -59,10 +60,10 @@ Diagnostics journal writer throughput lives in `tests/perf/diagnostics.rs`:
 cargo test --release --test perf measures_diagnostics_throughput -- --ignored --nocapture
 ```
 
-Emission-only allocation/timing:
+Protocol event overhead:
 
 ```sh
-cargo test --release --test perf measures_emission_allocations -- --ignored --nocapture
+cargo test --release --test perf measures_protocol_event_overhead -- --ignored --nocapture
 ```
 
 Diagnostics-load frame timing:
