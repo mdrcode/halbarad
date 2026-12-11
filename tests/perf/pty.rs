@@ -22,6 +22,16 @@ fn sample_count() -> usize {
         .unwrap_or(30)
 }
 
+fn composer_row(screen: &termlens::Screen) -> Option<u16> {
+    (0..screen.rows())
+        .rev()
+        .find(|&row| screen.row_text(row).contains('\u{276f}'))
+}
+
+fn on_composer(screen: &termlens::Screen, predicate: impl Fn(&str) -> bool) -> bool {
+    composer_row(screen).is_some_and(|row| predicate(&screen.row_text(row)))
+}
+
 fn trace_harness(log: &Path) -> termlens::Result<Terminal> {
     Terminal::builder()
         .size(80, 24)
@@ -81,7 +91,7 @@ fn measures_trace_latency() -> termlens::Result<()> {
     let log = dir.path().join("latency.log");
     let mut terminal = trace_harness(&log)?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.wait_until(|screen| screen.row_text(20).contains('\u{276f}'))?;
+    terminal.wait_until(|screen| composer_row(screen).is_some())?;
 
     for _ in 0..samples {
         terminal.send_str("x")?;
@@ -113,17 +123,16 @@ fn measures_trace_latency() -> termlens::Result<()> {
 fn measures_keypress_to_render_timing() -> termlens::Result<()> {
     let mut terminal = harness()?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.wait_until(|screen| screen.row_text(20).contains('\u{276f}'))?;
+    terminal.wait_until(|screen| composer_row(screen).is_some())?;
 
     let mut samples = Vec::new();
     for _ in 0..sample_count() {
         let started = Instant::now();
         terminal.send_str("x")?;
-        // Row 20 is the composer, not scrollback.
-        terminal.wait_until(|screen| screen.row_text(20).contains('x'))?;
+        terminal.wait_until(|screen| on_composer(screen, |line| line.contains('x')))?;
         samples.push(started.elapsed());
         terminal.send(Key::Backspace)?;
-        terminal.wait_until(|screen| !screen.row_text(20).contains('x'))?;
+        terminal.wait_until(|screen| on_composer(screen, |line| !line.contains('x')))?;
     }
 
     samples.sort_unstable();
@@ -150,7 +159,7 @@ fn measures_keypress_to_render_timing() -> termlens::Result<()> {
 #[serial]
 #[ignore = "manual diagnostics frame timing measurement"]
 fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -167,6 +176,26 @@ fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
             let Ok((mut socket, _)) = listener.accept() else {
                 return;
             };
+            let mut reader = socket.try_clone().unwrap();
+            reader
+                .set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            let reader_stop = server_stop.clone();
+            let reader = thread::spawn(move || {
+                let mut buffer = [0u8; 1024];
+                while !reader_stop.load(Ordering::Relaxed) {
+                    match reader.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(_) => {}
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) => {}
+                        Err(_) => break,
+                    }
+                }
+            });
             let mut sequence = 0u64;
             while !server_stop.load(Ordering::Relaxed) {
                 if writeln!(socket, "\x1b[32mforest line {sequence}\x1b[0m\r").is_err() {
@@ -175,6 +204,7 @@ fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
                 sequence += 1;
                 thread::sleep(Duration::from_millis(1));
             }
+            let _ = reader.join();
         });
 
         let unique = SystemTime::now()
@@ -196,16 +226,16 @@ fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
         let mut terminal = builder.spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
         terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-        terminal.wait_until(|screen| screen.row_text(20).contains('\u{276f}'))?;
+        terminal.wait_until(|screen| composer_row(screen).is_some())?;
 
         let mut samples = Vec::new();
         for _ in 0..sample_count() {
             let started = Instant::now();
             terminal.send_str("x")?;
-            terminal.wait_until(|screen| screen.row_text(20).contains('x'))?;
+            terminal.wait_until(|screen| on_composer(screen, |line| line.contains('x')))?;
             samples.push(started.elapsed());
             terminal.send(Key::Backspace)?;
-            terminal.wait_until(|screen| !screen.row_text(20).contains('x'))?;
+            terminal.wait_until(|screen| on_composer(screen, |line| !line.contains('x')))?;
         }
 
         terminal.send(Key::Ctrl('c'))?;
