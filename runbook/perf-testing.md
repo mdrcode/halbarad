@@ -17,10 +17,8 @@ Repeatable latency measurements for the interactive shell. Two layers:
 ./runbook/perf-testing.sh
 ```
 
-Requires `cargo`, `python3`, and `tmux`. The script builds the selected profile,
-runs the synthetic benchmark, runs an automated demo session with latency
-tracing, and prints percentiles. It defaults to debug. The trace log is kept at
-the path printed at the end; set `HALBARAD_PERF_LOG` to choose it.
+Requires `cargo`. The script builds the selected profile and runs the synthetic,
+diagnostics, emission, frame-load, and trace tests. It defaults to debug.
 
 ```sh
 ./runbook/perf-testing.sh --release
@@ -37,14 +35,19 @@ benchmark. It measures keypress to composer render, with no server involvement.
 cargo test --test perf measures_keypress_to_render_timing -- --ignored --nocapture
 ```
 
-Both PTY timing benchmarks default to 30 samples. Set `HALBARAD_PERF_SAMPLES`
-to increase the sample count for more stable tail percentiles:
+The PTY benchmarks default to 30 samples. Set `HALBARAD_PERF_SAMPLES` to
+increase the sample count for more stable tail percentiles:
 
 ```sh
-HALBARAD_PERF_SAMPLES=5000 \
-  cargo test --release --test perf measures_frame_timing_under_diagnostics_load \
+HALBARAD_PERF_SAMPLES=30000 \
+  cargo test --release --test perf measures_keypress_to_render_timing \
   -- --ignored --nocapture
 ```
+
+It reports `keypress_to_render` with `p50_duration_us`, `p95_duration_us`,
+`p99_duration_us`, and `max_duration_us`. This includes PTY input delivery, the
+shell event loop, frame render, and terminal-emulator observation. It is not an
+app-only render measurement; compare numbers only within the same build profile.
 
 Diagnostics journal writer throughput lives in `tests/perf/diagnostics.rs`:
 
@@ -61,15 +64,14 @@ cargo test --release --test perf measures_emission_allocations -- --ignored --no
 Diagnostics-load frame timing:
 
 ```sh
-cargo test --release --test perf measures_frame_timing_under_diagnostics_load -- --ignored --nocapture
+HALBARAD_PERF_SAMPLES=30000 \
+  cargo test --release --test perf measures_frame_timing_under_diagnostics_load \
+  -- --ignored --nocapture
 ```
 
-It reports `keypress_to_render` with `p50_duration_us`, `p95_duration_us`,
-`p99_duration_us`, and `max_duration_us`.
-
-This includes PTY input delivery, the shell event loop, frame render, and
-terminal-emulator observation. It is not an app-only render measurement; compare
-numbers only within the same build profile.
+This separate test reports `frame_timing_diagnostics_on` and
+`frame_timing_diagnostics_off`. It is a diagnostics-load test, not a
+`halbarad::latency` trace metric.
 
 ## Trace metrics
 
@@ -96,6 +98,19 @@ metric="frame_render" duration_us=... rows=...
 `event_kind=prompt` is a live server prompt, `line` is a completed server line,
 and `raw_line` is the generic/demo connection line.
 
+`tests/perf/pty.rs::measures_trace_latency` drives N commands through the shell
+with tracing enabled and reports these metrics. Set `HALBARAD_PERF_SAMPLES` for
+N:
+
+```sh
+HALBARAD_PERF_SAMPLES=30000 \
+  cargo test --release --test perf measures_trace_latency \
+  -- --ignored --nocapture
+```
+
+The reported `n` is the actual sample count per metric; `frame_render` may be
+larger than N because it also fires for non-submit frames.
+
 Record manually with:
 
 ```sh
@@ -104,8 +119,8 @@ RUST_LOG=halbarad::latency=trace \
 ./target/debug/halbarad
 ```
 
-Play normally, then quit. Parse the log with the same summary used by
-`runbook/perf-testing.sh`.
+Play normally, then quit. The automated trace test parses the same
+`metric`/`duration_us` fields.
 
 For a real MUD, pass its endpoint:
 
@@ -129,16 +144,17 @@ microseconds. Use one row per metric; append the event kind to
 ./runbook/perf-testing.sh --release
 ```
 
-Latest run (2026-12-09):
+Latest run (2026-12-11), default sample count:
 
 | Metric | n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release p50 | Release p95 | Release p99 | Release max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `keypress_to_render` | 30 | 3046 | 5120 | 5550 | 5550 | 259 | 398 | 526 | 526 |
-| `frame_render` | 32 | 641 | 845 | 891 | 891 | 73 | 228 | 243 | 243 |
-| `server_event_to_render:raw_line` | 2 | 912 | 1174 | 1174 | 1174 | 93 | 182 | 182 | 182 |
-| `submit_to_send` | 2 | 733 | 878 | 878 | 878 | 66 | 144 | 144 | 144 |
+| `keypress_to_render` | 30 | 3064 | 4162 | 8382 | 8382 | 350 | 585 | 840 | 840 |
+| `frame_render` | 126 | 1487 | 3224 | 3738 | 4065 | 70 | 264 | 290 | 309 |
+| `server_event_to_render:raw_line` | 30 | 3164 | 6437 | 6473 | 6473 | 158 | 367 | 556 | 556 |
+| `submit_to_send` | 30 | 309 | 3577 | 4522 | 4522 | 149 | 260 | 319 | 319 |
 
-`p99 == max` when `n` is small. Do not compare values across profiles.
+Use `HALBARAD_PERF_SAMPLES=30000` for stable tail percentiles. Do not compare
+values across profiles.
 
 ## Rules
 

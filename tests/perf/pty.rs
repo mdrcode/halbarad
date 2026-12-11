@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serial_test::serial;
@@ -17,6 +20,91 @@ fn sample_count() -> usize {
         .and_then(|value| value.parse().ok())
         .filter(|&value| value > 0)
         .unwrap_or(30)
+}
+
+fn trace_harness(log: &Path) -> termlens::Result<Terminal> {
+    Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .env("HALBARAD_LOG", log)
+        .env("RUST_LOG", "halbarad::latency=trace")
+        .timeout(Duration::from_secs(600))
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))
+}
+
+fn trace_sample(line: &str) -> Option<(String, u64)> {
+    let metric = line.split_once("metric=\"")?.1.split_once('"')?.0;
+    let duration = line
+        .split_once("duration_us=")?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let key = if metric == "server_event_to_render" {
+        let kind = line
+            .split_once("event_kind=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map_or("unknown", |(kind, _)| kind);
+        format!("{metric}:{kind}")
+    } else {
+        metric.to_owned()
+    };
+    Some((key, duration))
+}
+
+fn report_trace(groups: &BTreeMap<String, Vec<u64>>) {
+    for (key, samples) in groups {
+        let mut samples = samples.clone();
+        samples.sort_unstable();
+        let n = samples.len();
+        let percentile = |q: f64| {
+            let rank = ((n as f64 * q).ceil() as usize).saturating_sub(1);
+            samples[rank.min(n - 1)]
+        };
+        println!(
+            "{key}: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
+            percentile(0.50),
+            percentile(0.95),
+            percentile(0.99),
+            samples[n - 1],
+        );
+    }
+}
+
+#[test]
+#[serial]
+#[ignore = "manual trace latency measurement"]
+fn measures_trace_latency() -> termlens::Result<()> {
+    let samples = sample_count();
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("latency.log");
+    let mut terminal = trace_harness(&log)?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.row_text(20).contains('\u{276f}'))?;
+
+    for _ in 0..samples {
+        terminal.send_str("x")?;
+        terminal.send(Key::Enter)?;
+    }
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+
+    let text = fs::read_to_string(&log).unwrap();
+    let mut groups: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    for line in text.lines() {
+        if let Some((key, duration)) = trace_sample(line) {
+            groups.entry(key).or_default().push(duration);
+        }
+    }
+    assert!(
+        !groups.is_empty(),
+        "no latency metrics in {}",
+        log.display()
+    );
+    report_trace(&groups);
+    Ok(())
 }
 
 #[test]
