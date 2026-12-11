@@ -10,7 +10,8 @@ latency has two layers:
 
 1. A PTY synthetic benchmark for `keypress_to_render`.
 2. Trace metrics from the automated demo shell, or manually from a real MUD, for
-   `submit_to_send`, `frame_render`, and `server_event_to_render`.
+   `shell_submit_to_send`, `shell_frame_render`, and
+   `shell_server_event_to_render`.
 
 The runbook also runs the separate diagnostics writer, protocol-event overhead,
 and diagnostics-load frame tests.
@@ -86,34 +87,35 @@ Unit field: `duration_us`
 
 | Metric | Start | End |
 |---|---|---|
-| `submit_to_send` | Submit key recognized | All outgoing input sends complete |
-| `server_event_to_render` | Server text/prompt event arrives | The resulting frame is flushed |
-| `frame_render` | Dirty frame begins | The frame is flushed |
+| `shell_submit_to_send` | Submit key recognized | All outgoing input sends complete |
+| `shell_server_event_to_render` | Server text/prompt event arrives | The resulting frame is flushed |
+| `shell_frame_render` | Dirty frame begins | The frame is flushed |
 
-`frame_render` includes frame construction, optional resize, terminal writes,
-and flush. It is a diagnostic breakdown; `server_event_to_render` is the
-client-side end-to-end value.
+`shell_frame_render` includes frame construction, optional resize, terminal
+writes, and flush. It is a diagnostic breakdown; `shell_server_event_to_render`
+is the client-side end-to-end value.
 
 Metric nesting:
 
-- `server_event_to_render` includes the `frame_render` interval for the frame
-  caused by that server event, plus preceding event handling and scheduling.
-- `frame_render` can occur without a server event, so its `n` is usually
+- `shell_server_event_to_render` includes the `shell_frame_render` interval for
+  the frame caused by that server event, plus preceding event handling and
+  scheduling.
+- `shell_frame_render` can occur without a server event, so its `n` is usually
   larger.
-- `submit_to_send` ends when outgoing sends complete. It does not include the
-  following frame render or the later server response.
+- `shell_submit_to_send` ends when outgoing sends complete. It does not include
+  the following frame render or the later server response.
 - The metrics are not additive.
 
 ```text
-submit_to_send:          [submit key] ───────────────► [sends complete]
-frame_render:                                            [dirty frame] ─► [flush]
-server_event_to_render:  [server event] ──────────────────────────────► [flush]
+shell_submit_to_send:          [submit key] ───────────────► [sends complete]
+shell_frame_render:                                            [dirty frame] ─► [flush]
+shell_server_event_to_render:  [server event] ──────────────────────────────► [flush]
 ```
 
 ```text
-metric="submit_to_send" duration_us=... lines=... secret=...
-metric="server_event_to_render" duration_us=... event_kind="prompt"|"line"|"raw_line"
-metric="frame_render" duration_us=... rows=...
+metric="shell_submit_to_send" duration_us=... lines=... secret=...
+metric="shell_server_event_to_render" duration_us=... event_kind="prompt"|"line"|"raw_line"
+metric="shell_frame_render" duration_us=... rows=...
 ```
 
 `event_kind=prompt` is a live server prompt, `line` is a completed server line,
@@ -129,8 +131,8 @@ HALBARAD_PERF_SAMPLES=30000 \
   -- --ignored --nocapture
 ```
 
-The reported `n` is the actual sample count per metric; `frame_render` may be
-larger than N because it also fires for non-submit frames.
+The reported `n` is the actual sample count per metric; `shell_frame_render`
+may be larger than N because it also fires for non-submit frames.
 
 Record manually with:
 
@@ -151,14 +153,14 @@ RUST_LOG=halbarad::latency=trace \
 ./target/debug/halbarad mud.example:4000
 ```
 
-`server_event_to_render` measures application handling through frame flush; it
-does not include network RTT or the MUD's own processing time.
+`shell_server_event_to_render` measures application handling through frame
+flush; it does not include network RTT or the MUD's own processing time.
 
 ## Results table
 
 Run both profiles, then record the results in one table. All values are
 microseconds. Use one row per metric; append the event kind to
-`server_event_to_render`.
+`shell_server_event_to_render`.
 
 ```sh
 ./runbook/perf-testing.sh --debug
@@ -170,9 +172,9 @@ Latest run (2026-12-11), default sample count:
 | Metric | n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release p50 | Release p95 | Release p99 | Release max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `keypress_to_render` | 30 | 3064 | 4162 | 8382 | 8382 | 350 | 585 | 840 | 840 |
-| `frame_render` | 126 | 1487 | 3224 | 3738 | 4065 | 70 | 264 | 290 | 309 |
-| `server_event_to_render:raw_line` | 30 | 3164 | 6437 | 6473 | 6473 | 158 | 367 | 556 | 556 |
-| `submit_to_send` | 30 | 309 | 3577 | 4522 | 4522 | 149 | 260 | 319 | 319 |
+| `shell_frame_render` | 126 | 1487 | 3224 | 3738 | 4065 | 70 | 264 | 290 | 309 |
+| `shell_server_event_to_render:raw_line` | 30 | 3164 | 6437 | 6473 | 6473 | 158 | 367 | 556 | 556 |
+| `shell_submit_to_send` | 30 | 309 | 3577 | 4522 | 4522 | 149 | 260 | 319 | 319 |
 
 Use `HALBARAD_PERF_SAMPLES=30000` for stable tail percentiles of the PTY
 metrics. Do not compare values across profiles.
@@ -182,7 +184,8 @@ metrics. Do not compare values across profiles.
 - Emit instrumentation through `tracing` only.
 - Guard clock reads with `tracing::enabled!(target: "halbarad::latency", TRACE)`.
 - Use monotonic `Instant`.
-- `server_event_to_render` measures only user-visible server text/prompt events.
+- `shell_server_event_to_render` measures only user-visible server text/prompt
+  events.
 - Do not add per-phase metrics unless a concrete diagnosis needs them.
 - Do not compare the synthetic PTY number directly with trace numbers; they
   measure different boundaries.

@@ -51,4 +51,4 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_frame_timing_unde
 echo "== trace ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_trace_latency \
     -- --ignored --nocapture 2>&1 \
-    | sed -n '/^frame_render:/p;/^server_event_to_render:/p;/^submit_to_send:/p'
+    | sed -n '/^shell_frame_render:/p;/^shell_server_event_to_render:/p;/^shell_submit_to_send:/p'

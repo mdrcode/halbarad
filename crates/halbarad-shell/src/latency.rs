@@ -30,7 +30,7 @@ impl LatencyProbe {
         if let Some(started) = self.submit_started.take() {
             tracing::trace!(
                 target: TARGET,
-                metric = "submit_to_send",
+                metric = "shell_submit_to_send",
                 duration_us = micros(started),
                 lines = lines,
                 secret = secret,
@@ -67,7 +67,7 @@ impl LatencyProbe {
         if let Some(started) = self.frame_started.take() {
             tracing::trace!(
                 target: TARGET,
-                metric = "frame_render",
+                metric = "shell_frame_render",
                 duration_us = micros(started),
                 rows = rows,
                 "latency"
@@ -76,7 +76,7 @@ impl LatencyProbe {
         if let Some(started) = self.server_started.take() {
             tracing::trace!(
                 target: TARGET,
-                metric = "server_event_to_render",
+                metric = "shell_server_event_to_render",
                 duration_us = micros(started),
                 event_kind = self.event_kind.take().unwrap_or("unknown"),
                 "latency"

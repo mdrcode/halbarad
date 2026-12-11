@@ -41,7 +41,7 @@ fn trace_sample(line: &str) -> Option<(String, u64)> {
         .next()?
         .parse()
         .ok()?;
-    let key = if metric == "server_event_to_render" {
+    let key = if metric == "shell_server_event_to_render" {
         let kind = line
             .split_once("event_kind=\"")
             .and_then(|(_, rest)| rest.split_once('"'))
