@@ -47,12 +47,11 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-029 | GMCP gameplay packages | done | P1 | B-028 | `Char`, `Room`, `Room.Chars`, and `Group` state are decoded. `Room.Info` exposes name/area/terrain/exits via title and room-row template placeholders. Group conditions and `Comm.Channel` are surfaced as before. See [GMCP dock plan](gmcp-dock.md). |
 | B-030 | Extract input model from renderer | done | P2 | — | `halbarad-input` owns `Composer`, `ComposerView`, `InputHistory`, `LiveCursor`, and text metrics; renderer and shell consume it without a cycle. |
 | B-031 | Move raw key encoding into shell | done | P2 | B-030 | `character_input` now lives beside `keymap`; renderer no longer exports terminal key bytes. |
-| B-032 | Split ShellState by responsibility | done | P2 | B-031 | `ShellState` now groups `InputState` and `DisplayState`; prompt tracking lives in `prompt.rs`, ready for completion and macro work. |
+| B-032 | Split ShellState by responsibility | done | P2 | B-031 | `ShellState` now groups `InputState` and `DisplayState`; prompt tracking lives in `prompt.rs`, ready for completion work. |
 | B-033 | Type engine-to-shell presentation actions | done | P2 | — | `ShellAction::Status` carries `StatusEvent`; shell formats protocol/transport statuses and owns user-facing wording. |
 | B-034 | Decide legacy Renderer and StreamBuffer ownership | done | P2 | B-030 | Retired the unused `Renderer` and moved `StreamBuffer` into shell; renderer now owns only production drawing primitives. |
 | B-035 | Compound input and history recall | done | P2 | B-030 | Semicolon-delimited commands preserve joined history; Tab plus Ctrl-P/N provide backward recall. |
 | B-036 | Input completion | done | P1 | B-023 | Case-insensitive token completion over local commands and history words, with common-prefix extension, Tab cycling, four-grapheme auto-preview, and history-safe invalidation. See [input completion plan](input-completion.md). |
-| B-037 | Input macros | queued | P2 | B-030 | Expand configured macros before compound splitting and engine submission. |
 | B-038 | Configurable keymaps | queued | P2 | B-031 | Data-driven bindings for edit, history, submit, and navigation actions. |
 | B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |
 | B-040 | GMCP disable lifecycle | done | P2 | B-028 | `WONT GMCP` emits `GmcpDisabled`; engine stops keepalive, clears GMCP-owned state and channel enablements, and emits empty snapshots so the dock blanks naturally. Re-enable re-handshakes and re-enables channels. |
@@ -72,6 +71,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-059 | Scripting: portability tests and PUC Lua oracle | deferred | P2 | v1 scripting | Deferred out of v1. Future fixture-based translation verification, differential tests against PUC Lua 5.1, and portability reporting. Do not add PUC Lua to the v1 runtime. |
 | B-060 | Scripting: matcher prefilters and multi-pattern optimization | deferred | P2 | v1 matcher | Fast-follow only if benchmarks justify it: literal/first-byte index, `aho-corasick`, `memchr`, and `regex-automata` multi-pattern matching. v1 starts with plain Rust `regex`. |
 | B-061 | Scripting: GMCP JSON decode | queued | P2 | v1 scripting | Fast follow after v1: expose `json.decode` for raw GMCP payloads, or an equivalent parsed boundary. v1 ships raw module plus payload string. |
+| B-062 | Scripting: Lua-free alias fast path | deferred | P2 | v1 scripting | Future performance optimization: let aliases with fixed-text expansions skip Luau invocation. Preserve registration order, first-match semantics, captures, and Lua-backed aliases. Benchmark before implementing. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
@@ -89,7 +89,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 1. B-048 app storage inventory and platform paths.
 2. B-007 engine continuation.
-3. B-037/B-038 macros and configurable keymaps.
+3. B-038 configurable keymaps.
 4. B-039 reverse history search.
 5. B-006 extension layers when needed.
 6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in

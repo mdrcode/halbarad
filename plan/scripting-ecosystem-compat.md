@@ -6,13 +6,13 @@ porting, package management, and portability tests deferred
 **Priority:** P0 language performance and power; P1 mechanical/AI-assisted
 portability
 **Related:** `plan/scripting-tech-stack.md`, `plan/seams.md`,
-`plan/backlog.md` B-007/B-037/B-038, `crates/halbarad-engine`,
+`plan/backlog.md` B-007/B-038, `crates/halbarad-engine`,
 `crates/halbarad-shell`, `crates/halbarad-renderer`
 
 ## Purpose
 
 Halbarad needs a scripting system that can customize the engine (and later the
-UI), define aliases, macros, triggers, timers, and automation, and eventually
+UI), define aliases, triggers, timers, and automation, and eventually
 support AI/ML-driven behavior. This document is landscape research, not a final
 design.
 It answers three questions:
@@ -329,7 +329,7 @@ Proposed crate boundary: `halbarad-script`.
   connection session. A reconnect keeps the same engine and script host; a new
   engine/MUD gets a new host. Here “session” means a sustained connection, not
   the lifetime of the engine.
-- `RuleSet`: compiled triggers, aliases, macros, and timers. Matching is Rust.
+- `RuleSet`: compiled triggers, aliases, and timers. Matching is Rust.
 - `ScriptEvent`: typed event input; all decoded server output, input,
   lifecycle, tick, and the engine's typed actions, not only rule matches.
 - `ScriptAction`: typed action/display output; inject/send input, suppress or
@@ -401,11 +401,10 @@ Matching order must be deterministic: priority, then group order, then
 registration order. Suppression and replacement need explicit semantics so two
 packages cannot fight invisibly.
 
-Aliases need the same treatment for input: macro expansion, alias matching,
-capture variables, command rewriting, and a loop/recursion guard. Compound
-splitting belongs to the shell/composer and happens before macro/alias
-expansion. Alias expansion may emit multiple actions but does not re-enter the
-shell splitter.
+Aliases need the same treatment for input: alias matching, capture variables,
+command rewriting, and a loop/recursion guard. Compound splitting belongs to
+the shell/composer and happens before alias expansion. Alias expansion may emit
+multiple actions but does not re-enter the shell splitter.
 
 ### Script UI (post-v1)
 
@@ -748,7 +747,7 @@ patterns become translation diagnostics and manual fixups.
     Default: the shell/composer splits compound input, then the first matching
     alias runs once, then engine/local-command handling. Recursive alias
     expansion is not supported. Script `InjectInput` is one command and enters
-    at macro expansion but does not invoke local commands; script `SendInput`
+    at alias matching but does not invoke local commands; script `SendInput`
     bypasses the pipeline. Alias expansion may emit multiple actions but does
     not re-enter the shell splitter.
 

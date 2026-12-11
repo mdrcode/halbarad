@@ -12,7 +12,7 @@ have behaved. The first journal is `ProtocolLogicalJournal`: a decoded protocol
 event stream. Exact raw wire journaling is deferred.
 
 This crate is for diagnostics, not general user-data persistence. Completion
-history, aliases, macros, and preferences belong in separate stores.
+history, aliases, and preferences belong in separate stores.
 
 ## Scope
 

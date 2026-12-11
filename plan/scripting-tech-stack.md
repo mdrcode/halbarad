@@ -5,7 +5,7 @@ tests deferred
 **Last updated:** 2026-12-11
 **Priority:** P0 performance and power; P1 mechanical/AI-assisted portability
 **Related:** `plan/scripting-ecosystem-compat.md`, `plan/seams.md`,
-`plan/backlog.md` B-007/B-037/B-038
+`plan/backlog.md` B-007/B-038
 
 ## Purpose
 

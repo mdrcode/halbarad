@@ -38,7 +38,7 @@ post-v1 workstream.
 
 - Luau scripting runtime
 - per-MUD `ScriptHost`
-- triggers, aliases, macros, timers
+- triggers, aliases, timers
 - literal, glob, and Rust `regex` rules
 - host access to all server output and script-to-engine/engine-to-script actions
 - capability-based host API
@@ -125,7 +125,7 @@ Proposed crate: `halbarad-script`.
   and timers. `/load` rejects a duplicate canonical path.
 - `ScriptedEngine<E>`: owns the engine and host; drives event dispatch, action
   rewriting, and outbound routing.
-- `RuleSet`: compiled literal/glob/regex rules, aliases, macros, timers.
+- `RuleSet`: compiled literal/glob/regex rules, aliases, timers.
 - `ScriptEvent`: event vocabulary; server output (raw and plain), input,
   lifecycle, tick.
 - `ScriptAction`: action/display vocabulary; inject/send input, suppress or
@@ -157,7 +157,7 @@ actions unless they explicitly target an `OutputId`.
 
 - `SendInput(text)` is a final outbound line. It bypasses aliases and local
   commands and requires the `send` capability.
-- `InjectInput(text)` is treated as one user command: macro/alias expansion,
+- `InjectInput(text)` is treated as one user command: alias expansion,
   local-command policy, then engine. It does not re-enter shell compound
   splitting. It carries an origin and depth so a trigger or alias cannot
   re-enter itself without a guard. Script-origin input is not locally echoed by
@@ -254,28 +254,29 @@ conditionals, recursion, `\K`, `\G`, `\R`, `\X`, `\C`, branch reset, duplicate
 names, backtracking verbs — are translation diagnostics/manual fixups, not v1
 runtime features.
 
-## Aliases and macros
+## Aliases
 
 Proposed pipeline:
 
 ```text
 user input
   -> shell/composer compound split
-  -> macro expansion
   -> alias matching
   -> engine/local-command handling
   -> outbound
 ```
 
 Compound splitting belongs to the shell/composer, not the script host.
-`InjectInput` is one command and enters at macro expansion; `SendInput` skips
+`InjectInput` is one command and enters at alias matching; `SendInput` skips
 the pipeline. The first matching alias wins; there is one pass and no recursive
 alias expansion. `InjectInput` does not invoke local commands. Alias expansion
 may produce multiple outbound commands as multiple actions; it must not
 re-enter the shell splitter.
 
 Aliases need capture variables and command rewriting. Recursive alias expansion
-is not supported in v1.
+is not supported in v1. There is no separate macro layer; simple text
+substitutions use aliases. A future fast path may compile static aliases that
+emit only fixed text without invoking Luau (B-062).
 
 ## V1 semantics
 
@@ -349,7 +350,7 @@ capability design.
 ## Loading
 
 - `/load <path>` is a host-level local command. `ScriptedEngine` dispatches it
-  before alias/macro expansion; it never reaches the server. Register it in
+  before alias expansion; it never reaches the server. Register it in
   local command help/completion.
 - The path is absolute or relative to the process working directory. There is
   no startup directory or watcher.
