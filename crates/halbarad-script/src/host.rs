@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use mlua::{Function, Lua, LuaOptions, StdLib, VmState};
 
-use crate::rule::{Matcher, Rule};
+use crate::rule::{MatchRule, Matcher};
 use crate::{ScriptAction, ScriptEvent};
 
 const MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
@@ -20,8 +20,8 @@ const LOAD_TIME_LIMIT: Duration = Duration::from_secs(1);
 #[derive(Default)]
 struct HostState {
     actions: Vec<ScriptAction>,
-    rules: Vec<Rule>,
-    aliases: Vec<Rule>,
+    triggers: Vec<MatchRule>,
+    aliases: Vec<MatchRule>,
     timers: Vec<Timer>,
     next_rule_id: u64,
     current_source: String,
@@ -139,8 +139,8 @@ impl ScriptHost {
     pub(crate) fn on_event(&mut self, event: &ScriptEvent) -> Vec<ScriptAction> {
         self.state.borrow_mut().actions.clear();
         match event {
-            ScriptEvent::Line(text) | ScriptEvent::Prompt(text) => self.run_line(text),
-            ScriptEvent::Gmcp { module, .. } => self.run_line(module),
+            ScriptEvent::Line(text) | ScriptEvent::Prompt(text) => self.run_triggers(text),
+            ScriptEvent::Gmcp { module, .. } => self.run_triggers(module),
             ScriptEvent::Tick(now) => self.run_timers(*now),
         }
         std::mem::take(&mut self.state.borrow_mut().actions)
@@ -174,10 +174,10 @@ impl ScriptHost {
     }
 
     fn load_source_inner(&mut self, path: &Path, source: &str) -> anyhow::Result<()> {
-        let (rules_len, aliases_len, timers_len, actions_len, next_rule_id) = {
+        let (triggers_len, aliases_len, timers_len, actions_len, next_rule_id) = {
             let state = self.state.borrow();
             (
-                state.rules.len(),
+                state.triggers.len(),
                 state.aliases.len(),
                 state.timers.len(),
                 state.actions.len(),
@@ -197,7 +197,7 @@ impl ScriptHost {
 
         if let Err(error) = result {
             let mut state = self.state.borrow_mut();
-            state.rules.truncate(rules_len);
+            state.triggers.truncate(triggers_len);
             state.aliases.truncate(aliases_len);
             state.timers.truncate(timers_len);
             state.actions.truncate(actions_len);
@@ -207,11 +207,11 @@ impl ScriptHost {
         Ok(())
     }
 
-    fn run_line(&mut self, line: &str) {
-        let matches = {
+    fn run_triggers(&mut self, line: &str) {
+        let trigger_matches = {
             let state = self.state.borrow();
             state
-                .rules
+                .triggers
                 .iter()
                 .filter_map(|rule| {
                     let captures = rule.matcher.captures(line)?;
@@ -225,7 +225,7 @@ impl ScriptHost {
                 .collect::<Vec<_>>()
         };
 
-        for (id, source, callback, captures) in matches {
+        for (id, source, callback, captures) in trigger_matches {
             self.call_callback(id, &source, &callback, &captures, line);
         }
     }
@@ -381,7 +381,7 @@ fn install_rule(
             let id = state.next_rule_id;
             state.next_rule_id += 1;
             let source = state.current_source.clone();
-            let rule = Rule {
+            let rule = MatchRule {
                 id,
                 source,
                 matcher,
@@ -390,7 +390,7 @@ fn install_rule(
             if alias {
                 state.aliases.push(rule);
             } else {
-                state.rules.push(rule);
+                state.triggers.push(rule);
             }
             Ok(id)
         },

@@ -39,7 +39,7 @@ impl Matcher {
 }
 
 #[derive(Clone)]
-pub(crate) struct Rule {
+pub(crate) struct MatchRule {
     pub(crate) id: u64,
     pub(crate) source: String,
     pub(crate) matcher: Matcher,
