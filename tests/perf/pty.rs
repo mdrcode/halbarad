@@ -19,7 +19,7 @@ fn sample_count() -> usize {
         .ok()
         .and_then(|value| value.parse().ok())
         .filter(|&value| value > 0)
-        .unwrap_or(30)
+        .unwrap_or(1_000)
 }
 
 fn composer_row(screen: &termlens::Screen) -> Option<u16> {

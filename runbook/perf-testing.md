@@ -41,7 +41,7 @@ benchmark. It measures keypress to composer render, with no server involvement.
 cargo test --test perf measures_keypress_to_render_timing -- --ignored --nocapture
 ```
 
-The PTY benchmarks default to 30 samples. Set `HALBARAD_PERF_SAMPLES` to
+The PTY benchmarks default to 1,000 samples. Set `HALBARAD_PERF_SAMPLES` to
 increase the sample count for more stable tail percentiles:
 
 ```sh
@@ -167,7 +167,7 @@ microseconds. Use one row per metric; append the event kind to
 ./runbook/perf-testing.sh --release
 ```
 
-Latest run (2026-12-11), default sample count:
+Latest run (2026-12-11), `HALBARAD_PERF_SAMPLES=30`:
 
 | Metric | n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release p50 | Release p95 | Release p99 | Release max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -176,8 +176,8 @@ Latest run (2026-12-11), default sample count:
 | `shell_server_event_to_render:raw_line` | 30 | 3164 | 6437 | 6473 | 6473 | 158 | 367 | 556 | 556 |
 | `shell_submit_to_send` | 30 | 309 | 3577 | 4522 | 4522 | 149 | 260 | 319 | 319 |
 
-Use `HALBARAD_PERF_SAMPLES=30000` for stable tail percentiles of the PTY
-metrics. Do not compare values across profiles.
+Use `HALBARAD_PERF_SAMPLES=10000` for a more stable p99 and `30000` for stable
+tail percentiles of the PTY metrics. Do not compare values across profiles.
 
 ## Rules
 
