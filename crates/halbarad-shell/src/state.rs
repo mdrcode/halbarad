@@ -20,6 +20,7 @@ pub(super) struct ShellState {
     config: ShellConfig,
     pub(super) input: InputState,
     pub(super) display: DisplayState,
+    pub(super) pending_input: Vec<String>,
     pub(super) pending_gmcp: Vec<String>,
 }
 
@@ -29,6 +30,7 @@ impl ShellState {
             endpoint: endpoint.to_owned(),
             input: InputState::new(),
             display: DisplayState::new(endpoint, &config)?,
+            pending_input: Vec::new(),
             pending_gmcp: Vec::new(),
             config,
         };
@@ -101,7 +103,8 @@ impl ShellState {
             ShellAction::CommText(_) => {}
             ShellAction::Status(status) => self.display.status = format_status(status),
             ShellAction::SendGmcp(message) => self.pending_gmcp.push(message),
-            ShellAction::SubmitInput(_) | ShellAction::SubmitSecret => {}
+            ShellAction::SubmitInput(text) => self.pending_input.push(text),
+            ShellAction::SubmitSecret => {}
             ShellAction::Quit => return Ok(false),
         }
         Ok(true)
@@ -247,6 +250,14 @@ impl ShellState {
             &self.config.completions,
             self.config.completion_preview_chars,
         );
+    }
+
+    pub(super) fn queue_input(&mut self, text: String) {
+        self.pending_input.push(text);
+    }
+
+    pub(super) fn take_input(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_input)
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {

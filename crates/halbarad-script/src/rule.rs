@@ -1,21 +1,6 @@
 use globset::{Glob, GlobMatcher};
 use regex::Regex;
 
-/// Matcher kind selected by the script API.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MatcherKind {
-    Literal,
-    Glob,
-    Regex,
-}
-
-/// Description of a rule before it is compiled.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuleSpec {
-    pub kind: MatcherKind,
-    pub pattern: String,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) enum Matcher {
     Literal(String),

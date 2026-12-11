@@ -41,7 +41,7 @@ post-v1 workstream.
 - triggers, aliases, timers
 - literal, glob, and Rust `regex` rules
 - host access to all server output and script-to-engine/engine-to-script actions
-- capability-based host API
+- small, fixed host API
 - script errors, timings, and manual loading
 - manual local script loading via `/load <path>`
 - benchmark and sandbox tests
@@ -53,6 +53,7 @@ post-v1 workstream.
 - package management: manifest, dependencies, install/update/remove
 - automatic script discovery, filesystem watcher, or startup script directory
 - script replacement, hot reload, or unload
+- output suppression/replacement and stable output identities
 - portability tests, fixture verification, or PUC Lua differential tests
 - matcher prefilters, `aho-corasick`, `memchr` layer, or multi-pattern engine
 - Mudlet/MUSHclient/TinTin runtime emulation
@@ -78,15 +79,13 @@ flowchart LR
 
 The host has two primary message types:
 
-- **`ScriptEvent`**: the host receives one for every engine event, including
-  all decoded server output (lines, prompts, subnegotiations, GMCP, lifecycle),
-  user input, and ticks, plus one carrying the engine's typed actions. This
-  means it does not have to re-parse GMCP or engine state. Raw Telnet bytes are
+- **`ScriptEvent`**: the host receives server lines, prompts, GMCP module plus
+  raw payload, and ticks. Raw Telnet bytes and connection lifecycle events are
   not exposed in v1.
 - **`ScriptAction`**: the host returns typed actions to the composition.
-  `InjectInput` re-enters the user-input pipeline, `SendInput` sends a final
-  line, and `SendGmcp` sends a package message. The host never owns the
-  connection or writes terminal internals.
+  `InjectInput` runs one alias pass and then submits directly, `SendInput`
+  sends a final line, and `SendGmcp` sends a package message. The host never
+  owns the connection or writes terminal internals.
 
 `ScriptedEngine<E>` is the composition type. It owns one `E` and one
 `ScriptHost`, and implements `MudEngine`. The engine does not own the host and
@@ -109,7 +108,7 @@ where
     type Action = ShellAction;
 
     fn apply(&mut self, event: EngineEvent) -> Vec<ShellAction> {
-        // event -> engine -> engine actions -> rewrite -> route
+        // event -> host -> engine -> actions -> route
         // ...
     }
 }
@@ -119,21 +118,13 @@ A transport-neutral event vocabulary is future work, not a v1 requirement.
 
 Proposed crate: `halbarad-script`.
 
-- `ScriptHost`: owns one Luau VM per MUD/engine instance in v1; per-package
+- `ScriptHost`: owns one Luau VM per MUD/engine instance in v1; owns all
+  triggers, aliases, and timers; tracks loaded canonical paths. Per-package
   isolation is deferred.
-- `ScriptUnit`: one loaded file, identified by canonical path; owns its rules
-  and timers. `/load` rejects a duplicate canonical path.
-- `ScriptedEngine<E>`: owns the engine and host; drives event dispatch, action
-  rewriting, and outbound routing.
-- `RuleSet`: compiled literal/glob/regex rules, aliases, timers.
-- `ScriptEvent`: event vocabulary; server output (raw and plain), input,
-  lifecycle, tick.
-- `ScriptAction`: action/display vocabulary; inject/send input, suppress or
-  replace output, GMCP.
-- `OutputId`: stable identity for one server line or prompt, assigned at the
-  connection boundary and surviving prompt replacement. Suppression and
-  replacement target this id, never text.
-- `ScriptValue`: conversion boundary; no `serde_json::Value` on the hot path.
+- `ScriptedEngine<E>`: owns the engine and host; drives event dispatch and
+  action routing.
+- `ScriptEvent`: server lines, prompts, GMCP module plus raw payload, and ticks.
+- `ScriptAction`: print, send input, inject input, and send GMCP.
 
 Scripts emit actions; they do not mutate terminal or connection internals
 directly.
@@ -144,32 +135,23 @@ For each event, `ScriptedEngine` runs:
 
 1. host receives the decoded event;
 2. engine applies the event and returns typed actions;
-3. host processes the typed engine actions and rewrites display actions;
-4. host display actions are appended;
-5. outbound actions are drained and routed.
-
-Suppression and replacement are display-only: the engine still processes the
-original prompt/secret/GMCP event. A script must not be able to corrupt engine
-state by hiding a line. Script `Print`/`Echo` actions append after engine
-actions unless they explicitly target an `OutputId`.
+3. host script actions are appended;
+4. outbound actions are drained and routed.
 
 `InjectInput` is not the same as `SendInput`:
 
 - `SendInput(text)` is a final outbound line. It bypasses aliases and local
-  commands and requires the `send` capability.
-- `InjectInput(text)` is treated as one user command: alias expansion,
-  local-command policy, then engine. It does not re-enter shell compound
-  splitting. It carries an origin and depth so a trigger or alias cannot
-  re-enter itself without a guard. Script-origin input is not locally echoed by
-  default. Both input actions require the `send` capability.
+  commands.
+- `InjectInput(text)` runs one alias pass. If no alias consumes it, the text is
+  submitted directly as a final outbound line. It does not re-enter shell
+  compound splitting or local commands. An alias callback cannot recursively
+  inject. Script-origin input is not locally echoed by default.
 
 **Action-routing invariant:** every action batch, from connection events,
 ticks, user input, or scripts, goes through one outbound dispatcher.
 `ShellAction::SubmitInput` and `SendGmcp` are connection effects, not
-display-state effects. The current shell only collects `SubmitInput` in the
-user-submit path and `ShellState::apply` ignores it elsewhere; that must be
-fixed before scripting is wired, or a trigger reaction will be silently
-dropped.
+display-state effects. The shell queues `SubmitInput` from every path and
+flushes it after the event.
 
 ## Lifetimes and ownership
 
@@ -206,31 +188,24 @@ dropped.
 
 ## Script API
 
-Minimum host surface:
+v1 host surface:
 
-- `send` (final outbound line) and `send_bytes` (character-mode capability)
-- `inject` (re-enter the user-input pipeline)
+- `send` (final outbound line)
+- `inject` (one alias pass, then final outbound line)
 - `echo` / output
-- `suppress` / `replace` server output by `OutputId`
-- `trigger` / `alias` / `timer` registration and removal
-- `on_output`, `on_line`, `on_prompt`, `on_connect`, `on_disconnect`
-- GMCP/MSDP/MSSP event hooks; GMCP is raw module plus payload string
-- `settings`
-- `log`
+- `send_gmcp`
+- `trigger` / `alias` / `timer` registration
 
-All host calls are capability-checked. The API names are not final; the
-capability boundary is.
+v1 exposes only these calls. The API names are not final; the boundary is.
 
 ## Rules and matching
 
 A rule has:
 
-- id, name, group, enabled
+- id and source
 - kind: literal, glob, Rust regex
-- pattern, case sensitivity, whole-line flag
-- capture metadata
-- action: script callback, send text, or replace/suppress
-- source location and owner
+- pattern
+- Lua callback
 
 Matching order is registration order. There is no priority, sequence, group
 tree, multiline, filter chain, or chain head in v1.
@@ -281,8 +256,7 @@ emit only fixed text without invoking Luau (B-062).
 ## V1 semantics
 
 - All enabled triggers run against the original line in registration order.
-  There is no first-match stop, priority, chain, filter, or re-match after a
-  display replacement.
+  There is no first-match stop, priority, chain, filter, or re-match.
 - The first matching alias wins; there is one alias pass.
 - Captures are 1-based in a `matches` table; the whole line is a separate
   argument. Named captures are deferred.
@@ -292,7 +266,7 @@ emit only fixed text without invoking Luau (B-062).
   during a line start on the next line.
 - GMCP is exposed as `module` plus raw JSON payload. There is no parsed GMCP
   table in v1.
-- Reconnect keeps the VM and live state. `/load` only adds new units; a
+- Reconnect keeps the VM and live state. `/load` only adds new scripts; a
   duplicate canonical path is an error. Process restart starts fresh.
 
 ## Script UI
@@ -377,11 +351,11 @@ v1:
 - Cross-boundary benchmark for trigger callbacks with captures.
 - Sandbox tests: infinite loop, memory growth, filesystem read, process spawn,
   secret read.
-- Trigger on a server line suppresses/replaces it and emits input that reaches
-  the connection.
+- Trigger on a server line emits input that reaches the connection.
 - All enabled triggers run on one line in registration order.
 - The first matching alias wins; recursive alias expansion does not occur.
-- Script-injected input passes aliases once and does not invoke local commands.
+- Script-injected input runs one alias pass and does not invoke local commands.
+- `SendInput` bypasses aliases; `InjectInput` runs one alias pass.
 - Script `echo` does not feed triggers; a trigger registered during a line
   starts on the next line.
 - GMCP is delivered as module plus raw payload.
@@ -400,11 +374,11 @@ Not v1:
 ## Implementation outline
 
 1. Create `halbarad-script` with `ScriptedEngine`, `ScriptHost`, `ScriptEvent`,
-   `ScriptAction`, `RuleSet`, `OutputId`, and `ScriptValue`.
-2. Add Luau via `mlua`; own one host per `ScriptedEngine`; wire all server
-   events and connection lifecycle.
-3. Centralize outbound action routing in the shell so `SubmitInput`/`SendGmcp`
-   from any event path reach the connection.
+   and `ScriptAction`.
+2. Add Luau via `mlua`; own one host per `ScriptedEngine`; wire lines, prompts,
+   GMCP, and ticks.
+3. Queue `SubmitInput`/`SendGmcp` from every event path and flush after the
+   event.
 4. Implement literal/glob/Rust-regex rules and deterministic ordering.
 5. Add trigger/alias/timer host APIs.
 6. Add `/load <path>`, local command help/completion, and duplicate-path

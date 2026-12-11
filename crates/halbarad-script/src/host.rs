@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -9,8 +9,6 @@ use mlua::{Function, Lua, LuaOptions, StdLib};
 
 use crate::rule::{Matcher, Rule};
 use crate::{ScriptAction, ScriptEvent};
-
-pub type ScriptLoadError = anyhow::Error;
 
 #[derive(Default)]
 struct HostState {
@@ -32,28 +30,11 @@ struct Timer {
     callback: Function,
 }
 
-/// One loaded file and the registrations it created.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScriptUnit {
-    path: PathBuf,
-    registration_ids: Vec<u64>,
-}
-
-impl ScriptUnit {
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub fn registration_ids(&self) -> &[u64] {
-        &self.registration_ids
-    }
-}
-
-/// One Luau VM and its loaded `ScriptUnit`s.
+/// One Luau VM and its loaded canonical paths.
 pub struct ScriptHost {
     lua: Lua,
     state: Rc<RefCell<HostState>>,
-    units: HashMap<PathBuf, ScriptUnit>,
+    loaded: HashSet<PathBuf>,
 }
 
 impl ScriptHost {
@@ -72,7 +53,7 @@ impl ScriptHost {
         Ok(Self {
             lua,
             state,
-            units: HashMap::new(),
+            loaded: HashSet::new(),
         })
     }
 
@@ -84,9 +65,8 @@ impl ScriptHost {
         self.ensure_not_loaded(&canonical)?;
         let source = fs::read_to_string(&canonical)
             .with_context(|| format!("read script {}", canonical.display()))?;
-        let first_rule = self.state.borrow().next_rule_id;
         self.load_source_inner(&canonical, &source)?;
-        self.record_unit(canonical, first_rule);
+        self.loaded.insert(canonical);
         Ok(())
     }
 
@@ -95,9 +75,8 @@ impl ScriptHost {
         let name = name.into();
         let path = PathBuf::from(&name);
         self.ensure_not_loaded(&path)?;
-        let first_rule = self.state.borrow().next_rule_id;
         self.load_source_inner(&path, source)?;
-        self.record_unit(path, first_rule);
+        self.loaded.insert(path);
         Ok(())
     }
 
@@ -105,15 +84,8 @@ impl ScriptHost {
     pub fn on_event(&mut self, event: &ScriptEvent) -> Vec<ScriptAction> {
         self.state.borrow_mut().actions.clear();
         match event {
-            ScriptEvent::Line { plain, .. } | ScriptEvent::Prompt { plain, .. } => {
-                self.run_line(plain);
-            }
+            ScriptEvent::Line(text) | ScriptEvent::Prompt(text) => self.run_line(text),
             ScriptEvent::Gmcp { module, .. } => self.run_line(module),
-            ScriptEvent::Input(text) => {
-                if let Some(actions) = self.on_input(text) {
-                    return actions;
-                }
-            }
             ScriptEvent::Tick(now) => self.run_timers(*now),
         }
         std::mem::take(&mut self.state.borrow_mut().actions)
@@ -139,27 +111,8 @@ impl ScriptHost {
         Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
 
-    pub fn units(&self) -> impl Iterator<Item = &ScriptUnit> {
-        self.units.values()
-    }
-
-    pub fn loaded_paths(&self) -> impl Iterator<Item = &PathBuf> {
-        self.units.keys()
-    }
-
-    fn record_unit(&mut self, path: PathBuf, first_rule: u64) {
-        let registration_ids = (first_rule..self.state.borrow().next_rule_id).collect();
-        self.units.insert(
-            path.clone(),
-            ScriptUnit {
-                path,
-                registration_ids,
-            },
-        );
-    }
-
     fn ensure_not_loaded(&self, path: &Path) -> anyhow::Result<()> {
-        if self.units.contains_key(path) {
+        if self.loaded.contains(path) {
             bail!("script already loaded: {}", path.display());
         }
         Ok(())
@@ -421,14 +374,9 @@ fn install_timer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::OutputId;
 
     fn line(text: &str) -> ScriptEvent {
-        ScriptEvent::Line {
-            id: OutputId(1),
-            raw: text.to_owned(),
-            plain: text.to_owned(),
-        }
+        ScriptEvent::Line(text.to_owned())
     }
 
     #[test]
@@ -453,10 +401,6 @@ mod tests {
                 ScriptAction::SendInput("look".to_owned())
             ]
         );
-
-        let unit = host.units().next().unwrap();
-        assert_eq!(unit.path(), Path::new("test.luau"));
-        assert_eq!(unit.registration_ids(), &[0]);
     }
 
     #[test]

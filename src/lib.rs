@@ -17,5 +17,8 @@ pub use halbarad_engine::{
     PromptEchoPolicy, SessionEngine, ShellAction, StatusEvent, local_command_help,
     local_command_names,
 };
-pub use halbarad_script::{ScriptAction, ScriptEvent, ScriptHost, ScriptedEngine};
+pub use halbarad_script::{
+    ScriptAction, ScriptEvent, ScriptHost, ScriptedEngine, script_command_help,
+    script_command_names,
+};
 pub use halbarad_shell::{ShellConfig, TerminalShell};

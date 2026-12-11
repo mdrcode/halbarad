@@ -324,26 +324,21 @@ flowchart LR
 Proposed crate boundary: `halbarad-script`.
 
 - `ScriptedEngine<E>`: owns one engine and one host, implements `MudEngine`,
-  and drives event dispatch, action rewriting, and outbound routing.
+  and drives event dispatch and outbound routing.
 - `ScriptHost`: owns one runtime instance **per `ScriptedEngine`**, not per
   connection session. A reconnect keeps the same engine and script host; a new
   engine/MUD gets a new host. Here “session” means a sustained connection, not
   the lifetime of the engine.
-- `RuleSet`: compiled triggers, aliases, and timers. Matching is Rust.
-- `ScriptEvent`: typed event input; all decoded server output, input,
-  lifecycle, tick, and the engine's typed actions, not only rule matches.
-- `ScriptAction`: typed action/display output; inject/send input, suppress or
-  replace output, GMCP.
-- `OutputId`: stable identity for one server line or prompt; suppression and
-  replacement target it instead of matching text.
-- `ScriptValue`: conversion boundary; avoid `serde_json::Value` on the hot path.
+- `ScriptHost`: owns all triggers, aliases, and timers and tracks loaded
+  canonical paths. Matching is Rust.
+- `ScriptEvent`: server lines, prompts, GMCP module plus raw payload, and ticks.
+- `ScriptAction`: print, send input, inject input, and send GMCP.
 
 The existing `MudEngine` event/action port stays the engine boundary. Scripts
 should not call terminal or connection internals directly; they emit actions.
 The host sees every decoded server event, including lines that no rule matches.
-Suppression/replacement is display-only; the engine still processes the
-original prompt/secret/GMCP event. `InjectInput` re-enters the user pipeline;
-`SendInput` is a final outbound line.
+`InjectInput` runs one alias pass and then submits directly; `SendInput` is a
+final outbound line.
 
 ### Hot path
 
@@ -355,8 +350,7 @@ server bytes
   -> rule matcher (literal/glob/regex, multiline state)
   -> only on match: build captures, call script callback
   -> collect actions
-  -> host rewrites display actions by OutputId
-  -> shell applies print/suppress/replace
+  -> shell applies print actions
   -> outbound dispatcher sends input/GMCP
 ```
 
@@ -389,17 +383,13 @@ not wait for it.
 
 A rule needs at least:
 
-- `id`, `name`, `group`, `priority`, `enabled`
-- `kind`: substring, glob, regex, script predicate, multiline
-- `pattern`, `case_sensitive`, `whole_line`
-- capture mapping and named captures
-- action: Lua callback, send text, replace/suppress, or chain
-- multiline window and state
-- source location and package owner
+- `id` and source
+- `kind`: literal, glob, regex
+- `pattern`
+- Lua callback
 
-Matching order must be deterministic: priority, then group order, then
-registration order. Suppression and replacement need explicit semantics so two
-packages cannot fight invisibly.
+Matching order is registration order. There is no priority, group tree, chain,
+or display rewriting in v1.
 
 Aliases need the same treatment for input: alias matching, capture variables,
 command rewriting, and a loop/recursion guard. Compound splitting belongs to
@@ -428,17 +418,15 @@ for the first release; documented translation gaps are.
 
 Scripts need to affect the session, not just display output:
 
-- suppress, replace, or split a server line (display-only, by `OutputId`)
 - rewrite or block an outbound command
-- inject input through the user pipeline, or send a final command
+- inject input through one alias pass, or send a final command
 - schedule timers
 - read/write package state
 - send/receive GMCP
 
 That is a capability surface. Define it explicitly and keep it typed. Do not let
 scripts mutate arbitrary engine internals; emit `ScriptAction`s. `SendInput` and
-`InjectInput` are distinct capabilities, and suppression must not prevent the
-engine from processing the original prompt/secret/GMCP state.
+`InjectInput` are distinct capabilities.
 
 ### Security model
 
@@ -737,8 +725,8 @@ patterns become translation diagnostics and manual fixups.
 ### Engine and input
 
 15. **How much engine authority do scripts get?**
-    Default: suppress/replace lines, rewrite/block outbound input, send commands,
-    timers, package state, GMCP. No arbitrary engine internals.
+    Default: rewrite/block outbound input, send commands, timers, package state,
+    GMCP. No arbitrary engine internals and no display rewriting in v1.
 
 16. **Is script UI in v1?**
     No. Deferred to v2; scripts use `echo` and engine-owned GMCP/status.
@@ -746,10 +734,10 @@ patterns become translation diagnostics and manual fixups.
 17. **Where do scripts sit relative to compound input and local commands?**
     Default: the shell/composer splits compound input, then the first matching
     alias runs once, then engine/local-command handling. Recursive alias
-    expansion is not supported. Script `InjectInput` is one command and enters
-    at alias matching but does not invoke local commands; script `SendInput`
-    bypasses the pipeline. Alias expansion may emit multiple actions but does
-    not re-enter the shell splitter.
+    expansion is not supported. Script `InjectInput` runs one alias pass and
+    then submits directly; it does not invoke local commands. Script
+    `SendInput` bypasses the pipeline. Alias expansion may emit multiple
+    actions but does not re-enter the shell splitter.
 
 18. **Do scripts run per engine or per connection session?**
     Default: one runtime per `ScriptedEngine`/MUD. A reconnect preserves the

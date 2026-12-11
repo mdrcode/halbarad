@@ -5,7 +5,10 @@ use halbarad::SessionEngine;
 use halbarad::TelnetConnection;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::replay;
-use halbarad::{MudConnection, ProtocolEmitter, ScriptedEngine, ShellConfig, TerminalShell};
+use halbarad::{
+    MudConnection, ProtocolEmitter, ScriptedEngine, ShellConfig, TerminalShell,
+    script_command_help, script_command_names,
+};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_renderer::{DockChrome, RuleChrome};
 
@@ -46,10 +49,10 @@ fn shell_config(demo: bool) -> ShellConfig {
                 .to_owned();
     }
 
+    config.help.extend(script_command_help());
     config
-        .help
-        .push("/load <path>    load a Luau script".to_owned());
-    config.completions.push("/load".to_owned());
+        .completions
+        .extend(script_command_names().map(str::to_owned));
     config
 }
 
@@ -131,6 +134,8 @@ mod tests {
                 .iter()
                 .any(|command| command == "/stream")
         );
+        assert!(config.help.iter().any(|line| line.contains("/load")));
+        assert!(config.completions.iter().any(|command| command == "/load"));
     }
 
     #[test]
@@ -144,5 +149,7 @@ mod tests {
                 .iter()
                 .any(|command| command == "/stream")
         );
+        assert!(config.help.iter().any(|line| line.contains("/load")));
+        assert!(config.completions.iter().any(|command| command == "/load"));
     }
 }

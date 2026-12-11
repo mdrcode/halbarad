@@ -11,7 +11,6 @@ pub(super) enum SubmitOutcome {
     None,
     Quit,
     Secret(String),
-    Lines(Vec<String>),
 }
 
 pub(super) fn submit<E>(
@@ -70,7 +69,8 @@ where
         if let Some(prompt) = &prompt {
             state.echo_prompt(prompt)?;
         }
-        return Ok(SubmitOutcome::Lines(vec![String::new()]));
+        state.queue_input(String::new());
+        return Ok(SubmitOutcome::None);
     }
 
     state.input.history.record(&line);
@@ -80,21 +80,14 @@ where
     }
     state.push_text(&input_echo)?;
 
-    let mut submitted = Vec::new();
     for command in split_compound_input(&line, state.compound_delimiter()) {
         for action in engine.apply(EngineEvent::Input(command)) {
-            match action {
-                ShellAction::SubmitInput(text) => submitted.push(text),
-                ShellAction::SubmitSecret => {}
-                other => {
-                    if !state.apply(other)? {
-                        return Ok(SubmitOutcome::Quit);
-                    }
-                }
+            if !state.apply(action)? {
+                return Ok(SubmitOutcome::Quit);
             }
         }
     }
-    Ok(SubmitOutcome::Lines(submitted))
+    Ok(SubmitOutcome::None)
 }
 
 fn combine_prompt_input(prompt: &str, input: &str) -> String {

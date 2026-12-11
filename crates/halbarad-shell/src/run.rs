@@ -165,6 +165,9 @@ where
                 if !dirty {
                     probe.cancel_server_event();
                 }
+                if running {
+                    flush_input(state, connection).await?;
+                }
                 flush_gmcp(state, connection).await?;
             }
             Wake::Connection(None) => running = false,
@@ -177,6 +180,9 @@ where
                     }
                     dirty = true;
                 }
+                if running {
+                    flush_input(state, connection).await?;
+                }
                 flush_gmcp(state, connection).await?;
                 if !running {
                     break;
@@ -186,7 +192,6 @@ where
                 }
             }
             Wake::Input(Some(Ok(event))) => {
-                let mut submitted_lines = Vec::new();
                 let mut submitted_secret = None;
 
                 match event {
@@ -230,20 +235,13 @@ where
                                     running = false;
                                 }
                                 InputOutcome::Submit => match submit(state, engine)? {
-                                    SubmitOutcome::None => probe.cancel_submit(),
+                                    SubmitOutcome::None => {}
                                     SubmitOutcome::Quit => {
                                         probe.cancel_submit();
                                         running = false;
                                     }
                                     SubmitOutcome::Secret(secret) => {
                                         submitted_secret = Some(secret);
-                                    }
-                                    SubmitOutcome::Lines(lines) => {
-                                        if lines.is_empty() {
-                                            probe.cancel_submit();
-                                        } else {
-                                            submitted_lines.extend(lines);
-                                        }
                                     }
                                 },
                             }
@@ -271,20 +269,16 @@ where
                     break;
                 }
                 let secret_input = submitted_secret.is_some();
-                let line_count = submitted_lines.len();
-                let sent_any = secret_input || line_count > 0;
                 if let Some(mut secret) = submitted_secret {
                     let result = connection.send_secret(&secret).await;
                     secret.zeroize();
                     result?;
                 }
-                for mut line in submitted_lines {
-                    let result = connection.send_line(&line).await;
-                    line.zeroize();
-                    result?;
-                }
-                if sent_any {
+                let line_count = flush_input(state, connection).await?;
+                if secret_input || line_count > 0 {
                     probe.finish_submit(line_count, secret_input);
+                } else {
+                    probe.cancel_submit();
                 }
                 flush_gmcp(state, connection).await?;
             }
@@ -294,6 +288,21 @@ where
     }
 
     Ok(())
+}
+
+async fn flush_input<C>(state: &mut ShellState, connection: &mut C) -> Result<usize, Box<dyn Error>>
+where
+    C: MudConnection<Event = ConnectionEvent>,
+    C::Error: Error + 'static,
+{
+    let lines = state.take_input();
+    let count = lines.len();
+    for mut line in lines {
+        let result = connection.send_line(&line).await;
+        line.zeroize();
+        result?;
+    }
+    Ok(count)
 }
 
 async fn flush_gmcp<C>(state: &mut ShellState, connection: &mut C) -> Result<(), Box<dyn Error>>

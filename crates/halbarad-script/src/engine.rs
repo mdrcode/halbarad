@@ -1,13 +1,13 @@
 use halbarad_connection::ConnectionEvent;
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction, StatusEvent};
 
-use crate::{OutputId, ScriptAction, ScriptEvent, ScriptHost};
+use crate::command::ScriptCommand;
+use crate::{ScriptAction, ScriptEvent, ScriptHost};
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
 pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
-    next_output_id: u64,
 }
 
 impl<E> ScriptedEngine<E> {
@@ -15,7 +15,6 @@ impl<E> ScriptedEngine<E> {
         Ok(Self {
             engine,
             host: ScriptHost::new()?,
-            next_output_id: 0,
         })
     }
 
@@ -35,37 +34,13 @@ impl<E> ScriptedEngine<E> {
         &mut self.engine
     }
 
-    fn next_output_id(&mut self) -> OutputId {
-        self.next_output_id = self.next_output_id.saturating_add(1);
-        OutputId(self.next_output_id)
-    }
-
-    fn script_event(&mut self, event: &EngineEvent) -> Option<ScriptEvent> {
+    fn script_event(&self, event: &EngineEvent) -> Option<ScriptEvent> {
         match event {
             EngineEvent::Connection(event) => match event {
-                ConnectionEvent::Line(text) => {
-                    let id = self.next_output_id();
-                    Some(ScriptEvent::Line {
-                        id,
-                        raw: text.clone(),
-                        plain: text.clone(),
-                    })
-                }
-                ConnectionEvent::ServerLine(line) => {
-                    let id = self.next_output_id();
-                    Some(ScriptEvent::Line {
-                        id,
-                        raw: line.text.clone(),
-                        plain: line.text.clone(),
-                    })
-                }
+                ConnectionEvent::Line(text) => Some(ScriptEvent::Line(text.clone())),
+                ConnectionEvent::ServerLine(line) => Some(ScriptEvent::Line(line.text.clone())),
                 ConnectionEvent::ServerPrompt(prompt) => {
-                    let id = self.next_output_id();
-                    Some(ScriptEvent::Prompt {
-                        id,
-                        raw: prompt.text.clone(),
-                        plain: prompt.text.clone(),
-                    })
+                    Some(ScriptEvent::Prompt(prompt.text.clone()))
                 }
                 ConnectionEvent::Subnegotiation { option, payload }
                     if *option == halbarad_connection::telnet::TelnetOption::Gmcp =>
@@ -102,7 +77,8 @@ where
                 return actions;
             }
             if let Some(actions) = self.host.on_input(line) {
-                return actions.into_iter().filter_map(map_action).collect();
+                // An alias callback cannot recursively expand aliases.
+                return self.resolve_script_actions(actions, false);
             }
         }
 
@@ -113,21 +89,17 @@ where
             .unwrap_or_default();
 
         let mut actions = self.engine.apply(event);
-        actions.extend(script_actions.into_iter().filter_map(map_action));
+        actions.extend(self.resolve_script_actions(script_actions, true));
         actions
     }
 }
 
 impl<E> ScriptedEngine<E> {
     fn script_command(&mut self, line: &str) -> Option<Vec<ShellAction>> {
-        let rest = line.strip_prefix("/load")?;
-        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-            return None;
-        }
-        let path = rest.trim();
+        let (ScriptCommand::Load, path) = ScriptCommand::parse(line)?;
         if path.is_empty() {
             return Some(vec![ShellAction::Status(StatusEvent::Text(
-                "usage: /load <path>".to_owned(),
+                ScriptCommand::Load.usage(),
             ))]);
         }
         Some(match self.host.load(path) {
@@ -139,18 +111,33 @@ impl<E> ScriptedEngine<E> {
             )))],
         })
     }
-}
 
-fn map_action(action: ScriptAction) -> Option<ShellAction> {
-    match action {
-        ScriptAction::Print(text) => Some(ShellAction::Print(text)),
-        ScriptAction::SendInput(text) | ScriptAction::InjectInput(text) => {
-            Some(ShellAction::SubmitInput(text))
+    fn resolve_script_actions(
+        &mut self,
+        actions: Vec<ScriptAction>,
+        allow_inject: bool,
+    ) -> Vec<ShellAction> {
+        let mut resolved = Vec::with_capacity(actions.len());
+        for action in actions {
+            match action {
+                ScriptAction::InjectInput(text) => {
+                    if !allow_inject {
+                        tracing::warn!(text = %text, "recursive inject ignored");
+                        continue;
+                    }
+                    match self.host.on_input(&text) {
+                        Some(actions) => {
+                            resolved.extend(self.resolve_script_actions(actions, false))
+                        }
+                        None => resolved.push(ShellAction::SubmitInput(text)),
+                    }
+                }
+                ScriptAction::Print(text) => resolved.push(ShellAction::Print(text)),
+                ScriptAction::SendInput(text) => resolved.push(ShellAction::SubmitInput(text)),
+                ScriptAction::SendGmcp(text) => resolved.push(ShellAction::SendGmcp(text)),
+            }
         }
-        ScriptAction::SendGmcp(text) => Some(ShellAction::SendGmcp(text)),
-        ScriptAction::Error(message) => Some(ShellAction::Status(StatusEvent::Text(message))),
-        // Output rewriting needs an engine-output identity that does not exist yet.
-        ScriptAction::Suppress(_) | ScriptAction::Replace { .. } => None,
+        resolved
     }
 }
 
@@ -219,6 +206,82 @@ mod tests {
 
         let actions = engine.apply(EngineEvent::Input("look".to_owned()));
         assert_eq!(actions, [ShellAction::Print("alias".to_owned())]);
+    }
+
+    #[test]
+    fn send_bypasses_aliases() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "test.luau",
+                r#"
+                    trigger_literal("go", function() send("look") end)
+                    alias_literal("look", function() echo("alias") end)
+                "#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "go".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::SubmitInput("look".to_owned())));
+        assert!(!actions.contains(&ShellAction::Print("alias".to_owned())));
+    }
+
+    #[test]
+    fn inject_runs_one_alias_pass() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "test.luau",
+                r#"
+                    trigger_literal("go", function() inject("look") end)
+                    alias_literal("look", function() echo("alias") end)
+                "#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "go".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::Print("alias".to_owned())));
+        assert!(!actions.contains(&ShellAction::SubmitInput("look".to_owned())));
+    }
+
+    #[test]
+    fn inject_without_alias_submits_input() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "test.luau",
+                r#"trigger_literal("go", function() inject("north") end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "go".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::SubmitInput("north".to_owned())));
+    }
+
+    #[test]
+    fn alias_cannot_recursively_inject() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "test.luau",
+                r#"
+                    alias_literal("go", function() inject("look") end)
+                    alias_literal("look", function() echo("nested") end)
+                "#,
+            )
+            .unwrap();
+
+        assert!(engine.apply(EngineEvent::Input("go".to_owned())).is_empty());
     }
 
     #[test]
