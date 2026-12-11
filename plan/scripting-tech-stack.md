@@ -38,8 +38,9 @@ or become explicit manual fixups.
 
 - **Use `mlua` as the Lua binding layer unless the benchmark disproves it.**
   It is the only mature binding that covers PUC Lua 5.1-5.5, LuaJIT, and Luau
-  behind one API, with vendoring, async, `Send`/`Sync`, memory limits, hooks,
-  and Luau sandbox/interrupt support. `rlua` is deprecated.
+  behind one API, with async, `Send`/`Sync`, memory limits, hooks, and Luau
+  sandbox/interrupt support. PUC Lua/LuaJIT can be vendored; Luau is
+  auto-vendored and requires a C++ toolchain. `rlua` is deprecated.
 - **Make Luau the only v1 runtime.** It is fast, sandbox-oriented, gradually
   typed, and close enough to Lua 5.1 that future translation is practical. PUC
   Lua, LuaJIT, and portability tests are deferred out of v1.
@@ -196,7 +197,7 @@ Weaknesses:
 - Not exact Lua 5.1: translated Mudlet scripts will hit missing libraries and
   semantics. `getfenv`/`setfenv` exist but deoptimize and complicate isolation.
 - No `__gc`, no tail calls, no integer subtype; some scripts need rewrites.
-- C++ build; optional JIT has platform limits.
+- C++ build (auto-vendored by `mlua`); optional JIT has platform limits.
 - Luau's type system is optional but its API/tooling assumptions differ from
   plain Lua.
 
@@ -213,8 +214,9 @@ Relevant capabilities:
 
 - Feature flags for `lua51`, `lua54`, `lua55`, `luajit`, `luajit52`, `luau`,
   `luau-jit`, `vendored`, `async`, `send`, `serde`, and `macros`.
-- Vendored Lua/LuaJIT builds; WASM support for Lua 5.1-5.5 and Luau (not LuaJIT
-  or Luau JIT).
+- `luau` auto-vendors Luau from `luau0-src`; building it requires a C++
+  compiler. `vendored` only selects `lua-src`/`luajit-src` for PUC Lua/LuaJIT.
+- WASM support for Lua 5.1-5.5 and Luau (not LuaJIT or Luau JIT).
 - Async/await via Lua coroutines; any executor, including Tokio.
 - `Lua: Send + Sync` with the `send` feature, at the cost of stricter bounds.
 - `Lua::new_with(StdLib, LuaOptions)` for library selection.
@@ -232,11 +234,14 @@ way.
 
 BlightMud is a useful existence proof: a Rust terminal MUD client uses
 `mlua` 0.12 with Lua 5.4, `send`, `vendored`, and `macros`, and ships a real
-scripting API on top. It also uses `Lua::unsafe_new()` and a permissive trust
-model; that is a warning about defaults, not a reason to avoid `mlua`.
+scripting API on top. This is PUC Lua (C), not Luau. It also uses
+`Lua::unsafe_new()` and a permissive trust model; that is a warning about
+defaults, not a reason to avoid `mlua`.
 
 Verdict: **use it**. The only credible alternative is the standalone `luau`
-crate, which is much less mature and covers only Luau.
+crate: a pure-Rust Luau implementation that upstream marks highly experimental,
+compatibility-incomplete, and not production-ready. It removes the C++ build
+but adds semantic risk.
 
 ### `rlua` and older Lua bindings
 
@@ -245,9 +250,11 @@ crate, which is much less mature and covers only Luau.
 - `lua` (the `rust-lua53` binding) is from 2017 and not a serious candidate.
 - `lua-sys`, `lua51-sys`, and `luajit-sys` are raw/old FFI crates. Use `mlua`
   rather than assembling a binding layer from these.
-- `luau` (standalone crate) is an embedding API for Luau, but `mlua` has broader
-  coverage, vendoring, and a larger user base. Keep it as a fallback if `mlua`'s
-  Luau API is insufficient.
+- `luau` (standalone crate) is now a pure-Rust Luau implementation, but
+  upstream marks it highly experimental and compatibility-incomplete. `mlua`
+  has broader coverage, a production path, and a larger user base. Keep `luau`
+  as a fallback if the C++ build becomes unacceptable or `mlua`'s Luau API is
+  insufficient.
 
 ### Pure-Rust Lua VMs
 
@@ -690,10 +697,9 @@ The runtime decision should be made by a harness, not by this document.
 4. 100k alias matches with captures.
 5. 1M Lua table/closure operations.
 6. 1M Rust-to-Lua and Lua-to-Rust calls.
-7. 10k UI model updates.
-8. 1k active timers.
-9. GMCP event storm.
-10. Hot reload of a package with 100 rules and 10 UI widgets.
+7. 1k active timers.
+8. GMCP event storm.
+9. Hot reload of a package with 100 rules and 1k timers.
 
 ### Candidates
 
@@ -723,9 +729,9 @@ no visible frame drop at 10 lines/s, but the benchmark owns the number.
 
 ## Proposed spikes
 
-1. **`spikes/script-runtime`**: one small API (send, echo, trigger, timer, UI
-   label) implemented against Luau, PUC 5.1, and LuaJIT through `mlua`. Same
-   ported script, same measurements.
+1. **`spikes/script-runtime`**: one small API (send, echo, trigger, timer)
+   implemented against Luau, PUC 5.1, and LuaJIT through `mlua`. Same ported
+   script, same measurements.
 2. **`spikes/trigger-engine`**: Rust rule matcher with literal/glob/Rust-regex
    rules, 200k-line benchmark, capture laziness. No prefilter layer in v1.
 3. **`spikes/sandbox`**: malicious scripts (infinite loop, memory growth,
@@ -741,10 +747,11 @@ recommendation. The runtime decision should be recorded as an ADR.
 
 ## Risks
 
-- **C dependency risk**: Luau builds C++; cross-compilation and platform
-  support need CI coverage. v1 deliberately avoids PUC Lua, LuaJIT, PCRE2,
-  Oniguruma, and QuickJS.
-- **Sandbox overconfidence**: a safe binding does not make a C/C++ VM safe
+- **Native build risk**: Luau is C++; `mlua` auto-vendors it via `luau0-src`,
+  so building from source needs a C++ compiler and a target matrix. Prebuilt
+  binaries remove that requirement for end users, not for maintainers/CI. v1
+  deliberately avoids PUC Lua, LuaJIT, PCRE2, Oniguruma, and QuickJS.
+- **Sandbox overconfidence**: a safe binding does not make a native VM safe
   against hostile scripts. Library whitelisting and resource limits are
   mandatory.
 - **Translation drift**: Luau's 5.1 gaps may force more semantic rewrites than
@@ -780,9 +787,10 @@ These are tech-stack-specific; the ecosystem and porting questions remain in
    Default: no. It is future source-dialect context for porting, not a v1
    runtime or testing requirement.
 
-5. **Are we willing to carry C dependencies?**
-   Default: yes for Luau, vendored, with a build matrix. v1 does not add PCRE2,
-   Oniguruma, or QuickJS.
+5. **Are we willing to carry the Luau C++ build dependency?**
+   Default: yes. `mlua`'s `luau` feature auto-vendors Luau, and maintainers/CI
+   need a C++ toolchain and target matrix. `vendored` is not used for Luau; it
+   only applies to PUC Lua/LuaJIT. v1 does not add PCRE2, Oniguruma, or QuickJS.
 
 6. **Is PCRE2 in v1?**
    Default: no. v1 uses Rust `regex` only. PCRE-only patterns become translation

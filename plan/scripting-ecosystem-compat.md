@@ -1,7 +1,7 @@
 # Scripting: Ecosystem Landscape and Porting Strategy
 
-**Status:** research draft; Luau-only, Rust-regex-only v1 proposed; porting,
-package management, and portability tests deferred
+**Status:** research draft; Luau-only, Rust-regex-only v1 proposed; script UI,
+porting, package management, and portability tests deferred
 **Last updated:** 2026-12-11
 **Priority:** P0 language performance and power; P1 mechanical/AI-assisted
 portability
@@ -11,9 +11,10 @@ portability
 
 ## Purpose
 
-Halbarad needs a scripting system that can customize the UI and engine, define
-aliases, macros, triggers, timers, and automation, and eventually support
-AI/ML-driven behavior. This document is landscape research, not a final design.
+Halbarad needs a scripting system that can customize the engine (and later the
+UI), define aliases, macros, triggers, timers, and automation, and eventually
+support AI/ML-driven behavior. This document is landscape research, not a final
+design.
 It answers three questions:
 
 1. What do established MUD clients actually expose to script authors?
@@ -50,7 +51,7 @@ This changes the portability target:
 | Portability | Existing scripts are the ecosystem | Translation coverage, AST/API/event/regex/UI mappings, manual-fixup rate |
 | Safety | Shared packages and server-installed packages are hostile input | capability coverage, sandbox escape surface, resource limits |
 | Operability | Users must debug and reload scripts | stack traces, REPL, hot reload, per-script timing |
-| Build cost | C/C++ runtimes complicate cross-compilation | vendoring, target matrix, binary size |
+| Build cost | Native runtimes complicate cross-compilation; Luau is C++ | C++ toolchain, target matrix, prebuilt binaries, binary size |
 
 P0 is not "the interpreter is fast in a microbenchmark." It is **end-to-end
 line latency under a realistic rule set**, including matching, capture
@@ -128,7 +129,8 @@ MUD client with Lua scripting, GMCP, and a small plugin ecosystem.
 - Rust, GPL-3.0, macOS/Linux native, Windows via WSL. Active as of 2026.
   Treat it as a design reference, not a code source, unless the licenses are
   compatible.
-- **Lua 5.4** via `mlua` 0.12 with `send`, `vendored`, and `macros`.
+- **Lua 5.4** via `mlua` 0.12 with `send`, `vendored`, and `macros`. This is PUC
+  Lua (C), not Luau.
 - Uses `unsafe { Lua::unsafe_new() }`: full Lua standard library, no sandbox.
   Scripts also get `core.exec` (shell execution), filesystem, sockets, and
   plugin git access. The trust model is “scripts are trusted.”
@@ -308,43 +310,54 @@ tolerates it.
 
 ```mermaid
 flowchart LR
-  Wire[Connection] --> Engine[Session engine]
-  Engine --> Rules[Rule matcher: Rust]
-  Rules -->|match only| VM[Script runtime: Luau]
-  VM --> Actions[Script actions]
-  Actions --> Shell[Shell / renderer]
-  Actions --> Engine
-  VM --> UI[Declarative UI model]
-  UI --> Shell
-  Timer[Scheduler] --> VM
-  GMCP[GMCP events] --> Rules
+  Wire[Connection] -->|all decoded server events| Host[ScriptHost]
+  Host -->|match| Rules[Rule matcher: Rust]
+  Host -->|event| Engine[Session engine]
+  Engine -->|engine actions| Host
+  Host -->|filtered / augmented actions| Shell[Shell / renderer]
+  Host -->|inject input| Engine
+  Host -->|send input / GMCP| Shell
+  Shell --> Wire
+  Timer[Scheduler] --> Host
 ```
 
 Proposed crate boundary: `halbarad-script`.
 
-- `ScriptHost`: owns one runtime instance **per `MudEngine`**, not per
+- `ScriptedEngine<E>`: owns one engine and one host, implements `MudEngine`,
+  and drives event dispatch, action rewriting, and outbound routing.
+- `ScriptHost`: owns one runtime instance **per `ScriptedEngine`**, not per
   connection session. A reconnect keeps the same engine and script host; a new
-  engine/MUD gets a new script host. Here “session” means a sustained
-  connection, not the lifetime of the engine.
+  engine/MUD gets a new host. Here “session” means a sustained connection, not
+  the lifetime of the engine.
 - `RuleSet`: compiled triggers, aliases, macros, and timers. Matching is Rust.
-- `ScriptEvent`: typed input to the VM.
-- `ScriptAction`: typed output from the VM.
+- `ScriptEvent`: typed event input; all decoded server output, input,
+  lifecycle, tick, and the engine's typed actions, not only rule matches.
+- `ScriptAction`: typed action/display output; inject/send input, suppress or
+  replace output, GMCP.
+- `OutputId`: stable identity for one server line or prompt; suppression and
+  replacement target it instead of matching text.
 - `ScriptValue`: conversion boundary; avoid `serde_json::Value` on the hot path.
-- `UiModel`: retained widget tree; renderer diffs it.
 
 The existing `MudEngine` event/action port stays the engine boundary. Scripts
 should not call terminal or connection internals directly; they emit actions.
+The host sees every decoded server event, including lines that no rule matches.
+Suppression/replacement is display-only; the engine still processes the
+original prompt/secret/GMCP event. `InjectInput` re-enters the user pipeline;
+`SendInput` is a final outbound line.
 
 ### Hot path
 
 ```text
 server bytes
   -> connection decode
+  -> host receives every server event
   -> engine line/prompt event
   -> rule matcher (literal/glob/regex, multiline state)
   -> only on match: build captures, call script callback
   -> collect actions
-  -> shell applies print/suppress/replace/UI/send
+  -> host rewrites display actions by OutputId
+  -> shell applies print/suppress/replace
+  -> outbound dispatcher sends input/GMCP
 ```
 
 Rules that do not match must not cross into the script runtime. This is the main
@@ -389,15 +402,16 @@ registration order. Suppression and replacement need explicit semantics so two
 packages cannot fight invisibly.
 
 Aliases need the same treatment for input: macro expansion, alias matching,
-capture variables, command rewriting, and a loop/recursion guard. Decide
-whether compound splitting happens before or after macro/alias expansion; the
-current shell splits compound input before engine submission, so scripts will
-need a defined seam there.
+capture variables, command rewriting, and a loop/recursion guard. Compound
+splitting belongs to the shell/composer and happens before macro/alias
+expansion. Alias expansion may emit multiple actions but does not re-enter the
+shell splitter.
 
-### UI model
+### Script UI (post-v1)
 
-Do not expose raw terminal painting as the primary API. Use a retained,
-declarative tree:
+No script-driven UI in v1. Scripts use `echo` and engine-owned GMCP/status.
+When UI returns, do not expose raw terminal painting as the primary API. Use a
+retained, declarative tree:
 
 - `panel`, `text`, `gauge`, `list`, `input`, `overlay`
 - dock slots and main/overlay regions
@@ -413,18 +427,19 @@ for the first release; documented translation gaps are.
 
 ### Engine authority
 
-Scripts need more than observation:
+Scripts need to affect the session, not just display output:
 
-- suppress, replace, or split a server line
+- suppress, replace, or split a server line (display-only, by `OutputId`)
 - rewrite or block an outbound command
-- send a command
-- update UI
+- inject input through the user pipeline, or send a final command
 - schedule timers
 - read/write package state
 - send/receive GMCP
 
 That is a capability surface. Define it explicitly and keep it typed. Do not let
-scripts mutate arbitrary engine internals; emit `ScriptAction`s.
+scripts mutate arbitrary engine internals; emit `ScriptAction`s. `SendInput` and
+`InjectInput` are distinct capabilities, and suppression must not prevent the
+engine from processing the original prompt/secret/GMCP state.
 
 ### Security model
 
@@ -440,7 +455,7 @@ Threat model:
 Minimum controls:
 
 - Capability manifest per package: `fs.read`, `fs.write`, `net`, `process`,
-  `clipboard`, `secrets`, `ui`, `gmcp.send`.
+  `clipboard`, `secrets`, `gmcp.send`. A `ui` capability is post-v1.
 - Default deny for filesystem outside the package/profile directory, process
   execution, arbitrary network, and clipboard.
 - No `loadlib`, `package.loadlib`, FFI, or bytecode loading in the default
@@ -584,9 +599,8 @@ Build a benchmark harness before choosing a VM. Workloads:
 4. 100k alias matches with captures.
 5. 1M Lua table/closure operations.
 6. 1M Rust-to-Lua and Lua-to-Rust calls.
-7. 10k UI model updates.
-8. 1k active timers.
-9. GMCP event storm.
+7. 1k active timers.
+8. GMCP event storm.
 
 Benchmark Luau interpreter vs Luau JIT only. PUC Lua, LuaJIT, and portability
 tests are deferred. Measure p50/p99 latency, throughput, RSS, startup, binary
@@ -621,7 +635,9 @@ Deferred. v1 does not include portability tests or fixture verification.
 
 Deliverable: translation report, not a source-compatibility claim.
 
-### Phase 5: UI model spike
+### Phase 5: UI model spike (post-v1)
+
+Deferred with the rest of script UI.
 
 - Define the retained widget tree and dock/overlay slots.
 - Map labels, miniconsoles, gauges, and a Geyser subset.
@@ -642,9 +658,8 @@ Deliverable: threat model and security test suite.
 
 ### Phase 7: design record
 
-Write the accepted design: runtime, API, event model, rule semantics, UI model,
-package format, porting tiers, and non-goals. Split irreversible choices into
-ADRs.
+Write the accepted design: runtime, API, event model, rule semantics, package
+format, porting tiers, and non-goals. Split irreversible choices into ADRs.
 
 ## Questions for you
 
@@ -720,25 +735,27 @@ patterns become translation diagnostics and manual fixups.
     Default: not initially; capabilities plus limits first. Revisit if the
     threat model demands it.
 
-### Engine and UI
+### Engine and input
 
 15. **How much engine authority do scripts get?**
     Default: suppress/replace lines, rewrite/block outbound input, send commands,
-    update UI, timers, package state, GMCP. No arbitrary engine internals.
+    timers, package state, GMCP. No arbitrary engine internals.
 
-16. **Is the UI API declarative, imperative, or both?**
-    Default: declarative retained model as the native API; porting profiles
-    translate imperative Mudlet/MUSHclient UI calls into it.
+16. **Is script UI in v1?**
+    No. Deferred to v2; scripts use `echo` and engine-owned GMCP/status.
 
 17. **Where do scripts sit relative to compound input and local commands?**
-    Default: define an explicit pipeline; likely macro expansion, alias
-    matching, then compound splitting, then engine/local-command handling. This
-    needs a decision because the current shell splits before engine submission.
+    Default: the shell/composer splits compound input, then the first matching
+    alias runs once, then engine/local-command handling. Recursive alias
+    expansion is not supported. Script `InjectInput` is one command and enters
+    at macro expansion but does not invoke local commands; script `SendInput`
+    bypasses the pipeline. Alias expansion may emit multiple actions but does
+    not re-enter the shell splitter.
 
 18. **Do scripts run per engine or per connection session?**
-    Default: one runtime per `MudEngine`. A reconnect preserves the engine and
-    script host; a new engine/MUD gets a new host. Packages are shared
-    read-only; explicit cross-engine APIs later.
+    Default: one runtime per `ScriptedEngine`/MUD. A reconnect preserves the
+    engine and script host; a new engine/MUD gets a new host. Packages are
+    shared read-only; explicit cross-engine APIs later.
 
 ### Performance and operations
 
@@ -774,8 +791,7 @@ These are not user decisions; they are things the prototype must answer.
 - Can multiline triggers be implemented without per-line allocation?
 - What package capability model is strong enough to be meaningful but simple
   enough for package authors?
-- How do we hot-reload a package without leaking timers, closures, or UI
-  widgets?
+- How do we hot-reload a package without leaking timers or closures?
 - What does a good error look like when a source API cannot be translated: fail
   the package, emit a stub with a diagnostic, or require a manual fixup?
 

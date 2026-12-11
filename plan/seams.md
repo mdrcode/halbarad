@@ -222,7 +222,10 @@ Implemented:
 - `DockChrome` renders a configurable horizontal rule with left/center/right
   labels; the app places the live server prompt on the left.
 - The shell is generic over `MudConnection`/`MudEngine`, with `ShellAction` as
-  the engine-action vocabulary.
+  the engine-action vocabulary. Outbound actions are connection effects:
+  `ShellAction::SubmitInput` and `SendGmcp` must be routed from every engine
+  action batch, not only the user-submit path. `ShellState::apply` should stay
+  display/input state only. This is required before scripting can inject input.
 - `InMemoryConnection` and `DemoEngine` live in `src/demo.rs`; the demo engine
   owns `/stream` and otherwise delegates to `SessionEngine`.
 - The root app supplies `ShellConfig` help/banner text, including `/stream`.
