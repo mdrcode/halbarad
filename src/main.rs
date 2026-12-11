@@ -5,10 +5,7 @@ use halbarad::SessionEngine;
 use halbarad::TelnetConnection;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::replay;
-use halbarad::{
-    MudConnection, ProtocolEmitter, ScriptedEngine, ShellConfig, TerminalShell,
-    script_command_help, script_command_names,
-};
+use halbarad::{MudConnection, ProtocolEmitter, ScriptedEngine, ShellConfig, TerminalShell};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_renderer::{DockChrome, RuleChrome};
 
@@ -49,10 +46,12 @@ fn shell_config(demo: bool) -> ShellConfig {
                 .to_owned();
     }
 
-    config.help.extend(script_command_help());
+    config
+        .help
+        .extend(ScriptedEngine::<DemoEngine>::command_help());
     config
         .completions
-        .extend(script_command_names().map(str::to_owned));
+        .extend(ScriptedEngine::<DemoEngine>::command_names().map(str::to_owned));
     config
 }
 

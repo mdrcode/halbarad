@@ -31,14 +31,14 @@ struct Timer {
 }
 
 /// One Luau VM and its loaded canonical paths.
-pub struct ScriptHost {
+pub(crate) struct ScriptHost {
     lua: Lua,
     state: Rc<RefCell<HostState>>,
     loaded: HashSet<PathBuf>,
 }
 
 impl ScriptHost {
-    pub fn new() -> anyhow::Result<Self> {
+    pub(crate) fn new() -> anyhow::Result<Self> {
         let libs = StdLib::COROUTINE
             | StdLib::TABLE
             | StdLib::STRING
@@ -58,7 +58,7 @@ impl ScriptHost {
     }
 
     /// Load a script file. The same canonical path can only be loaded once.
-    pub fn load(&mut self, path: impl AsRef<Path>) -> anyhow::Result<()> {
+    pub(crate) fn load(&mut self, path: impl AsRef<Path>) -> anyhow::Result<()> {
         let path = path.as_ref();
         let canonical = fs::canonicalize(path)
             .with_context(|| format!("resolve script path {}", path.display()))?;
@@ -70,8 +70,13 @@ impl ScriptHost {
         Ok(())
     }
 
-    /// Load source under a synthetic name. Intended for tests and the REPL.
-    pub fn load_source(&mut self, name: impl Into<String>, source: &str) -> anyhow::Result<()> {
+    /// Load source under a synthetic name. Test-only.
+    #[cfg(test)]
+    pub(crate) fn load_source(
+        &mut self,
+        name: impl Into<String>,
+        source: &str,
+    ) -> anyhow::Result<()> {
         let name = name.into();
         let path = PathBuf::from(&name);
         self.ensure_not_loaded(&path)?;
@@ -81,7 +86,7 @@ impl ScriptHost {
     }
 
     /// Run one event through the host and drain its actions.
-    pub fn on_event(&mut self, event: &ScriptEvent) -> Vec<ScriptAction> {
+    pub(crate) fn on_event(&mut self, event: &ScriptEvent) -> Vec<ScriptAction> {
         self.state.borrow_mut().actions.clear();
         match event {
             ScriptEvent::Line(text) | ScriptEvent::Prompt(text) => self.run_line(text),
@@ -92,7 +97,7 @@ impl ScriptHost {
     }
 
     /// Run the first matching alias. `None` means no alias matched.
-    pub fn on_input(&mut self, line: &str) -> Option<Vec<ScriptAction>> {
+    pub(crate) fn on_input(&mut self, line: &str) -> Option<Vec<ScriptAction>> {
         self.state.borrow_mut().actions.clear();
         let matched = {
             let state = self.state.borrow();

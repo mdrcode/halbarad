@@ -115,7 +115,9 @@ where
 
 A transport-neutral event vocabulary is future work, not a v1 requirement.
 
-Proposed crate: `halbarad-script`.
+Proposed crate: `halbarad-script`. Its public API is `ScriptedEngine`; the host,
+event, and action types stay internal. `/load` command metadata is exposed
+through `ScriptedEngine` for shell help and completion.
 
 - `ScriptHost`: owns one Luau VM per MUD/engine instance in v1; owns all
   triggers, aliases, and timers; tracks loaded canonical paths. Per-package

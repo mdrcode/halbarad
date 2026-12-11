@@ -40,7 +40,7 @@ impl ScriptCommand {
     }
 }
 
-pub fn script_command_help() -> Vec<String> {
+pub(crate) fn script_command_help() -> Vec<String> {
     SCRIPT_COMMANDS
         .iter()
         .map(|spec| {
@@ -54,7 +54,7 @@ pub fn script_command_help() -> Vec<String> {
         .collect()
 }
 
-pub fn script_command_names() -> impl Iterator<Item = &'static str> {
+pub(crate) fn script_command_names() -> impl Iterator<Item = &'static str> {
     SCRIPT_COMMANDS.iter().map(|spec| spec.name)
 }
 

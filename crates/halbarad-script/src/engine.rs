@@ -11,6 +11,14 @@ pub struct ScriptedEngine<E> {
 }
 
 impl<E> ScriptedEngine<E> {
+    pub fn command_help() -> Vec<String> {
+        crate::command::script_command_help()
+    }
+
+    pub fn command_names() -> impl Iterator<Item = &'static str> {
+        crate::command::script_command_names()
+    }
+
     pub fn new(engine: E) -> anyhow::Result<Self> {
         Ok(Self {
             engine,
@@ -18,20 +26,9 @@ impl<E> ScriptedEngine<E> {
         })
     }
 
-    pub fn host(&self) -> &ScriptHost {
-        &self.host
-    }
-
-    pub fn host_mut(&mut self) -> &mut ScriptHost {
+    #[cfg(test)]
+    pub(crate) fn host_mut(&mut self) -> &mut ScriptHost {
         &mut self.host
-    }
-
-    pub fn engine(&self) -> &E {
-        &self.engine
-    }
-
-    pub fn engine_mut(&mut self) -> &mut E {
-        &mut self.engine
     }
 
     fn script_event(&self, event: &EngineEvent) -> Option<ScriptEvent> {
@@ -218,6 +215,23 @@ mod tests {
 
         let actions = engine.apply(EngineEvent::Tick(10));
         assert!(actions.contains(&ShellAction::Print("timer".to_owned())));
+    }
+
+    #[test]
+    fn send_gmcp_actions_are_mapped() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "test.luau",
+                r#"trigger_literal("gmcp", function() send_gmcp("Char.Vitals {}") end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "gmcp".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::SendGmcp("Char.Vitals {}".to_owned())));
     }
 
     #[test]

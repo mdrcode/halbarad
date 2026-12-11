@@ -9,13 +9,12 @@ mod engine;
 mod host;
 mod rule;
 
-pub use command::{script_command_help, script_command_names};
 pub use engine::ScriptedEngine;
-pub use host::ScriptHost;
+pub(crate) use host::ScriptHost;
 
 /// Input to the script host.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ScriptEvent {
+pub(crate) enum ScriptEvent {
     Line(String),
     Prompt(String),
     Tick(u64),
@@ -24,7 +23,7 @@ pub enum ScriptEvent {
 
 /// Output from the script host.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ScriptAction {
+pub(crate) enum ScriptAction {
     Print(String),
     SendInput(String),
     SendGmcp(String),
