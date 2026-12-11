@@ -89,6 +89,22 @@ Unit field: `duration_us`
 and flush. It is a diagnostic breakdown; `server_event_to_render` is the
 client-side end-to-end value.
 
+Metric nesting:
+
+- `server_event_to_render` includes the `frame_render` interval for the frame
+  caused by that server event, plus preceding event handling and scheduling.
+- `frame_render` can occur without a server event, so its `n` is usually
+  larger.
+- `submit_to_send` ends when outgoing sends complete. It does not include the
+  following frame render or the later server response.
+- The metrics are not additive.
+
+```text
+submit_to_send:          [submit key] ───────────────► [sends complete]
+frame_render:                                            [dirty frame] ─► [flush]
+server_event_to_render:  [server event] ──────────────────────────────► [flush]
+```
+
 ```text
 metric="submit_to_send" duration_us=... lines=... secret=...
 metric="server_event_to_render" duration_us=... event_kind="prompt"|"line"|"raw_line"
