@@ -2,7 +2,6 @@
 //!
 //! ```sh
 //! cargo bench -p halbarad-script --bench scripting
-//! cargo bench -p halbarad-script --features luau-jit --bench scripting
 //! ```
 
 use std::hint::black_box;
@@ -86,13 +85,6 @@ fn measure(name: &str, source: &str, lines: &[String], warmup: usize) {
 }
 
 fn main() {
-    let backend = if cfg!(feature = "luau-jit") {
-        "luau-jit"
-    } else {
-        "luau-interpreter"
-    };
-    println!("backend={backend}");
-
     let matcher_lines = (0..MATCHER_LINES)
         .map(|index| format!("A dark forest path {index} with moss and stone."))
         .collect::<Vec<_>>();

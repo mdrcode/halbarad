@@ -177,8 +177,9 @@ flushes it after the event.
 - v1 callbacks are synchronous and timers are tick-driven. Do not enable
   `mlua`'s `send`; the host stays `!Send` with the current-thread shell. Async
   host APIs are a later addition through a queue/poll seam.
-- Start interpreter-first. Luau JIT is an open performance decision, not a v1
-  requirement.
+- Use the Luau interpreter only. JIT was benchmarked and dropped: it showed no
+  benefit for matcher or callback-bound work and only ~4% on a synthetic
+  compute callback.
 - No PUC Lua, LuaJIT, pure-Rust Lua VM, Rhai, Rune, JS, Python, or WASM in v1.
 
 ## Script API
@@ -338,7 +339,7 @@ capability design.
 
 v1:
 
-- Luau interpreter vs JIT benchmark.
+- Luau interpreter benchmark. JIT comparison completed; JIT dropped.
 - 200k-line matcher benchmark with literal/glob/regex rules.
 - Cross-boundary benchmark for trigger callbacks with captures.
 - Sandbox tests: infinite loop, memory growth, filesystem read, process spawn,
@@ -380,7 +381,6 @@ Not v1:
 
 ## Open decisions
 
-- Luau interpreter vs JIT default.
 - Exact script API names and event payloads.
 - Whether scripts receive raw `ConnectionEvent` or a neutral `ServerEvent`.
 - Resource-limit numbers; limit violations are callback errors unless the VM is
