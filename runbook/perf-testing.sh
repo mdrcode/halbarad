@@ -43,10 +43,10 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_protocol_event_ov
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^protocol_event_/p'
 
-echo "== frame load ($PROFILE) =="
-cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_frame_timing_under_diagnostics_load \
+echo "== server flood ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_keypress_to_render_under_server_flood \
     -- --ignored --nocapture 2>&1 \
-    | sed -n '/^pty_frame_timing_/p'
+    | sed -n '/^pty_keypress_to_render_load_/p'
 
 echo "== trace ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_trace_latency \

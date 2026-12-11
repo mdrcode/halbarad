@@ -157,8 +157,8 @@ fn measures_keypress_to_render_timing() -> termlens::Result<()> {
 
 #[test]
 #[serial]
-#[ignore = "manual diagnostics frame timing measurement"]
-fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
+#[ignore = "manual keypress latency under server flood measurement"]
+fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::path::PathBuf;
@@ -256,7 +256,7 @@ fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
             samples[rank.min(n - 1)]
         };
         println!(
-            "pty_frame_timing_{name}: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
+            "pty_keypress_to_render_load_{name}: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
             percentile(0.50).as_micros(),
             percentile(0.95).as_micros(),
             percentile(0.99).as_micros(),

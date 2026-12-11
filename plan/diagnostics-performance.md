@@ -52,16 +52,17 @@ Protocol event overhead:
 cargo test --release --test perf measures_protocol_event_overhead -- --ignored --nocapture
 ```
 
-Frame timing under diagnostics load:
+Keypress latency under server flood:
 
 ```bash
 HALBARAD_PERF_SAMPLES=30000 \
-  cargo test --release --test perf measures_frame_timing_under_diagnostics_load \
+  cargo test --release --test perf measures_keypress_to_render_under_server_flood \
   -- --ignored --nocapture
 ```
 
-This separate test reports `pty_frame_timing_diagnostics_on` and
-`pty_frame_timing_diagnostics_off`; it is not a `halbarad::latency` trace metric.
+This separate test reports `pty_keypress_to_render_load_diagnostics_on` and
+`pty_keypress_to_render_load_diagnostics_off`; it is not a `halbarad::latency`
+trace metric.
 
 ## Writer throughput
 
@@ -92,7 +93,7 @@ Protocol-event-only benchmark: 100,000 events, no database.
 The remaining allocations are payload ownership and the structured frame list,
 not JSON or preview formatting.
 
-## Frame timing under diagnostics load
+## Keypress latency under server flood
 
 Synthetic server floods lines every 1 ms while the PTY benchmark measures
 keypress-to-render.
@@ -112,7 +113,7 @@ watch.
 
 ## Remaining watch items
 
-- Frame-time tail under sustained diagnostics load.
+- Keypress tail under sustained server flood.
 - Periodic retention; completed-session prune currently runs once, 30 seconds after startup.
 - Worker exits after draining when the last handle is dropped; explicit
   `shutdown` still closes open sessions and waits for the queue.
