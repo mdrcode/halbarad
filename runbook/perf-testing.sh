@@ -31,7 +31,7 @@ cargo build ${CARGO_FLAGS:+"$CARGO_FLAGS"} --quiet
 echo "== synthetic ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_keypress_to_render_timing \
     -- --ignored --nocapture 2>&1 \
-    | sed -n '/^keypress_to_render:/p'
+    | sed -n '/^pty_keypress_to_render:/p'
 
 echo "== diagnostics ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_diagnostics_throughput \
@@ -46,7 +46,7 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_protocol_event_ov
 echo "== frame load ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_frame_timing_under_diagnostics_load \
     -- --ignored --nocapture 2>&1 \
-    | sed -n '/^frame_timing_/p'
+    | sed -n '/^pty_frame_timing_/p'
 
 echo "== trace ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_trace_latency \

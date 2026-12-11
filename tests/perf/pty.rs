@@ -143,7 +143,7 @@ fn measures_keypress_to_render_timing() -> termlens::Result<()> {
     };
     let micros = |duration: Duration| duration.as_micros();
     println!(
-        "keypress_to_render: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
+        "pty_keypress_to_render: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
         micros(percentile(0.50)),
         micros(percentile(0.95)),
         micros(percentile(0.99)),
@@ -256,7 +256,7 @@ fn measures_frame_timing_under_diagnostics_load() -> termlens::Result<()> {
             samples[rank.min(n - 1)]
         };
         println!(
-            "frame_timing_{name}: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
+            "pty_frame_timing_{name}: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
             percentile(0.50).as_micros(),
             percentile(0.95).as_micros(),
             percentile(0.99).as_micros(),

@@ -60,8 +60,8 @@ HALBARAD_PERF_SAMPLES=30000 \
   -- --ignored --nocapture
 ```
 
-This separate test reports `frame_timing_diagnostics_on` and
-`frame_timing_diagnostics_off`; it is not a `halbarad::latency` trace metric.
+This separate test reports `pty_frame_timing_diagnostics_on` and
+`pty_frame_timing_diagnostics_off`; it is not a `halbarad::latency` trace metric.
 
 ## Writer throughput
 
@@ -105,7 +105,7 @@ keypress-to-render.
 A later all-perf run measured diagnostics on at p50 184 µs / p99 468 µs and
 off at p50 190 µs / p99 371 µs. The synthetic flood is noisy.
 
-`keypress_to_render` includes PTY input delivery, the shell loop, rendering,
+`pty_keypress_to_render` includes PTY input delivery, the shell loop, rendering,
 terminal-emulator observation, and diagnostics. It is not diagnostics overhead.
 Diagnostics enqueue itself is roughly 100 ns/event. The tail is the part to
 watch.

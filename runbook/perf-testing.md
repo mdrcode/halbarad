@@ -8,7 +8,7 @@
 Repeatable latency and overhead measurements for the interactive shell. UI
 latency has two layers:
 
-1. A PTY synthetic benchmark for `keypress_to_render`.
+1. A PTY synthetic benchmark for `pty_keypress_to_render`.
 2. Trace metrics from the automated demo shell, or manually from a real MUD, for
    `shell_submit_to_send`, `shell_frame_render`, and
    `shell_server_event_to_render`.
@@ -50,7 +50,7 @@ HALBARAD_PERF_SAMPLES=30000 \
   -- --ignored --nocapture
 ```
 
-It reports `keypress_to_render` with `p50_duration_us`, `p95_duration_us`,
+It reports `pty_keypress_to_render` with `p50_duration_us`, `p95_duration_us`,
 `p99_duration_us`, and `max_duration_us`. This includes PTY input delivery, the
 shell event loop, frame render, and terminal-emulator observation. It is not an
 app-only render measurement; compare numbers only within the same build profile.
@@ -75,8 +75,8 @@ HALBARAD_PERF_SAMPLES=30000 \
   -- --ignored --nocapture
 ```
 
-This separate test reports `frame_timing_diagnostics_on` and
-`frame_timing_diagnostics_off`. It is a diagnostics-load test, not a
+This separate test reports `pty_frame_timing_diagnostics_on` and
+`pty_frame_timing_diagnostics_off`. It is a diagnostics-load test, not a
 `halbarad::latency` trace metric.
 
 ## Trace metrics
@@ -171,7 +171,7 @@ Latest run (2026-12-11), default sample count:
 
 | Metric | n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release p50 | Release p95 | Release p99 | Release max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `keypress_to_render` | 30 | 3064 | 4162 | 8382 | 8382 | 350 | 585 | 840 | 840 |
+| `pty_keypress_to_render` | 30 | 3064 | 4162 | 8382 | 8382 | 350 | 585 | 840 | 840 |
 | `shell_frame_render` | 126 | 1487 | 3224 | 3738 | 4065 | 70 | 264 | 290 | 309 |
 | `shell_server_event_to_render:raw_line` | 30 | 3164 | 6437 | 6473 | 6473 | 158 | 367 | 556 | 556 |
 | `shell_submit_to_send` | 30 | 309 | 3577 | 4522 | 4522 | 149 | 260 | 319 | 319 |
