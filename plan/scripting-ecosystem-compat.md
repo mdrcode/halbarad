@@ -315,7 +315,6 @@ flowchart LR
   Host -->|event| Engine[Session engine]
   Engine -->|engine actions| Host
   Host -->|filtered / augmented actions| Shell[Shell / renderer]
-  Host -->|inject input| Engine
   Host -->|send input / GMCP| Shell
   Shell --> Wire
   Timer[Scheduler] --> Host
@@ -332,13 +331,12 @@ Proposed crate boundary: `halbarad-script`.
 - `ScriptHost`: owns all triggers, aliases, and timers and tracks loaded
   canonical paths. Matching is Rust.
 - `ScriptEvent`: server lines, prompts, GMCP module plus raw payload, and ticks.
-- `ScriptAction`: print, send input, inject input, and send GMCP.
+- `ScriptAction`: print, send input, and send GMCP.
 
 The existing `MudEngine` event/action port stays the engine boundary. Scripts
 should not call terminal or connection internals directly; they emit actions.
 The host sees every decoded server event, including lines that no rule matches.
-`InjectInput` runs one alias pass and then submits directly; `SendInput` is a
-final outbound line.
+`SendInput` is a final outbound line.
 
 ### Hot path
 
@@ -419,14 +417,14 @@ for the first release; documented translation gaps are.
 Scripts need to affect the session, not just display output:
 
 - rewrite or block an outbound command
-- inject input through one alias pass, or send a final command
+- send a final command
 - schedule timers
 - read/write package state
 - send/receive GMCP
 
 That is a capability surface. Define it explicitly and keep it typed. Do not let
-scripts mutate arbitrary engine internals; emit `ScriptAction`s. `SendInput` and
-`InjectInput` are distinct capabilities.
+scripts mutate arbitrary engine internals; emit `ScriptAction`s. `SendInput` is
+the script-origin outbound path.
 
 ### Security model
 
@@ -734,10 +732,9 @@ patterns become translation diagnostics and manual fixups.
 17. **Where do scripts sit relative to compound input and local commands?**
     Default: the shell/composer splits compound input, then the first matching
     alias runs once, then engine/local-command handling. Recursive alias
-    expansion is not supported. Script `InjectInput` runs one alias pass and
-    then submits directly; it does not invoke local commands. Script
-    `SendInput` bypasses the pipeline. Alias expansion may emit multiple
-    actions but does not re-enter the shell splitter.
+    expansion is not supported. Script `SendInput` bypasses the pipeline.
+    Alias expansion may emit multiple actions but does not re-enter the shell
+    splitter.
 
 18. **Do scripts run per engine or per connection session?**
     Default: one runtime per `ScriptedEngine`/MUD. A reconnect preserves the

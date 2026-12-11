@@ -15,7 +15,7 @@ Halbarad v1 scripting is:
 - **one `ScriptHost` per `ScriptedEngine`/MUD**
 - **one Luau VM per `ScriptHost`** in v1; per-package isolation is deferred
 - **two-way engine/script composition**: the host sees all server output and
-  returns typed actions, including injected input
+  returns typed actions, including outbound commands
 - **compound input split by the shell/composer**, not the script host
 - **synchronous script callbacks** with tick-driven timers; no `mlua` `send`
   in v1
@@ -53,6 +53,7 @@ post-v1 workstream.
 - package management: manifest, dependencies, install/update/remove
 - automatic script discovery, filesystem watcher, or startup script directory
 - script replacement, hot reload, or unload
+- script-origin alias expansion or injection
 - output suppression/replacement and stable output identities
 - portability tests, fixture verification, or PUC Lua differential tests
 - matcher prefilters, `aho-corasick`, `memchr` layer, or multi-pattern engine
@@ -71,7 +72,6 @@ flowchart LR
   Host -->|same event| Engine[SessionEngine]
   Engine -->|engine actions| Host
   Host -->|filtered / augmented ShellActions| Shell[Shell / renderer]
-  Host -->|inject input| Engine
   Host -->|send input / GMCP| Shell
   Shell --> Wire
   Timer[Scheduler] --> Host
@@ -83,9 +83,8 @@ The host has two primary message types:
   raw payload, and ticks. Raw Telnet bytes and connection lifecycle events are
   not exposed in v1.
 - **`ScriptAction`**: the host returns typed actions to the composition.
-  `InjectInput` runs one alias pass and then submits directly, `SendInput`
-  sends a final line, and `SendGmcp` sends a package message. The host never
-  owns the connection or writes terminal internals.
+  `SendInput` sends a final line and `SendGmcp` sends a package message. The
+  host never owns the connection or writes terminal internals.
 
 `ScriptedEngine<E>` is the composition type. It owns one `E` and one
 `ScriptHost`, and implements `MudEngine`. The engine does not own the host and
@@ -124,7 +123,7 @@ Proposed crate: `halbarad-script`.
 - `ScriptedEngine<E>`: owns the engine and host; drives event dispatch and
   action routing.
 - `ScriptEvent`: server lines, prompts, GMCP module plus raw payload, and ticks.
-- `ScriptAction`: print, send input, inject input, and send GMCP.
+- `ScriptAction`: print, send input, and send GMCP.
 
 Scripts emit actions; they do not mutate terminal or connection internals
 directly.
@@ -138,14 +137,8 @@ For each event, `ScriptedEngine` runs:
 3. host script actions are appended;
 4. outbound actions are drained and routed.
 
-`InjectInput` is not the same as `SendInput`:
-
-- `SendInput(text)` is a final outbound line. It bypasses aliases and local
-  commands.
-- `InjectInput(text)` runs one alias pass. If no alias consumes it, the text is
-  submitted directly as a final outbound line. It does not re-enter shell
-  compound splitting or local commands. An alias callback cannot recursively
-  inject. Script-origin input is not locally echoed by default.
+`SendInput(text)` is a final outbound line. It bypasses aliases and local
+commands. Script-origin input is not locally echoed by default.
 
 **Action-routing invariant:** every action batch, from connection events,
 ticks, user input, or scripts, goes through one outbound dispatcher.
@@ -191,7 +184,6 @@ flushes it after the event.
 v1 host surface:
 
 - `send` (final outbound line)
-- `inject` (one alias pass, then final outbound line)
 - `echo` / output
 - `send_gmcp`
 - `trigger` / `alias` / `timer` registration
@@ -242,11 +234,9 @@ user input
 ```
 
 Compound splitting belongs to the shell/composer, not the script host.
-`InjectInput` is one command and enters at alias matching; `SendInput` skips
-the pipeline. The first matching alias wins; there is one pass and no recursive
-alias expansion. `InjectInput` does not invoke local commands. Alias expansion
-may produce multiple outbound commands as multiple actions; it must not
-re-enter the shell splitter.
+`SendInput` skips the pipeline. The first matching alias wins; there is one pass
+and no recursive alias expansion. Alias expansion may produce multiple outbound
+commands as multiple actions; it must not re-enter the shell splitter.
 
 Aliases need capture variables and command rewriting. Recursive alias expansion
 is not supported in v1. There is no separate macro layer; simple text
@@ -354,8 +344,7 @@ v1:
 - Trigger on a server line emits input that reaches the connection.
 - All enabled triggers run on one line in registration order.
 - The first matching alias wins; recursive alias expansion does not occur.
-- Script-injected input runs one alias pass and does not invoke local commands.
-- `SendInput` bypasses aliases; `InjectInput` runs one alias pass.
+- `SendInput` bypasses aliases.
 - Script `echo` does not feed triggers; a trigger registered during a line
   starts on the next line.
 - GMCP is delivered as module plus raw payload.

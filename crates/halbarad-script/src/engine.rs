@@ -77,8 +77,7 @@ where
                 return actions;
             }
             if let Some(actions) = self.host.on_input(line) {
-                // An alias callback cannot recursively expand aliases.
-                return self.resolve_script_actions(actions, false);
+                return actions.into_iter().map(map_action).collect();
             }
         }
 
@@ -89,7 +88,7 @@ where
             .unwrap_or_default();
 
         let mut actions = self.engine.apply(event);
-        actions.extend(self.resolve_script_actions(script_actions, true));
+        actions.extend(script_actions.into_iter().map(map_action));
         actions
     }
 }
@@ -111,33 +110,13 @@ impl<E> ScriptedEngine<E> {
             )))],
         })
     }
+}
 
-    fn resolve_script_actions(
-        &mut self,
-        actions: Vec<ScriptAction>,
-        allow_inject: bool,
-    ) -> Vec<ShellAction> {
-        let mut resolved = Vec::with_capacity(actions.len());
-        for action in actions {
-            match action {
-                ScriptAction::InjectInput(text) => {
-                    if !allow_inject {
-                        tracing::warn!(text = %text, "recursive inject ignored");
-                        continue;
-                    }
-                    match self.host.on_input(&text) {
-                        Some(actions) => {
-                            resolved.extend(self.resolve_script_actions(actions, false))
-                        }
-                        None => resolved.push(ShellAction::SubmitInput(text)),
-                    }
-                }
-                ScriptAction::Print(text) => resolved.push(ShellAction::Print(text)),
-                ScriptAction::SendInput(text) => resolved.push(ShellAction::SubmitInput(text)),
-                ScriptAction::SendGmcp(text) => resolved.push(ShellAction::SendGmcp(text)),
-            }
-        }
-        resolved
+fn map_action(action: ScriptAction) -> ShellAction {
+    match action {
+        ScriptAction::Print(text) => ShellAction::Print(text),
+        ScriptAction::SendInput(text) => ShellAction::SubmitInput(text),
+        ScriptAction::SendGmcp(text) => ShellAction::SendGmcp(text),
     }
 }
 
@@ -227,61 +206,6 @@ mod tests {
         )));
         assert!(actions.contains(&ShellAction::SubmitInput("look".to_owned())));
         assert!(!actions.contains(&ShellAction::Print("alias".to_owned())));
-    }
-
-    #[test]
-    fn inject_runs_one_alias_pass() {
-        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
-        engine
-            .host_mut()
-            .load_source(
-                "test.luau",
-                r#"
-                    trigger_literal("go", function() inject("look") end)
-                    alias_literal("look", function() echo("alias") end)
-                "#,
-            )
-            .unwrap();
-
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "go".to_owned(),
-        )));
-        assert!(actions.contains(&ShellAction::Print("alias".to_owned())));
-        assert!(!actions.contains(&ShellAction::SubmitInput("look".to_owned())));
-    }
-
-    #[test]
-    fn inject_without_alias_submits_input() {
-        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
-        engine
-            .host_mut()
-            .load_source(
-                "test.luau",
-                r#"trigger_literal("go", function() inject("north") end)"#,
-            )
-            .unwrap();
-
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "go".to_owned(),
-        )));
-        assert!(actions.contains(&ShellAction::SubmitInput("north".to_owned())));
-    }
-
-    #[test]
-    fn alias_cannot_recursively_inject() {
-        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
-        engine
-            .host_mut()
-            .load_source(
-                "test.luau",
-                r#"
-                    alias_literal("go", function() inject("look") end)
-                    alias_literal("look", function() echo("nested") end)
-                "#,
-            )
-            .unwrap();
-
-        assert!(engine.apply(EngineEvent::Input("go".to_owned())).is_empty());
     }
 
     #[test]

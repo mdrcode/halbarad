@@ -73,7 +73,7 @@ Bias to the simplest deterministic behavior:
 
 1. **Rule order:** registration order across all loaded scripts. No priority, sequence, group tree, or chains.
 2. **Triggers:** all enabled single-line literal/glob/regex rules run against the original line. No multiline, filters, `keep_evaluating`, or re-match.
-3. **Aliases:** first matching alias wins; one pass. No recursive alias expansion. `InjectInput` runs the alias pass once and does not invoke local commands. `SendInput` bypasses aliases.
+3. **Aliases:** first matching alias wins; one pass. No recursive alias expansion. Scripts send final lines with `SendInput`; alias-expanded script input is deferred.
 4. **Captures:** 1-based `matches` table; the whole line is a separate argument. Named captures are deferred.
 5. **Reentrancy:** callbacks only queue actions. Actions are applied after the current event; no nested engine apply. Script `echo`/`Print` is display-only and does not feed triggers. Triggers registered during a line start on the next line.
 6. **State:** reconnect keeps the same VM and live state. `/load` only adds new scripts; a duplicate canonical path is an error. There is no replacement or reload. Process restart starts fresh. No `store` or disk persistence in v1.

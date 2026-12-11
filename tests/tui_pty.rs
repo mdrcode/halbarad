@@ -30,15 +30,12 @@ fn interactive_smoke_uses_the_rendered_screen() -> termlens::Result<()> {
 }
 
 #[test]
-fn trigger_inject_runs_alias_and_sends() -> termlens::Result<()> {
+fn trigger_send_reaches_connection() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("trigger.luau");
     std::fs::write(
         &path,
-        r#"
-            trigger_literal("echo: go", function() inject("look") end)
-            alias_literal("look", function() send("injected") end)
-        "#,
+        r#"trigger_literal("echo: go", function() send("look") end)"#,
     )
     .unwrap();
 
@@ -50,7 +47,7 @@ fn trigger_inject_runs_alias_and_sends() -> termlens::Result<()> {
 
     terminal.send_str("go")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("echo: injected"))?;
+    terminal.wait_until(|screen| screen.contains("echo: look"))?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;

@@ -259,20 +259,6 @@ fn install_api(lua: &Lua, state: &Rc<RefCell<HostState>>) -> anyhow::Result<()> 
     {
         let state = state.clone();
         globals.set(
-            "inject",
-            lua.create_function(move |_, text: String| {
-                state
-                    .borrow_mut()
-                    .actions
-                    .push(ScriptAction::InjectInput(text));
-                Ok(())
-            })?,
-        )?;
-    }
-
-    {
-        let state = state.clone();
-        globals.set(
             "send_gmcp",
             lua.create_function(move |_, text: String| {
                 state

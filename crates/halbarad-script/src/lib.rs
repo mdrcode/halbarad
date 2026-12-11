@@ -27,6 +27,5 @@ pub enum ScriptEvent {
 pub enum ScriptAction {
     Print(String),
     SendInput(String),
-    InjectInput(String),
     SendGmcp(String),
 }
