@@ -16,15 +16,27 @@ pub type ScriptLoadError = anyhow::Error;
 struct HostState {
     actions: Vec<ScriptAction>,
     rules: Vec<Rule>,
+    aliases: Vec<Rule>,
+    timers: Vec<Timer>,
     next_rule_id: u64,
     current_source: String,
+    now_ms: u64,
 }
 
-/// One loaded file and the rules it registered.
+#[derive(Clone)]
+struct Timer {
+    id: u64,
+    source: String,
+    next_at: u64,
+    interval: Option<u64>,
+    callback: Function,
+}
+
+/// One loaded file and the registrations it created.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptUnit {
     path: PathBuf,
-    rule_ids: Vec<u64>,
+    registration_ids: Vec<u64>,
 }
 
 impl ScriptUnit {
@@ -32,8 +44,8 @@ impl ScriptUnit {
         &self.path
     }
 
-    pub fn rule_ids(&self) -> &[u64] {
-        &self.rule_ids
+    pub fn registration_ids(&self) -> &[u64] {
+        &self.registration_ids
     }
 }
 
@@ -89,7 +101,7 @@ impl ScriptHost {
         Ok(())
     }
 
-    /// Run one event through all registered rules and drain their actions.
+    /// Run one event through the host and drain its actions.
     pub fn on_event(&mut self, event: &ScriptEvent) -> Vec<ScriptAction> {
         self.state.borrow_mut().actions.clear();
         match event {
@@ -97,9 +109,34 @@ impl ScriptHost {
                 self.run_line(plain);
             }
             ScriptEvent::Gmcp { module, .. } => self.run_line(module),
-            ScriptEvent::Input(_) | ScriptEvent::Tick(_) => {}
+            ScriptEvent::Input(text) => {
+                if let Some(actions) = self.on_input(text) {
+                    return actions;
+                }
+            }
+            ScriptEvent::Tick(now) => self.run_timers(*now),
         }
         std::mem::take(&mut self.state.borrow_mut().actions)
+    }
+
+    /// Run the first matching alias. `None` means no alias matched.
+    pub fn on_input(&mut self, line: &str) -> Option<Vec<ScriptAction>> {
+        self.state.borrow_mut().actions.clear();
+        let matched = {
+            let state = self.state.borrow();
+            state.aliases.iter().find_map(|alias| {
+                let captures = alias.matcher.captures(line)?;
+                Some((
+                    alias.id,
+                    alias.source.clone(),
+                    alias.callback.clone(),
+                    captures,
+                ))
+            })
+        };
+        let (id, source, callback, captures) = matched?;
+        self.call_callback(id, &source, &callback, &captures, line);
+        Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
 
     pub fn units(&self) -> impl Iterator<Item = &ScriptUnit> {
@@ -111,9 +148,14 @@ impl ScriptHost {
     }
 
     fn record_unit(&mut self, path: PathBuf, first_rule: u64) {
-        let rule_ids = (first_rule..self.state.borrow().next_rule_id).collect();
-        self.units
-            .insert(path.clone(), ScriptUnit { path, rule_ids });
+        let registration_ids = (first_rule..self.state.borrow().next_rule_id).collect();
+        self.units.insert(
+            path.clone(),
+            ScriptUnit {
+                path,
+                registration_ids,
+            },
+        );
     }
 
     fn ensure_not_loaded(&self, path: &Path) -> anyhow::Result<()> {
@@ -164,24 +206,69 @@ impl ScriptHost {
         };
 
         for (id, source, callback, captures) in matches {
-            let table = match self.lua.create_table() {
-                Ok(table) => table,
-                Err(error) => {
-                    tracing::error!(rule = id, source = %source, %error, "create capture table");
+            self.call_callback(id, &source, &callback, &captures, line);
+        }
+    }
+
+    fn call_callback(
+        &self,
+        id: u64,
+        source: &str,
+        callback: &Function,
+        captures: &[String],
+        line: &str,
+    ) {
+        let table = match self.lua.create_table() {
+            Ok(table) => table,
+            Err(error) => {
+                tracing::error!(rule = id, source = %source, %error, "create capture table");
+                return;
+            }
+        };
+        for (index, capture) in captures.iter().enumerate() {
+            if let Err(error) = table.set(index + 1, capture.clone()) {
+                tracing::error!(rule = id, source = %source, %error, "set capture");
+            }
+        }
+        if let Err(error) = callback.call::<()>((table, line.to_owned())) {
+            tracing::error!(
+                rule = id,
+                source = %source,
+                %error,
+                "script callback failed"
+            );
+        }
+    }
+
+    fn run_timers(&mut self, now: u64) {
+        let due = {
+            let mut state = self.state.borrow_mut();
+            state.now_ms = now;
+            let mut due = Vec::new();
+            let mut keep = Vec::with_capacity(state.timers.len());
+            for timer in state.timers.drain(..) {
+                if now < timer.next_at {
+                    keep.push(timer);
                     continue;
                 }
-            };
-            for (index, capture) in captures.iter().enumerate() {
-                if let Err(error) = table.set(index + 1, capture.clone()) {
-                    tracing::error!(rule = id, source = %source, %error, "set capture");
+                due.push(timer.clone());
+                if let Some(interval) = timer.interval {
+                    let steps = (now - timer.next_at) / interval + 1;
+                    let next_at = timer.next_at.saturating_add(interval.saturating_mul(steps));
+                    keep.push(Timer { next_at, ..timer });
                 }
             }
-            if let Err(error) = callback.call::<()>((table, line.to_owned())) {
+            state.timers = keep;
+            due
+        };
+
+        for timer in due {
+            if let Err(error) = timer.callback.call::<()>(()) {
                 tracing::error!(
-                    rule = id,
-                    source = %source,
+                    timer = timer.id,
+                    source = %timer.source,
                     %error,
-                    "script callback failed"
+                    "timer callback failed"
                 );
             }
         }
@@ -244,23 +331,37 @@ fn install_api(lua: &Lua, state: &Rc<RefCell<HostState>>) -> anyhow::Result<()> 
         )?;
     }
 
-    install_trigger(lua, state, "trigger", |pattern| {
+    install_rule(lua, state, "trigger", false, |pattern| {
         Matcher::regex(pattern).map_err(|error| error.to_string())
     })?;
-    install_trigger(lua, state, "trigger_literal", |pattern| {
+    install_rule(lua, state, "trigger_literal", false, |pattern| {
         Ok(Matcher::literal(pattern))
     })?;
-    install_trigger(lua, state, "trigger_glob", |pattern| {
+    install_rule(lua, state, "trigger_glob", false, |pattern| {
         Matcher::glob(pattern).map_err(|error| error.to_string())
     })?;
+
+    install_rule(lua, state, "alias", true, |pattern| {
+        Matcher::regex(pattern).map_err(|error| error.to_string())
+    })?;
+    install_rule(lua, state, "alias_literal", true, |pattern| {
+        Ok(Matcher::literal(pattern))
+    })?;
+    install_rule(lua, state, "alias_glob", true, |pattern| {
+        Matcher::glob(pattern).map_err(|error| error.to_string())
+    })?;
+
+    install_timer(lua, state, "after", false)?;
+    install_timer(lua, state, "every", true)?;
 
     Ok(())
 }
 
-fn install_trigger(
+fn install_rule(
     lua: &Lua,
     state: &Rc<RefCell<HostState>>,
     name: &'static str,
+    alias: bool,
     compile: impl Fn(&str) -> Result<Matcher, String> + 'static,
 ) -> anyhow::Result<()> {
     let state = state.clone();
@@ -272,15 +373,47 @@ fn install_trigger(
             let id = state.next_rule_id;
             state.next_rule_id += 1;
             let source = state.current_source.clone();
-            state.rules.push(Rule {
+            let rule = Rule {
                 id,
                 source,
                 matcher,
                 callback,
-            });
+            };
+            if alias {
+                state.aliases.push(rule);
+            } else {
+                state.rules.push(rule);
+            }
             Ok(id)
         },
     )?;
+    lua.globals().set(name, function)?;
+    Ok(())
+}
+
+fn install_timer(
+    lua: &Lua,
+    state: &Rc<RefCell<HostState>>,
+    name: &'static str,
+    repeating: bool,
+) -> anyhow::Result<()> {
+    let state = state.clone();
+    let function = lua.create_function(move |_, (ms, callback): (u64, Function)| {
+        let mut state = state.borrow_mut();
+        let id = state.next_rule_id;
+        state.next_rule_id += 1;
+        let source = state.current_source.clone();
+        let interval = repeating.then_some(ms.max(1));
+        let next_at = state.now_ms.saturating_add(interval.unwrap_or(ms));
+        state.timers.push(Timer {
+            id,
+            source,
+            next_at,
+            interval,
+            callback,
+        });
+        Ok(id)
+    })?;
     lua.globals().set(name, function)?;
     Ok(())
 }
@@ -323,7 +456,66 @@ mod tests {
 
         let unit = host.units().next().unwrap();
         assert_eq!(unit.path(), Path::new("test.luau"));
-        assert_eq!(unit.rule_ids(), &[0]);
+        assert_eq!(unit.registration_ids(), &[0]);
+    }
+
+    #[test]
+    fn first_matching_alias_consumes_input() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "test.luau",
+            r#"
+                alias("^go (\\w+)$", function(matches, line)
+                    echo(matches[1])
+                    send(line)
+                end)
+                alias_literal("go", function() echo("second") end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_input("go north"),
+            Some(vec![
+                ScriptAction::Print("north".to_owned()),
+                ScriptAction::SendInput("go north".to_owned()),
+            ])
+        );
+        assert_eq!(host.on_input("look"), None);
+    }
+
+    #[test]
+    fn timers_fire_once_and_repeat() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "test.luau",
+            r#"
+                after(100, function() echo("once") end)
+                every(50, function() echo("tick") end)
+            "#,
+        )
+        .unwrap();
+
+        assert!(host.on_event(&ScriptEvent::Tick(49)).is_empty());
+        assert_eq!(
+            host.on_event(&ScriptEvent::Tick(50)),
+            [ScriptAction::Print("tick".to_owned())]
+        );
+        assert_eq!(
+            host.on_event(&ScriptEvent::Tick(100)),
+            [
+                ScriptAction::Print("once".to_owned()),
+                ScriptAction::Print("tick".to_owned())
+            ]
+        );
+        assert_eq!(
+            host.on_event(&ScriptEvent::Tick(150)),
+            [ScriptAction::Print("tick".to_owned())]
+        );
+        assert_eq!(
+            host.on_event(&ScriptEvent::Tick(200)),
+            [ScriptAction::Print("tick".to_owned())]
+        );
     }
 
     #[test]

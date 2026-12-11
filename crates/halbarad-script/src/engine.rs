@@ -81,7 +81,8 @@ impl<E> ScriptedEngine<E> {
                 }
                 _ => None,
             },
-            EngineEvent::Input(text) => Some(ScriptEvent::Input(text.clone())),
+            // Aliases run before this conversion; input is never a trigger event.
+            EngineEvent::Input(_) => None,
             EngineEvent::Tick(now) => Some(ScriptEvent::Tick(*now)),
             EngineEvent::SecretInput => None,
         }
@@ -96,10 +97,13 @@ where
     type Action = ShellAction;
 
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
-        if let EngineEvent::Input(line) = &event
-            && let Some(actions) = self.script_command(line)
-        {
-            return actions;
+        if let EngineEvent::Input(line) = &event {
+            if let Some(actions) = self.script_command(line) {
+                return actions;
+            }
+            if let Some(actions) = self.host.on_input(line) {
+                return actions.into_iter().filter_map(map_action).collect();
+            }
         }
 
         let script_event = self.script_event(&event);
@@ -200,6 +204,33 @@ mod tests {
             "hello".to_owned(),
         )));
         assert!(actions.contains(&ShellAction::Print("loaded".to_owned())));
+    }
+
+    #[test]
+    fn alias_consumes_input_before_the_engine() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "test.luau",
+                r#"alias_literal("look", function() echo("alias") end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Input("look".to_owned()));
+        assert_eq!(actions, [ShellAction::Print("alias".to_owned())]);
+    }
+
+    #[test]
+    fn timer_actions_are_appended_to_tick_actions() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source("test.luau", r#"after(10, function() echo("timer") end)"#)
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Tick(10));
+        assert!(actions.contains(&ShellAction::Print("timer".to_owned())));
     }
 
     #[test]
