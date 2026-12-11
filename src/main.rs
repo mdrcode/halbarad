@@ -5,7 +5,7 @@ use halbarad::SessionEngine;
 use halbarad::TelnetConnection;
 use halbarad::demo::{DemoEngine, InMemoryConnection};
 use halbarad::replay;
-use halbarad::{MudConnection, ProtocolEmitter, ShellConfig, TerminalShell};
+use halbarad::{MudConnection, ProtocolEmitter, ScriptedEngine, ShellConfig, TerminalShell};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_renderer::{DockChrome, RuleChrome};
 
@@ -47,6 +47,15 @@ fn shell_config(demo: bool) -> ShellConfig {
     }
 
     config
+        .help
+        .push("/load <path>    load a Luau script".to_owned());
+    config.completions.push("/load".to_owned());
+    config
+}
+
+fn scripted<E>(engine: E) -> Result<ScriptedEngine<E>, Box<dyn Error>> {
+    ScriptedEngine::new(engine)
+        .map_err(|error| Box::new(std::io::Error::other(error.to_string())) as Box<dyn Error>)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -65,11 +74,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 })
         }
         None => {
-            let mut shell = TerminalShell::<InMemoryConnection, DemoEngine>::with_config(
-                "in-memory",
-                shell_config(true),
-            );
-            shell.run_on(&runtime, DemoEngine::new(), InMemoryConnection::new())
+            let mut shell =
+                TerminalShell::<InMemoryConnection, ScriptedEngine<DemoEngine>>::with_config(
+                    "in-memory",
+                    shell_config(true),
+                );
+            shell.run_on(
+                &runtime,
+                scripted(DemoEngine::new())?,
+                InMemoryConnection::new(),
+            )
         }
         Some(endpoint) => {
             let endpoint = endpoint.strip_prefix("telnet://").unwrap_or(endpoint);
@@ -88,11 +102,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 connection.set_protocol_emitter(Some(emitter));
             }
 
-            let mut shell = TerminalShell::<TelnetConnection, SessionEngine>::with_config(
-                endpoint,
-                shell_config(false),
-            );
-            let result = shell.run_on(&runtime, SessionEngine::new(), connection);
+            let mut shell =
+                TerminalShell::<TelnetConnection, ScriptedEngine<SessionEngine>>::with_config(
+                    endpoint,
+                    shell_config(false),
+                );
+            let result = shell.run_on(&runtime, scripted(SessionEngine::new())?, connection);
             if let Some(diagnostics) = diagnostics {
                 runtime.block_on(diagnostics.shutdown());
             }

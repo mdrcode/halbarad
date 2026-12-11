@@ -1,8 +1,8 @@
 # Scripting Design v1
 
-**Status:** v1 design accepted; implementation starting
+**Status:** v1 design accepted; implementation started
 **Last updated:** 2026-12-11
-**Implementation:** `crates/halbarad-script` (planned)
+**Implementation:** `crates/halbarad-script` (initial slice)
 **Related:** `plan/scripting-ecosystem-compat.md`,
 `plan/scripting-tech-stack.md`, `plan/scripting-semantics-research.md`,
 `plan/seams.md`, `plan/backlog.md` B-058/B-059/B-060/B-061

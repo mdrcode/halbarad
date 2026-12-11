@@ -1,0 +1,18 @@
+[package]
+name = "halbarad-script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+globset = "0.4"
+halbarad-connection = { path = "../halbarad-connection" }
+halbarad-engine = { path = "../halbarad-engine" }
+mlua = { version = "0.12", features = ["luau", "macros", "error-send"] }
+regex = "1"
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
