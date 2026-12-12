@@ -8,6 +8,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use halbarad_connection::ConnectionEvent;
+use halbarad_connection::telnet::TelnetOption;
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
 use halbarad_script::ScriptedEngine;
 use tempfile::TempDir;
@@ -15,10 +16,12 @@ use tempfile::TempDir;
 const MATCHER_LINES: usize = 200_000;
 const CALLBACK_LINES: usize = 100_000;
 const COMPUTE_LINES: usize = 1_000;
+const GMCP_MESSAGES: usize = 10_000;
 const ROUNDS: usize = 5;
 const MATCHER_WARMUP: usize = 10_000;
 const CALLBACK_WARMUP: usize = 1_000;
 const COMPUTE_WARMUP: usize = 10;
+const GMCP_WARMUP: usize = 100;
 
 struct NullEngine;
 
@@ -49,6 +52,15 @@ fn apply_line(engine: &mut ScriptedEngine<NullEngine>, line: &str) {
     black_box(engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
         line.to_owned(),
     ))));
+}
+
+fn apply_gmcp(engine: &mut ScriptedEngine<NullEngine>, module: &str, payload: &str) {
+    black_box(
+        engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: format!("{module} {payload}").into_bytes(),
+        })),
+    );
 }
 
 fn report(name: &str, ops: usize, samples: &[Duration]) {
@@ -82,6 +94,23 @@ fn measure(name: &str, source: &str, lines: &[String], warmup: usize) {
         samples.push(started.elapsed());
     }
     report(name, lines.len(), &samples);
+}
+
+fn measure_gmcp(name: &str, source: &str, module: &str, payload: &str) {
+    let (mut engine, _dir) = load(source);
+    for _ in 0..GMCP_WARMUP {
+        apply_gmcp(&mut engine, module, payload);
+    }
+
+    let mut samples = Vec::with_capacity(ROUNDS);
+    for _ in 0..ROUNDS {
+        let started = Instant::now();
+        for _ in 0..GMCP_MESSAGES {
+            apply_gmcp(&mut engine, module, payload);
+        }
+        samples.push(started.elapsed());
+    }
+    report(name, GMCP_MESSAGES, &samples);
 }
 
 fn main() {
@@ -149,4 +178,30 @@ fn main() {
         &compute_lines,
         COMPUTE_WARMUP,
     );
+
+    measure_gmcp(
+        "gmcp/char_vitals/update",
+        "",
+        "Char.Vitals",
+        r#"{"hp":1234,"mana":567,"moves":890}"#,
+    );
+    measure_gmcp(
+        "gmcp/char_vitals/receive",
+        r#"gmcp.receive("Char.Vitals", function(data) end)"#,
+        "Char.Vitals",
+        r#"{"hp":1234,"mana":567,"moves":890}"#,
+    );
+    measure_gmcp(
+        "gmcp/room_info/update",
+        "",
+        "Room.Info",
+        r#"{"num":123,"name":"A dark forest path","zone":"forest","exits":{"n":456,"s":122}}"#,
+    );
+    measure_gmcp(
+        "gmcp/room_chars/update",
+        "",
+        "Room.Chars.Set",
+        r#"[{"id":1,"name":"guard","flags":["hidden"]},{"id":2,"name":"snake","flags":["opponent"],"fighting":"you"},{"id":3,"name":"bat","flags":["flying"]},{"id":4,"name":"rat","flags":["hidden","opponent"]}]"#,
+    );
+    measure_gmcp("gmcp/invalid/update", "", "M", "not json");
 }

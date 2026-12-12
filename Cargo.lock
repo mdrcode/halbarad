@@ -866,6 +866,7 @@ dependencies = [
  "halbarad-engine",
  "mlua",
  "regex",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

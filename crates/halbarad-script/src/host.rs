@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use mlua::{Function, Lua, LuaOptions, StdLib, VmState};
+use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
+use serde_json::Value as JsonValue;
 
 use crate::rule::{MatchRule, Matcher};
 use crate::{ScriptAction, ScriptEvent};
@@ -16,6 +17,22 @@ use crate::{ScriptAction, ScriptEvent};
 const MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 const CALLBACK_TIME_LIMIT: Duration = Duration::from_millis(100);
 const LOAD_TIME_LIMIT: Duration = Duration::from_secs(1);
+const GMCP_JSON_MAX_BYTES: usize = 1024 * 1024;
+const GMCP_JSON_MAX_DEPTH: usize = 64;
+const GMCP_RESERVED_KEYS: &[&str] = &["receive", "on_ready", "get_raw"];
+
+#[derive(Clone)]
+struct GmcpCallback {
+    module: String,
+    source: String,
+    callback: Function,
+}
+
+#[derive(Clone)]
+struct GmcpReadyCallback {
+    source: String,
+    callback: Function,
+}
 
 #[derive(Default)]
 struct HostState {
@@ -23,6 +40,9 @@ struct HostState {
     triggers: Vec<MatchRule>,
     aliases: Vec<MatchRule>,
     timers: Vec<Timer>,
+    gmcp_callbacks: Vec<GmcpCallback>,
+    gmcp_ready_callbacks: Vec<GmcpReadyCallback>,
+    gmcp_raw: HashMap<String, String>,
     next_rule_id: u64,
     current_source: String,
     now_ms: u64,
@@ -52,6 +72,7 @@ pub(crate) struct ScriptHost {
     lua: Lua,
     state: Rc<RefCell<HostState>>,
     loaded: HashSet<PathBuf>,
+    gmcp: Table,
     started: Instant,
     deadline_ms: Arc<AtomicU64>,
 }
@@ -87,11 +108,16 @@ impl ScriptHost {
         });
 
         let state = Rc::new(RefCell::new(HostState::default()));
-        install_api(&lua, &state)?;
+        let gmcp = lua.create_table().context("create gmcp table")?;
+        lua.globals()
+            .set("gmcp", &gmcp)
+            .context("install gmcp table")?;
+        install_api(&lua, &state, &gmcp)?;
         Ok(Self {
             lua,
             state,
             loaded: HashSet::new(),
+            gmcp,
             started,
             deadline_ms,
         })
@@ -140,7 +166,12 @@ impl ScriptHost {
         self.state.borrow_mut().actions.clear();
         match event {
             ScriptEvent::Line(text) | ScriptEvent::Prompt(text) => self.run_triggers(text),
-            ScriptEvent::Gmcp { module, .. } => self.run_triggers(module),
+            ScriptEvent::Gmcp { module, payload } => self.on_gmcp(module, payload),
+            ScriptEvent::GmcpReady => {
+                self.clear_gmcp();
+                self.run_gmcp_ready_callbacks();
+            }
+            ScriptEvent::GmcpDisabled => self.clear_gmcp(),
             ScriptEvent::Tick(now) => self.run_timers(*now),
         }
         std::mem::take(&mut self.state.borrow_mut().actions)
@@ -166,6 +197,134 @@ impl ScriptHost {
         Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
 
+    fn on_gmcp(&mut self, module: &str, payload: &str) {
+        let value = self.decode_gmcp(module, payload);
+        self.state
+            .borrow_mut()
+            .gmcp_raw
+            .insert(module.to_owned(), payload.to_owned());
+
+        if let Some(value) = &value {
+            if let Err(error) = self.set_gmcp_value(module, value.clone()) {
+                tracing::error!(module = %module, %error, "set gmcp object");
+            }
+        } else if payload.is_empty()
+            && let Err(error) = self.set_gmcp_value(module, Value::Nil)
+        {
+            tracing::error!(module = %module, %error, "clear empty gmcp object");
+        }
+
+        self.run_gmcp_callbacks(module, value, payload);
+        self.run_triggers(module);
+    }
+
+    fn decode_gmcp(&self, module: &str, payload: &str) -> Option<Value> {
+        if payload.is_empty() {
+            return None;
+        }
+        if payload.len() > GMCP_JSON_MAX_BYTES {
+            tracing::warn!(
+                module = %module,
+                bytes = payload.len(),
+                limit = GMCP_JSON_MAX_BYTES,
+                "gmcp json too large"
+            );
+            return None;
+        }
+        let parsed: JsonValue = match serde_json::from_str(payload) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                tracing::warn!(module = %module, %error, "gmcp json decode failed");
+                return None;
+            }
+        };
+        match json_to_lua(&self.lua, &parsed, 0) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                tracing::warn!(module = %module, %error, "gmcp json conversion failed");
+                None
+            }
+        }
+    }
+
+    fn set_gmcp_value(&self, module: &str, value: Value) -> mlua::Result<()> {
+        let mut table = self.gmcp.clone();
+        let mut parts = module.split('.').peekable();
+        while let Some(part) = parts.next() {
+            if parts.peek().is_none() {
+                table.raw_set(part, value)?;
+                return Ok(());
+            }
+            let next = match table.raw_get::<Value>(part)? {
+                Value::Table(next) => next,
+                _ => {
+                    let next = self.lua.create_table()?;
+                    table.raw_set(part, &next)?;
+                    next
+                }
+            };
+            table = next;
+        }
+        Ok(())
+    }
+
+    fn run_gmcp_callbacks(&self, module: &str, value: Option<Value>, raw: &str) {
+        let callbacks = {
+            let state = self.state.borrow();
+            state
+                .gmcp_callbacks
+                .iter()
+                .filter(|callback| callback.module == module)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for callback in callbacks {
+            let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
+            let data = value.clone().unwrap_or(Value::Nil);
+            if let Err(error) = callback.callback.call::<()>((data, raw.to_owned())) {
+                tracing::error!(
+                    source = %callback.source,
+                    module = %module,
+                    %error,
+                    "gmcp callback failed"
+                );
+            }
+        }
+    }
+
+    fn run_gmcp_ready_callbacks(&self) {
+        let callbacks = {
+            let state = self.state.borrow();
+            state.gmcp_ready_callbacks.clone()
+        };
+        for callback in callbacks {
+            let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
+            if let Err(error) = callback.callback.call::<()>(()) {
+                tracing::error!(
+                    source = %callback.source,
+                    %error,
+                    "gmcp ready callback failed"
+                );
+            }
+        }
+    }
+
+    fn clear_gmcp(&self) {
+        let keys = self
+            .gmcp
+            .pairs::<String, Value>()
+            .filter_map(|entry| entry.ok())
+            .map(|(key, _)| key)
+            .filter(|key| !GMCP_RESERVED_KEYS.contains(&key.as_str()))
+            .collect::<Vec<_>>();
+        for key in keys {
+            if let Err(error) = self.gmcp.raw_set(key, Value::Nil) {
+                tracing::error!(%error, "clear gmcp object");
+            }
+        }
+        self.state.borrow_mut().gmcp_raw.clear();
+    }
+
     fn ensure_not_loaded(&self, path: &Path) -> anyhow::Result<()> {
         if self.loaded.contains(path) {
             bail!("script already loaded: {}", path.display());
@@ -174,13 +333,23 @@ impl ScriptHost {
     }
 
     fn load_source_inner(&mut self, path: &Path, source: &str) -> anyhow::Result<()> {
-        let (triggers_len, aliases_len, timers_len, actions_len, next_rule_id) = {
+        let (
+            triggers_len,
+            aliases_len,
+            timers_len,
+            actions_len,
+            gmcp_callbacks_len,
+            gmcp_ready_callbacks_len,
+            next_rule_id,
+        ) = {
             let state = self.state.borrow();
             (
                 state.triggers.len(),
                 state.aliases.len(),
                 state.timers.len(),
                 state.actions.len(),
+                state.gmcp_callbacks.len(),
+                state.gmcp_ready_callbacks.len(),
                 state.next_rule_id,
             )
         };
@@ -201,6 +370,10 @@ impl ScriptHost {
             state.aliases.truncate(aliases_len);
             state.timers.truncate(timers_len);
             state.actions.truncate(actions_len);
+            state.gmcp_callbacks.truncate(gmcp_callbacks_len);
+            state
+                .gmcp_ready_callbacks
+                .truncate(gmcp_ready_callbacks_len);
             state.next_rule_id = next_rule_id;
             return Err(error).with_context(|| format!("load script {}", path.display()));
         }
@@ -297,8 +470,85 @@ impl ScriptHost {
     }
 }
 
-fn install_api(lua: &Lua, state: &Rc<RefCell<HostState>>) -> anyhow::Result<()> {
+fn json_to_lua(lua: &Lua, value: &JsonValue, depth: usize) -> mlua::Result<Value> {
+    if depth > GMCP_JSON_MAX_DEPTH {
+        return Err(mlua::Error::RuntimeError(
+            "gmcp json exceeds depth limit".to_owned(),
+        ));
+    }
+    match value {
+        JsonValue::Null => Ok(Value::Nil),
+        JsonValue::Bool(value) => Ok(Value::Boolean(*value)),
+        JsonValue::Number(number) => Ok(number
+            .as_f64()
+            .map_or(Value::Nil, |number| Value::Number(number))),
+        JsonValue::String(value) => Ok(Value::String(lua.create_string(value)?)),
+        JsonValue::Array(values) => {
+            let table = lua.create_table()?;
+            for (index, value) in values.iter().enumerate() {
+                table.raw_set(index + 1, json_to_lua(lua, value, depth + 1)?)?;
+            }
+            Ok(Value::Table(table))
+        }
+        JsonValue::Object(values) => {
+            let table = lua.create_table()?;
+            for (key, value) in values {
+                table.raw_set(key.as_str(), json_to_lua(lua, value, depth + 1)?)?;
+            }
+            Ok(Value::Table(table))
+        }
+    }
+}
+
+fn install_gmcp_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> anyhow::Result<()> {
+    {
+        let state = state.clone();
+        gmcp.set(
+            "receive",
+            lua.create_function(move |_, (module, callback): (String, Function)| {
+                let mut state = state.borrow_mut();
+                let source = state.current_source.clone();
+                state.gmcp_callbacks.push(GmcpCallback {
+                    module,
+                    source,
+                    callback,
+                });
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let state = state.clone();
+        gmcp.set(
+            "on_ready",
+            lua.create_function(move |_, callback: Function| {
+                let mut state = state.borrow_mut();
+                let source = state.current_source.clone();
+                state
+                    .gmcp_ready_callbacks
+                    .push(GmcpReadyCallback { source, callback });
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let state = state.clone();
+        gmcp.set(
+            "get_raw",
+            lua.create_function(move |_, module: String| {
+                Ok(state.borrow().gmcp_raw.get(&module).cloned())
+            })?,
+        )?;
+    }
+
+    Ok(())
+}
+
+fn install_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> anyhow::Result<()> {
     let globals = lua.globals();
+    install_gmcp_api(lua, state, gmcp)?;
 
     {
         let state = state.clone();
@@ -432,6 +682,145 @@ mod tests {
 
     fn line(text: &str) -> ScriptEvent {
         ScriptEvent::Line(text.to_owned())
+    }
+
+    fn gmcp(module: &str, payload: &str) -> ScriptEvent {
+        ScriptEvent::Gmcp {
+            module: module.to_owned(),
+            payload: payload.to_owned(),
+        }
+    }
+
+    #[test]
+    fn gmcp_object_callbacks_and_raw_are_exposed() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"
+                gmcp.receive("Char.Vitals", function(data, raw)
+                    echo(gmcp.Char.Vitals.hp .. ":" .. data.mana .. ":" .. raw .. ":" .. gmcp.get_raw("Char.Vitals"))
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&gmcp("Char.Vitals", r#"{"hp":10,"mana":20}"#)),
+            [ScriptAction::Print(
+                "10:20:{\"hp\":10,\"mana\":20}:{\"hp\":10,\"mana\":20}".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn gmcp_nested_arrays_and_null_are_exposed() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"
+                gmcp.receive("Room.Info", function(data)
+                    echo(data.name .. ":" .. data.exits.north .. ":" .. data.tags[2] .. ":" .. tostring(data.missing))
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&gmcp(
+                "Room.Info",
+                r#"{"name":"room","exits":{"north":7},"tags":["a","b"],"missing":null}"#
+            )),
+            [ScriptAction::Print("room:7:b:nil".to_owned())]
+        );
+    }
+
+    #[test]
+    fn gmcp_invalid_json_preserves_object_and_delivers_raw() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"
+                gmcp.receive("M", function(data, raw)
+                    echo(tostring(data and data.value) .. ":" .. tostring(gmcp.M.value) .. ":" .. raw)
+                end)
+            "#,
+        )
+        .unwrap();
+
+        host.on_event(&gmcp("M", r#"{"value":7}"#));
+        assert_eq!(
+            host.on_event(&gmcp("M", "not json")),
+            [ScriptAction::Print("nil:7:not json".to_owned())]
+        );
+    }
+
+    #[test]
+    fn gmcp_empty_payload_clears_the_module() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"
+                gmcp.receive("M", function(data, raw)
+                    echo(tostring(data) .. ":" .. tostring(gmcp.M) .. ":" .. raw)
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&gmcp("M", "")),
+            [ScriptAction::Print("nil:nil:".to_owned())]
+        );
+    }
+
+    #[test]
+    fn gmcp_ready_clears_object_and_runs_callbacks() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"gmcp.on_ready(function() echo(tostring(gmcp.M)) end)"#,
+        )
+        .unwrap();
+
+        host.on_event(&gmcp("M", r#"{"value":1}"#));
+        assert_eq!(
+            host.on_event(&ScriptEvent::GmcpReady),
+            [ScriptAction::Print("nil".to_owned())]
+        );
+    }
+
+    #[test]
+    fn gmcp_depth_limit_is_non_fatal() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"gmcp.receive("M", function(data, raw) echo(tostring(data) .. ":" .. #raw) end)"#,
+        )
+        .unwrap();
+        let payload = format!("{}1{}", "[".repeat(66), "]".repeat(66));
+
+        assert_eq!(
+            host.on_event(&gmcp("M", &payload)),
+            [ScriptAction::Print("nil:133".to_owned())]
+        );
+    }
+
+    #[test]
+    fn gmcp_callback_error_does_not_stop_later_callbacks() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"
+                gmcp.receive("M", function() error("boom") end)
+                gmcp.receive("M", function() echo("after") end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&gmcp("M", "{}")),
+            [ScriptAction::Print("after".to_owned())]
+        );
     }
 
     #[test]
@@ -590,12 +979,16 @@ mod tests {
             r#"
                 alias_literal("go", function() echo("alias") end)
                 after(0, function() echo("timer") end)
+                gmcp.receive("M", function() echo("gmcp") end)
+                gmcp.on_ready(function() echo("ready") end)
                 while true do end
             "#,
         );
         assert!(result.is_err());
         assert_eq!(host.on_input("go"), None);
         assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+        assert!(host.on_event(&gmcp("M", "{}")).is_empty());
+        assert!(host.on_event(&ScriptEvent::GmcpReady).is_empty());
     }
 
     #[test]

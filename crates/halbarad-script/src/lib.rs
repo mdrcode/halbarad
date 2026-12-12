@@ -19,6 +19,8 @@ pub(crate) enum ScriptEvent {
     Prompt(String),
     Tick(u64),
     Gmcp { module: String, payload: String },
+    GmcpReady,
+    GmcpDisabled,
 }
 
 /// Output from the script host.

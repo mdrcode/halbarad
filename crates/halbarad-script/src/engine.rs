@@ -51,6 +51,8 @@ impl<E> ScriptedEngine<E> {
                         payload: payload.to_owned(),
                     })
                 }
+                ConnectionEvent::GmcpReady => Some(ScriptEvent::GmcpReady),
+                ConnectionEvent::GmcpDisabled => Some(ScriptEvent::GmcpDisabled),
                 _ => None,
             },
             // Aliases run before this conversion; input is never a trigger event.
@@ -232,6 +234,39 @@ mod tests {
             "gmcp".to_owned(),
         )));
         assert!(actions.contains(&ShellAction::SendGmcp("Char.Vitals {}".to_owned())));
+    }
+
+    #[test]
+    fn gmcp_ready_reaches_the_script_host() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "ready.luau",
+                r#"gmcp.on_ready(function() echo("ready") end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        assert!(actions.contains(&ShellAction::Print("ready".to_owned())));
+    }
+
+    #[test]
+    fn gmcp_subnegotiation_reaches_script_object_access() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "vitals.luau",
+                r#"gmcp.receive("Char.Vitals", function(data) echo(tostring(data.hp)) end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+            option: halbarad_connection::telnet::TelnetOption::Gmcp,
+            payload: b"Char.Vitals {\"hp\":10}".to_vec(),
+        }));
+        assert!(actions.contains(&ShellAction::Print("10".to_owned())));
     }
 
     #[test]

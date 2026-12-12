@@ -79,9 +79,9 @@ flowchart LR
 
 The host has two primary message types:
 
-- **`ScriptEvent`**: the host receives server lines, prompts, GMCP module plus
-  raw payload, and ticks. Raw Telnet bytes and connection lifecycle events are
-  not exposed in v1.
+- **`ScriptEvent`**: the host receives server lines, prompts, decoded GMCP
+  module data plus raw payload, GMCP ready/disabled, and ticks. Raw Telnet bytes
+  and other connection lifecycle events are not exposed in v1.
 - **`ScriptAction`**: the host returns typed actions to the composition.
   `SendInput` sends a final line and `SendGmcp` sends a package message. The
   host never owns the connection or writes terminal internals.
@@ -124,7 +124,8 @@ through `ScriptedEngine` for shell help and completion.
   isolation is deferred.
 - `ScriptedEngine<E>`: owns the engine and host; drives event dispatch and
   action routing.
-- `ScriptEvent`: server lines, prompts, GMCP module plus raw payload, and ticks.
+- `ScriptEvent`: server lines, prompts, decoded GMCP module data plus raw
+  payload, GMCP ready/disabled, and ticks.
 - `ScriptAction`: print, send input, and send GMCP.
 
 Scripts emit actions; they do not mutate terminal or connection internals
@@ -190,8 +191,44 @@ v1 host surface:
 - `echo` / output
 - `send_gmcp`
 - `trigger` / `alias` / `timer` registration
+- `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.on_ready`
 
 v1 exposes only these calls. The API names are not final; the boundary is.
+
+## GMCP
+
+Incoming GMCP is decoded once into a host-owned `gmcp` table:
+
+```lua
+gmcp.Char.Vitals.hp
+gmcp.Room.Info.name
+```
+
+Module paths are split on `.` into nested tables. JSON objects, arrays, strings,
+booleans, and numbers map to Luau values. JSON `null` maps to `nil`.
+
+Each module update replaces that module's subtree. Partial updates are not
+deep-merged by default.
+
+```lua
+gmcp.receive("Char.Vitals", function(data, raw)
+    echo(data.hp .. " " .. raw)
+end)
+
+gmcp.get_raw("Char.Vitals")
+gmcp.on_ready(function() echo("gmcp ready") end)
+```
+
+- `receive`, `on_ready`, and `get_raw` are reserved top-level keys; scripts
+  should not replace the `gmcp` table itself.
+- `gmcp.receive` callbacks run in registration order before module triggers.
+- Parse failures leave the previous object intact, preserve the raw payload, and
+  call callbacks with `data = nil`.
+- Empty payloads clear the module subtree.
+- Payloads are limited to 1 MiB and 64 nesting levels.
+- `gmcp` object and raw state are cleared on GMCP ready and disabled.
+- Callback errors are logged and do not stop later callbacks or triggers.
+- No new sandbox capabilities are introduced.
 
 ## Rules and matching
 
@@ -257,8 +294,8 @@ emit only fixed text without invoking Luau (B-062).
   nested engine apply.
 - `echo`/`Print` is display-only and does not feed triggers. Triggers registered
   during a line start on the next line.
-- GMCP is exposed as `module` plus raw JSON payload. There is no parsed GMCP
-  table in v1.
+- GMCP is exposed as a decoded `gmcp` object, raw payload access, and
+  module callbacks. Module triggers still run on the module name.
 - Reconnect keeps the VM and live state. `/load` only adds new scripts; a
   duplicate canonical path is an error. Process restart starts fresh.
 
@@ -350,7 +387,7 @@ v1:
 - `SendInput` bypasses aliases.
 - Script `echo` does not feed triggers; a trigger registered during a line
   starts on the next line.
-- GMCP is delivered as module plus raw payload.
+- GMCP is delivered as a decoded object, raw payload, and module callbacks.
 - A Lua callback error is logged and the host continues.
 - `/load` compiles and registers a file; loading the same canonical path twice
   is an error.
@@ -388,7 +425,8 @@ Not v1:
 
 ## Fast follow
 
-- B-061: GMCP `json.decode` for raw payloads.
+- Generic `json.decode` / `json.encode` for non-GMCP data remains separate from
+  the decoded `gmcp` object.
 
 ## Future versions
 

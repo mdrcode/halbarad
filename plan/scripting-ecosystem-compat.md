@@ -330,7 +330,8 @@ Proposed crate boundary: `halbarad-script`.
   the lifetime of the engine.
 - `ScriptHost`: owns all triggers, aliases, and timers and tracks loaded
   canonical paths. Matching is Rust.
-- `ScriptEvent`: server lines, prompts, GMCP module plus raw payload, and ticks.
+- `ScriptEvent`: server lines, prompts, decoded GMCP module data plus raw
+  payload, GMCP ready/disabled, and ticks.
 - `ScriptAction`: print, send input, and send GMCP.
 
 The existing `MudEngine` event/action port stays the engine boundary. Scripts

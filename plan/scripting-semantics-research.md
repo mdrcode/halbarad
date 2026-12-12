@@ -77,7 +77,7 @@ Bias to the simplest deterministic behavior:
 4. **Captures:** 1-based `matches` table; the whole line is a separate argument. Named captures are deferred.
 5. **Reentrancy:** callbacks only queue actions. Actions are applied after the current event; no nested engine apply. Script `echo`/`Print` is display-only and does not feed triggers. Triggers registered during a line start on the next line.
 6. **State:** reconnect keeps the same VM and live state. `/load` only adds new scripts; a duplicate canonical path is an error. There is no replacement or reload. Process restart starts fresh. No `store` or disk persistence in v1.
-7. **GMCP:** raw `module` and JSON payload string. No parsed table or JSON module in v1; B-061 is the fast follow for `json.decode`.
+7. **GMCP:** decoded `gmcp` object, raw payload access, and module callbacks. Generic `json.decode`/`json.encode` for non-GMCP data remains a follow-up.
 
 These defaults deliberately drop Mudlet/MUSHclient/TinTin++ features that have no common semantics. They can be added later without changing the event/action composition.
 

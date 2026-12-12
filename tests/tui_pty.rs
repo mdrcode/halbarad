@@ -313,6 +313,84 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
 }
 
 #[test]
+fn scripted_gmcp_object_access_reaches_the_screen() -> termlens::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(&[255, 251, 201]).unwrap(); // WILL GMCP
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .unwrap();
+
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 512];
+        let deadline = Instant::now() + StdDuration::from_secs(5);
+        while Instant::now() < deadline {
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    bytes.extend_from_slice(&buffer[..read]);
+                    let supports = bytes
+                        .windows(b"Core.Supports.Set".len())
+                        .any(|window| window == b"Core.Supports.Set");
+                    let ready = bytes
+                        .windows(b"script-gmcp-go".len())
+                        .any(|window| window == b"script-gmcp-go");
+                    if supports && ready {
+                        break;
+                    }
+                }
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+
+        let message = b"Char.Vitals {\"hp\":71}";
+        socket.write_all(&[255, 250, 201]).unwrap();
+        socket.write_all(message).unwrap();
+        socket.write_all(&[255, 240]).unwrap();
+        thread::sleep(StdDuration::from_millis(100));
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gmcp.luau");
+    std::fs::write(
+        &path,
+        r#"gmcp.receive("Char.Vitals", function(data) echo("gmcp hp " .. data.hp) end)"#,
+    )
+    .unwrap();
+
+    let endpoint = address.to_string();
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("loaded "))?;
+    terminal.send_str("script-gmcp-go")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("gmcp hp 71"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
+    Ok(())
+}
+
+#[test]
 fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

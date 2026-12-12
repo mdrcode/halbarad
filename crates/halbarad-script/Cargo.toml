@@ -12,6 +12,7 @@ halbarad-connection = { path = "../halbarad-connection" }
 halbarad-engine = { path = "../halbarad-engine" }
 mlua = { version = "0.12", features = ["luau", "macros", "error-send"] }
 regex = "1"
+serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
