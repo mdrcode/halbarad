@@ -9,14 +9,14 @@
 
 Remove MUD-specific live-data handling from Rust.
 
-Lua scripts own MUD semantics and publish named **shell variables**. Users bind
-those variables to **shell surfaces** through shell configuration. Rust owns
-layout, rendering, and generic template expansion only.
+Lua scripts own MUD semantics and publish named **Lua globals**. Users bind those
+globals to **shell surfaces** through shell configuration. Rust owns layout,
+rendering, template expansion, and a lazy global snapshot only.
 
 ```text
 GMCP / MUD facts
   -> Lua provider script
-  -> shell variables          char_status, room_chars, target
+  -> Lua globals             char_status, room_chars, target
   -> user shell bindings      status_left = "${char_status}"
   -> shell surfaces           dock, title, prompt, banner, ...
 ```
@@ -26,9 +26,9 @@ title, or somewhere else.
 
 ## Terminology
 
-- **Shell variable:** a named string published by a script.
+- **Shell variable:** a named Lua global, read by name.
 - **Binding:** a shell-config template that places variables into a surface.
-- **Provider:** a Lua script that publishes variables.
+- **Provider:** a Lua script that assigns globals.
 - **Surface:** a generic shell location such as `title`, `status_left`,
   `status_right`, or `status2`.
 - **Built-in variable:** a read-only value supplied by Rust, such as
@@ -37,26 +37,29 @@ title, or somewhere else.
 `dock` remains a layout/render concept. It is one consumer of shell bindings,
 not the name of the data layer.
 
-## Script API
+## Data source
+
+Lua globals are the source of truth:
 
 ```lua
-shell.set("char_status", concat_non_empty(wounded, poisoned, slept))
-shell.set("room_chars", room_text)
-shell.set("target", target)
-shell.clear("target")
+char_status = concat_non_empty(wounded, poisoned, slept)
+room_chars = room_text
+target = "smuggler"
 ```
+
+There is no `shell.set` API and no host-owned variable map.
 
 Rules:
 
-- Values are strings. Scripts convert numbers and booleans.
-- `shell.clear(name)` removes the variable if the current script owns it.
-- A script may publish multiple variables.
-- Provider scripts should use a namespace once packages exist, e.g.
-  `mume.char_status`. Flat names remain valid for local scripts.
-- Collision policy: last writer wins, with a warning. Ownership is tracked so
-  unload/reload removes only variables still owned by that generation.
-- Values are display text. The shell sanitizes control sequences; scripts do
-  not inject terminal control codes.
+- Bindings reference globals by name.
+- Only referenced names are read.
+- Missing or unrenderable values expand to empty.
+- Values are display text. The shell sanitizes control sequences.
+- Unload/reload does not clear globals. Stale values are accepted by design.
+- Reload is not transactional for globals.
+- Multiple scripts assigning the same global: last write wins.
+- Provider scripts should namespace names once packages exist, e.g.
+  `mume_char_status`. Flat names remain valid.
 
 ## Shell bindings
 
@@ -84,7 +87,7 @@ Expansion rules:
 
 - `${name}` expands once.
 - Missing variables expand to an empty string.
-- Built-in variables are read-only and take precedence over script variables
+- Built-in variables are read-only and take precedence over script globals
   with the same name.
 - No recursive expansion.
 - Templates may contain styling; variable values are plain text.
@@ -108,45 +111,50 @@ pub struct ShellBindings {
 }
 ```
 
-Host-side ownership:
+A small pull boundary supplies the snapshot:
 
 ```rust
-struct ShellVar {
-    value: String,
-    script_generation: u64,
+pub trait ShellVarSource {
+    fn shell_vars(&self, names: &[String]) -> ShellVars;
 }
-
-shell_vars: BTreeMap<String, ShellVar>
 ```
 
-The shell receives a consistent `ShellVars` snapshot through a typed action.
-The host emits a new snapshot when a script changes a variable, and after
-reload/unload.
+`ScriptedEngine` implements it by reading `Lua::globals()` and looking up only
+the requested names. If no bindings reference variables, the shell does not
+call into Lua at all.
 
-## Action flow
+## Render invalidation
+
+The renderer is event-driven and only draws when `dirty` is true. Lua globals
+do not emit actions, so the shell polls the referenced variables on the existing
+tick:
 
 ```text
-script callback
-  -> shell.set / shell.clear
-  -> host-owned variable map
-  -> ShellAction::ShellVars(snapshot)
-  -> shell state stores snapshot
-  -> bindings expand into surfaces
+tick
+  -> if bindings reference names:
+       next = engine.shell_vars(names)
+       if next != state.shell_vars:
+           state.shell_vars = next
+           dirty = true
+  -> render uses the last snapshot
 ```
 
-The host does not read arbitrary Lua globals. Only explicitly published
-variables cross the boundary.
+This keeps rendering event-driven from the user's perspective while making
+global changes visible within one tick.
 
-## Lifecycle
+If no bindings reference variables, no Lua call and no comparison occur.
 
-- `shell.set` tags the value with the current script generation.
-- Successful reload removes the old generation's variables, then keeps the new
-  generation's values.
-- Failed reload discards the new generation's variable changes; the old
-  generation remains active.
-- Unload removes variables still owned by that generation.
-- A variable overwritten by another script keeps its new owner.
-- Built-in variables are never removed by script lifecycle.
+## Refresh cadence
+
+Shell variables are tick-driven, like script timers:
+
+- Bindings refresh at most once per shell tick (25 ms nominal).
+- There is no sub-tick binding refresh guarantee.
+- Timer callbacks run before the variable snapshot on that tick, so a timer's
+  global changes are visible in the same tick.
+- A global changed by a server-event callback is visible on the next tick,
+  unless some other action marks the shell dirty sooner.
+- If no bindings reference variables, no Lua access occurs.
 
 ## Surfaces
 
@@ -164,11 +172,10 @@ required for the first slice.
 
 ## Migration
 
-1. Add `shell.set` / `shell.clear`, host variable storage, and
-   `ShellAction::ShellVars`.
+1. Add `ShellVarSource`, the binding parser, and tick invalidation.
 2. Add shell bindings and `${name}` expansion. Keep current templates working
    during migration.
-3. Add a MUD provider script that publishes `char_status`, `room_chars`, and
+3. Add a MUD provider script that assigns `char_status`, `room_chars`, and
    `title` from GMCP.
 4. Switch the dock surfaces to bindings.
 5. Remove Rust dock formatting:
@@ -179,31 +186,31 @@ required for the first slice.
    - typed `GmcpView` consumption by the dock
 6. Keep generic GMCP decoding and the `gmcp` object for Lua.
 
-The shell has no MUD-specific data until a provider script publishes it. That
-is intentional.
+The shell has no MUD-specific data until a provider script assigns it. That is
+intentional.
 
 ## Tests
 
-- `shell.set` publishes and expands a variable.
-- `shell.clear` removes it.
-- missing variables expand empty.
+- binding expansion reads a global and renders it.
+- missing globals expand empty.
 - built-ins cannot be overwritten.
-- collision: last writer wins and warning is logged.
-- unload removes only the owning generation's variables.
-- successful reload replaces variables.
-- failed reload leaves old variables active.
-- bindings expand into title and status surfaces.
+- only referenced globals are read.
+- tick polling marks dirty when a global changes.
+- unchanged globals do not mark dirty.
+- non-string/number/boolean globals are ignored or converted predictably.
 - control sequences in values are sanitized.
+- unload leaves stale values (documented behavior).
 - config file loads bindings; invalid config falls back safely.
 
 ## Open issues
 
 - Config file format and path; TOML is preferred but not yet wired.
-- Variable namespacing for packages.
-- Collision warning policy.
+- Variable naming/namespacing for packages.
+- Conversion policy for numbers, booleans, tables, and nil.
 - Sanitization rules for ANSI/control characters.
 - Whether provider scripts can ship default bindings that users override.
 - Whether a MUD profile is auto-loaded or manually loaded.
+- Polling cost if a profile references many globals.
 
 ## Deferred
 
