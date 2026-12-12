@@ -112,12 +112,9 @@ fn env_u64(name: &str) -> Option<u64> {
 }
 
 pub(crate) fn default_database_url() -> String {
-    let path = directories::ProjectDirs::from("", "", "halbarad")
-        .map(|dirs| {
-            dirs.state_dir()
-                .unwrap_or_else(|| dirs.data_dir())
-                .join("halbarad.db")
-        })
+    let path = state_dir()
+        .or_else(data_dir)
+        .map(|dir| dir.join("halbarad.db"))
         .unwrap_or_else(|| PathBuf::from("halbarad.db"));
     database_url_for_path(&path)
 }

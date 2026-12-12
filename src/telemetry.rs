@@ -3,9 +3,11 @@
 //! Logging is on by default and appends to `halbarad.log` in the platform state
 //! directory, falling back to the data directory. That means `XDG_STATE_HOME`
 //! on Linux, `Application Support` on macOS, and `AppData` on Windows.
-//! `HALBARAD_LOG=0` disables it; `HALBARAD_LOG=<path>` writes elsewhere.
-//! `RUST_LOG` controls filtering and defaults to `halbarad=debug`, which matches
-//! every `halbarad_*` crate target by prefix.
+//! `HALBARAD_STATE_DIR=<path>` moves the state files; `HALBARAD_STATE_DIR=0`
+//! falls back to the data directory. `HALBARAD_LOG=0` disables logging;
+//! `HALBARAD_LOG=<path>` overrides just the log. `RUST_LOG` controls filtering
+//! and defaults to `halbarad=debug`, which matches every `halbarad_*` crate
+//! target by prefix.
 //!
 //! Logging is file-only: the terminal UI must never receive diagnostic output
 //! on stdout or stderr while raw mode is active.
@@ -15,19 +17,16 @@ use std::fs::{OpenOptions, create_dir_all};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use directories::ProjectDirs;
+use halbarad_diagnostics::{data_dir, state_dir};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 const LOG_FILE: &str = "halbarad.log";
 
 fn default_log_path() -> PathBuf {
-    ProjectDirs::from("", "", "halbarad")
-        .map(|dirs| {
-            dirs.state_dir()
-                .unwrap_or_else(|| dirs.data_dir())
-                .join(LOG_FILE)
-        })
+    state_dir()
+        .or_else(data_dir)
+        .map(|dir| dir.join(LOG_FILE))
         .unwrap_or_else(|| PathBuf::from(LOG_FILE))
 }
 

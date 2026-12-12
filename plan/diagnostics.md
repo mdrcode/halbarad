@@ -185,6 +185,8 @@ only serializes their metadata. The encoded bytes remain the payload.
 - Protocol secret input is redacted by default; raw secret journaling requires
   explicit opt-in when `ProtocolRawJournal` lands.
 - Env vars plus defaults for B-044; config file later.
+- `HALBARAD_STATE_DIR=<path>` overrides the state directory for both the
+  database and log; `HALBARAD_STATE_DIR=0` falls back to the data directory.
 - `HALBARAD_DB` overrides the database path; `HALBARAD_DIAGNOSTICS=0` disables
   diagnostics.
 - Default database lives in the platform state directory, falling back to the
@@ -276,6 +278,8 @@ RetentionConfig {
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
   behavior; temp-file SQLite for file database and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
+- **State path:** `HALBARAD_STATE_DIR` override; `0` falls back to the data
+  directory.
 - **Database path:** platform state directory when available (`XDG_STATE_HOME`
   on Linux), otherwise the data directory; `HALBARAD_DB` override.
 - **Tracing log:** platform state directory when available (`XDG_STATE_HOME`
