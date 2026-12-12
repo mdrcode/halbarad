@@ -73,11 +73,11 @@ Example:
 
 ```text
 /scripts
-1. /Users/mdr/code/halbarad/examples/scripts/tea.luau
+1. /Users/mdr/code/halbarad/mume_dev/scripts/tea.luau
    triggers=0 aliases=1 timers=1 gmcp=0
 
-/reload examples/scripts/tea.luau
-/unload examples/scripts/tea.luau
+/reload mume_dev/scripts/tea.luau
+/unload mume_dev/scripts/tea.luau
 ```
 
 `/load` stays explicit. It does not silently reload an existing path; that is

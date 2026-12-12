@@ -3,16 +3,16 @@
 Load these from the repo root:
 
 ```text
-/load examples/scripts/hello.luau
-/load examples/scripts/companion.luau
-/load examples/scripts/loot.luau
-/load examples/scripts/vitals.luau
-/load examples/scripts/dice.luau
-/load examples/scripts/haiku.luau
-/load examples/scripts/tea.luau
-/load examples/scripts/sparkle.luau
-/load examples/scripts/target.luau
-/load examples/scripts/shell_vars.luau
+/load mume_dev/scripts/hello.luau
+/load mume_dev/scripts/companion.luau
+/load mume_dev/scripts/loot.luau
+/load mume_dev/scripts/vitals.luau
+/load mume_dev/scripts/dice.luau
+/load mume_dev/scripts/haiku.luau
+/load mume_dev/scripts/tea.luau
+/load mume_dev/scripts/sparkle.luau
+/load mume_dev/scripts/target.luau
+/load mume_dev/scripts/shell_vars.luau
 ```
 
 Each file is standalone; load any subset. `/load` is load-only: no hot reload,
@@ -30,7 +30,7 @@ process working directory.
 | `tea.luau` | Starts a three-minute tea timer. | `tea` |
 | `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `xx` examines; `sh` shoots |
-| `shell_vars.luau` | Assigns example dock globals. | `/config examples/shell.toml` first |
+| `shell_vars.luau` | Assigns example dock globals. | `/config mume_dev/shell.toml` first |
 
 ## Shell bindings
 
@@ -40,8 +40,8 @@ normal TOML document; unknown sections are ignored. Today only
 config, then load a script that assigns the globals:
 
 ```text
-/config examples/shell.toml
-/load examples/scripts/shell_vars.luau
+/config mume_dev/shell.toml
+/load mume_dev/scripts/shell_vars.luau
 ```
 
 ```lua

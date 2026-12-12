@@ -91,7 +91,7 @@ status2 = "${room_chars}"
 Shell config loads at runtime:
 
 ```text
-/config examples/shell.toml
+/config mume_dev/shell.toml
 ```
 
 The whole TOML document is parsed; unknown sections and keys are ignored. Today
@@ -99,7 +99,7 @@ the only understood section is `[shell.bindings]`. The command parses before
 replacing known config, so a
 failed load keeps the active config. A successful load replaces known config;
 absent known sections reset to their defaults. It recomputes referenced names,
-clears the snapshot, and the next tick pulls values. `examples/shell.toml` is a
+clears the snapshot, and the next tick pulls values. `mume_dev/shell.toml` is a
 starter file.
 
 Future surfaces can include:

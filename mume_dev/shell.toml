@@ -1,4 +1,4 @@
-# Load with: /config examples/shell.toml
+# Load with: /config mume_dev/shell.toml
 # Unknown sections/keys are ignored; currently only [shell.bindings] is understood.
 # Shell bindings are expanded from Lua globals at the next 25ms tick.
 # A missing variable expands to an empty string; an empty template keeps the
