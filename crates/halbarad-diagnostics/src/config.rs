@@ -106,6 +106,35 @@ fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.trim().parse().ok()
 }
 
+/// Platform state directory, honoring `HALBARAD_STATE_DIR`.
+///
+/// `HALBARAD_STATE_DIR=<path>` overrides the directory. `0`, `false`, `off`,
+/// and `no` return `None`, disabling state storage.
+pub fn state_dir() -> Option<PathBuf> {
+    if let Some(value) = std::env::var_os("HALBARAD_STATE_DIR") {
+        let text = value.to_string_lossy();
+        return match text.trim().to_ascii_lowercase().as_str() {
+            "" => default_state_dir(),
+            "0" | "false" | "off" | "no" => None,
+            _ => Some(PathBuf::from(value)),
+        };
+    }
+    default_state_dir()
+}
+
+fn default_state_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "halbarad").map(|dirs| {
+        dirs.state_dir()
+            .unwrap_or_else(|| dirs.data_dir())
+            .to_path_buf()
+    })
+}
+
+/// Platform data directory.
+pub fn data_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "halbarad").map(|dirs| dirs.data_dir().to_path_buf())
+}
+
 pub(crate) fn default_database_url() -> String {
     let path = state_dir()
         .or_else(data_dir)

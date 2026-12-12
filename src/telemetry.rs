@@ -24,10 +24,13 @@ pub(super) fn init() -> Result<Option<WorkerGuard>> {
     let Some(path) = state_dir().map(|dir| dir.join(LOG_FILE)) else {
         return Ok(None);
     };
-    let path = match value.to_str() {
-        Some("") | Some("1") => PathBuf::from("halbarad.log"),
-        _ => PathBuf::from(value),
-    };
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        create_dir_all(parent)
+            .with_context(|| format!("create log directory {}", parent.display()))?;
+    }
     let file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -63,4 +66,3 @@ pub(super) fn install_panic_hook() {
         previous(info);
     }));
 }
-

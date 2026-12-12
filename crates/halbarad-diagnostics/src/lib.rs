@@ -14,9 +14,7 @@ mod retention;
 mod util;
 mod writer;
 
-pub use config::{
-    DiagnosticsConfig, JournalConfig, QueueConfig, RetentionConfig, data_dir, state_dir,
-};
+pub use config::{DiagnosticsConfig, JournalConfig, QueueConfig, RetentionConfig, state_dir};
 pub use diagnostics::{Diagnostics, DiagnosticsStats};
 pub use entities::{protocol_logical, sessions};
 pub use journal::ProtocolLogicalJournal;
