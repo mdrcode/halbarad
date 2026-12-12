@@ -1,7 +1,7 @@
 -- A tiny kill target.
 local target = nil
 
-echo("🎯 target.luau loaded. `t <name>` sets a target; `k` kills it.")
+echo("🎯 target.luau loaded. `t <name>` sets a target; `k` or `2` kills it.")
 
 alias_literal("t", function(matches)
     local name = table.concat(matches, " ")
@@ -17,7 +17,7 @@ alias_literal("t", function(matches)
     echo("🎯 Target set: " .. target)
 end)
 
-alias_literal("k", function(matches)
+local function kill(matches)
     local name = table.concat(matches, " ")
     if name == "" then
         name = target
@@ -29,4 +29,7 @@ alias_literal("k", function(matches)
     local command = "kill " .. name
     echo("> " .. command)
     send(command)
-end)
+end
+
+alias_literal("k", kill)
+alias_literal("2", kill)
