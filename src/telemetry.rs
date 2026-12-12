@@ -1,10 +1,11 @@
 //! Tracing for the interactive shell.
 //!
-//! Logging is on by default and appends to `halbarad.log` in the platform data
-//! directory, next to the diagnostics database. `HALBARAD_LOG=0` disables it;
-//! `HALBARAD_LOG=<path>` writes elsewhere. `RUST_LOG` controls filtering and
-//! defaults to `halbarad=debug`, which matches every `halbarad_*` crate target
-//! by prefix.
+//! Logging is on by default and appends to `halbarad.log` in the platform state
+//! directory, falling back to the data directory. That means `XDG_STATE_HOME`
+//! on Linux, `Application Support` on macOS, and `AppData` on Windows.
+//! `HALBARAD_LOG=0` disables it; `HALBARAD_LOG=<path>` writes elsewhere.
+//! `RUST_LOG` controls filtering and defaults to `halbarad=debug`, which matches
+//! every `halbarad_*` crate target by prefix.
 //!
 //! Logging is file-only: the terminal UI must never receive diagnostic output
 //! on stdout or stderr while raw mode is active.
@@ -22,7 +23,11 @@ const LOG_FILE: &str = "halbarad.log";
 
 fn default_log_path() -> PathBuf {
     ProjectDirs::from("", "", "halbarad")
-        .map(|dirs| dirs.data_dir().join(LOG_FILE))
+        .map(|dirs| {
+            dirs.state_dir()
+                .unwrap_or_else(|| dirs.data_dir())
+                .join(LOG_FILE)
+        })
         .unwrap_or_else(|| PathBuf::from(LOG_FILE))
 }
 
@@ -87,7 +92,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_path_is_the_data_dir_log() {
+    fn default_path_is_a_log_file() {
         assert!(default_log_path().ends_with(LOG_FILE));
     }
 
