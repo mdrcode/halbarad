@@ -1071,7 +1071,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_alias_matches_the_whole_input() {
+    fn literal_alias_matches_from_the_input_start() {
         let mut host = ScriptHost::new().unwrap();
         host.load_source(
             "tea.luau",
@@ -1080,8 +1080,13 @@ mod tests {
         .unwrap();
 
         assert_eq!(host.on_input("sip tea"), None);
+        assert_eq!(host.on_input("asdf tea"), None);
         assert_eq!(
             host.on_input("tea"),
+            Some(vec![ScriptAction::Print("tea".to_owned())])
+        );
+        assert_eq!(
+            host.on_input("tea party"),
             Some(vec![ScriptAction::Print("tea".to_owned())])
         );
     }

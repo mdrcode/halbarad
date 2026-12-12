@@ -255,7 +255,7 @@ tree, multiline, filter chain, or chain head in v1.
 v1 matcher:
 
 - literal triggers: direct substring match
-- literal aliases: exact input match
+- literal aliases: prefix match at the start of the input
 - glob rules: `globset` or `wildmatch`
 - regex rules: Rust `regex`, compiled once and cached
 - no prefilter index
