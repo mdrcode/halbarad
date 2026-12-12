@@ -54,7 +54,7 @@ impl Matcher {
 #[derive(Clone)]
 pub(crate) struct MatchRule {
     pub(crate) id: u64,
-    pub(crate) script_id: u64,
+    pub(crate) script_generation: u64,
     pub(crate) source: String,
     pub(crate) matcher: Matcher,
     pub(crate) callback: mlua::Function,

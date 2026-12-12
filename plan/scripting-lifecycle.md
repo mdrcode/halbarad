@@ -107,8 +107,8 @@ only after the new one succeeds.
 
 ```rust
 struct ScriptRecord {
-    canonical_path: PathBuf,
-    generation: u64,
+    path: PathBuf,
+    script_generation: u64,
     trigger_ids: Vec<u64>,
     alias_ids: Vec<u64>,
     timer_ids: Vec<u64>,
@@ -121,7 +121,7 @@ struct ScriptRecord {
 
 ```rust
 loaded: HashMap<PathBuf, ScriptRecord>,
-next_generation: u64,
+next_script_generation: u64,
 ```
 
 Rule and timer ownership must carry the generation so unload and successful

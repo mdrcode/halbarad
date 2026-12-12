@@ -28,14 +28,14 @@ const TIMER_TICK_BUDGET: Duration = Duration::from_millis(100);
 #[derive(Clone)]
 struct GmcpCallback {
     module: String,
-    script_id: u64,
+    script_generation: u64,
     source: String,
     callback: Function,
 }
 
 #[derive(Clone)]
 struct GmcpReadyCallback {
-    script_id: u64,
+    script_generation: u64,
     source: String,
     callback: Function,
 }
@@ -50,7 +50,7 @@ struct HostState {
     gmcp_ready_callbacks: Vec<GmcpReadyCallback>,
     gmcp_raw: HashMap<String, String>,
     next_rule_id: u64,
-    current_script: Option<u64>,
+    current_script_generation: Option<u64>,
     current_source: String,
     now_ms: u64,
 }
@@ -58,7 +58,7 @@ struct HostState {
 #[derive(Clone)]
 struct Timer {
     id: u64,
-    script_id: u64,
+    script_generation: u64,
     source: String,
     next_at: u64,
     interval: Option<u64>,
@@ -68,7 +68,7 @@ struct Timer {
 #[derive(Clone, Debug)]
 struct ScriptRecord {
     path: PathBuf,
-    script_id: u64,
+    script_generation: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,7 +96,7 @@ pub(crate) struct ScriptHost {
     lua: Lua,
     state: Rc<RefCell<HostState>>,
     loaded: HashMap<PathBuf, ScriptRecord>,
-    next_script_id: u64,
+    next_script_generation: u64,
     gmcp: Table,
     started: Instant,
     deadline_ms: Arc<AtomicU64>,
@@ -142,7 +142,7 @@ impl ScriptHost {
             lua,
             state,
             loaded: HashMap::new(),
-            next_script_id: 1,
+            next_script_generation: 1,
             gmcp,
             started,
             deadline_ms,
@@ -167,13 +167,13 @@ impl ScriptHost {
         self.ensure_not_loaded(&canonical)?;
         let source = fs::read_to_string(&canonical)
             .with_context(|| format!("read script {}", canonical.display()))?;
-        let script_id = self.next_script_id();
-        self.load_source_inner(&canonical, &source, script_id)?;
+        let script_generation = self.allocate_generation();
+        self.load_source_inner(&canonical, &source, script_generation)?;
         self.loaded.insert(
             canonical.clone(),
             ScriptRecord {
                 path: canonical,
-                script_id,
+                script_generation,
             },
         );
         Ok(())
@@ -191,14 +191,14 @@ impl ScriptHost {
             .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", canonical.display()))?;
         let source = fs::read_to_string(&canonical)
             .with_context(|| format!("read script {}", canonical.display()))?;
-        let script_id = self.next_script_id();
-        self.load_source_inner(&canonical, &source, script_id)?;
-        self.remove_script(old.script_id);
+        let script_generation = self.allocate_generation();
+        self.load_source_inner(&canonical, &source, script_generation)?;
+        self.remove_script(old.script_generation);
         self.loaded.insert(
             canonical.clone(),
             ScriptRecord {
                 path: canonical,
-                script_id,
+                script_generation,
             },
         );
         Ok(())
@@ -213,7 +213,7 @@ impl ScriptHost {
             .loaded
             .remove(&canonical)
             .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", canonical.display()))?;
-        self.remove_script(record.script_id);
+        self.remove_script(record.script_generation);
         Ok(())
     }
 
@@ -228,27 +228,27 @@ impl ScriptHost {
                 triggers: state
                     .triggers
                     .iter()
-                    .filter(|rule| rule.script_id == record.script_id)
+                    .filter(|rule| rule.script_generation == record.script_generation)
                     .count(),
                 aliases: state
                     .aliases
                     .iter()
-                    .filter(|rule| rule.script_id == record.script_id)
+                    .filter(|rule| rule.script_generation == record.script_generation)
                     .count(),
                 timers: state
                     .timers
                     .iter()
-                    .filter(|timer| timer.script_id == record.script_id)
+                    .filter(|timer| timer.script_generation == record.script_generation)
                     .count(),
                 gmcp: state
                     .gmcp_callbacks
                     .iter()
-                    .filter(|callback| callback.script_id == record.script_id)
+                    .filter(|callback| callback.script_generation == record.script_generation)
                     .count(),
                 gmcp_ready: state
                     .gmcp_ready_callbacks
                     .iter()
-                    .filter(|callback| callback.script_id == record.script_id)
+                    .filter(|callback| callback.script_generation == record.script_generation)
                     .count(),
             })
             .collect::<Vec<_>>();
@@ -273,23 +273,20 @@ impl ScriptHost {
         Ok(())
     }
 
-    fn next_script_id(&mut self) -> u64 {
-        let id = self.next_script_id;
-        self.next_script_id += 1;
-        id
+    fn allocate_generation(&mut self) -> u64 {
+        let generation = self.next_script_generation;
+        self.next_script_generation += 1;
+        generation
     }
 
-    fn remove_script(&self, script_id: u64) {
+    fn remove_script(&self, script_generation: u64) {
         let mut state = self.state.borrow_mut();
-        state.triggers.retain(|rule| rule.script_id != script_id);
-        state.aliases.retain(|rule| rule.script_id != script_id);
-        state.timers.retain(|timer| timer.script_id != script_id);
         state
             .gmcp_callbacks
-            .retain(|callback| callback.script_id != script_id);
+            .retain(|callback| callback.script_generation != script_generation);
         state
             .gmcp_ready_callbacks
-            .retain(|callback| callback.script_id != script_id);
+            .retain(|callback| callback.script_generation != script_generation);
     }
 
     /// Drain actions emitted while loading a script.
@@ -322,15 +319,15 @@ impl ScriptHost {
                 let captures = alias.matcher.captures_alias(line)?;
                 Some((
                     alias.id,
-                    alias.script_id,
+                    alias.script_generation,
                     alias.source.clone(),
                     alias.callback.clone(),
                     captures,
                 ))
             })
         };
-        let (id, script_id, source, callback, captures) = matched?;
-        self.call_callback(id, script_id, &source, &callback, &captures, line);
+        let (id, script_generation, source, callback, captures) = matched?;
+        self.call_callback(id, script_generation, &source, &callback, &captures, line);
         Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
 
@@ -417,7 +414,7 @@ impl ScriptHost {
         };
         for callback in callbacks {
             let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            let previous = self.enter_script(callback.script_id, &callback.source);
+            let previous = self.enter_script(callback.script_generation, &callback.source);
             let data = value.clone().unwrap_or(Value::Nil);
             let result = callback.callback.call::<()>((data, raw.to_owned()));
             self.leave_script(previous);
@@ -439,7 +436,7 @@ impl ScriptHost {
         };
         for callback in callbacks {
             let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            let previous = self.enter_script(callback.script_id, &callback.source);
+            let previous = self.enter_script(callback.script_generation, &callback.source);
             let result = callback.callback.call::<()>(());
             self.leave_script(previous);
             if let Err(error) = result {
@@ -479,13 +476,13 @@ impl ScriptHost {
         &mut self,
         path: &Path,
         source: &str,
-        script_id: u64,
+        script_generation: u64,
     ) -> anyhow::Result<()> {
         let (previous, snapshot) = {
             let mut state = self.state.borrow_mut();
             let previous = (state.current_source.clone(), state.current_script);
             state.current_source = path.display().to_string();
-            state.current_script = Some(script_id);
+            state.current_script_generation = Some(script_generation);
             let snapshot = (
                 state.triggers.len(),
                 state.aliases.len(),
@@ -508,7 +505,7 @@ impl ScriptHost {
         {
             let mut state = self.state.borrow_mut();
             state.current_source = previous.0;
-            state.current_script = previous.1;
+            state.current_script_generation = previous.1;
             if result.is_err() {
                 let (
                     triggers_len,
@@ -534,18 +531,18 @@ impl ScriptHost {
         result.with_context(|| format!("load script {}", path.display()))
     }
 
-    fn enter_script(&self, script_id: u64, source: &str) -> (String, Option<u64>) {
+    fn enter_script(&self, script_generation: u64, source: &str) -> (String, Option<u64>) {
         let mut state = self.state.borrow_mut();
         let previous = (state.current_source.clone(), state.current_script);
         state.current_source = source.to_owned();
-        state.current_script = Some(script_id);
+        state.current_script_generation = Some(script_generation);
         previous
     }
 
     fn leave_script(&self, previous: (String, Option<u64>)) {
         let mut state = self.state.borrow_mut();
         state.current_source = previous.0;
-        state.current_script = previous.1;
+        state.current_script_generation = previous.1;
     }
 
     fn run_triggers(&mut self, line: &str) {
@@ -558,7 +555,7 @@ impl ScriptHost {
                     let captures = rule.matcher.captures(line)?;
                     Some((
                         rule.id,
-                        rule.script_id,
+                        rule.script_generation,
                         rule.source.clone(),
                         rule.callback.clone(),
                         captures,
@@ -567,22 +564,22 @@ impl ScriptHost {
                 .collect::<Vec<_>>()
         };
 
-        for (id, script_id, source, callback, captures) in trigger_matches {
-            self.call_callback(id, script_id, &source, &callback, &captures, line);
+        for (id, script_generation, source, callback, captures) in trigger_matches {
+            self.call_callback(id, script_generation, &source, &callback, &captures, line);
         }
     }
 
     fn call_callback(
         &self,
         id: u64,
-        script_id: u64,
+        script_generation: u64,
         source: &str,
         callback: &Function,
         captures: &[String],
         line: &str,
     ) {
         let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-        let previous = self.enter_script(script_id, source);
+        let previous = self.enter_script(script_generation, source);
         let table = match self.lua.create_table() {
             Ok(table) => table,
             Err(error) => {
@@ -658,7 +655,7 @@ impl ScriptHost {
                 continue;
             }
             let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            let previous = self.enter_script(timer.script_id, &timer.source);
+            let previous = self.enter_script(timer.script_generation, &timer.source);
             let result = timer.callback.call::<()>(());
             self.leave_script(previous);
             if let Err(error) = result {
@@ -711,10 +708,10 @@ fn install_gmcp_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> 
             lua.create_function(move |_, (module, callback): (String, Function)| {
                 let mut state = state.borrow_mut();
                 let source = state.current_source.clone();
-                let script_id = state.current_script.unwrap_or_default();
+                let script_generation = state.current_script_generation.unwrap_or_default();
                 state.gmcp_callbacks.push(GmcpCallback {
                     module,
-                    script_id,
+                    script_generation,
                     source,
                     callback,
                 });
@@ -730,9 +727,9 @@ fn install_gmcp_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> 
             lua.create_function(move |_, callback: Function| {
                 let mut state = state.borrow_mut();
                 let source = state.current_source.clone();
-                let script_id = state.current_script.unwrap_or_default();
+                let script_generation = state.current_script_generation.unwrap_or_default();
                 state.gmcp_ready_callbacks.push(GmcpReadyCallback {
-                    script_id,
+                    script_generation,
                     source,
                     callback,
                 });
@@ -869,10 +866,10 @@ fn install_rule(
             let id = state.next_rule_id;
             state.next_rule_id += 1;
             let source = state.current_source.clone();
-            let script_id = state.current_script.unwrap_or_default();
+            let script_generation = state.current_script_generation.unwrap_or_default();
             let rule = MatchRule {
                 id,
-                script_id,
+                script_generation,
                 source,
                 matcher,
                 callback,
@@ -904,12 +901,12 @@ fn install_timer(
         let id = state.next_rule_id;
         state.next_rule_id += 1;
         let source = state.current_source.clone();
-        let script_id = state.current_script.unwrap_or_default();
+        let script_generation = state.current_script_generation.unwrap_or_default();
         let interval = repeating.then_some(ms.max(1));
         let next_at = state.now_ms.saturating_add(interval.unwrap_or(ms));
         state.timers.push(Timer {
             id,
-            script_id,
+            script_generation,
             source,
             next_at,
             interval,
