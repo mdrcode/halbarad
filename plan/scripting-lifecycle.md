@@ -216,22 +216,25 @@ ownership. Load-time actions emitted by a script are forwarded normally.
 
 ## Open issues
 
-- `/reload` and `/unload` canonicalize the path before lookup, so a deleted or
-  moved file cannot be reloaded/unloaded by its old path.
+- B-066: `/reload` and `/unload` canonicalize the path before lookup, so a
+  deleted or moved file cannot be reloaded/unloaded by its old path.
+- B-067: `gmcp.register` / `gmcp.unregister` are actions, not owned
+  registrations; unloading a script does not automatically send
+  `Core.Supports.Remove`.
+- B-068: there is no `on_unload` hook for script cleanup.
+
+## Accepted limitations
+
 - Reload is transactional for registrations, not for arbitrary Lua globals or
   external side effects. A failed reload can still leave global mutations.
-- `gmcp.register` / `gmcp.unregister` are actions, not owned registrations;
-  unloading a script does not automatically send `Core.Supports.Remove`.
-- There is no `on_unload` hook for script cleanup.
-- Script identity is still a canonical path; there are no stable names.
-- No filesystem watcher or automatic reload.
+- Script identity is the canonical path; there are no stable names yet.
+- There is no filesystem watcher or automatic reload.
 
 ## Deferred
 
 - filesystem watcher / auto-reload
 - reload-all
 - dependency/package reload
-- `on_unload` hooks
 - per-script environments
 - stable user-facing script names instead of paths
 - `/script` package namespace
