@@ -333,8 +333,8 @@ Controls:
 - password input bypasses script events
 - per-callback time/instruction budget
 - memory cap
-- recursion limit
-- timer budget
+- recursion limit: Luau stack exhaustion is a callback error
+- timer budget: 1,024 timers, 256 callbacks per tick, 100 ms per tick
 - process isolation later if capabilities plus limits are insufficient
 
 Luau sandbox/interrupt is the in-process baseline. It is not a substitute for
@@ -393,8 +393,8 @@ v1:
 - Luau interpreter benchmark. JIT comparison completed; JIT dropped.
 - 200k-line matcher benchmark with literal/glob/regex rules.
 - Cross-boundary benchmark for trigger callbacks with captures.
-- Sandbox tests: infinite loop, memory growth, filesystem read, process spawn,
-  secret read.
+- Sandbox tests: infinite loop, memory growth, filesystem/process/network
+  access, secret read, and dangerous base globals.
 - Trigger on a server line emits input that reaches the connection.
 - All enabled triggers run on one line in registration order.
 - The first matching alias wins; recursive alias expansion does not occur.
@@ -428,7 +428,8 @@ Not v1:
 5. Add trigger/alias/timer host APIs.
 6. Add `/load <path>`, local command help/completion, and duplicate-path
    rejection.
-7. Add limits and secret isolation; capability checks are deferred to B-058.
+7. Add limits and secret isolation. Done; capability checks are deferred to
+   B-058.
 8. Add benchmarks and sandbox tests.
 9. Wire the shell/engine actions end to end.
 

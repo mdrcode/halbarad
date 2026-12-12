@@ -181,6 +181,25 @@ mod tests {
     }
 
     #[test]
+    fn secret_input_does_not_reach_script_triggers() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "secret.luau",
+                r#"trigger_literal("hunter2", function() echo("leak") end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::SecretInput);
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, ShellAction::Print(text) if text == "leak"))
+        );
+    }
+
+    #[test]
     fn load_command_forwards_gmcp_registration_actions() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("gmcp.luau");

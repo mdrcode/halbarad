@@ -21,6 +21,9 @@ const LOAD_TIME_LIMIT: Duration = Duration::from_secs(1);
 const GMCP_JSON_MAX_BYTES: usize = 1024 * 1024;
 const GMCP_JSON_MAX_DEPTH: usize = 64;
 const GMCP_RESERVED_KEYS: &[&str] = &["receive", "on_ready", "get_raw"];
+const MAX_TIMERS: usize = 1024;
+const MAX_TIMER_CALLBACKS_PER_TICK: usize = 256;
+const TIMER_TICK_BUDGET: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 struct GmcpCallback {
@@ -441,28 +444,54 @@ impl ScriptHost {
     }
 
     fn run_timers(&mut self, now: u64) {
-        let due = {
+        let mut due = Vec::new();
+        let mut keep = Vec::new();
+        {
             let mut state = self.state.borrow_mut();
             state.now_ms = now;
-            let mut due = Vec::new();
-            let mut keep = Vec::with_capacity(state.timers.len());
             for timer in state.timers.drain(..) {
                 if now < timer.next_at {
                     keep.push(timer);
-                    continue;
+                } else {
+                    due.push(timer);
                 }
-                due.push(timer.clone());
-                if let Some(interval) = timer.interval {
-                    let steps = (now - timer.next_at) / interval + 1;
-                    let next_at = timer.next_at.saturating_add(interval.saturating_mul(steps));
+            }
+
+            if due.len() > MAX_TIMER_CALLBACKS_PER_TICK {
+                let deferred = due.split_off(MAX_TIMER_CALLBACKS_PER_TICK);
+                for timer in deferred {
+                    let next_at = timer.interval.map_or_else(
+                        || now.saturating_add(1),
+                        |interval| now.saturating_add(interval),
+                    );
                     keep.push(Timer { next_at, ..timer });
                 }
             }
-            state.timers = keep;
-            due
-        };
 
+            for timer in &due {
+                if let Some(interval) = timer.interval {
+                    let steps = (now - timer.next_at) / interval + 1;
+                    let next_at = timer.next_at.saturating_add(interval.saturating_mul(steps));
+                    keep.push(Timer {
+                        next_at,
+                        ..timer.clone()
+                    });
+                }
+            }
+            state.timers = keep;
+        }
+
+        let started = Instant::now();
         for timer in due {
+            if started.elapsed() >= TIMER_TICK_BUDGET {
+                if timer.interval.is_none() {
+                    self.state.borrow_mut().timers.push(Timer {
+                        next_at: now.saturating_add(1),
+                        ..timer
+                    });
+                }
+                continue;
+            }
             let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
             if let Err(error) = timer.callback.call::<()>(()) {
                 tracing::error!(
@@ -694,6 +723,9 @@ fn install_timer(
     let state = state.clone();
     let function = lua.create_function(move |_, (ms, callback): (u64, Function)| {
         let mut state = state.borrow_mut();
+        if state.timers.len() >= MAX_TIMERS {
+            return Err(mlua::Error::RuntimeError("timer limit reached".to_owned()));
+        }
         let id = state.next_rule_id;
         state.next_rule_id += 1;
         let source = state.current_source.clone();
@@ -725,6 +757,105 @@ mod tests {
             module: module.to_owned(),
             payload: payload.to_owned(),
         }
+    }
+
+    #[test]
+    fn timer_limit_is_enforced() {
+        let mut host = ScriptHost::new().unwrap();
+        let result = host.load_source(
+            "timers.luau",
+            r#"for i = 1, 1025 do after(0, function() end) end"#,
+        );
+        assert!(result.is_err());
+        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+    }
+
+    #[test]
+    fn timer_callbacks_are_capped_per_tick() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "timers.luau",
+            r#"for i = 1, 300 do after(0, function() echo("tick") end) end"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&ScriptEvent::Tick(0)).len(),
+            MAX_TIMER_CALLBACKS_PER_TICK
+        );
+    }
+
+    #[test]
+    fn timer_tick_budget_defers_after_a_slow_callback() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "timers.luau",
+            r#"
+                after(0, function() while true do end end)
+                after(0, function() echo("after") end)
+            "#,
+        )
+        .unwrap();
+
+        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+    }
+
+    #[test]
+    fn deep_recursion_is_bounded() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "recursion.luau",
+            r#"
+                trigger_literal("go", function()
+                    local function recurse() return recurse() end
+                    recurse()
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert!(host.on_event(&line("go")).is_empty());
+    }
+
+    #[test]
+    fn gmcp_oversize_payload_is_non_fatal() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"gmcp.receive("M", function(data, raw) echo(tostring(data) .. ":" .. #raw) end)"#,
+        )
+        .unwrap();
+        let payload = format!("\"{}\"", "x".repeat(GMCP_JSON_MAX_BYTES + 1));
+
+        assert_eq!(
+            host.on_event(&gmcp("M", &payload)),
+            [ScriptAction::Print(format!("nil:{}", payload.len()))]
+        );
+    }
+
+    #[test]
+    fn sandbox_blocks_dangerous_base_globals() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "sandbox.luau",
+            r#"
+                if io ~= nil then echo("io") end
+                if os ~= nil then echo("os") end
+                if package ~= nil then echo("package") end
+                if debug ~= nil then echo("debug") end
+                if require ~= nil then echo("require") end
+                if load ~= nil then echo("load") end
+                if dofile ~= nil then echo("dofile") end
+                if loadfile ~= nil then echo("loadfile") end
+                if loadstring ~= nil then echo("loadstring") end
+                if socket ~= nil then echo("socket") end
+                if process ~= nil then echo("process") end
+                if string.dump ~= nil then echo("string.dump") end
+            "#,
+        )
+        .unwrap();
+
+        assert!(host.on_event(&line("sandbox")).is_empty());
     }
 
     #[test]

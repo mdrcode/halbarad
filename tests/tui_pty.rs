@@ -392,9 +392,20 @@ fn scripted_gmcp_object_access_reaches_the_screen() -> termlens::Result<()> {
 
 #[test]
 fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("secret.luau");
+    std::fs::write(
+        &path,
+        r#"trigger_literal("hunter2", function() echo("LEAK") end)"#,
+    )
+    .unwrap();
+
     let mut terminal = harness()?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("loaded "))?;
     terminal.send_str("/password")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("password input"))?;
@@ -403,7 +414,9 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("password sent"))?;
 
-    assert!(!terminal.screen().full_text().contains("hunter2"));
+    let text = terminal.screen().full_text();
+    assert!(!text.contains("hunter2"));
+    assert!(!text.contains("LEAK"));
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
