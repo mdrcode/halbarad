@@ -902,3 +902,49 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     assert!(terminal.wait_exit()?.success());
     Ok(())
 }
+
+#[test]
+fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(
+        &config,
+        r#"
+            [shell.bindings]
+            title = "T:${title}:${endpoint}"
+            status_left = "VAR:${char_status}"
+            status2 = "${room_chars}"
+        "#,
+    )
+    .unwrap();
+    let script = dir.path().join("vars.luau");
+    std::fs::write(
+        &script,
+        r#"
+            char_status = "poisoned"
+            room_chars = "an orc"
+            title = "Flag"
+        "#,
+    )
+    .unwrap();
+
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .args(["--config", config.to_str().unwrap()])
+        .timeout(Duration::from_secs(10))
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/load {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("loaded "))?;
+    terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
+    terminal.wait_until(|screen| screen.contains("an orc"))?;
+    terminal.wait_until(|screen| screen.title() == "T:Flag:in-memory")?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}

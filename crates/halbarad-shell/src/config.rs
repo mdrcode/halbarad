@@ -19,7 +19,7 @@ pub struct ShellBindings {
 }
 
 impl ShellBindings {
-    pub(crate) fn from_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
+    pub fn from_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
         Self::from_toml(&text)
     }
