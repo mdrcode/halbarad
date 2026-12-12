@@ -23,7 +23,13 @@ impl Matcher {
 
     pub(crate) fn captures_alias(&self, text: &str) -> Option<Vec<String>> {
         match self {
-            Self::Literal(pattern) => text.starts_with(pattern).then(Vec::new),
+            Self::Literal(pattern) => {
+                let rest = text.strip_prefix(pattern)?;
+                let boundary = rest.is_empty()
+                    || rest.chars().next().is_some_and(char::is_whitespace)
+                    || pattern.ends_with(char::is_whitespace);
+                boundary.then(|| rest.split_whitespace().map(str::to_owned).collect())
+            }
             _ => self.captures(text),
         }
     }

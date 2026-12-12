@@ -1081,6 +1081,7 @@ mod tests {
 
         assert_eq!(host.on_input("sip tea"), None);
         assert_eq!(host.on_input("asdf tea"), None);
+        assert_eq!(host.on_input("teapot"), None);
         assert_eq!(
             host.on_input("tea"),
             Some(vec![ScriptAction::Print("tea".to_owned())])
@@ -1088,6 +1089,21 @@ mod tests {
         assert_eq!(
             host.on_input("tea party"),
             Some(vec![ScriptAction::Print("tea".to_owned())])
+        );
+    }
+
+    #[test]
+    fn literal_alias_passes_trailing_tokens_as_captures() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "args.luau",
+            r#"alias_literal("go", function(matches) echo(matches[1] .. "/" .. matches[2]) end)"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_input("go north east"),
+            Some(vec![ScriptAction::Print("north/east".to_owned())])
         );
     }
 
