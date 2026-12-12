@@ -838,22 +838,13 @@ fn tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Resul
 }
 
 #[test]
-fn tracing_writes_an_opt_in_log_file() -> termlens::Result<()> {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "halbarad-tracing-{}-{unique}.log",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&path);
+fn tracing_writes_to_the_state_directory() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("halbarad.log");
     let mut terminal = Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
-        .env("HALBARAD_LOG", &path)
+        .env("HALBARAD_STATE_DIR", dir.path())
         .env("RUST_LOG", "halbarad_shell=info")
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
@@ -863,7 +854,6 @@ fn tracing_writes_an_opt_in_log_file() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
     let log = std::fs::read_to_string(&path).unwrap();
-    let _ = std::fs::remove_file(path);
     assert!(log.contains("shell starting"));
     assert!(log.contains("endpoint=in-memory"));
     Ok(())

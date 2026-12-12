@@ -138,18 +138,19 @@ may be larger than N because it also fires for non-submit frames.
 Record manually with:
 
 ```sh
-HALBARAD_LOG=/tmp/halbarad-latency.log \
+HALBARAD_STATE_DIR=/tmp/halbarad-latency \
 RUST_LOG=halbarad::latency=trace \
 ./target/debug/halbarad
 ```
 
-Play normally, then quit. The automated trace test parses the same
+Play normally, then quit. The log is
+`/tmp/halbarad-latency/halbarad.log`. The automated trace test parses the same
 `metric`/`duration_us` fields.
 
 For a real MUD, pass its endpoint:
 
 ```sh
-HALBARAD_LOG=/tmp/halbarad-latency.log \
+HALBARAD_STATE_DIR=/tmp/halbarad-latency \
 RUST_LOG=halbarad::latency=trace \
 ./target/debug/halbarad mud.example:4000
 ```

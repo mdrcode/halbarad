@@ -32,11 +32,11 @@ fn on_composer(screen: &termlens::Screen, predicate: impl Fn(&str) -> bool) -> b
     composer_row(screen).is_some_and(|row| predicate(&screen.row_text(row)))
 }
 
-fn trace_harness(log: &Path) -> termlens::Result<Terminal> {
+fn trace_harness(state_dir: &Path) -> termlens::Result<Terminal> {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
-        .env("HALBARAD_LOG", log)
+        .env("HALBARAD_STATE_DIR", state_dir)
         .env("RUST_LOG", "halbarad::latency=trace")
         .timeout(Duration::from_secs(600))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))
@@ -88,8 +88,8 @@ fn report_trace(groups: &BTreeMap<String, Vec<u64>>) {
 fn measures_trace_latency() -> termlens::Result<()> {
     let samples = sample_count();
     let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("latency.log");
-    let mut terminal = trace_harness(&log)?;
+    let log = dir.path().join("halbarad.log");
+    let mut terminal = trace_harness(dir.path())?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| composer_row(screen).is_some())?;
 
@@ -161,7 +161,6 @@ fn measures_keypress_to_render_timing() -> termlens::Result<()> {
 fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
@@ -211,12 +210,13 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let db: PathBuf =
-            std::env::temp_dir().join(format!("halbarad-perf-{}-{unique}.db", std::process::id()));
+        let state_dir =
+            std::env::temp_dir().join(format!("halbarad-perf-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&state_dir).unwrap();
         let mut builder = Terminal::builder()
             .size(80, 24)
             .env("TERM", "xterm-256color")
-            .env("HALBARAD_DB", &db)
+            .env("HALBARAD_STATE_DIR", &state_dir)
             .env("HALBARAD_DIAGNOSTICS", if enabled { "1" } else { "0" })
             .timeout(Duration::from_secs(10))
             .arg(address.to_string());
@@ -243,8 +243,9 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
         stop.store(true, Ordering::Relaxed);
         let _ = server.join();
         for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{suffix}", db.display()));
+            let _ = std::fs::remove_file(state_dir.join(format!("halbarad.db{suffix}")));
         }
+        let _ = std::fs::remove_dir(&state_dir);
         Ok(samples)
     }
 

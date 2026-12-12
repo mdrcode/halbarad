@@ -58,7 +58,7 @@ pub struct DiagnosticsConfig {
 impl Default for DiagnosticsConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: state_dir().is_some(),
             database_url: default_database_url(),
             journal: JournalConfig::default(),
             queue: QueueConfig::default(),
@@ -70,27 +70,22 @@ impl Default for DiagnosticsConfig {
 impl DiagnosticsConfig {
     /// Build configuration from environment overrides.
     ///
-    /// `HALBARAD_DIAGNOSTICS=0` disables diagnostics. `HALBARAD_DB` accepts
-    /// either a SQLite URL or a filesystem path.
+    /// `HALBARAD_DIAGNOSTICS=0` disables diagnostics. `HALBARAD_STATE_DIR`
+    /// selects the state directory for the database and log.
     pub fn from_env() -> Self {
         let mut config = Self::default();
         if let Some(value) = std::env::var_os("HALBARAD_DIAGNOSTICS") {
             let value = value.to_string_lossy();
             config.enabled = !matches!(value.trim(), "0" | "false" | "off" | "no");
         }
-        if let Some(value) = std::env::var_os("HALBARAD_DB") {
-            let value = value.to_string_lossy();
-            config.database_url = if value.starts_with("sqlite:") {
-                value.into_owned()
-            } else {
-                database_url_for_path(Path::new(value.as_ref()))
-            };
-        }
         if let Some(days) = env_u64("HALBARAD_RETENTION_DAYS") {
             config.retention.max_age = Duration::from_secs(days.saturating_mul(86_400));
         }
         if let Some(sessions) = env_u64("HALBARAD_RETENTION_SESSIONS") {
             config.retention.max_sessions = usize::try_from(sessions).unwrap_or(usize::MAX);
+        }
+        if state_dir().is_none() {
+            config.enabled = false;
         }
         config
     }

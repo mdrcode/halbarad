@@ -115,7 +115,7 @@ halbarad session replay --latest --ansi
 - `--payload` adds payload hex to replay events/JSON output.
 - `--timing`/`--speed` use recorded event timestamps.
 - `--db` is a global session option accepting a path or SQLite URL; otherwise
-  `HALBARAD_DB` and the platform state path are used.
+  `HALBARAD_STATE_DIR` and the platform state path are used.
 
 The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
 from `halbarad-diagnostics`. `ReplaySource` projects stored events into
@@ -186,9 +186,8 @@ only serializes their metadata. The encoded bytes remain the payload.
   explicit opt-in when `ProtocolRawJournal` lands.
 - Env vars plus defaults for B-044; config file later.
 - `HALBARAD_STATE_DIR=<path>` overrides the state directory for both the
-  database and log; `HALBARAD_STATE_DIR=0` falls back to the data directory.
-- `HALBARAD_DB` overrides the database path; `HALBARAD_DIAGNOSTICS=0` disables
-  diagnostics.
+  database and log; `HALBARAD_STATE_DIR=0` disables state storage.
+- `HALBARAD_DIAGNOSTICS=0` disables diagnostics.
 - Default database lives in the platform state directory, falling back to the
   data directory.
 
@@ -278,13 +277,11 @@ RetentionConfig {
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
   behavior; temp-file SQLite for file database and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
-- **State path:** `HALBARAD_STATE_DIR` override; `0` falls back to the data
-  directory.
+- **State path:** `HALBARAD_STATE_DIR` override; `0` disables state storage.
 - **Database path:** platform state directory when available (`XDG_STATE_HOME`
-  on Linux), otherwise the data directory; `HALBARAD_DB` override.
+  on Linux), otherwise the data directory.
 - **Tracing log:** platform state directory when available (`XDG_STATE_HOME`
-  on Linux), otherwise the data directory; `halbarad.log`; `HALBARAD_LOG=0`
-  disables it, and `HALBARAD_LOG=<path>` overrides the file.
+  on Linux), otherwise the data directory; `halbarad.log`.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
 - **Replay:** headless logical replay (B-047); recorded TUI playback later
