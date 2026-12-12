@@ -750,8 +750,9 @@ patterns become translation diagnostics and manual fixups.
     real baseline before it becomes a requirement.
 
 20. **What observability is required?**
-    Default: stack traces with source locations, per-script timing, trigger
-    match counters, hot reload, and a REPL/eval command.
+    Default: stack traces with source locations remain v1. Per-script timing,
+    trigger match counters, hot reload, and a REPL/eval command are deferred
+    (B-064).
 
 21. **Is AI/ML access part of the scripting API now?**
     Default: no. Reserve an `ai` namespace, but do not let model calls enter the

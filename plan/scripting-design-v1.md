@@ -5,7 +5,7 @@
 **Implementation:** `crates/halbarad-script` (initial slice)
 **Related:** `plan/scripting-ecosystem-compat.md`,
 `plan/scripting-tech-stack.md`, `plan/scripting-semantics-research.md`,
-`plan/seams.md`, `plan/backlog.md` B-058/B-059/B-060/B-061
+`plan/seams.md`, `plan/backlog.md` B-058/B-059/B-060/B-061/B-064
 
 ## Decision
 
@@ -42,7 +42,7 @@ post-v1 workstream.
 - literal, glob, and Rust `regex` rules
 - host access to all server output and script-to-engine/engine-to-script actions
 - small, fixed host API
-- script errors, timings, and manual loading
+- script errors and manual loading
 - manual local script loading via `/load <path>`
 - benchmark and sandbox tests
 
@@ -378,13 +378,11 @@ capability design, which is deferred with B-058 package management.
   reload.
 - `/unload` and a script listing command are not v1.
 
-## Observability
+## Observability (deferred)
 
-- Stack traces with source locations.
-- Per-script timing.
-- Trigger match counters.
-- REPL/eval command.
-- Script errors are non-fatal to the engine.
+Per-script timing, trigger match counters, and REPL/eval are deferred out of v1
+to B-064. Stack traces with source locations and non-fatal script errors remain
+part of v1 failure handling.
 
 ## Testing
 
