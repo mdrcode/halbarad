@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use halbarad_environment::HalbaradDirectories;
+use halbarad_environment::HalbaradEnvironment;
 use std::time::Duration;
 
 /// Protocol journal toggles. Raw wire journaling is deferred.
@@ -59,14 +59,7 @@ pub struct DiagnosticsConfig {
 
 impl Default for DiagnosticsConfig {
     fn default() -> Self {
-        let directories = HalbaradDirectories::from_env();
-        Self {
-            enabled: directories.state_dir().is_some(),
-            database_url: default_database_url(),
-            journal: JournalConfig::default(),
-            queue: QueueConfig::default(),
-            retention: RetentionConfig::default(),
-        }
+        Self::from_environment(&HalbaradEnvironment::from_env())
     }
 }
 
@@ -76,21 +69,32 @@ impl DiagnosticsConfig {
     /// `HALBARAD_DIAGNOSTICS=0` disables diagnostics. `HALBARAD_STATE_DIR`
     /// selects the state directory for the database and log.
     pub fn from_env() -> Self {
-        let mut config = Self::default();
-        if let Some(value) = std::env::var_os("HALBARAD_DIAGNOSTICS") {
-            let value = value.to_string_lossy();
-            config.enabled = !matches!(value.trim(), "0" | "false" | "off" | "no");
+        Self::from_environment(&HalbaradEnvironment::from_env())
+    }
+
+    fn from_environment(environment: &HalbaradEnvironment) -> Self {
+        let defaults = RetentionConfig::default();
+        Self {
+            enabled: environment.diagnostics_enabled.unwrap_or(true)
+                && environment.directories.state_dir().is_some(),
+            database_url: environment.directories.database_path().map_or_else(
+                || "sqlite::memory:".to_owned(),
+                |path| database_url_for_path(&path),
+            ),
+            journal: JournalConfig::default(),
+            queue: QueueConfig::default(),
+            retention: RetentionConfig {
+                max_age: environment.retention_days.map_or(defaults.max_age, |days| {
+                    Duration::from_secs(days.saturating_mul(86_400))
+                }),
+                max_sessions: environment
+                    .retention_sessions
+                    .map_or(defaults.max_sessions, |sessions| {
+                        usize::try_from(sessions).unwrap_or(usize::MAX)
+                    }),
+                ..defaults
+            },
         }
-        if let Some(days) = env_u64("HALBARAD_RETENTION_DAYS") {
-            config.retention.max_age = Duration::from_secs(days.saturating_mul(86_400));
-        }
-        if let Some(sessions) = env_u64("HALBARAD_RETENTION_SESSIONS") {
-            config.retention.max_sessions = usize::try_from(sessions).unwrap_or(usize::MAX);
-        }
-        if HalbaradDirectories::from_env().state_dir().is_none() {
-            config.enabled = false;
-        }
-        config
     }
 
     pub fn disabled() -> Self {
@@ -103,17 +107,6 @@ impl DiagnosticsConfig {
     pub fn is_journaling(&self) -> bool {
         self.enabled && self.journal.logical
     }
-}
-
-fn env_u64(name: &str) -> Option<u64> {
-    std::env::var(name).ok()?.trim().parse().ok()
-}
-
-pub(crate) fn default_database_url() -> String {
-    let Some(path) = HalbaradDirectories::from_env().database_path() else {
-        return "sqlite::memory:".to_owned();
-    };
-    database_url_for_path(&path)
 }
 
 pub(crate) fn database_url_for_path(path: &Path) -> String {
@@ -141,11 +134,6 @@ mod tests {
             Some(PathBuf::from("/tmp/halbarad.db"))
         );
         assert_eq!(database_path("sqlite::memory:"), None);
-    }
-
-    #[test]
-    fn default_database_uses_a_platform_path() {
-        assert!(default_database_url().ends_with("halbarad.db?mode=rwc"));
     }
 
     #[test]

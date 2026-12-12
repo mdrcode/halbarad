@@ -1,13 +1,36 @@
 //! Platform paths and directory environment for Halbarad.
 //!
-//! This crate is the only place that reads `HALBARAD_STATE_DIR` or uses the
-//! `directories` crate.
+//! This crate is the only place that reads Halbarad environment variables or
+//! uses the `directories` crate.
 
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
+
+/// Resolved Halbarad environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HalbaradEnvironment {
+    pub directories: HalbaradDirectories,
+    pub diagnostics_enabled: Option<bool>,
+    pub retention_days: Option<u64>,
+    pub retention_sessions: Option<u64>,
+    pub rust_log: Option<OsString>,
+}
+
+impl HalbaradEnvironment {
+    /// Read all Halbarad environment settings.
+    pub fn from_env() -> Self {
+        Self {
+            directories: HalbaradDirectories::from_env(),
+            diagnostics_enabled: env_bool("HALBARAD_DIAGNOSTICS"),
+            retention_days: env_u64("HALBARAD_RETENTION_DAYS"),
+            retention_sessions: env_u64("HALBARAD_RETENTION_SESSIONS"),
+            rust_log: env::var_os("RUST_LOG"),
+        }
+    }
+}
 
 /// Resolved Halbarad state locations.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +82,19 @@ fn default_state_dir() -> Option<PathBuf> {
             .unwrap_or_else(|| dirs.data_dir())
             .to_path_buf()
     })
+}
+
+fn env_bool(name: &str) -> Option<bool> {
+    let value = env::var_os(name)?;
+    let value = value.to_string_lossy();
+    Some(!matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    ))
+}
+
+fn env_u64(name: &str) -> Option<u64> {
+    env::var(name).ok()?.trim().parse().ok()
 }
 
 #[cfg(test)]

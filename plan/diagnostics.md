@@ -4,7 +4,7 @@
 replay
 **Related:** `plan/backlog.md` B-044/B-045/B-047/B-055, `plan/diagnostics-performance.md`, `plan/seams.md`
 **Crate:** `crates/halbarad-diagnostics`
-**Paths:** `crates/halbarad-environment` (`HalbaradDirectories`)
+**Environment:** `crates/halbarad-environment` (`HalbaradDirectories`, `HalbaradEnvironment`)
 
 ## Goal
 

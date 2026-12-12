@@ -14,12 +14,13 @@
 use std::fs::{OpenOptions, create_dir_all};
 
 use anyhow::{Context, Result};
-use halbarad_environment::HalbaradDirectories;
+use halbarad_environment::HalbaradEnvironment;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 pub(super) fn init() -> Result<Option<WorkerGuard>> {
-    let Some(path) = HalbaradDirectories::from_env().log_path() else {
+    let environment = HalbaradEnvironment::from_env();
+    let Some(path) = environment.directories.log_path() else {
         return Ok(None);
     };
     if let Some(parent) = path
@@ -37,12 +38,11 @@ pub(super) fn init() -> Result<Option<WorkerGuard>> {
     let (writer, guard) = tracing_appender::non_blocking(file);
     // EnvFilter target directives match by prefix, so this covers all current
     // and future `halbarad_*` crates without a growing whitelist.
-    let filter = match std::env::var("RUST_LOG") {
-        Ok(value) if !value.trim().is_empty() => {
-            EnvFilter::try_new(value).context("parse RUST_LOG")?
+    let filter = match environment.rust_log {
+        Some(value) if !value.to_string_lossy().trim().is_empty() => {
+            EnvFilter::try_new(value.to_string_lossy().into_owned()).context("parse RUST_LOG")?
         }
-        Ok(_) | Err(std::env::VarError::NotPresent) => EnvFilter::new("halbarad=debug"),
-        Err(error) => return Err(error).context("read RUST_LOG"),
+        _ => EnvFilter::new("halbarad=debug"),
     };
     let layer = fmt::layer()
         .with_ansi(false)
