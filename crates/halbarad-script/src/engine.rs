@@ -113,9 +113,12 @@ impl<E> ScriptedEngine<E> {
                 ))));
                 actions
             }
-            Err(error) => vec![ShellAction::Status(StatusEvent::Text(format!(
-                "load failed: {error}"
-            )))],
+            Err(error) => {
+                tracing::error!(path = %path, %error, "script load failed");
+                vec![ShellAction::Status(StatusEvent::Text(format!(
+                    "load failed: {error}"
+                )))]
+            }
         })
     }
 }
@@ -247,6 +250,36 @@ mod tests {
         assert!(actions.contains(&ShellAction::SendGmcp(
             "Core.Supports.Add [\"Room 1\"]".to_owned()
         )));
+    }
+
+    #[test]
+    fn failed_load_preserves_existing_scripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.luau");
+        let bad = dir.path().join("bad.luau");
+        std::fs::write(
+            &good,
+            r#"trigger_literal("good", function() echo("ok") end)"#,
+        )
+        .unwrap();
+        std::fs::write(&bad, r#"trigger_literal("bad", function() end"#).unwrap();
+
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine.apply(EngineEvent::Input(format!("/load {}", good.display())));
+
+        let actions = engine.apply(EngineEvent::Input(format!("/load {}", bad.display())));
+        assert!(matches!(
+            actions.as_slice(),
+            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("load failed:")
+        ));
+
+        assert!(
+            engine
+                .apply(EngineEvent::Connection(ConnectionEvent::Line(
+                    "good".to_owned()
+                )))
+                .contains(&ShellAction::Print("ok".to_owned()))
+        );
     }
 
     #[test]

@@ -1012,6 +1012,41 @@ mod tests {
     }
 
     #[test]
+    fn echo_does_not_feed_triggers() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "echo.luau",
+            r#"trigger_literal("marker", function() echo("marker") end)"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&line("marker")),
+            [ScriptAction::Print("marker".to_owned())]
+        );
+    }
+
+    #[test]
+    fn trigger_registered_during_line_starts_next_line() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "reentrant.luau",
+            r#"
+                trigger_literal("go", function()
+                    trigger_literal("later", function() echo("later") end)
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert!(host.on_event(&line("go")).is_empty());
+        assert_eq!(
+            host.on_event(&line("later")),
+            [ScriptAction::Print("later".to_owned())]
+        );
+    }
+
+    #[test]
     fn trigger_captures_and_actions() {
         let mut host = ScriptHost::new().unwrap();
         host.load_source(
