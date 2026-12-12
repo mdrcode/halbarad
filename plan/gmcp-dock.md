@@ -1,8 +1,12 @@
 # GMCP Dock Surface
 
 **Status:** living plan; implemented surface, deferred candidates, and basic Comm.Channel support  
-**Last updated:** 2026-12-09
-**Related:** `plan/backlog.md` B-029, `plan/seams.md`  
+**Last updated:** 2026-12-12
+**Related:** `plan/backlog.md` B-029/B-069, `plan/seams.md`,
+`plan/shell-variables.md`  
+**Direction:** MUD-specific live dock data is planned to move to Lua-published
+shell variables. This document describes the current typed surface until that
+migration lands.  
 **Code:** `crates/halbarad-engine/src/gmcp.rs`,
 `crates/halbarad-shell/src/state.rs`, `crates/halbarad-shell/src/config.rs`,
 `crates/halbarad-renderer/src/dock.rs`
