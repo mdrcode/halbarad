@@ -1496,6 +1496,89 @@ mod tests {
     }
 
     #[test]
+    fn reload_replaces_all_registration_types() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("hello", function() echo("old trigger") end)
+                alias_literal("go", function() echo("old alias") end)
+                after(10, function() echo("old timer") end)
+                gmcp.receive("M", function() echo("old gmcp") end)
+                gmcp.on_ready(function() echo("old ready") end)
+            "#,
+        )
+        .unwrap();
+
+        let mut host = ScriptHost::new().unwrap();
+        host.load(&path).unwrap();
+
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("hello", function() echo("new trigger") end)
+                alias_literal("go", function() echo("new alias") end)
+                after(10, function() echo("new timer") end)
+                gmcp.receive("M", function() echo("new gmcp") end)
+                gmcp.on_ready(function() echo("new ready") end)
+            "#,
+        )
+        .unwrap();
+        host.reload(&path).unwrap();
+
+        let scripts = host.scripts();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts[0].triggers, 1);
+        assert_eq!(scripts[0].aliases, 1);
+        assert_eq!(scripts[0].timers, 1);
+        assert_eq!(scripts[0].gmcp, 1);
+        assert_eq!(scripts[0].gmcp_ready, 1);
+
+        assert_eq!(
+            host.on_event(&line("hello")),
+            [ScriptAction::Print("new trigger".to_owned())]
+        );
+        assert_eq!(
+            host.on_input("go"),
+            Some(vec![ScriptAction::Print("new alias".to_owned())])
+        );
+        assert_eq!(
+            host.on_event(&ScriptEvent::Tick(10)),
+            [ScriptAction::Print("new timer".to_owned())]
+        );
+        assert_eq!(
+            host.on_event(&gmcp("M", "{}")),
+            [ScriptAction::Print("new gmcp".to_owned())]
+        );
+        assert_eq!(
+            host.on_event(&ScriptEvent::GmcpReady),
+            [ScriptAction::Print("new ready".to_owned())]
+        );
+    }
+
+    #[test]
+    fn unload_removes_runtime_registrations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("go", function()
+                    alias_literal("later", function() echo("later") end)
+                end)
+            "#,
+        )
+        .unwrap();
+
+        let mut host = ScriptHost::new().unwrap();
+        host.load(&path).unwrap();
+        assert!(host.on_event(&line("go")).is_empty());
+        host.unload(&path).unwrap();
+        assert_eq!(host.on_input("later"), None);
+    }
+
+    #[test]
     fn failed_reload_keeps_the_old_generation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.luau");
