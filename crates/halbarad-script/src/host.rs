@@ -266,10 +266,15 @@ impl ScriptHost {
         let name = name.into();
         let path = PathBuf::from(&name);
         self.ensure_not_loaded(&path)?;
-        let script_id = self.next_script_id();
-        self.load_source_inner(&path, source, script_id)?;
-        self.loaded
-            .insert(path.clone(), ScriptRecord { path, script_id });
+        let script_generation = self.allocate_generation();
+        self.load_source_inner(&path, source, script_generation)?;
+        self.loaded.insert(
+            path.clone(),
+            ScriptRecord {
+                path,
+                script_generation,
+            },
+        );
         Ok(())
     }
 
@@ -281,6 +286,15 @@ impl ScriptHost {
 
     fn remove_script(&self, script_generation: u64) {
         let mut state = self.state.borrow_mut();
+        state
+            .triggers
+            .retain(|rule| rule.script_generation != script_generation);
+        state
+            .aliases
+            .retain(|rule| rule.script_generation != script_generation);
+        state
+            .timers
+            .retain(|timer| timer.script_generation != script_generation);
         state
             .gmcp_callbacks
             .retain(|callback| callback.script_generation != script_generation);
@@ -480,7 +494,10 @@ impl ScriptHost {
     ) -> anyhow::Result<()> {
         let (previous, snapshot) = {
             let mut state = self.state.borrow_mut();
-            let previous = (state.current_source.clone(), state.current_script);
+            let previous = (
+                state.current_source.clone(),
+                state.current_script_generation,
+            );
             state.current_source = path.display().to_string();
             state.current_script_generation = Some(script_generation);
             let snapshot = (
@@ -533,7 +550,10 @@ impl ScriptHost {
 
     fn enter_script(&self, script_generation: u64, source: &str) -> (String, Option<u64>) {
         let mut state = self.state.borrow_mut();
-        let previous = (state.current_source.clone(), state.current_script);
+        let previous = (
+            state.current_source.clone(),
+            state.current_script_generation,
+        );
         state.current_source = source.to_owned();
         state.current_script_generation = Some(script_generation);
         previous
