@@ -8,6 +8,9 @@ Load these from the repo root:
 /load examples/scripts/loot.luau
 /load examples/scripts/vitals.luau
 /load examples/scripts/dice.luau
+/load examples/scripts/haiku.luau
+/load examples/scripts/tea.luau
+/load examples/scripts/sparkle.luau
 ```
 
 Each file is standalone; load any subset. `/load` is load-only: no hot reload,
@@ -21,6 +24,9 @@ process working directory.
 | `loot.luau` | Keeps a small ledger of things you pick up. | `lootlog` |
 | `vitals.luau` | Draws a heart bar from GMCP `Char.Vitals`. | Needs a GMCP server |
 | `dice.luau` | Rolls dice locally. | `roll`, `roll 2d6` |
+| `haiku.luau` | Prints a random haiku. | `haiku` |
+| `tea.luau` | Starts a three-minute tea timer. | `tea` |
+| `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
 
 Notes:
 
