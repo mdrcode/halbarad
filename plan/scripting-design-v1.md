@@ -5,7 +5,8 @@
 **Implementation:** `crates/halbarad-script` (initial slice)
 **Related:** `plan/scripting-ecosystem-compat.md`,
 `plan/scripting-tech-stack.md`, `plan/scripting-semantics-research.md`,
-`plan/seams.md`, `plan/backlog.md` B-058/B-059/B-060/B-061/B-064
+`plan/scripting-lifecycle.md`, `plan/seams.md`,
+`plan/backlog.md` B-058/B-059/B-060/B-061/B-064/B-065
 
 ## Decision
 
@@ -52,7 +53,8 @@ post-v1 workstream.
 - PUC Lua, LuaJIT, or a second Lua runtime
 - package management: manifest, dependencies, install/update/remove
 - automatic script discovery, filesystem watcher, or startup script directory
-- script replacement, hot reload, or unload
+- script replacement, hot reload, or unload in the initial slice; proposed
+  lifecycle in `plan/scripting-lifecycle.md`
 - script-origin alias expansion or injection
 - output suppression/replacement and stable output identities
 - portability tests, fixture verification, or PUC Lua differential tests
