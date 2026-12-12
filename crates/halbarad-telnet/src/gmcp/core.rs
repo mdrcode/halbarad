@@ -29,6 +29,15 @@ pub fn supports_add(packages: &[super::Package]) -> String {
     format!("Core.Supports.Add [{packages}]")
 }
 
+pub fn supports_add_names(names: &[&str]) -> String {
+    let packages = names
+        .iter()
+        .map(|name| format!("\"{name} 1\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("Core.Supports.Add [{packages}]")
+}
+
 pub fn supports_remove(names: &[&str]) -> String {
     let names = names
         .iter()
@@ -72,6 +81,10 @@ mod tests {
         assert_eq!(
             supports_add(&[super::super::ROOM]),
             "Core.Supports.Add [\"Room 1\"]"
+        );
+        assert_eq!(
+            supports_add_names(&["Room", "Custom.Module"]),
+            "Core.Supports.Add [\"Room 1\",\"Custom.Module 1\"]"
         );
         assert_eq!(
             supports_remove(&["Room", "Room.Chars"]),

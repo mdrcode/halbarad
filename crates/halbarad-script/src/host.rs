@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use halbarad_connection::telnet::gmcp as gmcp_protocol;
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use serde_json::Value as JsonValue;
 
@@ -159,6 +160,11 @@ impl ScriptHost {
         self.load_source_inner(&path, source)?;
         self.loaded.insert(path);
         Ok(())
+    }
+
+    /// Drain actions emitted while loading a script.
+    pub(crate) fn take_actions(&mut self) -> Vec<ScriptAction> {
+        std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
     /// Run one event through the host and drain its actions.
@@ -536,6 +542,36 @@ fn install_gmcp_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> 
     {
         let state = state.clone();
         gmcp.set(
+            "register",
+            lua.create_function(move |_, module: String| {
+                let message = gmcp_protocol::core::supports_add_names(&[module.as_str()]);
+                state
+                    .borrow_mut()
+                    .actions
+                    .push(ScriptAction::SendGmcp(message));
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let state = state.clone();
+        gmcp.set(
+            "unregister",
+            lua.create_function(move |_, module: String| {
+                let message = gmcp_protocol::core::supports_remove(&[module.as_str()]);
+                state
+                    .borrow_mut()
+                    .actions
+                    .push(ScriptAction::SendGmcp(message));
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let state = state.clone();
+        gmcp.set(
             "get_raw",
             lua.create_function(move |_, module: String| {
                 Ok(state.borrow().gmcp_raw.get(&module).cloned())
@@ -689,6 +725,27 @@ mod tests {
             module: module.to_owned(),
             payload: payload.to_owned(),
         }
+    }
+
+    #[test]
+    fn gmcp_register_and_unregister_emit_supports_messages() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"
+                gmcp.register("Room")
+                gmcp.unregister("Room.Chars")
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.take_actions(),
+            [
+                ScriptAction::SendGmcp("Core.Supports.Add [\"Room 1\"]".to_owned()),
+                ScriptAction::SendGmcp("Core.Supports.Remove [\"Room.Chars\"]".to_owned()),
+            ]
+        );
     }
 
     #[test]

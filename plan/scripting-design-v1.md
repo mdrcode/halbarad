@@ -191,7 +191,8 @@ v1 host surface:
 - `echo` / output
 - `send_gmcp`
 - `trigger` / `alias` / `timer` registration
-- `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.on_ready`
+- `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.on_ready`,
+  `gmcp.register`, `gmcp.unregister`
 
 v1 exposes only these calls. The API names are not final; the boundary is.
 
@@ -217,10 +218,19 @@ end)
 
 gmcp.get_raw("Char.Vitals")
 gmcp.on_ready(function() echo("gmcp ready") end)
+
+gmcp.register("Room")
+gmcp.unregister("Room.Chars")
 ```
 
-- `receive`, `on_ready`, and `get_raw` are reserved top-level keys; scripts
-  should not replace the `gmcp` table itself.
+`gmcp.register` and `gmcp.unregister` send `Core.Supports.Add` and
+`Core.Supports.Remove`. They are wire-level controls; the engine's typed GMCP
+views remain controlled by `/gmcp`.
+
+- `receive`, `on_ready`, `get_raw`, `register`, and `unregister` are reserved
+  top-level keys; scripts should not replace the `gmcp` table itself.
+- Load-time `gmcp.register` / `gmcp.unregister` actions are forwarded by
+  `/load`.
 - `gmcp.receive` callbacks run in registration order before module triggers.
 - Parse failures leave the previous object intact, preserve the raw payload, and
   call callbacks with `data = nil`.
@@ -388,6 +398,8 @@ v1:
 - Script `echo` does not feed triggers; a trigger registered during a line
   starts on the next line.
 - GMCP is delivered as a decoded object, raw payload, and module callbacks.
+- `gmcp.register` / `gmcp.unregister` emit `Core.Supports.Add` / `Remove`,
+  including at load time.
 - A Lua callback error is logged and the host continues.
 - `/load` compiles and registers a file; loading the same canonical path twice
   is an error.

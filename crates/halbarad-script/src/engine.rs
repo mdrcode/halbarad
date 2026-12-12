@@ -101,9 +101,18 @@ impl<E> ScriptedEngine<E> {
             ))]);
         }
         Some(match self.host.load(path) {
-            Ok(()) => vec![ShellAction::Status(StatusEvent::Text(format!(
-                "loaded {path}"
-            )))],
+            Ok(()) => {
+                let mut actions = self
+                    .host
+                    .take_actions()
+                    .into_iter()
+                    .map(map_action)
+                    .collect::<Vec<_>>();
+                actions.push(ShellAction::Status(StatusEvent::Text(format!(
+                    "loaded {path}"
+                ))));
+                actions
+            }
             Err(error) => vec![ShellAction::Status(StatusEvent::Text(format!(
                 "load failed: {error}"
             )))],
@@ -169,6 +178,19 @@ mod tests {
             "hello".to_owned(),
         )));
         assert!(actions.contains(&ShellAction::Print("loaded".to_owned())));
+    }
+
+    #[test]
+    fn load_command_forwards_gmcp_registration_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gmcp.luau");
+        std::fs::write(&path, r#"gmcp.register("Room")"#).unwrap();
+
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+        assert!(actions.contains(&ShellAction::SendGmcp(
+            "Core.Supports.Add [\"Room 1\"]".to_owned()
+        )));
     }
 
     #[test]
