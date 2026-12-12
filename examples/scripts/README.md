@@ -28,7 +28,7 @@ process working directory.
 | `haiku.luau` | Prints a random haiku. | `haiku` |
 | `tea.luau` | Starts a three-minute tea timer. | `tea` |
 | `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
-| `target.luau` | Remembers a kill target. | `t goblin`, then `k` or `2`; `k orc` |
+| `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `xx` examines it |
 
 Notes:
 
