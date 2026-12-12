@@ -6,6 +6,9 @@ echo("🎒 loot.luau loaded. Loot something, then type `lootlog`.")
 
 trigger([[^You (?:get|receive|pick up) (.+)\.$]], function(matches)
     local item = matches[1]
+    if item:lower():find("experience", 1, true) then
+        return
+    end
     total = total + 1
     items[item] = (items[item] or 0) + 1
     echo("🎒 +1 " .. item .. " (" .. tostring(total) .. " total)")

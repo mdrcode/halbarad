@@ -21,5 +21,9 @@ every(120000, function()
 end)
 
 trigger([[^You (?:get|receive|pick up) (.+)\.$]], function(matches)
-    echo("🐾 " .. pet.name .. " inspects: " .. matches[1] .. ".")
+    local item = matches[1]
+    if item:lower():find("experience", 1, true) then
+        return
+    end
+    echo("🐾 " .. pet.name .. " inspects: " .. item .. ".")
 end)
