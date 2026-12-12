@@ -2,7 +2,7 @@
 -- Global so the target survives /reload.
 target = target or nil
 
-echo("🎯 target.luau loaded. `t <name>` sets a target; `k`/`2` kills it; `xx` examines it.")
+echo("🎯 target.luau loaded. `t <name>` sets a target; `k`/`2` kills it; `xx` examines it; `sh` shoots it.")
 
 alias_literal("t", function(matches)
     local name = table.concat(matches, " ")
@@ -40,4 +40,7 @@ alias_literal("k", kill)
 alias_literal("2", kill)
 alias_literal("xx", function(matches)
     send_command("exa", matches)
+end)
+alias_literal("sh", function(matches)
+    send_command("shoot", matches)
 end)
