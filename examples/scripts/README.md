@@ -11,6 +11,7 @@ Load these from the repo root:
 /load examples/scripts/haiku.luau
 /load examples/scripts/tea.luau
 /load examples/scripts/sparkle.luau
+/load examples/scripts/target.luau
 ```
 
 Each file is standalone; load any subset. `/load` is load-only: no hot reload,
@@ -27,6 +28,7 @@ process working directory.
 | `haiku.luau` | Prints a random haiku. | `haiku` |
 | `tea.luau` | Starts a three-minute tea timer. | `tea` |
 | `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
+| `target.luau` | Remembers a kill target. | `t goblin`, then `k`; `k orc` |
 
 Notes:
 
