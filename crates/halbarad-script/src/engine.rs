@@ -181,6 +181,43 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_keeps_host_state_and_new_engine_is_fresh() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "state.luau",
+                r#"
+                    counter = (counter or 0)
+                    trigger_literal("go", function()
+                        counter = counter + 1
+                        echo(tostring(counter))
+                    end)
+                "#,
+            )
+            .unwrap();
+
+        let line = || EngineEvent::Connection(ConnectionEvent::Line("go".to_owned()));
+        assert!(
+            engine
+                .apply(line())
+                .contains(&ShellAction::Print("1".to_owned()))
+        );
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        assert!(
+            engine
+                .apply(line())
+                .contains(&ShellAction::Print("2".to_owned()))
+        );
+
+        let mut fresh = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let actions = fresh.apply(line());
+        assert!(!actions.contains(&ShellAction::Print("1".to_owned())));
+        assert!(!actions.contains(&ShellAction::Print("2".to_owned())));
+    }
+
+    #[test]
     fn secret_input_does_not_reach_script_triggers() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         engine
