@@ -28,7 +28,7 @@ title, or somewhere else.
 ## Implementation status
 
 - Lua globals are read on demand; there is no host-owned variable map.
-- `ShellConfigFile` loads at runtime with `/config <path>`; unknown sections/keys are ignored.
+- `ShellBindings` loads at runtime with `/config <path>`; unknown sections/keys are ignored.
   Today only `[shell.bindings]` is understood.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
   sanitization are implemented.
@@ -131,10 +131,6 @@ pub struct ShellBindings {
     pub status_left: String,
     pub status_right: String,
     pub status2: String,
-}
-
-pub struct ShellConfigFile {
-    pub bindings: ShellBindings,
 }
 
 pub trait MudEngine {

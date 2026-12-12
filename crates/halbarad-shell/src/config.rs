@@ -19,7 +19,12 @@ pub struct ShellBindings {
 }
 
 impl ShellBindings {
-    fn from_toml(text: &str) -> Result<Self, String> {
+    pub(crate) fn from_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        Self::from_toml(&text)
+    }
+
+    pub(crate) fn from_toml(text: &str) -> Result<Self, String> {
         let value: toml::Value = toml::from_str(text).map_err(|error| error.to_string())?;
         let table = value
             .get("shell")
@@ -53,47 +58,17 @@ impl ShellBindings {
             &self.status2,
         ] {
             let mut rest = template.as_str();
-            while let Some(start) = rest.find("${") {
-                let after = &rest[start + 2..];
-                let Some(end) = after.find('}') else {
-                    break;
-                };
-                let name = &after[..end];
+            while let Some((_, name, next)) = next_binding(rest) {
                 if !name.is_empty()
                     && !BUILTIN_VARIABLES.contains(&name)
                     && !names.iter().any(|existing| existing == name)
                 {
                     names.push(name.to_owned());
                 }
-                rest = &after[end + 1..];
+                rest = next;
             }
         }
         names
-    }
-}
-
-/// Parsed shell config document.
-///
-/// The document is intentionally open: unknown sections and keys are ignored.
-/// Known sections that are absent use defaults. Today only `[shell.bindings]`
-/// is understood.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShellConfigFile {
-    pub bindings: ShellBindings,
-}
-
-impl ShellConfigFile {
-    /// Load a config document from a TOML file.
-    pub fn from_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-        Self::from_toml(&text)
-    }
-
-    /// Parse a config document from TOML text.
-    pub fn from_toml(text: &str) -> Result<Self, String> {
-        Ok(Self {
-            bindings: ShellBindings::from_toml(text)?,
-        })
     }
 }
 
@@ -219,49 +194,42 @@ fn default_help() -> Vec<String> {
     help
 }
 
-/// Expand `{name}` and `${name}` placeholders in a shell template.
-///
-/// Missing `${name}` values expand to empty; missing `{name}` placeholders stay
-/// literal for compatibility with typed templates.
+/// Expand `{name}` placeholders in a typed shell template.
 pub fn expand_template(template: &str, variables: &[(&str, &str)]) -> String {
-    fn lookup<'a>(name: &str, variables: &[(&str, &'a str)]) -> Option<&'a str> {
-        variables
-            .iter()
-            .find(|(candidate, _)| *candidate == name)
-            .map(|(_, value)| *value)
-    }
-
-    let mut output = String::with_capacity(template.len());
-    let mut offset = 0;
-    while offset < template.len() {
-        let rest = &template[offset..];
-        if let Some(after) = rest.strip_prefix("${") {
-            if let Some(end) = after.find('}') {
-                let name = &after[..end];
-                if let Some(value) = lookup(name, variables) {
-                    output.push_str(value);
-                }
-                offset += 2 + end + 1;
-                continue;
-            }
-        }
-        if let Some(after) = rest.strip_prefix('{') {
-            if let Some(end) = after.find('}') {
-                let name = &after[..end];
-                if let Some(value) = lookup(name, variables) {
-                    output.push_str(value);
-                } else {
-                    output.push_str(&rest[..end + 2]);
-                }
-                offset += end + 2;
-                continue;
-            }
-        }
-        let character = rest.chars().next().expect("offset is in bounds");
-        output.push(character);
-        offset += character.len_utf8();
+    let mut output = template.to_owned();
+    for (name, value) in variables {
+        output = output.replace(&format!("{{{name}}}"), value);
     }
     output
+}
+
+/// Expand `${name}` placeholders in a binding. Missing names expand empty.
+pub(crate) fn expand_binding(template: &str, variables: &[(&str, &str)]) -> String {
+    let mut output = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some((prefix, name, next)) = next_binding(rest) {
+        output.push_str(prefix);
+        if let Some(value) = lookup(name, variables) {
+            output.push_str(value);
+        }
+        rest = next;
+    }
+    output.push_str(rest);
+    output
+}
+
+fn next_binding(rest: &str) -> Option<(&str, &str, &str)> {
+    let start = rest.find("${")?;
+    let after = &rest[start + 2..];
+    let end = after.find('}')?;
+    Some((&rest[..start], &after[..end], &after[end + 1..]))
+}
+
+fn lookup<'a>(name: &str, variables: &[(&str, &'a str)]) -> Option<&'a str> {
+    variables
+        .iter()
+        .find(|(candidate, _)| *candidate == name)
+        .map(|(_, value)| *value)
 }
 
 #[cfg(test)]
@@ -282,11 +250,11 @@ mod tests {
             "line: ready @ host:1 {unknown}"
         );
         assert_eq!(
-            expand_template("${known} ${unknown}", &[("known", "value")]),
+            expand_binding("${known} ${unknown}", &[("known", "value")]),
             "value "
         );
         assert_eq!(
-            expand_template("${status}", &[("status", "builtin"), ("status", "script")]),
+            expand_binding("${status}", &[("status", "builtin"), ("status", "script")]),
             "builtin"
         );
     }
@@ -307,7 +275,7 @@ mod tests {
 
     #[test]
     fn parses_bindings_from_toml() {
-        let bindings = ShellConfigFile::from_toml(
+        let bindings = ShellBindings::from_toml(
             r#"
                 [future]
                 enabled = true
@@ -321,8 +289,7 @@ mod tests {
                 status2 = "${room_chars}"
             "#,
         )
-        .unwrap()
-        .bindings;
+        .unwrap();
         assert_eq!(bindings.title, "${title}");
         assert_eq!(bindings.status_left, "${char_status}");
         assert_eq!(bindings.status_right, "");
@@ -331,8 +298,8 @@ mod tests {
 
     #[test]
     fn missing_bindings_section_is_empty() {
-        let config = ShellConfigFile::from_toml("[future]\nenabled = true").unwrap();
-        assert_eq!(config.bindings, ShellBindings::default());
+        let bindings = ShellBindings::from_toml("[future]\nenabled = true").unwrap();
+        assert_eq!(bindings, ShellBindings::default());
     }
 
     #[test]

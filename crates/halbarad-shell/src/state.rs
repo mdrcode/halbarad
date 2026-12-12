@@ -9,7 +9,7 @@ use halbarad_renderer::DockView;
 use halbarad_engine::{MudEngine, PromptEchoPolicy, ShellAction};
 
 use super::chrome::is_blank_line;
-use super::config::{CONFIG_COMMAND, ShellConfig, ShellConfigFile};
+use super::config::{CONFIG_COMMAND, ShellBindings, ShellConfig};
 use super::keymap::InputAction;
 use super::prompt::LivePrompt;
 use super::status::format_status;
@@ -344,20 +344,16 @@ impl ShellState {
     }
 
     pub(super) fn banner_text(&self) -> String {
-        self.display.banner_text(
-            &self.endpoint,
-            &self.input,
-            &self.config,
-            self.shell_vars.values(),
-        )
+        self.display
+            .banner_text(&self.endpoint, &self.input, &self.config)
     }
 
     pub(super) fn load_config(&mut self, path: &str) -> Result<String, String> {
         if path.is_empty() {
             return Err(format!("usage: {CONFIG_COMMAND} <path>"));
         }
-        let file = ShellConfigFile::from_file(path)?;
-        self.config.bindings = file.bindings;
+        let bindings = ShellBindings::from_file(path)?;
+        self.config.bindings = bindings;
         self.shell_vars.set_bindings(&self.config.bindings);
         self.refresh_title().map_err(|error| error.to_string())?;
         Ok(format!("config loaded: {path}"))

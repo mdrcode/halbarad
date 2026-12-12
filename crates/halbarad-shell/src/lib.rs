@@ -10,5 +10,5 @@ mod status;
 mod stream;
 mod submit;
 
-pub use config::{ShellBindings, ShellConfig, ShellConfigFile};
+pub use config::{ShellBindings, ShellConfig};
 pub use run::TerminalShell;
