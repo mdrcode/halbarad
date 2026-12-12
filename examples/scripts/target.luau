@@ -1,5 +1,6 @@
 -- A tiny kill target.
-local target = nil
+-- Global so the target survives /reload.
+target = target or nil
 
 echo("🎯 target.luau loaded. `t <name>` sets a target; `k`/`2` kills it; `xx` examines it.")
 
