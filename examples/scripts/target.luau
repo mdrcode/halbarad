@@ -26,5 +26,7 @@ alias_literal("k", function(matches)
         echo("🎯 No target set. Use `t <name>` first.")
         return
     end
-    send("kill " .. name)
+    local command = "kill " .. name
+    echo("> " .. command)
+    send(command)
 end)
