@@ -12,7 +12,7 @@ Database resolution:
 
 1. `--db <path|url>`
 2. `HALBARAD_DB`
-3. Platform data directory (`halbarad.db`)
+3. Platform state directory, falling back to the data directory (`halbarad.db`)
 
 The command works with a database created by a normal `halbarad` run.
 

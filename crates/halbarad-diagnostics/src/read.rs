@@ -39,7 +39,7 @@ pub struct SessionStore {
 }
 
 impl SessionStore {
-    /// Open the default database from `HALBARAD_DB` or the platform data path.
+    /// Open the default database from `HALBARAD_DB` or the platform state path.
     pub async fn open_default() -> Result<Self> {
         let config = DiagnosticsConfig::from_env();
         Self::open_read_only(&config.database_url).await

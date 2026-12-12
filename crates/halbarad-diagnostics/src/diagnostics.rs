@@ -319,6 +319,6 @@ fn ensure_parent(url: &str) -> Result<()> {
         return Ok(());
     }
     std::fs::create_dir_all(parent)
-        .with_context(|| format!("create data directory {}", parent.display()))?;
+        .with_context(|| format!("create database directory {}", parent.display()))?;
     Ok(())
 }

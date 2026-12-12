@@ -115,7 +115,7 @@ halbarad session replay --latest --ansi
 - `--payload` adds payload hex to replay events/JSON output.
 - `--timing`/`--speed` use recorded event timestamps.
 - `--db` is a global session option accepting a path or SQLite URL; otherwise
-  `HALBARAD_DB` and the platform data path are used.
+  `HALBARAD_DB` and the platform state path are used.
 
 The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
 from `halbarad-diagnostics`. `ReplaySource` projects stored events into
@@ -187,7 +187,8 @@ only serializes their metadata. The encoded bytes remain the payload.
 - Env vars plus defaults for B-044; config file later.
 - `HALBARAD_DB` overrides the database path; `HALBARAD_DIAGNOSTICS=0` disables
   diagnostics.
-- Default database lives in the platform data directory.
+- Default database lives in the platform state directory, falling back to the
+  data directory.
 
 ## Retention
 
@@ -201,7 +202,7 @@ RetentionConfig {
 }
 ```
 
-- One SQLite database in the platform data directory.
+- One SQLite database in the platform state directory (data directory fallback).
 - Prune only completed sessions; never prune the active session.
 - Never delete individual events or split a session during pruning.
 - Always keep the newest completed session.
@@ -275,7 +276,8 @@ RetentionConfig {
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
   behavior; temp-file SQLite for file database and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
-- **Database path:** platform data directory, `HALBARAD_DB` override.
+- **Database path:** platform state directory when available (`XDG_STATE_HOME`
+  on Linux), otherwise the data directory; `HALBARAD_DB` override.
 - **Tracing log:** platform state directory when available (`XDG_STATE_HOME`
   on Linux), otherwise the data directory; `halbarad.log`; `HALBARAD_LOG=0`
   disables it, and `HALBARAD_LOG=<path>` overrides the file.

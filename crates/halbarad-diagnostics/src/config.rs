@@ -113,7 +113,11 @@ fn env_u64(name: &str) -> Option<u64> {
 
 pub(crate) fn default_database_url() -> String {
     let path = directories::ProjectDirs::from("", "", "halbarad")
-        .map(|dirs| dirs.data_dir().join("halbarad.db"))
+        .map(|dirs| {
+            dirs.state_dir()
+                .unwrap_or_else(|| dirs.data_dir())
+                .join("halbarad.db")
+        })
         .unwrap_or_else(|| PathBuf::from("halbarad.db"));
     database_url_for_path(&path)
 }
@@ -143,6 +147,11 @@ mod tests {
             Some(PathBuf::from("/tmp/halbarad.db"))
         );
         assert_eq!(database_path("sqlite::memory:"), None);
+    }
+
+    #[test]
+    fn default_database_uses_a_platform_path() {
+        assert!(default_database_url().ends_with("halbarad.db?mode=rwc"));
     }
 
     #[test]
