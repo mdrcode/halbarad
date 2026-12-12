@@ -192,7 +192,7 @@ impl ScriptHost {
         let matched = {
             let state = self.state.borrow();
             state.aliases.iter().find_map(|alias| {
-                let captures = alias.matcher.captures(line)?;
+                let captures = alias.matcher.captures_alias(line)?;
                 Some((
                     alias.id,
                     alias.source.clone(),
@@ -1067,6 +1067,22 @@ mod tests {
                 ScriptAction::Print("hi".to_owned()),
                 ScriptAction::SendInput("look".to_owned())
             ]
+        );
+    }
+
+    #[test]
+    fn literal_alias_matches_the_whole_input() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "tea.luau",
+            r#"alias_literal("tea", function() echo("tea") end)"#,
+        )
+        .unwrap();
+
+        assert_eq!(host.on_input("sip tea"), None);
+        assert_eq!(
+            host.on_input("tea"),
+            Some(vec![ScriptAction::Print("tea".to_owned())])
         );
     }
 

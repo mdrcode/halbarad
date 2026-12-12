@@ -21,6 +21,13 @@ impl Matcher {
         Ok(Self::Regex(Regex::new(pattern)?))
     }
 
+    pub(crate) fn captures_alias(&self, text: &str) -> Option<Vec<String>> {
+        match self {
+            Self::Literal(pattern) => (text == pattern).then(Vec::new),
+            _ => self.captures(text),
+        }
+    }
+
     pub(crate) fn captures(&self, text: &str) -> Option<Vec<String>> {
         match self {
             Self::Literal(pattern) => text.contains(pattern).then(Vec::new),
