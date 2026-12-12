@@ -20,18 +20,29 @@ dependency reload in this slice.
 
 ## Terminology
 
-Use **script** for the loaded unit in v1.
+v1 has **one** code-unit concept: **script**.
 
 - A script is one `.luau` file, identified by its canonical path.
 - It may register multiple triggers, aliases, timers, and GMCP callbacks, so it
   is more than a single behavior.
 - It is technically a Luau chunk, but **module** is misleading in v1: there is
   no `require`, import graph, exports, or package system.
-- **Package** is reserved for the future B-058 manifest/dependency unit.
-- **Module** should wait until Luau module loading and exports exist.
+- Do not introduce script/module/package as parallel hierarchies now. That is
+  vocabulary without a current distinction.
 
-So `/scripts` is the right list command for v1. A `/script` namespace can be
-introduced later for package operations.
+So `/scripts` is the right list command for v1.
+
+If a future release needs distribution or multi-file imports, use one
+container concept:
+
+```text
+package = single file OR directory
+module  = a file inside a multi-file package
+```
+
+That package model is only justified when there is a real need for multiple
+files, dependencies, install/update, or capabilities. A manifest is not needed
+for a single file, and is only useful once those features exist.
 
 ## Commands
 
