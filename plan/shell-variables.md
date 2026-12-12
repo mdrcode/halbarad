@@ -146,7 +146,8 @@ If no bindings reference variables, no Lua call and no comparison occur.
 
 ## Refresh cadence
 
-Shell variables are tick-driven, like script timers:
+Shell variables are tick-driven, like script timers. See
+[shell tick](shell-tick.md) for the 25 ms decision:
 
 - Bindings refresh at most once per shell tick (25 ms nominal).
 - There is no sub-tick binding refresh guarantee.
