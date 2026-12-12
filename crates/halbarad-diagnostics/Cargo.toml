@@ -8,8 +8,8 @@ publish = false
 [dependencies]
 anyhow = "1"
 bytes = "1"
-directories.workspace = true
 halbarad-connection = { path = "../halbarad-connection" }
+halbarad-environment = { path = "../halbarad-environment" }
 halbarad-telnet = { path = "../halbarad-telnet" }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true

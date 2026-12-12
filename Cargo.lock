@@ -786,6 +786,7 @@ dependencies = [
  "halbarad-connection",
  "halbarad-diagnostics",
  "halbarad-engine",
+ "halbarad-environment",
  "halbarad-renderer",
  "halbarad-script",
  "halbarad-shell",
@@ -817,8 +818,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytes",
- "directories",
  "halbarad-connection",
+ "halbarad-environment",
  "halbarad-telnet",
  "sea-orm",
  "sea-orm-migration",
@@ -837,6 +838,13 @@ dependencies = [
  "halbarad-connection",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "halbarad-environment"
+version = "0.1.0"
+dependencies = [
+ "directories",
 ]
 
 [[package]]

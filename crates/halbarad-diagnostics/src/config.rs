@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+
+use halbarad_environment::HalbaradDirectories;
 use std::time::Duration;
 
 /// Protocol journal toggles. Raw wire journaling is deferred.
@@ -57,8 +59,9 @@ pub struct DiagnosticsConfig {
 
 impl Default for DiagnosticsConfig {
     fn default() -> Self {
+        let directories = HalbaradDirectories::from_env();
         Self {
-            enabled: state_dir().is_some(),
+            enabled: directories.state_dir().is_some(),
             database_url: default_database_url(),
             journal: JournalConfig::default(),
             queue: QueueConfig::default(),
@@ -84,7 +87,7 @@ impl DiagnosticsConfig {
         if let Some(sessions) = env_u64("HALBARAD_RETENTION_SESSIONS") {
             config.retention.max_sessions = usize::try_from(sessions).unwrap_or(usize::MAX);
         }
-        if state_dir().is_none() {
+        if HalbaradDirectories::from_env().state_dir().is_none() {
             config.enabled = false;
         }
         config
@@ -106,40 +109,10 @@ fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.trim().parse().ok()
 }
 
-/// Platform state directory, honoring `HALBARAD_STATE_DIR`.
-///
-/// `HALBARAD_STATE_DIR=<path>` overrides the directory. `0`, `false`, `off`,
-/// and `no` return `None`, disabling state storage.
-pub fn state_dir() -> Option<PathBuf> {
-    if let Some(value) = std::env::var_os("HALBARAD_STATE_DIR") {
-        let text = value.to_string_lossy();
-        return match text.trim().to_ascii_lowercase().as_str() {
-            "" => default_state_dir(),
-            "0" | "false" | "off" | "no" => None,
-            _ => Some(PathBuf::from(value)),
-        };
-    }
-    default_state_dir()
-}
-
-fn default_state_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "halbarad").map(|dirs| {
-        dirs.state_dir()
-            .unwrap_or_else(|| dirs.data_dir())
-            .to_path_buf()
-    })
-}
-
-/// Platform data directory.
-pub fn data_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "halbarad").map(|dirs| dirs.data_dir().to_path_buf())
-}
-
 pub(crate) fn default_database_url() -> String {
-    let path = state_dir()
-        .or_else(data_dir)
-        .map(|dir| dir.join("halbarad.db"))
-        .unwrap_or_else(|| PathBuf::from("halbarad.db"));
+    let Some(path) = HalbaradDirectories::from_env().database_path() else {
+        return "sqlite::memory:".to_owned();
+    };
     database_url_for_path(&path)
 }
 

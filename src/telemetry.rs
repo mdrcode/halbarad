@@ -14,14 +14,12 @@
 use std::fs::{OpenOptions, create_dir_all};
 
 use anyhow::{Context, Result};
-use halbarad_diagnostics::state_dir;
+use halbarad_environment::HalbaradDirectories;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
-const LOG_FILE: &str = "halbarad.log";
-
 pub(super) fn init() -> Result<Option<WorkerGuard>> {
-    let Some(path) = state_dir().map(|dir| dir.join(LOG_FILE)) else {
+    let Some(path) = HalbaradDirectories::from_env().log_path() else {
         return Ok(None);
     };
     if let Some(parent) = path
