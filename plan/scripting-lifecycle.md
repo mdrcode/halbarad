@@ -18,6 +18,17 @@ absent -> loaded -> loaded -> absent
 The lifecycle is manual. There is no filesystem watcher, auto-reload, or
 dependency reload in this slice.
 
+## Terminology decision
+
+**Script** is the only code-unit term.
+
+**Package** is a distribution concept, not a second name for the loaded code
+unit. A package may contain one script (a single file) or several scripts (a
+directory). Package management and manifests are deferred.
+
+**Module** is deferred until Halbarad has `require`, imports, and exports. Do
+not use it for a side-effectful v1 script.
+
 ## Terminology
 
 v1 has **one** code-unit concept: **script**.
@@ -32,17 +43,17 @@ v1 has **one** code-unit concept: **script**.
 
 So `/scripts` is the right list command for v1.
 
-If a future release needs distribution or multi-file imports, use one
-container concept:
+If a future release needs distribution or multi-file imports:
 
 ```text
-package = single file OR directory
-module  = a file inside a multi-file package
+package = distribution container (one file or a directory)
+script  = one loaded code file inside it
+module  = a file inside a multi-file package, once imports/exports exist
 ```
 
-That package model is only justified when there is a real need for multiple
-files, dependencies, install/update, or capabilities. A manifest is not needed
-for a single file, and is only useful once those features exist.
+A package is not a replacement word for a script. A manifest is not needed for
+a single-file package, and is only useful once dependencies, install/update, or
+capabilities exist.
 
 ## Commands
 
