@@ -22,7 +22,7 @@ acceptable for v1.
 - Lua `after` / `every` timers
 - GMCP keepalive checks
 - busy-prompt animation (8 ticks = 200 ms per frame)
-- future shell-variable polling
+- shell-variable polling
 
 It does **not** imply a render. The shell renders only when `dirty` is set.
 

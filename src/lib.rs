@@ -18,4 +18,4 @@ pub use halbarad_engine::{
     local_command_names,
 };
 pub use halbarad_script::ScriptedEngine;
-pub use halbarad_shell::{ShellConfig, TerminalShell};
+pub use halbarad_shell::{ShellBindings, ShellConfig, ShellConfigFile, TerminalShell};

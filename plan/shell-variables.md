@@ -1,6 +1,7 @@
 # Shell Variables
 
-**Status:** proposed
+**Status:** active; core data layer and bindings implemented, typed GMCP
+migration remains
 **Last updated:** 2026-12-12
 **Related:** `plan/gmcp-dock.md`, `plan/scripting-lifecycle.md`,
 `plan/backlog.md` B-069
@@ -23,6 +24,18 @@ GMCP / MUD facts
 
 A script should not need to know whether `char_status` appears in the dock,
 title, or somewhere else.
+
+## Implementation status
+
+- Lua globals are read on demand; there is no host-owned variable map.
+- `ShellConfigFile` loads at runtime with `/config <path>`; unknown sections/keys are ignored.
+  Today only `[shell.bindings]` is understood.
+- `${name}` expansion, built-in precedence, missing-value emptiness, and value
+  sanitization are implemented.
+- Tick polling updates only referenced names and marks the shell dirty on change.
+- Typed GMCP formatting remains as the fallback when a surface binding is empty.
+- TUI smoke coverage loads config and a script, then observes globals in the
+  dock and title.
 
 ## Terminology
 
@@ -71,9 +84,23 @@ Initial surface set:
 [shell.bindings]
 title = "${title}"
 status_left = "${char_status}"
-status_right = "${connection_status}"
+status_right = "${status}"
 status2 = "${room_chars}"
 ```
+
+Shell config loads at runtime:
+
+```text
+/config examples/shell.toml
+```
+
+The whole TOML document is parsed; unknown sections and keys are ignored. Today
+the only understood section is `[shell.bindings]`. The command parses before
+replacing known config, so a
+failed load keeps the active config. A successful load replaces known config;
+absent known sections reset to their defaults. It recomputes referenced names,
+clears the snapshot, and the next tick pulls values. `examples/shell.toml` is a
+starter file.
 
 Future surfaces can include:
 
@@ -86,42 +113,44 @@ top_left = "${target}"
 Expansion rules:
 
 - `${name}` expands once.
-- Missing variables expand to an empty string.
+- Missing `${name}` variables expand to an empty string.
+- Legacy `{name}` templates keep their previous behavior: unknown names remain
+  literal.
 - Built-in variables are read-only and take precedence over script globals
   with the same name.
 - No recursive expansion.
-- Templates may contain styling; variable values are plain text.
-
-The current `ShellConfig` is Rust-only. This plan introduces a user config file
-for bindings. TOML is the preferred format; the exact loader is part of the
-implementation slice.
+- Templates may contain styling; variable values are plain text. ANSI/control
+  sequences in values are stripped at the shell boundary.
+- Built-in names are never read from Lua.
 
 ## Rust model
 
 ```rust
-pub struct ShellVars {
-    values: BTreeMap<String, String>,
-}
-
 pub struct ShellBindings {
     pub title: String,
     pub status_left: String,
     pub status_right: String,
     pub status2: String,
 }
-```
 
-A small pull boundary supplies the snapshot:
+pub struct ShellConfigFile {
+    pub bindings: ShellBindings,
+}
 
-```rust
-pub trait ShellVarSource {
-    fn shell_vars(&self, names: &[String]) -> ShellVars;
+pub trait MudEngine {
+    // ...
+    fn shell_vars(&self, names: &[String]) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
 }
 ```
 
-`ScriptedEngine` implements it by reading `Lua::globals()` and looking up only
-the requested names. If no bindings reference variables, the shell does not
-call into Lua at all.
+`ShellVars` (in `state/vars.rs`) owns the unique referenced names and the
+current sanitized snapshot. `DisplayState` receives the snapshot by reference
+while composing; it does not own subscription state. `ScriptedEngine`
+implements `shell_vars` by reading `Lua::globals()` and looking up only those
+names. If no bindings reference variables, the shell does not call into Lua at
+all. Non-string, non-number, and non-boolean globals are ignored.
 
 ## Render invalidation
 
@@ -140,7 +169,8 @@ tick
 ```
 
 This keeps rendering event-driven from the user's perspective while making
-global changes visible within one tick.
+global changes visible within one tick. Implemented by `ShellVars::poll`, called
+from `ShellState` and the tick branch of `run_loop`.
 
 If no bindings reference variables, no Lua call and no comparison occur.
 
@@ -201,17 +231,16 @@ intentional.
 - non-string/number/boolean globals are ignored or converted predictably.
 - control sequences in values are sanitized.
 - unload leaves stale values (documented behavior).
-- config file loads bindings; invalid config falls back safely.
+- `/config` loads the document; invalid paths keep the active config.
 
 ## Open issues
 
-- Config file format and path; TOML is preferred but not yet wired.
 - Variable naming/namespacing for packages.
-- Conversion policy for numbers, booleans, tables, and nil.
-- Sanitization rules for ANSI/control characters.
+- Define the broader config schema; today only `[shell.bindings]` is understood.
 - Whether provider scripts can ship default bindings that users override.
 - Whether a MUD profile is auto-loaded or manually loaded.
 - Polling cost if a profile references many globals.
+- Migrating title/status surfaces off typed GMCP once a provider script ships.
 
 ## Deferred
 

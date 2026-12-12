@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 /// Synchronous event/action port for the shell.
 ///
 /// This abstracts over engine implementations, not transports. No I/O, no async,
@@ -11,4 +13,12 @@ pub trait MudEngine {
 
     /// Apply one event and return the actions it produced.
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action>;
+
+    /// Read the requested shell variables from the engine.
+    ///
+    /// Engines without script variables return an empty map.
+    fn shell_vars(&self, names: &[String]) -> BTreeMap<String, String> {
+        let _ = names;
+        BTreeMap::new()
+    }
 }

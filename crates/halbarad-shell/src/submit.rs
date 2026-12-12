@@ -2,8 +2,9 @@ use std::error::Error;
 
 use zeroize::Zeroize;
 
-use halbarad_engine::{EngineEvent, MudEngine, PromptEchoPolicy, ShellAction};
+use halbarad_engine::{EngineEvent, MudEngine, PromptEchoPolicy, ShellAction, StatusEvent};
 
+use super::config::CONFIG_COMMAND;
 use super::prompt::LivePrompt;
 use super::state::ShellState;
 
@@ -81,6 +82,26 @@ where
     state.push_text(&input_echo)?;
 
     for command in split_compound_input(&line, state.compound_delimiter()) {
+        if let Some(path) = config_path(&command) {
+            if path.is_empty() {
+                let usage = format!("usage: {CONFIG_COMMAND} <path>");
+                if !state.apply(ShellAction::Status(StatusEvent::Text(usage)))? {
+                    return Ok(SubmitOutcome::Quit);
+                }
+                continue;
+            }
+            let message = match state.load_config(path) {
+                Ok(message) => {
+                    state.poll_shell_vars(engine);
+                    message
+                }
+                Err(error) => format!("config failed: {error}"),
+            };
+            if !state.apply(ShellAction::Status(StatusEvent::Text(message)))? {
+                return Ok(SubmitOutcome::Quit);
+            }
+            continue;
+        }
         for action in engine.apply(EngineEvent::Input(command)) {
             if !state.apply(action)? {
                 return Ok(SubmitOutcome::Quit);
@@ -88,6 +109,11 @@ where
         }
     }
     Ok(SubmitOutcome::None)
+}
+
+fn config_path(line: &str) -> Option<&str> {
+    let (name, args) = line.split_once(' ').unwrap_or((line, ""));
+    (name == CONFIG_COMMAND).then(|| args.trim())
 }
 
 fn combine_prompt_input(prompt: &str, input: &str) -> String {
@@ -131,6 +157,14 @@ fn echo_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_config_command() {
+        assert_eq!(config_path("/config shell.toml"), Some("shell.toml"));
+        assert_eq!(config_path("/config a/b c.toml"), Some("a/b c.toml"));
+        assert_eq!(config_path("/config"), Some(""));
+        assert_eq!(config_path("/configuration shell.toml"), None);
+    }
 
     #[test]
     fn compound_input_splits_trimmed_nonempty_segments() {

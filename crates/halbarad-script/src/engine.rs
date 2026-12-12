@@ -70,6 +70,10 @@ where
     type Event = EngineEvent;
     type Action = ShellAction;
 
+    fn shell_vars(&self, names: &[String]) -> std::collections::BTreeMap<String, String> {
+        self.host.shell_vars(names)
+    }
+
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
         if let EngineEvent::Input(line) = &event {
             if let Some(actions) = self.script_command(line) {
@@ -395,6 +399,19 @@ mod tests {
         let actions = fresh.apply(line());
         assert!(!actions.contains(&ShellAction::Print("1".to_owned())));
         assert!(!actions.contains(&ShellAction::Print("2".to_owned())));
+    }
+
+    #[test]
+    fn shell_vars_forwards_to_script_globals() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source("vars.luau", r#"char_status = "poisoned""#)
+            .unwrap();
+
+        let vars = engine.shell_vars(&["char_status".to_owned(), "missing".to_owned()]);
+        assert_eq!(vars.get("char_status"), Some(&"poisoned".to_owned()));
+        assert!(!vars.contains_key("missing"));
     }
 
     #[test]

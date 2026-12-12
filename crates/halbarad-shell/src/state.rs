@@ -1,19 +1,21 @@
 mod display;
 mod input;
+mod vars;
 
 use std::error::Error;
 
 use halbarad_renderer::DockView;
 
-use halbarad_engine::{PromptEchoPolicy, ShellAction};
+use halbarad_engine::{MudEngine, PromptEchoPolicy, ShellAction};
 
 use super::chrome::is_blank_line;
-use super::config::ShellConfig;
+use super::config::{CONFIG_COMMAND, ShellConfig, ShellConfigFile};
 use super::keymap::InputAction;
 use super::prompt::LivePrompt;
 use super::status::format_status;
 pub(super) use display::DisplayState;
 pub(super) use input::{InputOutcome, InputState};
+use vars::ShellVars;
 
 pub(super) struct ShellState {
     endpoint: String,
@@ -22,16 +24,19 @@ pub(super) struct ShellState {
     pub(super) display: DisplayState,
     pub(super) pending_input: Vec<String>,
     pub(super) pending_gmcp: Vec<String>,
+    shell_vars: ShellVars,
 }
 
 impl ShellState {
     pub(super) fn new(endpoint: &str, config: ShellConfig) -> Result<Self, Box<dyn Error>> {
+        let shell_vars = ShellVars::new(&config.bindings);
         let mut state = Self {
             endpoint: endpoint.to_owned(),
             input: InputState::new(),
             display: DisplayState::new(endpoint, &config)?,
             pending_input: Vec::new(),
             pending_gmcp: Vec::new(),
+            shell_vars,
             config,
         };
         state.refresh_title()?;
@@ -310,11 +315,28 @@ impl ShellState {
     }
 
     fn refresh_title(&mut self) -> Result<(), Box<dyn Error>> {
-        self.display.refresh_title(&self.config)
+        self.display.refresh_title(
+            &self.config,
+            &self.endpoint,
+            &self.input,
+            self.shell_vars.values(),
+        )
+    }
+
+    pub(super) fn refresh_bound_title(&mut self) -> Result<(), Box<dyn Error>> {
+        if self.config.bindings.title.is_empty() {
+            return Ok(());
+        }
+        self.refresh_title()
     }
 
     pub(super) fn reset_title(&mut self) -> Result<(), Box<dyn Error>> {
-        self.display.reset_title(&self.config)
+        self.display.reset_title(
+            &self.config,
+            &self.endpoint,
+            &self.input,
+            self.shell_vars.values(),
+        )
     }
 
     pub(super) fn compound_delimiter(&self) -> char {
@@ -322,12 +344,35 @@ impl ShellState {
     }
 
     pub(super) fn banner_text(&self) -> String {
-        self.display
-            .banner_text(&self.endpoint, &self.input, &self.config)
+        self.display.banner_text(
+            &self.endpoint,
+            &self.input,
+            &self.config,
+            self.shell_vars.values(),
+        )
+    }
+
+    pub(super) fn load_config(&mut self, path: &str) -> Result<String, String> {
+        if path.is_empty() {
+            return Err(format!("usage: {CONFIG_COMMAND} <path>"));
+        }
+        let file = ShellConfigFile::from_file(path)?;
+        self.config.bindings = file.bindings;
+        self.shell_vars.set_bindings(&self.config.bindings);
+        self.refresh_title().map_err(|error| error.to_string())?;
+        Ok(format!("config loaded: {path}"))
+    }
+
+    pub(super) fn poll_shell_vars<E: MudEngine>(&mut self, engine: &E) -> bool {
+        self.shell_vars.poll(engine)
     }
 
     pub(super) fn compose(&mut self) -> DockView {
-        self.display
-            .compose(&self.input, &self.endpoint, &self.config)
+        self.display.compose(
+            &self.input,
+            &self.endpoint,
+            &self.config,
+            self.shell_vars.values(),
+        )
     }
 }

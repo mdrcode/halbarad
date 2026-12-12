@@ -126,6 +126,7 @@ where
 
     while running {
         if dirty {
+            state.refresh_bound_title()?;
             probe.begin_frame();
             let dock = state.compose();
             let rows = dock.lines.len();
@@ -186,6 +187,9 @@ where
                 flush_gmcp(state, connection).await?;
                 if !running {
                     break;
+                }
+                if state.poll_shell_vars(engine) {
+                    dirty = true;
                 }
                 if state.tick_busy() {
                     dirty = true;

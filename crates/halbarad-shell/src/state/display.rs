@@ -1,5 +1,6 @@
 //! Display state and display-only behavior.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 
 use halbarad_engine::GmcpView;
@@ -63,7 +64,16 @@ impl DisplayState {
         true
     }
 
-    fn title_text(&self, config: &ShellConfig) -> String {
+    fn title_text(
+        &self,
+        config: &ShellConfig,
+        endpoint: &str,
+        input: &InputState,
+        shell_vars: &BTreeMap<String, String>,
+    ) -> String {
+        if !config.bindings.title.is_empty() {
+            return self.expand(&config.bindings.title, endpoint, input, shell_vars);
+        }
         let name = self.gmcp.char_name.as_ref().and_then(|name| name.label());
         title_label_with_room(
             &config.title_template,
@@ -75,8 +85,14 @@ impl DisplayState {
         )
     }
 
-    pub(super) fn refresh_title(&mut self, config: &ShellConfig) -> Result<(), Box<dyn Error>> {
-        let title = self.title_text(config);
+    pub(super) fn refresh_title(
+        &mut self,
+        config: &ShellConfig,
+        endpoint: &str,
+        input: &InputState,
+        shell_vars: &BTreeMap<String, String>,
+    ) -> Result<(), Box<dyn Error>> {
+        let title = self.title_text(config, endpoint, input, shell_vars);
         if self.title.as_deref() != Some(title.as_str()) {
             self.renderer.set_title(&title)?;
             self.title = Some(title);
@@ -84,15 +100,14 @@ impl DisplayState {
         Ok(())
     }
 
-    pub(super) fn reset_title(&mut self, config: &ShellConfig) -> Result<(), Box<dyn Error>> {
-        let title = title_label_with_room(
-            &config.title_template,
-            &halbarad_engine::RoomChars::default(),
-            None,
-            None,
-            None,
-            None,
-        );
+    pub(super) fn reset_title(
+        &mut self,
+        config: &ShellConfig,
+        endpoint: &str,
+        input: &InputState,
+        shell_vars: &BTreeMap<String, String>,
+    ) -> Result<(), Box<dyn Error>> {
+        let title = self.title_text(config, endpoint, input, shell_vars);
         if self.title.as_deref() != Some(title.as_str()) {
             self.renderer.set_title(&title)?;
             self.title = Some(title);
@@ -138,16 +153,35 @@ impl DisplayState {
 }
 
 impl DisplayState {
-    fn expand(&self, template: &str, endpoint: &str, input: &InputState) -> String {
-        expand_template(
-            template,
-            &[
-                ("endpoint", endpoint),
-                ("status", &self.status),
-                ("mode", input.mode()),
-                ("prompt", input.prompt_text()),
-            ],
-        )
+    fn expand(
+        &self,
+        template: &str,
+        endpoint: &str,
+        input: &InputState,
+        shell_vars: &BTreeMap<String, String>,
+    ) -> String {
+        let mut variables = vec![
+            ("endpoint", endpoint),
+            ("status", self.status.as_str()),
+            ("mode", input.mode()),
+            ("prompt", input.prompt_text()),
+        ];
+        variables.extend(
+            shell_vars
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        expand_template(template, &variables)
+    }
+
+    fn binding_text(
+        &self,
+        template: &str,
+        endpoint: &str,
+        input: &InputState,
+        shell_vars: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        (!template.is_empty()).then(|| self.expand(template, endpoint, input, shell_vars))
     }
 
     fn input_leader_text(
@@ -155,6 +189,7 @@ impl DisplayState {
         endpoint: &str,
         input: &InputState,
         config: &ShellConfig,
+        shell_vars: &BTreeMap<String, String>,
     ) -> String {
         let activity = if self.ready {
             None
@@ -167,12 +202,18 @@ impl DisplayState {
         format!(
             "{}{}",
             activity.unwrap_or(" "),
-            self.expand(&config.input_leader, endpoint, input)
+            self.expand(&config.input_leader, endpoint, input, shell_vars)
         )
     }
 
-    fn status_text(&self, endpoint: &str, input: &InputState, config: &ShellConfig) -> String {
-        self.expand(&config.status, endpoint, input)
+    fn status_text(
+        &self,
+        endpoint: &str,
+        input: &InputState,
+        config: &ShellConfig,
+        shell_vars: &BTreeMap<String, String>,
+    ) -> String {
+        self.expand(&config.status, endpoint, input, shell_vars)
     }
 
     pub(super) fn banner_text(
@@ -180,8 +221,9 @@ impl DisplayState {
         endpoint: &str,
         input: &InputState,
         config: &ShellConfig,
+        shell_vars: &BTreeMap<String, String>,
     ) -> String {
-        self.expand(&config.banner, endpoint, input)
+        self.expand(&config.banner, endpoint, input, shell_vars)
     }
 
     pub(super) fn compose(
@@ -189,13 +231,17 @@ impl DisplayState {
         input: &InputState,
         endpoint: &str,
         config: &ShellConfig,
+        shell_vars: &BTreeMap<String, String>,
     ) -> DockView {
         let size = self.renderer.size();
         let width = size.cols as usize;
         let leader = if input.secret {
-            format!(" {}", self.expand(&config.secret_leader, endpoint, input))
+            format!(
+                " {}",
+                self.expand(&config.secret_leader, endpoint, input, shell_vars)
+            )
         } else {
-            self.input_leader_text(endpoint, input, config)
+            self.input_leader_text(endpoint, input, config, shell_vars)
         };
         let composer = if input.character_mode {
             ComposerView {
@@ -213,10 +259,12 @@ impl DisplayState {
             .map(completion_line)
             .map(|line| expand_template(&config.completion_template, &[("completion", &line)]))
             .filter(|line| !line.is_empty());
-        let status = self.status_text(endpoint, input, config);
+        let status = self
+            .binding_text(&config.bindings.status_right, endpoint, input, shell_vars)
+            .unwrap_or_else(|| self.status_text(endpoint, input, config, shell_vars));
         let top = &config.chrome.top;
-        let top_center = self.expand(&top.center, endpoint, input);
-        let mut top_right = self.expand(&top.right, endpoint, input);
+        let top_center = self.expand(&top.center, endpoint, input, shell_vars);
+        let mut top_right = self.expand(&top.right, endpoint, input, shell_vars);
         if let Some(completion) = completion.as_deref() {
             if !top_right.is_empty() {
                 top_right.push(' ');
@@ -230,26 +278,33 @@ impl DisplayState {
         }
         let top = RuleChrome {
             fill: top.fill.clone(),
-            left: self.expand(&top.left, endpoint, input),
+            left: self.expand(&top.left, endpoint, input, shell_vars),
             center: top_center,
             right: top_right,
             style: top.style.clone(),
         };
-        let mut status_left = self.vitals_text(config).unwrap_or_default();
-        if let Some(conditions) = self
-            .conditions_text(config)
-            .filter(|conditions| !conditions.is_empty())
+        let status_left = if let Some(bound) =
+            self.binding_text(&config.bindings.status_left, endpoint, input, shell_vars)
         {
-            if !status_left.is_empty() {
-                status_left.push(' ');
+            bound
+        } else {
+            let mut status_left = self.vitals_text(config).unwrap_or_default();
+            if let Some(conditions) = self
+                .conditions_text(config)
+                .filter(|conditions| !conditions.is_empty())
+            {
+                if !status_left.is_empty() {
+                    status_left.push(' ');
+                }
+                status_left.push_str(&conditions);
             }
-            status_left.push_str(&conditions);
-        }
+            status_left
+        };
         let bottom = config.chrome.bottom.as_ref().map(|bottom| RuleChrome {
             fill: bottom.fill.clone(),
-            left: self.expand(&bottom.left, endpoint, input),
-            center: self.expand(&bottom.center, endpoint, input),
-            right: self.expand(&bottom.right, endpoint, input),
+            left: self.expand(&bottom.left, endpoint, input, shell_vars),
+            center: self.expand(&bottom.center, endpoint, input, shell_vars),
+            right: self.expand(&bottom.right, endpoint, input, shell_vars),
             style: bottom.style.clone(),
         });
         let chrome = DockChrome {
@@ -257,7 +312,9 @@ impl DisplayState {
             top,
             bottom,
         };
-        let status2 = self.room_chars_text(config).unwrap_or_default();
+        let status2 = self
+            .binding_text(&config.bindings.status2, endpoint, input, shell_vars)
+            .unwrap_or_else(|| self.room_chars_text(config).unwrap_or_default());
         render_dock(
             width,
             size.rows as usize,

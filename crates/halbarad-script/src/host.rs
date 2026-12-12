@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -301,6 +301,25 @@ impl ScriptHost {
         state
             .gmcp_ready_callbacks
             .retain(|callback| callback.script_generation != script_generation);
+    }
+
+    /// Read named Lua globals for shell bindings.
+    pub(crate) fn shell_vars(&self, names: &[String]) -> BTreeMap<String, String> {
+        let globals = self.lua.globals();
+        names
+            .iter()
+            .filter_map(|name| {
+                let value = globals.raw_get::<Value>(name.as_str()).ok()?;
+                let value = match value {
+                    Value::String(value) => value.to_string_lossy().to_string(),
+                    Value::Integer(value) => value.to_string(),
+                    Value::Number(value) => value.to_string(),
+                    Value::Boolean(value) => value.to_string(),
+                    _ => return None,
+                };
+                Some((name.clone(), value))
+            })
+            .collect()
     }
 
     /// Drain actions emitted while loading a script.
@@ -1379,6 +1398,34 @@ mod tests {
                 ScriptAction::Print("second".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn shell_vars_reads_scalar_globals() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "vars.luau",
+            r#"
+                char_status = "poisoned"
+                count = 3
+                flag = true
+                ignored = {}
+            "#,
+        )
+        .unwrap();
+
+        let vars = host.shell_vars(&[
+            "char_status".to_owned(),
+            "count".to_owned(),
+            "flag".to_owned(),
+            "ignored".to_owned(),
+            "missing".to_owned(),
+        ]);
+        assert_eq!(vars.get("char_status"), Some(&"poisoned".to_owned()));
+        assert_eq!(vars.get("count"), Some(&"3".to_owned()));
+        assert_eq!(vars.get("flag"), Some(&"true".to_owned()));
+        assert!(!vars.contains_key("ignored"));
+        assert!(!vars.contains_key("missing"));
     }
 
     #[test]

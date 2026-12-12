@@ -12,6 +12,7 @@ Load these from the repo root:
 /load examples/scripts/tea.luau
 /load examples/scripts/sparkle.luau
 /load examples/scripts/target.luau
+/load examples/scripts/shell_vars.luau
 ```
 
 Each file is standalone; load any subset. `/load` is load-only: no hot reload,
@@ -29,6 +30,30 @@ process working directory.
 | `tea.luau` | Starts a three-minute tea timer. | `tea` |
 | `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `xx` examines; `sh` shoots |
+| `shell_vars.luau` | Assigns example dock globals. | `/config examples/shell.toml` first |
+
+## Shell bindings
+
+Lua globals can feed shell surfaces without changing Rust. The config file is a
+normal TOML document; unknown sections are ignored. Today only
+`[shell.bindings]` is understood. Uncomment the bindings you want, load the
+config, then load a script that assigns the globals:
+
+```text
+/config examples/shell.toml
+/load examples/scripts/shell_vars.luau
+```
+
+```lua
+char_status = "poisoned"
+room_chars = "an orc"
+title = "Halbarad"
+```
+
+The shell reads only the globals named by bindings and refreshes them on the
+25 ms tick. Missing globals render as empty strings; an empty binding keeps the
+current typed dock behavior for that surface. `${status}`, `${endpoint}`,
+`${mode}`, and `${prompt}` are built-in values.
 
 Notes:
 

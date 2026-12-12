@@ -1,7 +1,7 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-12
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
 `plan/gmcp-dock.md`, `plan/input-completion.md`, `plan/diagnostics.md`
@@ -78,7 +78,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-066 | Scripting: unload/reload deleted scripts | queued | P2 | v1 scripting | Resolve loaded scripts by their stored canonical path without requiring the file to still exist, so `/unload` works after deletion or move. Reload still requires readable source. |
 | B-067 | Scripting: GMCP support ownership | queued | P2 | v1 scripting | Track GMCP modules registered by each script generation and emit `Core.Supports.Remove` on unload or successful reload. |
 | B-068 | Scripting: `on_unload` hook | queued | P2 | v1 scripting | Optional per-script cleanup callback before registrations are removed. Define error handling and whether it runs on reload. |
-| B-069 | Shell: variables and bindings | queued | P2 | B-065 | Move MUD-specific live dock data into Lua-published shell variables. Add `shell.set`/`shell.clear`, generation-owned variable snapshots, user bindings (`${name}`), and migrate title/status surfaces off typed GMCP. See [shell variables](shell-variables.md). |
+| B-069 | Shell: variables and bindings | active | P2 | B-065 | Core landed: Lua globals read on demand, runtime `/config <path>` document with only `[shell.bindings]` understood, `${name}` expansion, tick refresh, and TUI smoke coverage. No `shell.set`/ownership map by design. Remaining: migrate title/status surfaces off typed GMCP once a provider script ships. See [shell variables](shell-variables.md). |
 | B-070 | Shell: tick cadence and deadline scheduler | deferred | P2 | B-069 | Revisit the fixed 25 ms shell tick only if measurements justify it. Future option: next-deadline scheduling for script timers, busy frames, GMCP keepalive, and variable polling. See [shell tick](shell-tick.md). |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |

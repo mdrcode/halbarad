@@ -858,3 +858,47 @@ fn tracing_writes_to_the_state_directory() -> termlens::Result<()> {
     assert!(log.contains("endpoint=in-memory"));
     Ok(())
 }
+
+#[test]
+fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let bindings = dir.path().join("shell.toml");
+    std::fs::write(
+        &bindings,
+        r#"
+            [shell.bindings]
+            title = "T:${title}:${endpoint}"
+            status_left = "VAR:${char_status}"
+            status2 = "${room_chars}"
+        "#,
+    )
+    .unwrap();
+    let script = dir.path().join("vars.luau");
+    std::fs::write(
+        &script,
+        r#"
+            char_status = "poisoned"
+            room_chars = "an orc"
+            title = "Bound"
+        "#,
+    )
+    .unwrap();
+
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/config {}", bindings.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("config loaded"))?;
+    terminal.send_str(&format!("/load {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("loaded "))?;
+    terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
+    terminal.wait_until(|screen| screen.contains("an orc"))?;
+    terminal.wait_until(|screen| screen.title() == "T:Bound:in-memory")?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
