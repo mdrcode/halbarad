@@ -783,6 +783,7 @@ name = "halbarad"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "directories",
  "halbarad-connection",
  "halbarad-diagnostics",
  "halbarad-engine",
