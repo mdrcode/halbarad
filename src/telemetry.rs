@@ -1,21 +1,45 @@
-//! Opt-in tracing for the interactive shell.
+//! Tracing for the interactive shell.
 //!
-//! `HALBARAD_LOG=1` appends to `halbarad.log`; `HALBARAD_LOG=<path>` appends to
-//! that file. `RUST_LOG` controls filtering and defaults to `halbarad=debug`,
-//! which matches every `halbarad_*` crate target by prefix.
+//! Logging is on by default and appends to `halbarad.log` in the platform data
+//! directory, next to the diagnostics database. `HALBARAD_LOG=0` disables it;
+//! `HALBARAD_LOG=<path>` writes elsewhere. `RUST_LOG` controls filtering and
+//! defaults to `halbarad=debug`, which matches every `halbarad_*` crate target
+//! by prefix.
 //!
 //! Logging is file-only: the terminal UI must never receive diagnostic output
 //! on stdout or stderr while raw mode is active.
 
-use std::fs::OpenOptions;
+use std::ffi::OsString;
+use std::fs::{OpenOptions, create_dir_all};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use directories::ProjectDirs;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
+const LOG_FILE: &str = "halbarad.log";
+
+fn default_log_path() -> PathBuf {
+    ProjectDirs::from("", "", "halbarad")
+        .map(|dirs| dirs.data_dir().join(LOG_FILE))
+        .unwrap_or_else(|| PathBuf::from(LOG_FILE))
+}
+
+fn log_path(value: Option<OsString>) -> Option<PathBuf> {
+    let Some(value) = value else {
+        return Some(default_log_path());
+    };
+    let text = value.to_string_lossy();
+    match text.trim().to_ascii_lowercase().as_str() {
+        "" | "1" | "true" | "yes" | "on" => Some(default_log_path()),
+        "0" | "false" | "off" | "no" => None,
+        _ => Some(PathBuf::from(value)),
+    }
+}
+
 pub(super) fn init() -> Result<Option<WorkerGuard>> {
-    let Some(value) = std::env::var_os("HALBARAD_LOG") else {
+    let Some(path) = log_path(std::env::var_os("HALBARAD_LOG")) else {
         return Ok(None);
     };
     let path = match value.to_str() {
@@ -56,4 +80,26 @@ pub(super) fn install_panic_hook() {
         tracing::error!(panic = %info, location = ?info.location(), "panic");
         previous(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_path_is_the_data_dir_log() {
+        assert!(default_log_path().ends_with(LOG_FILE));
+    }
+
+    #[test]
+    fn log_path_honors_disable_and_override() {
+        assert!(log_path(None).is_some());
+        assert!(log_path(Some(OsString::from("0"))).is_none());
+        assert!(log_path(Some(OsString::from("off"))).is_none());
+        assert_eq!(
+            log_path(Some(OsString::from("/tmp/halbarad.log"))),
+            Some(PathBuf::from("/tmp/halbarad.log"))
+        );
+        assert!(log_path(Some(OsString::from("1"))).is_some());
+    }
 }

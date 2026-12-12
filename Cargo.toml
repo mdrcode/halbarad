@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+directories.workspace = true
 halbarad-engine = { path = "crates/halbarad-engine" }
 halbarad-renderer = { path = "crates/halbarad-renderer" }
 halbarad-connection = { path = "crates/halbarad-connection" }

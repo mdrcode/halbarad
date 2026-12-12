@@ -276,6 +276,8 @@ RetentionConfig {
   behavior; temp-file SQLite for file database and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
 - **Database path:** platform data directory, `HALBARAD_DB` override.
+- **Tracing log:** platform data directory, `halbarad.log`; `HALBARAD_LOG=0`
+  disables it, and `HALBARAD_LOG=<path>` overrides the file.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
 - **Replay:** headless logical replay (B-047); recorded TUI playback later
