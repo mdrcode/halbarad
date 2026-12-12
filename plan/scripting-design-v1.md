@@ -23,7 +23,8 @@ Halbarad v1 scripting is:
 - **Rust `regex` only** for rule matching
 - **no script-driven UI in v1**; scripts use transcript `echo` and engine-owned
   GMCP/status
-- **manual script loading** via `/load <path>`; no discovery or watcher
+- **manual script lifecycle** via `/load`, `/reload`, `/unload`, and `/scripts`;
+  no discovery or watcher
 - **no PCRE2**, no LuaJIT, no PUC Lua
 - **no package management** in the initial scripting release
 - **no portability tests or PUC Lua oracle** in v1
@@ -43,8 +44,8 @@ post-v1 workstream.
 - literal, glob, and Rust `regex` rules
 - host access to all server output and script-to-engine/engine-to-script actions
 - small, fixed host API
-- script errors and manual loading
-- manual local script loading via `/load <path>`
+- script errors and manual lifecycle
+- manual local script load/reload/unload lifecycle
 - benchmark and sandbox tests
 
 ### v1 excludes
@@ -53,8 +54,8 @@ post-v1 workstream.
 - PUC Lua, LuaJIT, or a second Lua runtime
 - package management: manifest, dependencies, install/update/remove
 - automatic script discovery, filesystem watcher, or startup script directory
-- script replacement, hot reload, or unload in the initial slice; proposed
-  lifecycle in `plan/scripting-lifecycle.md`
+- automatic filesystem watching or hot reload; manual lifecycle is implemented
+  in `plan/scripting-lifecycle.md`
 - script-origin alias expansion or injection
 - output suppression/replacement and stable output identities
 - portability tests, fixture verification, or PUC Lua differential tests
@@ -309,8 +310,9 @@ emit only fixed text without invoking Luau (B-062).
   during a line start on the next line.
 - GMCP is exposed as a decoded `gmcp` object, raw payload access, and
   module callbacks. Module triggers still run on the module name.
-- Reconnect keeps the VM and live state. `/load` only adds new scripts; a
-  duplicate canonical path is an error. Process restart starts fresh.
+- Reconnect keeps the VM, live state, and loaded records. `/load` adds scripts;
+  `/reload` replaces them; `/unload` removes registrations. Process restart
+  starts fresh.
 
 ## Script UI
 
@@ -356,7 +358,8 @@ capability design, which is deferred with B-058 package management.
 
 ## Persistence and packaging
 
-- v1 loads scripts only through `/load <path>`. There is no discovery,
+- v1 loads scripts only through `/load <path>` and manages them with
+  `/reload`, `/unload`, and `/scripts`. There is no discovery,
   watcher, startup directory, or package manager.
 - Package management is deferred: B-058.
 - B-058 owns the package manifest and capability model: `fs.read`, `fs.write`,
@@ -366,20 +369,22 @@ capability design, which is deferred with B-058 package management.
   in the initial scripting release.
 - Reconnect is in-memory: same VM, no persistence step.
 - Process restart uses a new VM and does not migrate script state. There is no
-  reload, `store`, or disk persistence in v1.
+  automatic reload, `store`, or disk persistence in v1.
 
 ## Loading
 
 - `/load <path>` is a host-level local command. `ScriptedEngine` dispatches it
-  before alias expansion; it never reaches the server. Register it in
-  local command help/completion.
+  before alias expansion; it never reaches the server. `/reload`, `/unload`,
+  and `/scripts` use the same path. Register them in local command
+  help/completion.
 - The path is absolute or relative to the process working directory. There is
   no startup directory or watcher.
 - The host compiles the file first. On failure it logs the error and leaves
   existing scripts untouched.
-- Loading the same canonical path twice is an error. There is no replacement or
-  reload.
-- `/unload` and a script listing command are not v1.
+- Loading the same canonical path twice is an error; use `/reload` to replace.
+- `/unload` removes the script's registrations. `/scripts` lists loaded scripts.
+- `/reload` compiles and executes the new generation before removing the old
+  one; a failed reload leaves the old script active.
 
 ## Observability (deferred)
 
@@ -408,7 +413,11 @@ v1:
 - A Lua callback error is logged and the host continues.
 - `/load` compiles and registers a file; loading the same canonical path twice
   is an error.
-- A failed `/load` logs the error and leaves existing scripts untouched.
+- `/reload` replaces a loaded script; compile/execution failure leaves the old
+  script active.
+- `/unload` removes all registrations owned by the script.
+- `/scripts` reports loaded paths and registration counts.
+- Failed load/reload logs the error and leaves existing scripts untouched.
 - Reconnect preserves host state; a new engine gets a fresh host.
 
 Not v1:
@@ -427,8 +436,8 @@ Not v1:
    event.
 4. Implement literal/glob/Rust-regex rules and deterministic ordering.
 5. Add trigger/alias/timer host APIs.
-6. Add `/load <path>`, local command help/completion, and duplicate-path
-   rejection.
+6. Add `/load`, `/reload`, `/unload`, and `/scripts`, local command
+   help/completion, and duplicate-path rejection.
 7. Add limits and secret isolation. Done; capability checks are deferred to
    B-058.
 8. Add benchmarks and sandbox tests.

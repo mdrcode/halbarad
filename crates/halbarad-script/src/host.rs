@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -28,12 +28,14 @@ const TIMER_TICK_BUDGET: Duration = Duration::from_millis(100);
 #[derive(Clone)]
 struct GmcpCallback {
     module: String,
+    script_id: u64,
     source: String,
     callback: Function,
 }
 
 #[derive(Clone)]
 struct GmcpReadyCallback {
+    script_id: u64,
     source: String,
     callback: Function,
 }
@@ -48,6 +50,7 @@ struct HostState {
     gmcp_ready_callbacks: Vec<GmcpReadyCallback>,
     gmcp_raw: HashMap<String, String>,
     next_rule_id: u64,
+    current_script: Option<u64>,
     current_source: String,
     now_ms: u64,
 }
@@ -55,10 +58,27 @@ struct HostState {
 #[derive(Clone)]
 struct Timer {
     id: u64,
+    script_id: u64,
     source: String,
     next_at: u64,
     interval: Option<u64>,
     callback: Function,
+}
+
+#[derive(Clone, Debug)]
+struct ScriptRecord {
+    path: PathBuf,
+    script_id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScriptSummary {
+    pub(crate) path: PathBuf,
+    pub(crate) triggers: usize,
+    pub(crate) aliases: usize,
+    pub(crate) timers: usize,
+    pub(crate) gmcp: usize,
+    pub(crate) gmcp_ready: usize,
 }
 
 struct TimeoutGuard {
@@ -75,7 +95,8 @@ impl Drop for TimeoutGuard {
 pub(crate) struct ScriptHost {
     lua: Lua,
     state: Rc<RefCell<HostState>>,
-    loaded: HashSet<PathBuf>,
+    loaded: HashMap<PathBuf, ScriptRecord>,
+    next_script_id: u64,
     gmcp: Table,
     started: Instant,
     deadline_ms: Arc<AtomicU64>,
@@ -120,7 +141,8 @@ impl ScriptHost {
         Ok(Self {
             lua,
             state,
-            loaded: HashSet::new(),
+            loaded: HashMap::new(),
+            next_script_id: 1,
             gmcp,
             started,
             deadline_ms,
@@ -145,9 +167,93 @@ impl ScriptHost {
         self.ensure_not_loaded(&canonical)?;
         let source = fs::read_to_string(&canonical)
             .with_context(|| format!("read script {}", canonical.display()))?;
-        self.load_source_inner(&canonical, &source)?;
-        self.loaded.insert(canonical);
+        let script_id = self.next_script_id();
+        self.load_source_inner(&canonical, &source, script_id)?;
+        self.loaded.insert(
+            canonical.clone(),
+            ScriptRecord {
+                path: canonical,
+                script_id,
+            },
+        );
         Ok(())
+    }
+
+    /// Reload a loaded script, keeping the old generation on failure.
+    pub(crate) fn reload(&mut self, path: impl AsRef<Path>) -> anyhow::Result<()> {
+        let path = path.as_ref();
+        let canonical = fs::canonicalize(path)
+            .with_context(|| format!("resolve script path {}", path.display()))?;
+        let old = self
+            .loaded
+            .get(&canonical)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", canonical.display()))?;
+        let source = fs::read_to_string(&canonical)
+            .with_context(|| format!("read script {}", canonical.display()))?;
+        let script_id = self.next_script_id();
+        self.load_source_inner(&canonical, &source, script_id)?;
+        self.remove_script(old.script_id);
+        self.loaded.insert(
+            canonical.clone(),
+            ScriptRecord {
+                path: canonical,
+                script_id,
+            },
+        );
+        Ok(())
+    }
+
+    /// Remove a loaded script and all of its registrations.
+    pub(crate) fn unload(&mut self, path: impl AsRef<Path>) -> anyhow::Result<()> {
+        let path = path.as_ref();
+        let canonical = fs::canonicalize(path)
+            .with_context(|| format!("resolve script path {}", path.display()))?;
+        let record = self
+            .loaded
+            .remove(&canonical)
+            .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", canonical.display()))?;
+        self.remove_script(record.script_id);
+        Ok(())
+    }
+
+    /// Loaded scripts, sorted by canonical path.
+    pub(crate) fn scripts(&self) -> Vec<ScriptSummary> {
+        let state = self.state.borrow();
+        let mut summaries = self
+            .loaded
+            .values()
+            .map(|record| ScriptSummary {
+                path: record.path.clone(),
+                triggers: state
+                    .triggers
+                    .iter()
+                    .filter(|rule| rule.script_id == record.script_id)
+                    .count(),
+                aliases: state
+                    .aliases
+                    .iter()
+                    .filter(|rule| rule.script_id == record.script_id)
+                    .count(),
+                timers: state
+                    .timers
+                    .iter()
+                    .filter(|timer| timer.script_id == record.script_id)
+                    .count(),
+                gmcp: state
+                    .gmcp_callbacks
+                    .iter()
+                    .filter(|callback| callback.script_id == record.script_id)
+                    .count(),
+                gmcp_ready: state
+                    .gmcp_ready_callbacks
+                    .iter()
+                    .filter(|callback| callback.script_id == record.script_id)
+                    .count(),
+            })
+            .collect::<Vec<_>>();
+        summaries.sort_by(|left, right| left.path.cmp(&right.path));
+        summaries
     }
 
     /// Load source under a synthetic name. Test-only.
@@ -160,9 +266,30 @@ impl ScriptHost {
         let name = name.into();
         let path = PathBuf::from(&name);
         self.ensure_not_loaded(&path)?;
-        self.load_source_inner(&path, source)?;
-        self.loaded.insert(path);
+        let script_id = self.next_script_id();
+        self.load_source_inner(&path, source, script_id)?;
+        self.loaded
+            .insert(path.clone(), ScriptRecord { path, script_id });
         Ok(())
+    }
+
+    fn next_script_id(&mut self) -> u64 {
+        let id = self.next_script_id;
+        self.next_script_id += 1;
+        id
+    }
+
+    fn remove_script(&self, script_id: u64) {
+        let mut state = self.state.borrow_mut();
+        state.triggers.retain(|rule| rule.script_id != script_id);
+        state.aliases.retain(|rule| rule.script_id != script_id);
+        state.timers.retain(|timer| timer.script_id != script_id);
+        state
+            .gmcp_callbacks
+            .retain(|callback| callback.script_id != script_id);
+        state
+            .gmcp_ready_callbacks
+            .retain(|callback| callback.script_id != script_id);
     }
 
     /// Drain actions emitted while loading a script.
@@ -195,14 +322,15 @@ impl ScriptHost {
                 let captures = alias.matcher.captures_alias(line)?;
                 Some((
                     alias.id,
+                    alias.script_id,
                     alias.source.clone(),
                     alias.callback.clone(),
                     captures,
                 ))
             })
         };
-        let (id, source, callback, captures) = matched?;
-        self.call_callback(id, &source, &callback, &captures, line);
+        let (id, script_id, source, callback, captures) = matched?;
+        self.call_callback(id, script_id, &source, &callback, &captures, line);
         Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
 
@@ -289,8 +417,11 @@ impl ScriptHost {
         };
         for callback in callbacks {
             let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
+            let previous = self.enter_script(callback.script_id, &callback.source);
             let data = value.clone().unwrap_or(Value::Nil);
-            if let Err(error) = callback.callback.call::<()>((data, raw.to_owned())) {
+            let result = callback.callback.call::<()>((data, raw.to_owned()));
+            self.leave_script(previous);
+            if let Err(error) = result {
                 tracing::error!(
                     source = %callback.source,
                     module = %module,
@@ -308,7 +439,10 @@ impl ScriptHost {
         };
         for callback in callbacks {
             let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            if let Err(error) = callback.callback.call::<()>(()) {
+            let previous = self.enter_script(callback.script_id, &callback.source);
+            let result = callback.callback.call::<()>(());
+            self.leave_script(previous);
+            if let Err(error) = result {
                 tracing::error!(
                     source = %callback.source,
                     %error,
@@ -335,24 +469,24 @@ impl ScriptHost {
     }
 
     fn ensure_not_loaded(&self, path: &Path) -> anyhow::Result<()> {
-        if self.loaded.contains(path) {
+        if self.loaded.contains_key(path) {
             bail!("script already loaded: {}", path.display());
         }
         Ok(())
     }
 
-    fn load_source_inner(&mut self, path: &Path, source: &str) -> anyhow::Result<()> {
-        let (
-            triggers_len,
-            aliases_len,
-            timers_len,
-            actions_len,
-            gmcp_callbacks_len,
-            gmcp_ready_callbacks_len,
-            next_rule_id,
-        ) = {
-            let state = self.state.borrow();
-            (
+    fn load_source_inner(
+        &mut self,
+        path: &Path,
+        source: &str,
+        script_id: u64,
+    ) -> anyhow::Result<()> {
+        let (previous, snapshot) = {
+            let mut state = self.state.borrow_mut();
+            let previous = (state.current_source.clone(), state.current_script);
+            state.current_source = path.display().to_string();
+            state.current_script = Some(script_id);
+            let snapshot = (
                 state.triggers.len(),
                 state.aliases.len(),
                 state.timers.len(),
@@ -360,9 +494,9 @@ impl ScriptHost {
                 state.gmcp_callbacks.len(),
                 state.gmcp_ready_callbacks.len(),
                 state.next_rule_id,
-            )
+            );
+            (previous, snapshot)
         };
-        self.state.borrow_mut().current_source = path.display().to_string();
 
         let _timeout = self.timeout(LOAD_TIME_LIMIT);
         let result = self
@@ -371,22 +505,47 @@ impl ScriptHost {
             .set_name(path.display().to_string())
             .exec();
 
-        self.state.borrow_mut().current_source.clear();
-
-        if let Err(error) = result {
+        {
             let mut state = self.state.borrow_mut();
-            state.triggers.truncate(triggers_len);
-            state.aliases.truncate(aliases_len);
-            state.timers.truncate(timers_len);
-            state.actions.truncate(actions_len);
-            state.gmcp_callbacks.truncate(gmcp_callbacks_len);
-            state
-                .gmcp_ready_callbacks
-                .truncate(gmcp_ready_callbacks_len);
-            state.next_rule_id = next_rule_id;
-            return Err(error).with_context(|| format!("load script {}", path.display()));
+            state.current_source = previous.0;
+            state.current_script = previous.1;
+            if result.is_err() {
+                let (
+                    triggers_len,
+                    aliases_len,
+                    timers_len,
+                    actions_len,
+                    gmcp_callbacks_len,
+                    gmcp_ready_callbacks_len,
+                    next_rule_id,
+                ) = snapshot;
+                state.triggers.truncate(triggers_len);
+                state.aliases.truncate(aliases_len);
+                state.timers.truncate(timers_len);
+                state.actions.truncate(actions_len);
+                state.gmcp_callbacks.truncate(gmcp_callbacks_len);
+                state
+                    .gmcp_ready_callbacks
+                    .truncate(gmcp_ready_callbacks_len);
+                state.next_rule_id = next_rule_id;
+            }
         }
-        Ok(())
+
+        result.with_context(|| format!("load script {}", path.display()))
+    }
+
+    fn enter_script(&self, script_id: u64, source: &str) -> (String, Option<u64>) {
+        let mut state = self.state.borrow_mut();
+        let previous = (state.current_source.clone(), state.current_script);
+        state.current_source = source.to_owned();
+        state.current_script = Some(script_id);
+        previous
+    }
+
+    fn leave_script(&self, previous: (String, Option<u64>)) {
+        let mut state = self.state.borrow_mut();
+        state.current_source = previous.0;
+        state.current_script = previous.1;
     }
 
     fn run_triggers(&mut self, line: &str) {
@@ -399,6 +558,7 @@ impl ScriptHost {
                     let captures = rule.matcher.captures(line)?;
                     Some((
                         rule.id,
+                        rule.script_id,
                         rule.source.clone(),
                         rule.callback.clone(),
                         captures,
@@ -407,23 +567,26 @@ impl ScriptHost {
                 .collect::<Vec<_>>()
         };
 
-        for (id, source, callback, captures) in trigger_matches {
-            self.call_callback(id, &source, &callback, &captures, line);
+        for (id, script_id, source, callback, captures) in trigger_matches {
+            self.call_callback(id, script_id, &source, &callback, &captures, line);
         }
     }
 
     fn call_callback(
         &self,
         id: u64,
+        script_id: u64,
         source: &str,
         callback: &Function,
         captures: &[String],
         line: &str,
     ) {
         let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
+        let previous = self.enter_script(script_id, source);
         let table = match self.lua.create_table() {
             Ok(table) => table,
             Err(error) => {
+                self.leave_script(previous);
                 tracing::error!(rule = id, source = %source, %error, "create capture table");
                 return;
             }
@@ -433,7 +596,9 @@ impl ScriptHost {
                 tracing::error!(rule = id, source = %source, %error, "set capture");
             }
         }
-        if let Err(error) = callback.call::<()>((table, line.to_owned())) {
+        let result = callback.call::<()>((table, line.to_owned()));
+        self.leave_script(previous);
+        if let Err(error) = result {
             tracing::error!(
                 rule = id,
                 source = %source,
@@ -493,7 +658,10 @@ impl ScriptHost {
                 continue;
             }
             let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            if let Err(error) = timer.callback.call::<()>(()) {
+            let previous = self.enter_script(timer.script_id, &timer.source);
+            let result = timer.callback.call::<()>(());
+            self.leave_script(previous);
+            if let Err(error) = result {
                 tracing::error!(
                     timer = timer.id,
                     source = %timer.source,
@@ -543,8 +711,10 @@ fn install_gmcp_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> 
             lua.create_function(move |_, (module, callback): (String, Function)| {
                 let mut state = state.borrow_mut();
                 let source = state.current_source.clone();
+                let script_id = state.current_script.unwrap_or_default();
                 state.gmcp_callbacks.push(GmcpCallback {
                     module,
+                    script_id,
                     source,
                     callback,
                 });
@@ -560,9 +730,12 @@ fn install_gmcp_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> 
             lua.create_function(move |_, callback: Function| {
                 let mut state = state.borrow_mut();
                 let source = state.current_source.clone();
-                state
-                    .gmcp_ready_callbacks
-                    .push(GmcpReadyCallback { source, callback });
+                let script_id = state.current_script.unwrap_or_default();
+                state.gmcp_ready_callbacks.push(GmcpReadyCallback {
+                    script_id,
+                    source,
+                    callback,
+                });
                 Ok(())
             })?,
         )?;
@@ -696,8 +869,10 @@ fn install_rule(
             let id = state.next_rule_id;
             state.next_rule_id += 1;
             let source = state.current_source.clone();
+            let script_id = state.current_script.unwrap_or_default();
             let rule = MatchRule {
                 id,
+                script_id,
                 source,
                 matcher,
                 callback,
@@ -729,10 +904,12 @@ fn install_timer(
         let id = state.next_rule_id;
         state.next_rule_id += 1;
         let source = state.current_source.clone();
+        let script_id = state.current_script.unwrap_or_default();
         let interval = repeating.then_some(ms.max(1));
         let next_at = state.now_ms.saturating_add(interval.unwrap_or(ms));
         state.timers.push(Timer {
             id,
+            script_id,
             source,
             next_at,
             interval,
@@ -1229,6 +1406,139 @@ mod tests {
             host.on_event(&line("hello")),
             [ScriptAction::Print("file".to_owned())]
         );
+    }
+
+    #[test]
+    fn unload_removes_all_registrations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("hello", function() echo("trigger") end)
+                alias_literal("go", function() echo("alias") end)
+                after(0, function() echo("timer") end)
+                gmcp.receive("M", function() echo("gmcp") end)
+                gmcp.on_ready(function() echo("ready") end)
+            "#,
+        )
+        .unwrap();
+
+        let mut host = ScriptHost::new().unwrap();
+        host.load(&path).unwrap();
+        assert_eq!(host.scripts().len(), 1);
+        host.unload(&path).unwrap();
+
+        assert!(host.scripts().is_empty());
+        assert!(host.on_event(&line("hello")).is_empty());
+        assert_eq!(host.on_input("go"), None);
+        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+        assert!(host.on_event(&gmcp("M", "{}")).is_empty());
+        assert!(host.on_event(&ScriptEvent::GmcpReady).is_empty());
+    }
+
+    #[test]
+    fn reload_replaces_registrations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("hello", function() echo("old") end)
+                after(10, function() echo("old timer") end)
+            "#,
+        )
+        .unwrap();
+
+        let mut host = ScriptHost::new().unwrap();
+        host.load(&path).unwrap();
+        assert_eq!(
+            host.on_event(&line("hello")),
+            [ScriptAction::Print("old".to_owned())]
+        );
+
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("hello", function() echo("new") end)
+                after(10, function() echo("new timer") end)
+            "#,
+        )
+        .unwrap();
+        host.reload(&path).unwrap();
+
+        assert_eq!(
+            host.on_event(&line("hello")),
+            [ScriptAction::Print("new".to_owned())]
+        );
+        assert_eq!(
+            host.on_event(&ScriptEvent::Tick(10)),
+            [ScriptAction::Print("new timer".to_owned())]
+        );
+        assert_eq!(host.scripts().len(), 1);
+    }
+
+    #[test]
+    fn failed_reload_keeps_the_old_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"trigger_literal("hello", function() echo("old") end)"#,
+        )
+        .unwrap();
+
+        let mut host = ScriptHost::new().unwrap();
+        host.load(&path).unwrap();
+
+        std::fs::write(&path, "trigger_literal(").unwrap();
+        assert!(host.reload(&path).is_err());
+        assert_eq!(
+            host.on_event(&line("hello")),
+            [ScriptAction::Print("old".to_owned())]
+        );
+
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("new", function() echo("new") end)
+                error("boom")
+            "#,
+        )
+        .unwrap();
+        assert!(host.reload(&path).is_err());
+        assert_eq!(
+            host.on_event(&line("hello")),
+            [ScriptAction::Print("old".to_owned())]
+        );
+        assert!(host.on_event(&line("new")).is_empty());
+    }
+
+    #[test]
+    fn scripts_report_registration_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("hello", function() end)
+                alias_literal("go", function() end)
+                after(10, function() end)
+                gmcp.receive("M", function() end)
+                gmcp.on_ready(function() end)
+            "#,
+        )
+        .unwrap();
+
+        let mut host = ScriptHost::new().unwrap();
+        host.load(&path).unwrap();
+        let scripts = host.scripts();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts[0].triggers, 1);
+        assert_eq!(scripts[0].aliases, 1);
+        assert_eq!(scripts[0].timers, 1);
+        assert_eq!(scripts[0].gmcp, 1);
+        assert_eq!(scripts[0].gmcp_ready, 1);
     }
 
     #[test]

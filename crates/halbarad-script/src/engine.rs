@@ -94,20 +94,32 @@ where
 
 impl<E> ScriptedEngine<E> {
     fn script_command(&mut self, line: &str) -> Option<Vec<ShellAction>> {
-        let (ScriptCommand::Load, path) = ScriptCommand::parse(line)?;
+        let (command, path) = ScriptCommand::parse(line)?;
+        Some(match command {
+            ScriptCommand::Load => self.load_command(path),
+            ScriptCommand::Reload => self.reload_command(path),
+            ScriptCommand::Unload => self.unload_command(path),
+            ScriptCommand::Scripts => {
+                if path.is_empty() {
+                    self.scripts_command()
+                } else {
+                    vec![ShellAction::Status(StatusEvent::Text(
+                        ScriptCommand::Scripts.usage(),
+                    ))]
+                }
+            }
+        })
+    }
+
+    fn load_command(&mut self, path: &str) -> Vec<ShellAction> {
         if path.is_empty() {
-            return Some(vec![ShellAction::Status(StatusEvent::Text(
+            return vec![ShellAction::Status(StatusEvent::Text(
                 ScriptCommand::Load.usage(),
-            ))]);
+            ))];
         }
-        Some(match self.host.load(path) {
+        match self.host.load(path) {
             Ok(()) => {
-                let mut actions = self
-                    .host
-                    .take_actions()
-                    .into_iter()
-                    .map(map_action)
-                    .collect::<Vec<_>>();
+                let mut actions = self.take_script_actions();
                 actions.push(ShellAction::Status(StatusEvent::Text(format!(
                     "loaded {path}"
                 ))));
@@ -119,7 +131,78 @@ impl<E> ScriptedEngine<E> {
                     "load failed: {error}"
                 )))]
             }
-        })
+        }
+    }
+
+    fn reload_command(&mut self, path: &str) -> Vec<ShellAction> {
+        if path.is_empty() {
+            return vec![ShellAction::Status(StatusEvent::Text(
+                ScriptCommand::Reload.usage(),
+            ))];
+        }
+        match self.host.reload(path) {
+            Ok(()) => {
+                let mut actions = self.take_script_actions();
+                actions.push(ShellAction::Status(StatusEvent::Text(format!(
+                    "reloaded {path}"
+                ))));
+                actions
+            }
+            Err(error) => {
+                tracing::error!(path = %path, %error, "script reload failed");
+                vec![ShellAction::Status(StatusEvent::Text(format!(
+                    "reload failed: {error}"
+                )))]
+            }
+        }
+    }
+
+    fn unload_command(&mut self, path: &str) -> Vec<ShellAction> {
+        if path.is_empty() {
+            return vec![ShellAction::Status(StatusEvent::Text(
+                ScriptCommand::Unload.usage(),
+            ))];
+        }
+        match self.host.unload(path) {
+            Ok(()) => vec![ShellAction::Status(StatusEvent::Text(format!(
+                "unloaded {path}"
+            )))],
+            Err(error) => {
+                tracing::error!(path = %path, %error, "script unload failed");
+                vec![ShellAction::Status(StatusEvent::Text(format!(
+                    "unload failed: {error}"
+                )))]
+            }
+        }
+    }
+
+    fn scripts_command(&self) -> Vec<ShellAction> {
+        let scripts = self.host.scripts();
+        if scripts.is_empty() {
+            return vec![ShellAction::Print("no scripts loaded".to_owned())];
+        }
+        scripts
+            .into_iter()
+            .map(|script| {
+                ShellAction::Print(format!(
+                    "{}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
+                    script.path.display(),
+                    script.triggers,
+                    script.aliases,
+                    script.timers,
+                    script.gmcp,
+                    script.gmcp_ready,
+                ))
+            })
+            .collect()
+    }
+
+    fn take_script_actions(&mut self) -> Vec<ShellAction> {
+        self.host
+            .take_actions()
+            .into_iter()
+            .map(map_action)
+            .collect()
     }
 }
 
@@ -181,6 +264,100 @@ mod tests {
             "hello".to_owned(),
         )));
         assert!(actions.contains(&ShellAction::Print("loaded".to_owned())));
+    }
+
+    #[test]
+    fn reload_and_unload_commands_replace_registrations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"trigger_literal("hello", function() echo("old") end)"#,
+        )
+        .unwrap();
+
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+
+        std::fs::write(
+            &path,
+            r#"trigger_literal("hello", function() echo("new") end)"#,
+        )
+        .unwrap();
+        let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
+        assert!(matches!(
+            actions.as_slice(),
+            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("reloaded ")
+        ));
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "hello".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::Print("new".to_owned())));
+        assert!(!actions.contains(&ShellAction::Print("old".to_owned())));
+
+        let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
+        assert!(matches!(
+            actions.as_slice(),
+            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("unloaded ")
+        ));
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "hello".to_owned(),
+        )));
+        assert!(!actions.contains(&ShellAction::Print("new".to_owned())));
+    }
+
+    #[test]
+    fn scripts_command_lists_loaded_scripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"
+                trigger_literal("hello", function() end)
+                alias_literal("go", function() end)
+            "#,
+        )
+        .unwrap();
+
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let actions = engine.apply(EngineEvent::Input("/scripts".to_owned()));
+        assert_eq!(
+            actions,
+            [ShellAction::Print("no scripts loaded".to_owned())]
+        );
+
+        engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+        let actions = engine.apply(EngineEvent::Input("/scripts".to_owned()));
+        let listing = actions
+            .iter()
+            .filter_map(|action| match action {
+                ShellAction::Print(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(listing.len(), 1);
+        assert!(listing[0].contains(&path.display().to_string()));
+        assert!(listing[0].contains("triggers=1"));
+        assert!(listing[0].contains("aliases=1"));
+    }
+
+    #[test]
+    fn lifecycle_commands_reject_unloaded_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.luau");
+        std::fs::write(&path, "echo('x')").unwrap();
+
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
+        assert!(matches!(
+            actions.as_slice(),
+            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("reload failed:")
+        ));
+        let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
+        assert!(matches!(
+            actions.as_slice(),
+            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("unload failed:")
+        ));
     }
 
     #[test]

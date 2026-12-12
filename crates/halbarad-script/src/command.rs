@@ -3,6 +3,9 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScriptCommand {
     Load,
+    Reload,
+    Unload,
+    Scripts,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -13,12 +16,32 @@ struct ScriptCommandSpec {
     summary: &'static str,
 }
 
-const SCRIPT_COMMANDS: &[ScriptCommandSpec] = &[ScriptCommandSpec {
-    command: ScriptCommand::Load,
-    name: "/load",
-    args: "<path>",
-    summary: "load a Luau script",
-}];
+const SCRIPT_COMMANDS: &[ScriptCommandSpec] = &[
+    ScriptCommandSpec {
+        command: ScriptCommand::Load,
+        name: "/load",
+        args: "<path>",
+        summary: "load a Luau script",
+    },
+    ScriptCommandSpec {
+        command: ScriptCommand::Reload,
+        name: "/reload",
+        args: "<path>",
+        summary: "reload a loaded Luau script",
+    },
+    ScriptCommandSpec {
+        command: ScriptCommand::Unload,
+        name: "/unload",
+        args: "<path>",
+        summary: "unload a loaded Luau script",
+    },
+    ScriptCommandSpec {
+        command: ScriptCommand::Scripts,
+        name: "/scripts",
+        args: "",
+        summary: "list loaded scripts",
+    },
+];
 
 impl ScriptCommand {
     pub(crate) fn parse(line: &str) -> Option<(Self, &str)> {
@@ -72,6 +95,18 @@ mod tests {
             ScriptCommand::parse("/load"),
             Some((ScriptCommand::Load, ""))
         );
+        assert_eq!(
+            ScriptCommand::parse("/reload scripts/foo.luau"),
+            Some((ScriptCommand::Reload, "scripts/foo.luau"))
+        );
+        assert_eq!(
+            ScriptCommand::parse("/unload scripts/foo.luau"),
+            Some((ScriptCommand::Unload, "scripts/foo.luau"))
+        );
+        assert_eq!(
+            ScriptCommand::parse("/scripts"),
+            Some((ScriptCommand::Scripts, ""))
+        );
         assert_eq!(ScriptCommand::parse("/loader"), None);
     }
 
@@ -80,7 +115,13 @@ mod tests {
         let help = &script_command_help()[0];
         assert!(help.starts_with("/load"));
         assert!(help.contains("<path>"));
-        assert_eq!(script_command_names().collect::<Vec<_>>(), ["/load"]);
+        assert_eq!(
+            script_command_names().collect::<Vec<_>>(),
+            ["/load", "/reload", "/unload", "/scripts"]
+        );
         assert_eq!(ScriptCommand::Load.usage(), "/load <path>");
+        assert_eq!(ScriptCommand::Reload.usage(), "/reload <path>");
+        assert_eq!(ScriptCommand::Unload.usage(), "/unload <path>");
+        assert_eq!(ScriptCommand::Scripts.usage(), "/scripts");
     }
 }
