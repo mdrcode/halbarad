@@ -325,9 +325,10 @@ Threat model:
 
 Controls:
 
-- capability manifest: `fs.read`, `fs.write`, `net`, `process`, `clipboard`,
-  `secrets`, `gmcp.send`
-- default deny outside the package/profile directory
+- ~~capability manifest: `fs.read`, `fs.write`, `net`, `process`, `clipboard`,
+  `secrets`, `gmcp.send`~~ Deferred to B-058 package management.
+- ~~default deny outside the package/profile directory~~ Deferred to B-058
+  package management.
 - no `loadlib`, `package.loadlib`, FFI, or bytecode loading
 - password input bypasses script events
 - per-callback time/instruction budget
@@ -337,7 +338,7 @@ Controls:
 - process isolation later if capabilities plus limits are insufficient
 
 Luau sandbox/interrupt is the in-process baseline. It is not a substitute for
-capability design.
+capability design, which is deferred with B-058 package management.
 
 ## Failure handling
 
@@ -355,6 +356,9 @@ capability design.
 - v1 loads scripts only through `/load <path>`. There is no discovery,
   watcher, startup directory, or package manager.
 - Package management is deferred: B-058.
+- B-058 owns the package manifest and capability model: `fs.read`, `fs.write`,
+  `net`, `process`, `clipboard`, `secrets`, `gmcp.send`, default-deny
+  permissions, and package trust/signature policy.
 - No manifest, dependency solver, install/update/remove, or repository policy
   in the initial scripting release.
 - Reconnect is in-memory: same VM, no persistence step.
@@ -424,7 +428,7 @@ Not v1:
 5. Add trigger/alias/timer host APIs.
 6. Add `/load <path>`, local command help/completion, and duplicate-path
    rejection.
-7. Add capability checks, limits, and secret isolation.
+7. Add limits and secret isolation; capability checks are deferred to B-058.
 8. Add benchmarks and sandbox tests.
 9. Wire the shell/engine actions end to end.
 
