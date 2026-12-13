@@ -101,7 +101,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-020 | Markdown styling | deferred | P2 | B-009 | Tracked; semantic spans and markdown rendering are not implemented. |
 | B-010 | Production tabbed/HUD help and overlays | deferred | P2 | B-003 | Generic scrolling help exists; large views need alternate-screen overlays. |
 | B-011 | AI transport and stream integration | deferred | P2 | B-007 | `StreamBuffer` exists; no model transport yet. |
-| B-012 | Terminal compatibility matrix | done | P1 | B-002 | Matrix/runbook in `runbook/compatibility-matrix.md`; termlens, kitty, tmux, iTerm2, Terminal.app pass; Ghostty probe/launch failed; Alacritty/ConPTY pending; WezTerm out of scope. |
+| B-012 | Terminal compatibility matrix | done | P1 | B-002 | Matrix/runbook in `runbook/compatibility-matrix.md`; 2026-12-13 native pass: termlens, tmux 3.8a, kitty 0.51.1, iTerm2 3.7.9, Terminal.app 2.14, and Ghostty 1.4.0 pass. Alacritty, termless, GNU screen, and ConPTY remain unverified/unavailable; WezTerm out of scope. |
 
 ## Merge readiness: feat/scripting-v1
 
@@ -118,9 +118,9 @@ Stable IDs for the branch review. Do not renumber.
 | MR-07 | P2 | done | Reject multi-cell/wide `fill` values in config and fall back to a space in the renderer for programmatic rows. |
 | MR-08 | P3 | done | Reject malformed `[shell]`, `[shell.bindings]`, and `[shell.keys]` types instead of silently falling back to defaults. |
 | MR-09 | P3 | done | Clippy is clean with `-D warnings`; plan trailing whitespace removed. |
-| MR-10 | P1 | next | Fresh native terminal smoke pass after the dock/config rewrite: Kitty, iTerm2, Terminal.app, tmux, and ConPTY where available. |
+| MR-10 | P1 | done | Fresh native terminal smoke pass after the dock/config rewrite: Kitty, iTerm2, Terminal.app, tmux, and ConPTY where available. 2026-12-13 pass; ConPTY unavailable (no Windows host). See `runbook/compatibility-matrix.md`. |
 
-Before the next release, run **MR-10**. The remaining MR items are follow-ups.
+MR-10 completed 2026-12-13. The remaining MR items are follow-ups.
 
 ## Near-term order
 

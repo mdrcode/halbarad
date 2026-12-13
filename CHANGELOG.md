@@ -1,0 +1,42 @@
+# Changelog
+
+## [0.1.0] - 2026-12-13
+
+First experimental source release.
+
+### Highlights
+
+- Native terminal MUD client with main-screen scrollback, a pinned live dock,
+  history, completion, help, and configurable keybindings.
+- Telnet transport with GMCP, prompt generations, echo policy, secret input, and
+  logical diagnostics journaling.
+- Luau scripting v1: triggers, aliases, timers, GMCP callbacks, shell variables,
+  and the `/load` / `/reload` / `/unload` lifecycle.
+- Config-driven shell profiles: dock rows, scripts, bindings, keys, and
+  `/config` reloads.
+- Session lifecycle: `/connect` and `/disconnect`; same-endpoint reconnect keeps
+  the engine and scripts, while a different endpoint gets a fresh VM.
+- Terminal notifications, OSC 8 hyperlinks, and native scrollback preservation
+  across shell recreation.
+- Terminal compatibility matrix and headless harnesses for tmux, Kitty, iTerm2,
+  Terminal.app, and Ghostty.
+
+### Verification
+
+- `cargo test --workspace`: 384 passed, 5 ignored manual tests.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo fmt --all -- --check`: clean.
+- Terminal compatibility: termlens, tmux 3.8a, Kitty 0.51.1, iTerm2 3.7.9,
+  Terminal.app 2.14, and Ghostty 1.4.0 pass.
+- Release performance: keypress-to-render p50 ~181 µs; diagnostics throughput
+  ~273k events/s.
+
+### Known limitations
+
+- No Windows/ConPTY validation. Alacritty, termless, and GNU screen remain
+  unverified or unavailable.
+- Packaging and installers are deferred; this is a source release.
+- Debug builds are substantially slower; use release for performance work.
+- Debug keypress handling starves under a synthetic 1,000 lines/s server flood;
+  release stays sub-millisecond.
+- The 5 ignored tests are manual PTY and performance benchmarks.
