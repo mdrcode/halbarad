@@ -1,5 +1,14 @@
 # Changelog
 
+<!-- Keep unreleased entries at the top. When cutting a release, move them into a new dated section below. -->
+
+## [Unreleased]
+
+### Changed
+
+- Combat-start detection now only sends a notification; it no longer echoes
+  `Combat started` into the transcript or scrollback.
+
 ## [0.1.0] - 2026-12-13
 
 First experimental source release.

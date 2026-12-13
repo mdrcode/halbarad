@@ -5,7 +5,7 @@
 -- Char.Vitals.position is "fighting" while in combat; opponent is the short
 -- name of the current opponent. The first Char.Vitals only establishes a
 -- baseline, so loading this script mid-fight does not fire immediately.
--- Only the start transition is announced.
+-- Only the start transition is notified.
 
 local was_fighting = nil
 
@@ -27,7 +27,6 @@ end
 
 local function announce_start(opponent)
     local message = opponent ~= nil and ("Combat started: " .. opponent) or "Combat started"
-    echo(message)
     notify("Combat", message)
 end
 

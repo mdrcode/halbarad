@@ -35,7 +35,7 @@ process working directory.
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `t0` clears; `xx` examines; `sh` shoots |
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
-| `combat.luau` | Echoes and notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
+| `combat.luau` | Notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
 
 GMCP registration is lifecycle-gated: call `gmcp.register` inside
 `gmcp.on_ready`. Calling it at load time is an error. `gmcp.on_ready` runs

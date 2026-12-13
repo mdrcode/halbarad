@@ -987,11 +987,15 @@ mod tests {
         let actions = engine.apply(gmcp(
             "Char.Vitals {\"position\":\"fighting\",\"opponent\":\"orc\"}",
         ));
-        assert!(actions.contains(&ShellAction::Print("Combat started: orc".to_owned())));
         assert!(actions.contains(&ShellAction::Notify {
             title: Some("Combat".to_owned()),
             body: "Combat started: orc".to_owned(),
         }));
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, ShellAction::Print(_)))
+        );
 
         let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"fighting\"}"));
         assert!(actions.is_empty());
@@ -1002,11 +1006,15 @@ mod tests {
         let actions = engine.apply(gmcp(
             "Char.Vitals {\"position\":\"fighting\",\"opponent\":\"warg\"}",
         ));
-        assert!(actions.contains(&ShellAction::Print("Combat started: warg".to_owned())));
         assert!(actions.contains(&ShellAction::Notify {
             title: Some("Combat".to_owned()),
             body: "Combat started: warg".to_owned(),
         }));
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, ShellAction::Print(_)))
+        );
     }
 
     #[test]
