@@ -1,5 +1,45 @@
 -- MUME GMCP provider for [shell.bindings].
 -- Load after /config mume_dev/mume.toml.
+--
+-- Room-character policy
+-- ---------------------
+-- State:
+--   Room.Chars.Set    replaces the set; an empty array clears it
+--   Room.Chars.Add    inserts one character or an array
+--   Room.Chars.Update merges fields; absent fields keep their old values
+--   Room.Chars.Remove removes by numeric id
+--   Group.* follows the same Set/Add/Update/Remove rules.
+--
+-- Group filtering:
+--   Group.id and Room.Chars.id are different namespaces and collide in live
+--   MUME traffic (for example Group id 2 can be a pack horse while Room.Chars
+--   id 2 is a Beorning man). Never join the two modules by id.
+--   Primary join: Group.label matches Room.Chars.labels.
+--   Fallback: exact name match, only when Group.mapid == Room.Info.id.
+--   A room character is hidden only when it has at least one label and is
+--   identified as a group member. Unlabelled characters always remain.
+--
+-- Markers:
+--   TARGET prefix  flags contains "opponent" (current target)
+--   H suffix       flags contains "hidden"
+--   FIGHTING YOU   fighting == "you"
+--   FIGHTING Name  fighting another character; resolve Room.Chars ids/names only
+--
+-- Folding and order:
+--   Exact labels, including markers, fold as "Nx label".
+--   Categories, checked in this order:
+--     0 target
+--     1 fighting you
+--     2 type == "enemy"
+--     3 other fighting
+--     4 type == "ally"
+--     5 remaining
+--   An enemy fighting you is category 1; an ally fighting someone else is
+--   category 3. Within a category, exact-label groups sort by the lowest
+--   first-seen Room.Chars id. No label tie-break is used.
+--
+-- The threat title uses every room character (including group members) whose
+-- fighting == "you"; group filtering applies only to mume_room_chars.
 
 local TARGET = string.char(0xF3, 0xB0, 0x93, 0xBE)
 local FIGHTING = string.char(0xF3, 0xB0, 0x9E, 0x87)
@@ -43,6 +83,8 @@ local function clear_map(map)
     end
 end
 
+-- Apply one Set/Add/Update/Remove payload. Set replaces (including an empty
+-- table); Add inserts; Update merges; a numeric payload removes.
 local function set_map(map, data, replace)
     if type(data) == "number" then
         map[tostring(data)] = nil
@@ -97,6 +139,8 @@ local function flag(character, name)
     return false
 end
 
+-- Group ids are not Room.Chars ids. Build the two structured identities we
+-- can compare: labels always, names only for the current room.
 local function group_identities()
     local labels = {}
     local names = {}
@@ -106,7 +150,8 @@ local function group_identities()
         end
         if type(character.name) == "string"
             and character.name ~= ""
-            and (room.id == nil or character.mapid == room.id)
+            and room.id ~= nil
+            and character.mapid == room.id
         then
             names[character.name] = true
         end
@@ -114,10 +159,12 @@ local function group_identities()
     return labels, names
 end
 
+-- Only labelled room characters can be confidently joined to Group.
 local function has_labels(character)
     return type(character.labels) == "table" and next(character.labels) ~= nil
 end
 
+-- Label match is the primary join; exact name is the same-room fallback.
 local function is_group_member(character, labels, names)
     if type(character.labels) == "table" then
         for _, label in ipairs(character.labels) do
@@ -129,6 +176,8 @@ local function is_group_member(character, labels, names)
     return type(character.name) == "string" and names[character.name] == true
 end
 
+-- exclude_group drops only labelled group members. Unlabelled characters are
+-- always kept, even when their name matches a group member.
 local function sorted_chars(exclude_group)
     local labels, names = nil, nil
     if exclude_group then
@@ -149,6 +198,8 @@ local function sorted_chars(exclude_group)
     return list
 end
 
+-- Resolve a Room.Chars.fighting value. Group ids are intentionally not used
+-- because they are a separate namespace and can point at a different character.
 local function fighting_name(value)
     if value == nil or value == "you" then
         return nil
@@ -167,6 +218,8 @@ local function fighting_name(value)
     return nil
 end
 
+-- Build one rendered label and its category. Target wins over fighting, and
+-- fighting-you wins over enemy type.
 local function room_char_label(character)
     local label = character.name
     if type(label) ~= "string" or label == "" then
@@ -248,6 +301,7 @@ local function refresh()
     end
     mume_char_status = table.concat(status, " ")
 
+    -- Fold exact labels first, then sort groups by category and first id.
     local room_groups = {}
     local room_order = {}
     for _, entry in ipairs(sorted_chars(true)) do
@@ -278,6 +332,8 @@ local function refresh()
     end
     mume_room_chars = #labels > 0 and ("room: " .. table.concat(labels, ", ")) or ""
 
+    -- The threat title intentionally includes group members; only the room row
+    -- applies group filtering.
     local attackers = {}
     for _, entry in ipairs(sorted_chars()) do
         local character = entry.character
