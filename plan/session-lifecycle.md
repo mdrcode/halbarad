@@ -185,7 +185,9 @@ Every registration needs an owner:
 - GMCP ready callbacks
 
 `echo`, `send`, and `send_gmcp` are actions, not registrations; they do not need
-ownership. Load-time actions emitted by a script are forwarded normally.
+ownership. `/load`-time actions emitted by a script are forwarded normally.
+Config-script load-time `send` is not: it is ignored with a notice. Config
+scripts should send from a trigger, timer, or other runtime callback.
 
 `gmcp.register` / `gmcp.unregister` are ready-time actions, not load-time
 actions. Scripts call them inside `gmcp.on_ready`; calling them before GMCP is

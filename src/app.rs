@@ -198,6 +198,10 @@ fn load_config_scripts(
                         ShellAction::Print(text) | ShellAction::Status(StatusEvent::Text(text)) => {
                             notices.push(text);
                         }
+                        ShellAction::SubmitInput(text) => {
+                            tracing::warn!(%text, "config script send ignored during load");
+                            notices.push(format!("script send ignored during config load: {text}"));
+                        }
                         // Startup notifications are intentionally dropped; `notify` is runtime-only.
                         ShellAction::Notify { .. } => {}
                         _ => {}
@@ -469,6 +473,31 @@ mod tests {
     fn normalizes_telnet_endpoint() {
         assert_eq!(normalize_endpoint("telnet://host:1"), "host:1");
         assert_eq!(normalize_endpoint(" host:1 "), "host:1");
+    }
+
+    #[test]
+    fn config_script_send_is_notice_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("send.luau");
+        std::fs::write(&path, r#"send("look")"#).unwrap();
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut engine = scripted(SessionEngine::new()).unwrap();
+        let mut connection = AppConnection::InMemory(InMemoryConnection::new());
+        let mut notices = Vec::new();
+
+        load_config_scripts(
+            &runtime,
+            &mut engine,
+            &mut connection,
+            &[path],
+            false,
+            &mut notices,
+        );
+
+        assert!(notices.contains(&"script send ignored during config load: look".to_owned()));
     }
 
     #[test]
