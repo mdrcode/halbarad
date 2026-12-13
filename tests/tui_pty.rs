@@ -1,14 +1,26 @@
 use std::net::TcpListener;
+use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use termlens::{Key, Terminal};
 
-fn harness() -> termlens::Result<Terminal> {
+fn harness_state_dir() -> &'static Path {
+    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
+    DIR.get_or_init(|| tempfile::tempdir().unwrap()).path()
+}
+
+fn builder() -> termlens::TerminalBuilder {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
+        .env("HALBARAD_STATE_DIR", harness_state_dir())
+        .env("HALBARAD_DIAGNOSTICS", "0")
         .timeout(Duration::from_secs(10))
-        .spawn(env!("CARGO_BIN_EXE_halbarad"))
+}
+
+fn harness() -> termlens::Result<Terminal> {
+    builder().spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
 
 #[test]
@@ -295,7 +307,7 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
     });
 
     let endpoint = address.to_string();
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
@@ -385,7 +397,7 @@ fn scripted_gmcp_object_access_reaches_the_screen() -> termlens::Result<()> {
     .unwrap();
 
     let endpoint = address.to_string();
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
@@ -532,7 +544,7 @@ fn character_mode_sends_raw_keys() -> termlens::Result<()> {
     });
 
     let endpoint = address.to_string();
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
@@ -575,7 +587,7 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
     });
 
     let endpoint = address.to_string();
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(100, 30)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
@@ -628,7 +640,7 @@ fn credential_prompt_after_submit_is_not_duplicated() -> termlens::Result<()> {
     });
 
     let endpoint = address.to_string();
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(100, 30)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
@@ -688,7 +700,7 @@ fn appended_password_prompt_after_submit_is_visible() -> termlens::Result<()> {
     });
 
     let endpoint = address.to_string();
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(100, 30)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
@@ -730,7 +742,7 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
     });
 
     let endpoint = address.to_string();
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
@@ -801,7 +813,7 @@ fn compound_input_sends_each_command_and_keeps_joined_history() -> termlens::Res
     });
 
     let endpoint = address.to_string();
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
@@ -855,10 +867,27 @@ fn tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Resul
 }
 
 #[test]
+fn default_harness_does_not_create_diagnostics_database() -> termlens::Result<()> {
+    let db = harness_state_dir().join("halbarad.db");
+    let _ = std::fs::remove_file(&db);
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    assert!(
+        !db.exists(),
+        "default TUI harness wrote a diagnostics database"
+    );
+    Ok(())
+}
+
+#[test]
 fn tracing_writes_to_the_state_directory() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("halbarad.log");
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .env("HALBARAD_STATE_DIR", dir.path())
@@ -1022,7 +1051,7 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
     )
     .unwrap();
 
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .args(["--config", config.to_str().unwrap()])
@@ -1072,7 +1101,7 @@ fn config_endpoint_auto_connects() -> termlens::Result<()> {
     let config = dir.path().join("mume.toml");
     std::fs::write(&config, format!("endpoint = \"{address}\"\n")).unwrap();
 
-    let mut terminal = Terminal::builder()
+    let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .args(["--config", config.to_str().unwrap()])
