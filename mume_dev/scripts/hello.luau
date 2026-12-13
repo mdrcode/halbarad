@@ -1,5 +1,5 @@
 -- A tiny welcome mat.
-echo("✨ hello.luau loaded. Type `hi` for a greeting.")
+script_banner("Type `hi` for a greeting")
 
 local greetings = {
     "May your packets be swift and your prompts be short.",

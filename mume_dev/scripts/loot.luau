@@ -2,7 +2,7 @@
 local items = {}
 local total = 0
 
-echo("🎒 loot.luau loaded. Loot something, then type `lootlog`.")
+script_banner("Loot something, then type `lootlog`")
 
 trigger([[^You (?:get|receive|pick up) (.+)\.$]], function(matches)
     local item = matches[1]

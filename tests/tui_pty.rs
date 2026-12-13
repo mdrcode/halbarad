@@ -72,7 +72,7 @@ fn trigger_send_reaches_connection() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str(&format!("/load {}", path.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("loaded "))?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
 
     terminal.send_str("go")?;
     terminal.send(Key::Enter)?;
@@ -335,7 +335,7 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str(&format!("/load {}", script.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("shell_vars.luau loaded"))?;
+    terminal.wait_until(|screen| screen.contains("Loaded:") && screen.contains("MUME GMCP"))?;
     terminal.send_str("script-gmcp-go")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("room: \u{f04fe}snake \u{f0787}YOU, Guard H"))?;
@@ -430,7 +430,7 @@ fn scripted_gmcp_object_access_reaches_the_screen() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str(&format!("/load {}", path.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("loaded "))?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.send_str("script-gmcp-go")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("gmcp hp 71"))?;
@@ -457,7 +457,7 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str(&format!("/load {}", path.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("loaded "))?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.send_str("/password")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("password input"))?;
@@ -988,7 +988,7 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("VAR:"))?;
     terminal.send_str(&format!("/load {}", script.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("loaded "))?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
     terminal.wait_until(|screen| screen.contains("an orc"))?;
     terminal.wait_until(|screen| screen.title() == "T:Bound:in-memory")?;
@@ -1112,7 +1112,7 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str(&format!("/load {}", script.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("loaded "))?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
     terminal.wait_until(|screen| screen.contains("an orc"))?;
     terminal.wait_until(|screen| screen.title() == "T:Flag:in-memory")?;
@@ -1130,6 +1130,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     std::fs::write(
         &script,
         r#"
+            script_banner("auto")
             mume_char_status = "auto"
             mume_room_chars = "auto room"
             mume_app_title = "Auto"
@@ -1159,6 +1160,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("Loaded: vars.luau [auto]"))?;
     terminal.wait_until(|screen| screen.contains("auto script loaded"))?;
     terminal.wait_until(|screen| screen.contains("VAR:auto"))?;
     terminal.wait_until(|screen| screen.contains("auto room"))?;
@@ -1167,6 +1169,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     std::fs::write(
         &script,
         r#"
+            script_banner("reloaded")
             mume_char_status = "reloaded"
             mume_room_chars = "reloaded room"
             mume_app_title = "Reloaded"
@@ -1176,6 +1179,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     .unwrap();
     terminal.send_str(&format!("/config {}", config.display()))?;
     terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Reloaded: vars.luau [reloaded]"))?;
     terminal.wait_until(|screen| screen.contains("auto script reloaded"))?;
     terminal.wait_until(|screen| screen.contains("VAR:reloaded"))?;
     terminal.wait_until(|screen| screen.contains("reloaded room"))?;

@@ -74,6 +74,9 @@ built-in values.
 
 Notes:
 
+- `script_banner("...")` sets the optional `[banner]` in the
+  `Loaded: <path> [banner]` notice. It must be called while the script loads,
+  must be a single line, and the last call wins. Empty text means no banner.
 - `echo` is display-only and does not feed triggers.
 - These aliases do not send anything to the server unless a script calls `send`.
 - `companion.luau` and `loot.luau` both watch the same loot lines; load one if

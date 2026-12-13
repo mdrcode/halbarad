@@ -138,8 +138,7 @@ impl Default for ShellConfig {
             compound_delimiter: ';',
             completions: Vec::new(),
             completion_preview_chars: 4,
-            banner: "Halbarad shell\nConnection: ${endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
-                .to_owned(),
+            banner: "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.\n".to_owned(),
             help: Vec::new(),
             chrome: DockChrome {
                 blank_before: true,

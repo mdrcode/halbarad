@@ -44,21 +44,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let (config_path, endpoint) = parse_args(&args).map_err(std::io::Error::other)?;
-    let (shell, config_endpoint, scripts, gmcp_packages) = match config_path {
+    let (shell, config_endpoint, scripts, script_root, gmcp_packages) = match config_path {
         Some(path) => {
             let config = ConfigDocument::from_file(path).map_err(std::io::Error::other)?;
             (
                 config.shell,
                 config.endpoint,
                 config.scripts,
+                std::path::Path::new(path)
+                    .parent()
+                    .map(|parent| parent.to_path_buf()),
                 config.gmcp_packages,
             )
         }
-        None => (ShellConfig::default(), None, Vec::new(), None),
+        None => (ShellConfig::default(), None, Vec::new(), None, None),
     };
     let endpoint = endpoint.map(str::to_owned).or(config_endpoint);
 
-    app::run(&runtime, endpoint, shell, scripts, gmcp_packages)
+    app::run(
+        &runtime,
+        endpoint,
+        shell,
+        scripts,
+        script_root,
+        gmcp_packages,
+    )
 }
 
 #[cfg(test)]

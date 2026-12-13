@@ -1,5 +1,5 @@
 -- A heartbeat for GMCP Char.Vitals.
-echo("💓 vitals.luau loaded. Waiting for Char.Vitals.")
+script_banner("Waiting for Char.Vitals")
 
 if gmcp and gmcp.register then
     gmcp.register("Char.Vitals")

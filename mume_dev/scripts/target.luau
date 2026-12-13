@@ -8,7 +8,7 @@ end
 
 refresh_target_status()
 
-echo("🎯 target.luau loaded. `t <name>` sets a target; `t0` clears it; `k`/`2` kills it; `xx` examines it; `sh` shoots it.")
+script_banner("t <name>; t0 clear; k/2 kill; xx exa; sh shoot")
 
 alias_literal("t", function(matches)
     local name = table.concat(matches, " ")

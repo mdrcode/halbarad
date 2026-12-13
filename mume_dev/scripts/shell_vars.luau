@@ -37,17 +37,35 @@ local function merge_vitals(data)
     merge(vitals, data)
 end
 
-local function set_map(map, data)
-    if type(data) == "table" and data[1] ~= nil then
-        for key in pairs(map) do
-            map[key] = nil
+local function clear_map(map)
+    for key in pairs(map) do
+        map[key] = nil
+    end
+end
+
+local function set_map(map, data, replace)
+    if type(data) == "number" then
+        map[tostring(data)] = nil
+        return
+    end
+    if type(data) ~= "table" then
+        return
+    end
+    if data[1] ~= nil then
+        if replace then
+            clear_map(map)
         end
         for _, value in ipairs(data) do
             if value.id ~= nil then
                 map[tostring(value.id)] = value
             end
         end
-    elseif type(data) == "table" and data.id ~= nil then
+        return
+    end
+    if replace then
+        clear_map(map)
+    end
+    if data.id ~= nil then
         local id = tostring(data.id)
         map[id] = map[id] or {}
         for key, value in pairs(data) do
@@ -55,8 +73,6 @@ local function set_map(map, data)
                 map[id][key] = value
             end
         end
-    elseif type(data) == "number" then
-        map[tostring(data)] = nil
     end
 end
 
@@ -288,8 +304,9 @@ if gmcp and gmcp.receive then
         "Room.Chars.Update",
         "Room.Chars.Remove",
     }) do
+        local replace = module == "Room.Chars.Set"
         gmcp.receive(module, function(data)
-            set_map(chars, data)
+            set_map(chars, data, replace)
             refresh()
         end)
     end
@@ -299,8 +316,9 @@ if gmcp and gmcp.receive then
         "Group.Update",
         "Group.Remove",
     }) do
+        local replace = module == "Group.Set"
         gmcp.receive(module, function(data)
-            set_map(group, data)
+            set_map(group, data, replace)
             refresh()
         end)
     end
@@ -316,4 +334,4 @@ if gmcp and gmcp.receive then
 end
 
 refresh()
-echo("shell_vars.luau loaded")
+script_banner("MUME GMCP bindings")

@@ -192,6 +192,7 @@ v1 host surface:
 
 - `send` (final outbound line)
 - `echo` / output
+- `script_banner` (optional load-time one-line summary)
 - `send_gmcp`
 - `trigger` / `alias` / `timer` registration
 - `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.on_ready`,
@@ -385,6 +386,9 @@ capability design, which is deferred with B-058 package management.
 - `/unload` removes the script's registrations. `/scripts` lists loaded scripts.
 - `/reload` compiles and executes the new generation before removing the old
   one; a failed reload leaves the old script active.
+- A script may call `script_banner("...")` while loading. Successful lifecycle
+  notices render as `Loaded: <path> [banner]`, `Reloaded: <path> [banner]`, or
+  `Unloaded: <path>`. Banners are single-line, trimmed, and optional.
 
 ## Observability (deferred)
 

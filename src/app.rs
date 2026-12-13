@@ -25,6 +25,7 @@ enum AppConnection {
 struct SupervisorConfig {
     shell: ShellConfig,
     scripts: Vec<PathBuf>,
+    script_root: Option<PathBuf>,
     gmcp_packages: Option<Vec<String>>,
 }
 
@@ -231,6 +232,7 @@ fn run_supervisor(
     connection.set_protocol_emitter(emitter.clone());
     runtime.block_on(connection.connect(&endpoint))?;
     help::apply(&mut config.shell);
+    engine.set_script_root(config.script_root.clone());
 
     let mut pending_notices = Vec::new();
     load_config_scripts(
@@ -256,7 +258,9 @@ fn run_supervisor(
                     config.shell = document.shell;
                     help::apply(&mut config.shell);
                     config.scripts = document.scripts;
+                    config.script_root = path.parent().map(|parent| parent.to_path_buf());
                     config.gmcp_packages = document.gmcp_packages;
+                    engine.set_script_root(config.script_root.clone());
                     // A connected session keeps its transport; a config endpoint
                     // only applies while disconnected.
                     if !connection.is_connected()
@@ -319,6 +323,7 @@ pub(crate) fn run(
     endpoint: Option<String>,
     shell_config: ShellConfig,
     scripts: Vec<PathBuf>,
+    script_root: Option<PathBuf>,
     gmcp_packages: Option<Vec<String>>,
 ) -> Result<(), Box<dyn Error>> {
     match endpoint {
@@ -331,6 +336,7 @@ pub(crate) fn run(
             SupervisorConfig {
                 shell: shell_config,
                 scripts,
+                script_root,
                 gmcp_packages,
             },
             None,
@@ -363,6 +369,7 @@ pub(crate) fn run(
                 SupervisorConfig {
                     shell: shell_config,
                     scripts,
+                    script_root,
                     gmcp_packages,
                 },
                 emitter,

@@ -1,7 +1,7 @@
 -- A very important tea timer.
 local brewing = false
 
-echo("🍵 tea.luau loaded. Type `tea` to start a cup.")
+script_banner("Type `tea` to start a cup")
 
 alias_literal("tea", function()
     if brewing then

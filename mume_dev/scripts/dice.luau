@@ -1,4 +1,5 @@
 -- Pocket dice.
+script_banner("Type `roll` or `roll 2d6`")
 local function roll_many(count, sides)
     local rolls = {}
     local total = 0

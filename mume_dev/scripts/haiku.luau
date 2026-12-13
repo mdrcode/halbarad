@@ -6,7 +6,7 @@ local haiku = {
     { "tea cooling nearby", "the cursor blinks patiently", "one more room, you swear" },
 }
 
-echo("🍃 haiku.luau loaded. Type `haiku`.")
+script_banner("Type `haiku`")
 
 alias_literal("haiku", function()
     local verse = haiku[math.random(#haiku)]

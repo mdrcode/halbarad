@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use halbarad_connection::ConnectionEvent;
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction, StatusEvent};
 
@@ -8,18 +10,26 @@ use crate::{ScriptAction, ScriptEvent, ScriptHost};
 pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
+    display_root: Option<PathBuf>,
 }
 
 impl<E> ScriptedEngine<E> {
     /// Load a config-provided script if it is not already loaded.
-    pub fn load_script(
-        &mut self,
-        path: impl AsRef<std::path::Path>,
-    ) -> Result<Vec<ShellAction>, String> {
+    pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<ShellAction>, String> {
+        let path = path.as_ref();
         match self.host.load_if_needed(path) {
-            Ok(true) => Ok(self.take_script_actions()),
+            Ok(true) => {
+                let mut actions = self.take_script_actions();
+                let banner = self.host.banner_for(path);
+                actions.push(lifecycle_notice(
+                    "Loaded",
+                    &self.display_path(path),
+                    banner.as_deref(),
+                ));
+                Ok(actions)
+            }
             Ok(false) => Ok(Vec::new()),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(format!("{error:#}")),
         }
     }
 
@@ -29,13 +39,19 @@ impl<E> ScriptedEngine<E> {
     }
 
     /// Reload a loaded config-provided script.
-    pub fn reload_script(
-        &mut self,
-        path: impl AsRef<std::path::Path>,
-    ) -> Result<Vec<ShellAction>, String> {
+    pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<ShellAction>, String> {
+        let path = path.as_ref();
         match self.host.reload(path) {
-            Ok(()) => Ok(self.take_script_actions()),
-            Err(error) => Err(error.to_string()),
+            Ok(banner) => {
+                let mut actions = self.take_script_actions();
+                actions.push(lifecycle_notice(
+                    "Reloaded",
+                    &self.display_path(path),
+                    banner.as_deref(),
+                ));
+                Ok(actions)
+            }
+            Err(error) => Err(format!("{error:#}")),
         }
     }
 
@@ -43,7 +59,13 @@ impl<E> ScriptedEngine<E> {
         Ok(Self {
             engine,
             host: ScriptHost::new()?,
+            display_root: None,
         })
+    }
+
+    /// Set the root used to shorten config-loaded script paths in notices.
+    pub fn set_script_root(&mut self, root: Option<PathBuf>) {
+        self.display_root = root;
     }
 
     #[cfg(test)]
@@ -142,17 +164,15 @@ impl<E> ScriptedEngine<E> {
             ))];
         }
         match self.host.load(path) {
-            Ok(()) => {
+            Ok(banner) => {
                 let mut actions = self.take_script_actions();
-                actions.push(ShellAction::Status(StatusEvent::Text(format!(
-                    "loaded {path}"
-                ))));
+                actions.push(lifecycle_notice("Loaded", path, banner.as_deref()));
                 actions
             }
             Err(error) => {
                 tracing::error!(path = %path, %error, "script load failed");
                 vec![ShellAction::Status(StatusEvent::Text(format!(
-                    "load failed: {error}"
+                    "load failed: {error:#}"
                 )))]
             }
         }
@@ -165,17 +185,15 @@ impl<E> ScriptedEngine<E> {
             ))];
         }
         match self.host.reload(path) {
-            Ok(()) => {
+            Ok(banner) => {
                 let mut actions = self.take_script_actions();
-                actions.push(ShellAction::Status(StatusEvent::Text(format!(
-                    "reloaded {path}"
-                ))));
+                actions.push(lifecycle_notice("Reloaded", path, banner.as_deref()));
                 actions
             }
             Err(error) => {
                 tracing::error!(path = %path, %error, "script reload failed");
                 vec![ShellAction::Status(StatusEvent::Text(format!(
-                    "reload failed: {error}"
+                    "reload failed: {error:#}"
                 )))]
             }
         }
@@ -188,13 +206,11 @@ impl<E> ScriptedEngine<E> {
             ))];
         }
         match self.host.unload(path) {
-            Ok(()) => vec![ShellAction::Status(StatusEvent::Text(format!(
-                "unloaded {path}"
-            )))],
+            Ok(()) => vec![lifecycle_notice("Unloaded", path, None)],
             Err(error) => {
                 tracing::error!(path = %path, %error, "script unload failed");
                 vec![ShellAction::Status(StatusEvent::Text(format!(
-                    "unload failed: {error}"
+                    "unload failed: {error:#}"
                 )))]
             }
         }
@@ -228,6 +244,29 @@ impl<E> ScriptedEngine<E> {
             .map(map_action)
             .collect()
     }
+    fn display_path(&self, path: &Path) -> String {
+        if let Some(root) = &self.display_root
+            && let Ok(relative) = path.strip_prefix(root)
+        {
+            return relative.display().to_string();
+        }
+        std::env::current_dir()
+            .ok()
+            .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
+            .unwrap_or_else(|| path.to_path_buf())
+            .display()
+            .to_string()
+    }
+}
+
+fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> ShellAction {
+    let mut text = format!("{verb}: {path}");
+    if let Some(banner) = banner.filter(|banner| !banner.is_empty()) {
+        text.push_str(" [");
+        text.push_str(banner);
+        text.push(']');
+    }
+    ShellAction::Print(text)
 }
 
 fn map_action(action: ScriptAction) -> ShellAction {
@@ -296,6 +335,14 @@ mod tests {
         assert_eq!(
             vars["mume_app_title"],
             "[snake \u{2694}YOU] Halbarad - MUME - Helfric [HP 72/100 Warm Tired]"
+        );
+
+        engine.apply(gmcp("Room.Chars.Set []"));
+        let vars = engine.shell_vars(&names);
+        assert_eq!(vars["mume_room_chars"], "");
+        assert_eq!(
+            vars["mume_app_title"],
+            "Halbarad - MUME - Helfric [HP 72/100 Warm Tired]"
         );
     }
 
@@ -378,7 +425,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("loaded ")
+            [ShellAction::Print(text)] if text.starts_with("Loaded: ")
         ));
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
@@ -408,7 +455,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("reloaded ")
+            [ShellAction::Print(text)] if text.starts_with("Reloaded: ")
         ));
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
@@ -419,12 +466,65 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("unloaded ")
+            [ShellAction::Print(text)] if text.starts_with("Unloaded: ")
         ));
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
         )));
         assert!(!actions.contains(&ShellAction::Print("new".to_owned())));
+    }
+
+    #[test]
+    fn load_and_reload_notices_include_script_banners() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(
+            &path,
+            r#"script_banner(" first "); script_banner("second")"#,
+        )
+        .unwrap();
+
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let actions = engine.load_script(&path).unwrap();
+        assert_eq!(
+            actions,
+            [ShellAction::Print(format!(
+                "Loaded: {} [second]",
+                path.display()
+            ))]
+        );
+
+        std::fs::write(&path, r#"script_banner("third")"#).unwrap();
+        let actions = engine.reload_script(&path).unwrap();
+        assert_eq!(
+            actions,
+            [ShellAction::Print(format!(
+                "Reloaded: {} [third]",
+                path.display()
+            ))]
+        );
+
+        std::fs::write(&path, r#"script_banner("   ")"#).unwrap();
+        let actions = engine.reload_script(&path).unwrap();
+        assert_eq!(
+            actions,
+            [ShellAction::Print(format!("Reloaded: {}", path.display()))]
+        );
+    }
+
+    #[test]
+    fn script_banner_rejects_multiline_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(&path, r#"script_banner("first\nsecond")"#).unwrap();
+
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+        assert!(matches!(
+            actions.as_slice(),
+            [ShellAction::Status(StatusEvent::Text(text))]
+                if text.starts_with("load failed:") && text.contains("single line")
+        ));
     }
 
     #[test]

@@ -83,6 +83,23 @@ Example:
 `/load` stays explicit. It does not silently reload an existing path; that is
 what `/reload` is for.
 
+Scripts can declare a one-line load banner:
+
+```lua
+script_banner("Type `tea` to start a cup")
+```
+
+Successful lifecycle notices use it:
+
+```text
+Loaded: mume_dev/scripts/tea.luau [Type `tea` to start a cup]
+Reloaded: mume_dev/scripts/tea.luau [Type `tea` to start a cup]
+Unloaded: mume_dev/scripts/tea.luau
+```
+
+The banner is trimmed, must be single-line, and the last call wins. An empty
+banner omits the brackets. A failed reload keeps the previous banner.
+
 ## Lifecycle
 
 ```mermaid

@@ -1,7 +1,7 @@
 -- Mochi, a pocket critter.
 local pet = { name = "Mochi", hunger = 2 }
 
-echo("🐾 " .. pet.name .. " the pocket critter has joined you. Try `pet` or `feed`.")
+script_banner("Mochi the pocket critter: `pet`, `feed`")
 
 alias_literal("pet", function()
     pet.hunger = math.max(0, pet.hunger - 1)

@@ -52,6 +52,7 @@ struct HostState {
     next_rule_id: u64,
     current_script_generation: Option<u64>,
     current_source: String,
+    script_banner: Option<String>,
     now_ms: u64,
 }
 
@@ -69,6 +70,7 @@ struct Timer {
 struct ScriptRecord {
     path: PathBuf,
     script_generation: u64,
+    banner: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,7 +162,7 @@ impl ScriptHost {
     }
 
     /// Load a script file. The same canonical path can only be loaded once.
-    pub(crate) fn load(&mut self, path: impl AsRef<Path>) -> anyhow::Result<()> {
+    pub(crate) fn load(&mut self, path: impl AsRef<Path>) -> anyhow::Result<Option<String>> {
         let path = path.as_ref();
         let canonical = fs::canonicalize(path)
             .with_context(|| format!("resolve script path {}", path.display()))?;
@@ -168,15 +170,16 @@ impl ScriptHost {
         let source = fs::read_to_string(&canonical)
             .with_context(|| format!("read script {}", canonical.display()))?;
         let script_generation = self.allocate_generation();
-        self.load_source_inner(&canonical, &source, script_generation)?;
+        let banner = self.load_source_inner(&canonical, &source, script_generation)?;
         self.loaded.insert(
             canonical.clone(),
             ScriptRecord {
                 path: canonical,
                 script_generation,
+                banner: banner.clone(),
             },
         );
-        Ok(())
+        Ok(banner)
     }
 
     /// Load a script unless its canonical path is already loaded.
@@ -199,8 +202,14 @@ impl ScriptHost {
         self.loaded.contains_key(&canonical)
     }
 
+    /// Banner declared by a loaded script, if any.
+    pub(crate) fn banner_for(&self, path: impl AsRef<Path>) -> Option<String> {
+        let canonical = fs::canonicalize(path).ok()?;
+        self.loaded.get(&canonical)?.banner.clone()
+    }
+
     /// Reload a loaded script, keeping the old generation on failure.
-    pub(crate) fn reload(&mut self, path: impl AsRef<Path>) -> anyhow::Result<()> {
+    pub(crate) fn reload(&mut self, path: impl AsRef<Path>) -> anyhow::Result<Option<String>> {
         let path = path.as_ref();
         let canonical = fs::canonicalize(path)
             .with_context(|| format!("resolve script path {}", path.display()))?;
@@ -212,16 +221,17 @@ impl ScriptHost {
         let source = fs::read_to_string(&canonical)
             .with_context(|| format!("read script {}", canonical.display()))?;
         let script_generation = self.allocate_generation();
-        self.load_source_inner(&canonical, &source, script_generation)?;
+        let banner = self.load_source_inner(&canonical, &source, script_generation)?;
         self.remove_script(old.script_generation);
         self.loaded.insert(
             canonical.clone(),
             ScriptRecord {
                 path: canonical,
                 script_generation,
+                banner: banner.clone(),
             },
         );
-        Ok(())
+        Ok(banner)
     }
 
     /// Remove a loaded script and all of its registrations.
@@ -287,12 +297,13 @@ impl ScriptHost {
         let path = PathBuf::from(&name);
         self.ensure_not_loaded(&path)?;
         let script_generation = self.allocate_generation();
-        self.load_source_inner(&path, source, script_generation)?;
+        let banner = self.load_source_inner(&path, source, script_generation)?;
         self.loaded.insert(
             path.clone(),
             ScriptRecord {
                 path,
                 script_generation,
+                banner,
             },
         );
         Ok(())
@@ -530,7 +541,7 @@ impl ScriptHost {
         path: &Path,
         source: &str,
         script_generation: u64,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<String>> {
         let (previous, snapshot) = {
             let mut state = self.state.borrow_mut();
             let previous = (
@@ -539,6 +550,7 @@ impl ScriptHost {
             );
             state.current_source = path.display().to_string();
             state.current_script_generation = Some(script_generation);
+            state.script_banner = None;
             let snapshot = (
                 state.triggers.len(),
                 state.aliases.len(),
@@ -558,7 +570,7 @@ impl ScriptHost {
             .set_name(path.display().to_string())
             .exec();
 
-        {
+        let banner = {
             let mut state = self.state.borrow_mut();
             state.current_source = previous.0;
             state.current_script_generation = previous.1;
@@ -581,10 +593,16 @@ impl ScriptHost {
                     .gmcp_ready_callbacks
                     .truncate(gmcp_ready_callbacks_len);
                 state.next_rule_id = next_rule_id;
+                state.script_banner = None;
+                None
+            } else {
+                state.script_banner.take()
             }
-        }
+        };
 
-        result.with_context(|| format!("load script {}", path.display()))
+        result
+            .with_context(|| format!("load script {}", path.display()))
+            .map(|()| banner)
     }
 
     fn enter_script(&self, script_generation: u64, source: &str) -> (String, Option<u64>) {
@@ -850,6 +868,33 @@ fn install_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> anyho
             "echo",
             lua.create_function(move |_, text: String| {
                 state.borrow_mut().actions.push(ScriptAction::Print(text));
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let state = state.clone();
+        globals.set(
+            "script_banner",
+            lua.create_function(move |_, text: String| {
+                let mut state = state.borrow_mut();
+                if state.current_script_generation.is_none() {
+                    return Err(mlua::Error::RuntimeError(
+                        "script_banner may only be called while loading a script".to_owned(),
+                    ));
+                }
+                let text = text.trim();
+                if text.is_empty() {
+                    state.script_banner = None;
+                    return Ok(());
+                }
+                if text.contains('\n') || text.contains('\r') {
+                    return Err(mlua::Error::RuntimeError(
+                        "script_banner must be a single line".to_owned(),
+                    ));
+                }
+                state.script_banner = Some(text.to_owned());
                 Ok(())
             })?,
         )?;
@@ -1622,6 +1667,24 @@ mod tests {
             host.on_event(&ScriptEvent::GmcpReady),
             [ScriptAction::Print("new ready".to_owned())]
         );
+    }
+
+    #[test]
+    fn failed_reload_keeps_the_old_banner() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script.luau");
+        std::fs::write(&path, r#"script_banner("old")"#).unwrap();
+
+        let mut host = ScriptHost::new().unwrap();
+        assert_eq!(host.load(&path).unwrap(), Some("old".to_owned()));
+
+        std::fs::write(&path, "script_banner(").unwrap();
+        assert!(host.reload(&path).is_err());
+        assert_eq!(host.banner_for(&path), Some("old".to_owned()));
+
+        std::fs::write(&path, r#"script_banner("new")"#).unwrap();
+        assert_eq!(host.reload(&path).unwrap(), Some("new".to_owned()));
+        assert_eq!(host.banner_for(&path), Some("new".to_owned()));
     }
 
     #[test]
