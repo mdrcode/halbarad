@@ -2,8 +2,8 @@
 
 **Status:** core complete; Lua provider, bindings, and dock content rows landed
 **Last updated:** 2026-12-12
-**Related:** `plan/archive/gmcp-dock.md`, `plan/scripting-lifecycle.md`,
-`plan/session-lifecycle.md`, `plan/backlog.md` B-069
+**Related:** `plan/archive/gmcp-dock.md`, `plan/session-lifecycle.md`,
+`plan/backlog.md` B-069
 
 ## Goal
 

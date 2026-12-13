@@ -2,7 +2,7 @@
 
 **Status:** accepted for v1; revisit only if measurements justify it
 **Last updated:** 2026-12-12
-**Related:** `plan/shell-variables.md`, `plan/scripting-lifecycle.md`,
+**Related:** `plan/shell-variables.md`, `plan/session-lifecycle.md`,
 `plan/backlog.md` B-070
 
 ## Decision

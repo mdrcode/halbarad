@@ -5,7 +5,7 @@
 **Implementation:** `crates/halbarad-script` (initial slice)
 **Related:** `plan/scripting-ecosystem-compat.md`,
 `plan/archive/scripting-tech-stack.md`, `plan/scripting-semantics-research.md`,
-`plan/scripting-lifecycle.md`, `plan/session-lifecycle.md`, `plan/shell-tick.md`,
+`plan/session-lifecycle.md`, `plan/shell-tick.md`,
 `plan/seams.md`, `plan/backlog.md` B-058/B-059/B-060/B-061/B-064/B-065
 
 ## Decision
@@ -55,7 +55,7 @@ post-v1 workstream.
 - package management: manifest, dependencies, install/update/remove
 - automatic script discovery, filesystem watcher, or startup script directory
 - automatic filesystem watching or hot reload; manual lifecycle is implemented
-  in `plan/scripting-lifecycle.md`
+  in `plan/session-lifecycle.md`
 - script-origin alias expansion or injection
 - output suppression/replacement and stable output identities
 - portability tests, fixture verification, or PUC Lua differential tests
