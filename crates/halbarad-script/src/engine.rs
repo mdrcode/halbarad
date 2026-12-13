@@ -19,6 +19,34 @@ impl<E> ScriptedEngine<E> {
         crate::command::script_command_names()
     }
 
+    /// Load a config-provided script if it is not already loaded.
+    pub fn load_script(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Vec<ShellAction>, String> {
+        match self.host.load_if_needed(path) {
+            Ok(true) => Ok(self.take_script_actions()),
+            Ok(false) => Ok(Vec::new()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Whether a script path is currently loaded.
+    pub fn is_script_loaded(&self, path: impl AsRef<std::path::Path>) -> bool {
+        self.host.is_loaded(path)
+    }
+
+    /// Reload a loaded config-provided script.
+    pub fn reload_script(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Vec<ShellAction>, String> {
+        match self.host.reload(path) {
+            Ok(()) => Ok(self.take_script_actions()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     pub fn new(engine: E) -> anyhow::Result<Self> {
         Ok(Self {
             engine,
@@ -222,6 +250,48 @@ fn map_action(action: ScriptAction) -> ShellAction {
 mod tests {
     use super::*;
     use halbarad_engine::SessionEngine;
+
+    #[test]
+    fn mume_shell_vars_provider_sets_bindings_from_gmcp() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../mume_dev/scripts/shell_vars.luau"
+        );
+        engine.apply(EngineEvent::Input(format!("/load {path}")));
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+        engine.apply(gmcp(
+            "Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}",
+        ));
+        engine.apply(gmcp(
+            "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true}]",
+        ));
+        engine.apply(gmcp(
+            "Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"}]",
+        ));
+        engine.apply(gmcp(
+            "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}",
+        ));
+
+        let names = ["char_status", "room_chars", "title"].map(str::to_owned);
+        let vars = engine.shell_vars(&names);
+        assert_eq!(vars["char_status"], "wimpy standing poison");
+        assert_eq!(
+            vars["room_chars"],
+            "room: \u{f04fe}snake \u{f0787}YOU, Guard H"
+        );
+        assert_eq!(
+            vars["title"],
+            "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine Warm Tired]"
+        );
+    }
 
     #[test]
     fn script_actions_are_appended_to_engine_actions() {

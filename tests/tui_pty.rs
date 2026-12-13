@@ -257,10 +257,13 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
                 Ok(0) => break,
                 Ok(read) => {
                     bytes.extend_from_slice(&buffer[..read]);
-                    if bytes
+                    let supports = bytes
                         .windows(b"Core.Supports.Set".len())
-                        .any(|w| w == b"Core.Supports.Set")
-                    {
+                        .any(|w| w == b"Core.Supports.Set");
+                    let ready = bytes
+                        .windows(b"script-gmcp-go".len())
+                        .any(|w| w == b"script-gmcp-go");
+                    if supports && ready {
                         socket
                             .write_all(&[
                                 255, 250, 70, 1, b'N', b'A', b'M', b'E', 2, b'M', b'U', b'M', b'E',
@@ -306,15 +309,35 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         }
     });
 
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("mume.toml");
+    std::fs::write(
+        &config,
+        r#"
+            [shell.bindings]
+            title = "${title}"
+            status_left = "${char_status}"
+            status_right = "${status}"
+            status2 = "${room_chars}"
+        "#,
+    )
+    .unwrap();
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume_dev/scripts/shell_vars.luau");
     let endpoint = address.to_string();
     let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
-        .args([endpoint])
+        .args(["--config", config.to_str().unwrap(), endpoint.as_str()])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/load {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("shell_vars.luau loaded"))?;
+    terminal.send_str("script-gmcp-go")?;
+    terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("room: \u{f04fe}snake \u{f0787}YOU, Guard H"))?;
     terminal.wait_until(|screen| {
         screen.title() == "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine Warm Tired]"
@@ -1065,6 +1088,70 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
     terminal.wait_until(|screen| screen.contains("an orc"))?;
     terminal.wait_until(|screen| screen.title() == "T:Flag:in-memory")?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn config_scripts_load_and_reload() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("vars.luau");
+    std::fs::write(
+        &script,
+        r#"
+            char_status = "auto"
+            room_chars = "auto room"
+            title = "Auto"
+            echo("auto script loaded")
+        "#,
+    )
+    .unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(
+        &config,
+        r#"
+            scripts = ["vars.luau"]
+
+            [shell.bindings]
+            title = "T:${title}"
+            status_left = "VAR:${char_status}"
+            status2 = "${room_chars}"
+        "#,
+    )
+    .unwrap();
+
+    let mut terminal = builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .args(["--config", config.to_str().unwrap()])
+        .timeout(Duration::from_secs(10))
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("auto script loaded"))?;
+    terminal.wait_until(|screen| screen.contains("VAR:auto"))?;
+    terminal.wait_until(|screen| screen.contains("auto room"))?;
+    terminal.wait_until(|screen| screen.title() == "T:Auto")?;
+
+    std::fs::write(
+        &script,
+        r#"
+            char_status = "reloaded"
+            room_chars = "reloaded room"
+            title = "Reloaded"
+            echo("auto script reloaded")
+        "#,
+    )
+    .unwrap();
+    terminal.send_str(&format!("/config {}", config.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("auto script reloaded"))?;
+    terminal.wait_until(|screen| screen.contains("VAR:reloaded"))?;
+    terminal.wait_until(|screen| screen.contains("reloaded room"))?;
+    terminal.wait_until(|screen| screen.title() == "T:Reloaded")?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;

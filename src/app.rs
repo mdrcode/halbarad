@@ -3,13 +3,14 @@
 use std::convert::Infallible;
 use std::error::Error;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use halbarad::config::ConfigDocument;
 use halbarad::demo::InMemoryConnection;
 use halbarad::{
-    ConnectionEvent, MudConnection, ProtocolEmitter, ScriptedEngine, SessionEngine, ShellConfig,
-    ShellOutcome, TelnetConnection, TerminalShell,
+    ConnectionEvent, MudConnection, ProtocolEmitter, ScriptedEngine, SessionEngine, ShellAction,
+    ShellConfig, ShellOutcome, StatusEvent, TelnetConnection, TerminalShell,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_renderer::{DockChrome, RuleChrome};
@@ -197,6 +198,41 @@ fn switch_endpoint(
     }
 }
 
+fn load_config_scripts(
+    runtime: &tokio::runtime::Runtime,
+    engine: &mut AppEngine,
+    connection: &mut AppConnection,
+    scripts: &[PathBuf],
+    reload_existing: bool,
+    notices: &mut Vec<String>,
+) {
+    for script in scripts {
+        let result = if reload_existing && engine.is_script_loaded(script) {
+            engine.reload_script(script)
+        } else {
+            engine.load_script(script)
+        };
+        match result {
+            Ok(actions) => {
+                for action in actions {
+                    match action {
+                        ShellAction::SendGmcp(message) => {
+                            if let Err(error) = runtime.block_on(connection.send_gmcp(&message)) {
+                                notices.push(format!("script gmcp failed: {error}"));
+                            }
+                        }
+                        ShellAction::Print(text) | ShellAction::Status(StatusEvent::Text(text)) => {
+                            notices.push(text);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Err(error) => notices.push(format!("script failed: {error}")),
+        }
+    }
+}
+
 fn scripted<E>(engine: E) -> Result<ScriptedEngine<E>, Box<dyn Error>> {
     ScriptedEngine::new(engine)
         .map_err(|error| Box::new(std::io::Error::other(error.to_string())) as Box<dyn Error>)
@@ -208,12 +244,21 @@ fn run_supervisor(
     mut engine: AppEngine,
     mut connection: AppConnection,
     mut bindings: ShellBindings,
+    scripts: Vec<PathBuf>,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
 ) -> Result<(), Box<dyn Error>> {
     connection.set_protocol_emitter(emitter.clone());
     runtime.block_on(connection.connect(&endpoint))?;
 
     let mut pending_notices = Vec::new();
+    load_config_scripts(
+        runtime,
+        &mut engine,
+        &mut connection,
+        &scripts,
+        false,
+        &mut pending_notices,
+    );
     let run_result: Result<(), Box<dyn Error>> = loop {
         let mut shell = TerminalShell::<AppConnection, AppEngine>::with_config(
             endpoint.clone(),
@@ -242,6 +287,14 @@ fn run_supervisor(
                     {
                         pending_notices.push(notice);
                     }
+                    load_config_scripts(
+                        runtime,
+                        &mut engine,
+                        &mut connection,
+                        &document.scripts,
+                        true,
+                        &mut pending_notices,
+                    );
                 }
                 Err(error) => pending_notices.push(format!("config failed: {error}")),
             },
@@ -278,6 +331,7 @@ pub(crate) fn run(
     runtime: &tokio::runtime::Runtime,
     endpoint: Option<String>,
     bindings: ShellBindings,
+    scripts: Vec<PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
     match endpoint {
         // The in-memory transport is startup-only; no runtime endpoint selects it.
@@ -287,6 +341,7 @@ pub(crate) fn run(
             scripted(SessionEngine::new())?,
             AppConnection::InMemory(InMemoryConnection::new()),
             bindings,
+            scripts,
             None,
         ),
         Some(endpoint) => {
@@ -311,6 +366,7 @@ pub(crate) fn run(
                 scripted(SessionEngine::new())?,
                 AppConnection::Telnet(TelnetConnection::new()),
                 bindings,
+                scripts,
                 emitter,
             );
             if let Some(diagnostics) = diagnostics {

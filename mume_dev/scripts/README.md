@@ -30,19 +30,27 @@ process working directory.
 | `tea.luau` | Starts a three-minute tea timer. | `tea` |
 | `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `xx` examines; `sh` shoots |
-| `shell_vars.luau` | Assigns example dock globals. | `/config mume_dev/mume.toml` first |
+| `shell_vars.luau` | MUME GMCP provider for dock bindings. | Loaded automatically by `mume_dev/mume.toml` |
 
 ## Shell bindings
 
 Lua globals can feed shell surfaces without changing Rust. The config file is a
-normal TOML document; unknown sections are ignored. Today `endpoint` and
-`[shell.bindings]` are understood. Uncomment the bindings you want, load the
-config, then load a script that assigns the globals:
+normal TOML document; unknown sections are ignored. Today `endpoint`, `scripts`,
+and `[shell.bindings]` are understood. `mume_dev/mume.toml` enables the MUME
+bindings and auto-loads the GMCP provider:
+
+```text
+cargo run -- --config mume_dev/mume.toml
+```
+
+Or at runtime:
 
 ```text
 /config mume_dev/mume.toml
-/load mume_dev/scripts/shell_vars.luau
 ```
+
+Script paths are resolved relative to the config file. Re-running `/config`
+reloads the listed scripts; a failed reload keeps the previous generation.
 
 ```lua
 char_status = "poisoned"
@@ -51,9 +59,16 @@ title = "Halbarad"
 ```
 
 The shell reads only the globals named by bindings and refreshes them on the
-25 ms tick. Missing globals render as empty strings; an empty binding keeps the
-current typed dock behavior for that surface. `${status}`, `${endpoint}`,
-`${mode}`, and `${prompt}` are built-in values.
+25 ms tick. Missing globals render as empty strings; an empty binding hides
+that surface. `${status}`, `${endpoint}`, `${mode}`, and `${prompt}` are
+built-in values.
+
+`shell_vars.luau` registers `Char.Name`, `Char.Vitals`, `Room.Info`,
+`Room.Chars`, and `Group`, maintains their state, and publishes:
+
+- `title` — terminal title with threat, character, MUD, and vitals.
+- `char_status` — mood, position, and active conditions.
+- `room_chars` — current room occupants with target/fighting/hidden markers.
 
 Notes:
 

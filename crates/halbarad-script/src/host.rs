@@ -179,6 +179,26 @@ impl ScriptHost {
         Ok(())
     }
 
+    /// Load a script unless its canonical path is already loaded.
+    pub(crate) fn load_if_needed(&mut self, path: impl AsRef<Path>) -> anyhow::Result<bool> {
+        let path = path.as_ref();
+        let canonical = fs::canonicalize(path)
+            .with_context(|| format!("resolve script path {}", path.display()))?;
+        if self.loaded.contains_key(&canonical) {
+            return Ok(false);
+        }
+        self.load(&canonical)?;
+        Ok(true)
+    }
+
+    /// Whether the canonical path is already loaded.
+    pub(crate) fn is_loaded(&self, path: impl AsRef<Path>) -> bool {
+        let Ok(canonical) = fs::canonicalize(path) else {
+            return false;
+        };
+        self.loaded.contains_key(&canonical)
+    }
+
     /// Reload a loaded script, keeping the old generation on failure.
     pub(crate) fn reload(&mut self, path: impl AsRef<Path>) -> anyhow::Result<()> {
         let path = path.as_ref();

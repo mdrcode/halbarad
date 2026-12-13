@@ -95,14 +95,8 @@ impl ShellState {
                     self.push_history_lines(remaining)?;
                 }
             }
-            ShellAction::Gmcp(view) => {
-                self.display.gmcp = view;
-                self.refresh_title()?;
-            }
-            ShellAction::MudName(name) => {
-                self.display.mud_name = Some(name);
-                self.refresh_title()?;
-            }
+            // GMCP is exposed to Lua; the shell only renders bindings.
+            ShellAction::Gmcp(_) | ShellAction::MudName(_) => {}
             // Parsed for a future chat surface; never write channel text to the
             // transcript implicitly.
             ShellAction::CommText(_) => {}
@@ -314,7 +308,7 @@ impl ShellState {
         std::mem::take(&mut self.pending_gmcp)
     }
 
-    fn refresh_title(&mut self) -> Result<(), Box<dyn Error>> {
+    pub(super) fn refresh_title(&mut self) -> Result<(), Box<dyn Error>> {
         self.display.refresh_title(
             &self.config,
             &self.endpoint,
@@ -328,15 +322,6 @@ impl ShellState {
             return Ok(());
         }
         self.refresh_title()
-    }
-
-    pub(super) fn reset_title(&mut self) -> Result<(), Box<dyn Error>> {
-        self.display.reset_title(
-            &self.config,
-            &self.endpoint,
-            &self.input,
-            self.shell_vars.values(),
-        )
     }
 
     pub(super) fn compound_delimiter(&self) -> char {

@@ -3,17 +3,13 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
-use halbarad_engine::GmcpView;
 use halbarad_input::{ComposerView, LiveCursor};
 use halbarad_renderer::{
     CrosstermTerminal, DockChrome, DockContent, DockView, HelpPane, PinnedRenderer, RuleChrome,
     render_dock,
 };
 
-use crate::chrome::{
-    blank_leader, completion_line, conditions_label, name_label, room_chars_label_with_room,
-    title_label_with_room, vitals_label,
-};
+use crate::chrome::{blank_leader, completion_line};
 use crate::config::{ShellConfig, expand_binding, expand_template};
 use crate::stream::StreamBuffer;
 
@@ -29,8 +25,6 @@ pub(crate) struct DisplayState {
     pub(crate) ready: bool,
     pub(crate) busy_frame: usize,
     pub(crate) busy_ticks: u8,
-    pub(crate) gmcp: GmcpView,
-    pub(crate) mud_name: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) last_transcript_blank: bool,
 }
@@ -45,8 +39,6 @@ impl DisplayState {
             ready: true,
             busy_frame: 0,
             busy_ticks: 0,
-            gmcp: GmcpView::default(),
-            mud_name: None,
             title: None,
             last_transcript_blank: false,
         })
@@ -71,20 +63,8 @@ impl DisplayState {
         input: &InputState,
         shell_vars: &BTreeMap<String, String>,
     ) -> String {
-        if !config.bindings.title.is_empty() {
-            return self
-                .binding_text(&config.bindings.title, endpoint, input, shell_vars)
-                .unwrap_or_default();
-        }
-        let name = self.gmcp.char_name.as_ref().and_then(|name| name.label());
-        title_label_with_room(
-            &config.title_template,
-            &self.gmcp.room_chars,
-            self.gmcp.room_info.as_ref(),
-            self.mud_name.as_deref(),
-            name,
-            self.gmcp.vitals.as_ref(),
-        )
+        self.binding_text(&config.bindings.title, endpoint, input, shell_vars)
+            .unwrap_or_default()
     }
 
     pub(super) fn refresh_title(
@@ -100,57 +80,6 @@ impl DisplayState {
             self.title = Some(title);
         }
         Ok(())
-    }
-
-    pub(super) fn reset_title(
-        &mut self,
-        config: &ShellConfig,
-        endpoint: &str,
-        input: &InputState,
-        shell_vars: &BTreeMap<String, String>,
-    ) -> Result<(), Box<dyn Error>> {
-        let title = self.title_text(config, endpoint, input, shell_vars);
-        if self.title.as_deref() != Some(title.as_str()) {
-            self.renderer.set_title(&title)?;
-            self.title = Some(title);
-        }
-        Ok(())
-    }
-
-    pub(super) fn name_text(&self, config: &ShellConfig) -> Option<String> {
-        self.gmcp
-            .char_name
-            .as_ref()
-            .and_then(|name| name.label())
-            .map(|name| name_label(&config.name_template, name))
-            .filter(|name| !name.is_empty())
-    }
-
-    pub(super) fn room_chars_text(&self, config: &ShellConfig) -> Option<String> {
-        let text = room_chars_label_with_room(
-            &config.room_chars_template,
-            &self.gmcp.room_chars,
-            self.gmcp.room_info.as_ref(),
-        );
-        (!text.is_empty()).then_some(text)
-    }
-
-    pub(super) fn conditions_text(&self, config: &ShellConfig) -> Option<String> {
-        if self.gmcp.conditions.is_empty() {
-            return None;
-        }
-        Some(conditions_label(
-            &config.conditions_template,
-            &self.gmcp.conditions,
-        ))
-    }
-
-    pub(super) fn vitals_text(&self, config: &ShellConfig) -> Option<String> {
-        self.gmcp
-            .vitals
-            .as_ref()
-            .filter(|vitals| !vitals.is_empty())
-            .map(|vitals| vitals_label(&config.vitals_template, vitals))
     }
 }
 
@@ -266,11 +195,6 @@ impl DisplayState {
                 top_right.push(' ');
             }
             top_right.push_str(completion);
-        } else if let Some(name) = self.name_text(config) {
-            if !top_right.is_empty() {
-                top_right.push(' ');
-            }
-            top_right.push_str(&name);
         }
         let top = RuleChrome {
             fill: top.fill.clone(),
@@ -279,23 +203,9 @@ impl DisplayState {
             right: top_right,
             style: top.style.clone(),
         };
-        let status_left = if let Some(bound) =
-            self.binding_text(&config.bindings.status_left, endpoint, input, shell_vars)
-        {
-            bound
-        } else {
-            let mut status_left = self.vitals_text(config).unwrap_or_default();
-            if let Some(conditions) = self
-                .conditions_text(config)
-                .filter(|conditions| !conditions.is_empty())
-            {
-                if !status_left.is_empty() {
-                    status_left.push(' ');
-                }
-                status_left.push_str(&conditions);
-            }
-            status_left
-        };
+        let status_left = self
+            .binding_text(&config.bindings.status_left, endpoint, input, shell_vars)
+            .unwrap_or_default();
         let bottom = config.chrome.bottom.as_ref().map(|bottom| RuleChrome {
             fill: bottom.fill.clone(),
             left: self.expand(&bottom.left, endpoint, input),
@@ -310,7 +220,7 @@ impl DisplayState {
         };
         let status2 = self
             .binding_text(&config.bindings.status2, endpoint, input, shell_vars)
-            .unwrap_or_else(|| self.room_chars_text(config).unwrap_or_default());
+            .unwrap_or_default();
         render_dock(
             width,
             size.rows as usize,

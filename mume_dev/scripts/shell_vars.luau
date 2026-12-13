@@ -1,6 +1,243 @@
--- Example provider for [shell.bindings] in mume_dev/mume.toml.
--- Uncomment bindings in mume_dev/mume.toml, then /config mume_dev/mume.toml.
-char_status = "ready"
-room_chars = "an empty room"
-title = "Halbarad"
+-- MUME GMCP provider for [shell.bindings].
+-- Load after /config mume_dev/mume.toml.
+
+local TARGET = string.char(0xF3, 0xB0, 0x93, 0xBE)
+local FIGHTING = string.char(0xF3, 0xB0, 0x9E, 0x87)
+local CROSS = string.char(0xE2, 0x9A, 0x94)
+
+local name = ""
+local vitals = {}
+local room = {}
+local chars = {}
+local group = {}
+
+local function merge(target, data)
+    if type(data) ~= "table" then
+        return
+    end
+    for key, value in pairs(data) do
+        target[key] = value
+    end
+end
+
+local function set_map(map, data)
+    if type(data) == "table" and data[1] ~= nil then
+        for key in pairs(map) do
+            map[key] = nil
+        end
+        for _, value in ipairs(data) do
+            if value.id ~= nil then
+                map[tostring(value.id)] = value
+            end
+        end
+    elseif type(data) == "table" and data.id ~= nil then
+        local id = tostring(data.id)
+        map[id] = map[id] or {}
+        for key, value in pairs(data) do
+            if key ~= "id" then
+                map[id][key] = value
+            end
+        end
+    elseif type(data) == "number" then
+        map[tostring(data)] = nil
+    end
+end
+
+local function flag(character, name)
+    if type(character.flags) ~= "table" then
+        return false
+    end
+    for _, value in ipairs(character.flags) do
+        if value == name then
+            return true
+        end
+    end
+    return false
+end
+
+local function sorted_chars()
+    local list = {}
+    for id, character in pairs(chars) do
+        table.insert(list, { id = tonumber(id) or 0, character = character })
+    end
+    table.sort(list, function(a, b)
+        return a.id < b.id
+    end)
+    return list
+end
+
+local function room_char_label(character)
+    local label = character.name
+    if type(label) ~= "string" or label == "" then
+        return nil
+    end
+    if flag(character, "opponent") then
+        label = TARGET .. label
+    end
+    local marks = {}
+    if flag(character, "hidden") then
+        table.insert(marks, "H")
+    end
+    if character.fighting == "you" then
+        table.insert(marks, FIGHTING .. "YOU")
+    elseif character.fighting ~= nil then
+        table.insert(marks, FIGHTING)
+    end
+    if #marks > 0 then
+        label = label .. " " .. table.concat(marks, " ")
+    end
+    local order = 3
+    if flag(character, "opponent") then
+        order = 0
+    elseif character.fighting == "you" then
+        order = 1
+    elseif character.fighting ~= nil then
+        order = 2
+    end
+    return { label = label, order = order }
+end
+
+local function vital(label, description, current, maximum)
+    if description ~= nil then
+        return tostring(description)
+    end
+    if current == nil then
+        return nil
+    end
+    if maximum ~= nil then
+        return label .. " " .. tostring(current) .. "/" .. tostring(maximum)
+    end
+    return label .. " " .. tostring(current)
+end
+
+local function refresh()
+    local status = {}
+    if vitals.mood ~= nil then
+        table.insert(status, tostring(vitals.mood))
+    end
+    if vitals.position ~= nil then
+        table.insert(status, tostring(vitals.position))
+    end
+    local self_char = nil
+    for _, character in pairs(group) do
+        if character.type == "you" then
+            self_char = character
+        end
+    end
+    for _, condition in ipairs({
+        "snared",
+        "poison",
+        "bashed",
+        "blind",
+        "slept",
+        "wound",
+        "hungry",
+        "thirsty",
+    }) do
+        if self_char ~= nil and self_char[condition] == true then
+            table.insert(status, condition)
+        end
+    end
+    char_status = table.concat(status, " ")
+
+    local room_labels = {}
+    for _, entry in ipairs(sorted_chars()) do
+        local label = room_char_label(entry.character)
+        if label ~= nil then
+            table.insert(room_labels, label)
+        end
+    end
+    table.sort(room_labels, function(a, b)
+        if a.order ~= b.order then
+            return a.order < b.order
+        end
+        return a.label < b.label
+    end)
+    local labels = {}
+    for _, entry in ipairs(room_labels) do
+        table.insert(labels, entry.label)
+    end
+    room_chars = #labels > 0 and ("room: " .. table.concat(labels, ", ")) or ""
+
+    local attackers = {}
+    for _, entry in ipairs(sorted_chars()) do
+        local character = entry.character
+        if character.fighting == "you" and type(character.name) == "string" then
+            table.insert(attackers, character.name)
+        end
+    end
+    local threat = ""
+    if #attackers > 0 then
+        threat = "[" .. table.concat(attackers, ", ") .. " " .. CROSS .. "YOU] "
+    end
+    local title_parts = { "Halbarad - MUME" }
+    if name ~= "" then
+        title_parts[1] = title_parts[1] .. " - " .. name
+    end
+    local vital_parts = {}
+    local hp = vital("HP", vitals["hp-string"], vitals.hp, vitals.maxhp)
+    local mana = vital("Mana", vitals["mana-string"], vitals.mana, vitals.maxmana)
+    local moves = vital("Moves", vitals["mp-string"], vitals.mp, vitals.maxmp)
+    if hp ~= nil then
+        table.insert(vital_parts, hp)
+    end
+    if mana ~= nil then
+        table.insert(vital_parts, mana)
+    end
+    if moves ~= nil then
+        table.insert(vital_parts, moves)
+    end
+    if #vital_parts > 0 then
+        table.insert(title_parts, " [" .. table.concat(vital_parts, " ") .. "]")
+    end
+    title = threat .. table.concat(title_parts, "")
+end
+
+local modules = { "Char.Name", "Char.Vitals", "Room.Info", "Room.Chars", "Group" }
+if gmcp and gmcp.register then
+    for _, module in ipairs(modules) do
+        gmcp.register(module)
+    end
+end
+
+if gmcp and gmcp.receive then
+    gmcp.receive("Char.Name", function(data)
+        if type(data) == "table" then
+            name = data.name or data.fullname or name
+        end
+        refresh()
+    end)
+    gmcp.receive("Char.Vitals", function(data)
+        merge(vitals, data)
+        refresh()
+    end)
+    gmcp.receive("Room.Info", function(data)
+        merge(room, data)
+        refresh()
+    end)
+    for _, module in ipairs({
+        "Room.Chars.Set",
+        "Room.Chars.Add",
+        "Room.Chars.Update",
+        "Room.Chars.Remove",
+    }) do
+        gmcp.receive(module, function(data)
+            set_map(chars, data)
+            refresh()
+        end)
+    end
+    for _, module in ipairs({
+        "Group.Set",
+        "Group.Add",
+        "Group.Update",
+        "Group.Remove",
+    }) do
+        gmcp.receive(module, function(data)
+            set_map(group, data)
+            refresh()
+        end)
+    end
+end
+
+refresh()
 echo("shell_vars.luau loaded")

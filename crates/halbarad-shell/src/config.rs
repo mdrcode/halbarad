@@ -86,34 +86,10 @@ pub struct ShellConfig {
     /// the server is not ready. Frames should occupy one display cell and match
     /// the leader's visual language. An empty list keeps the cell blank.
     pub busy_leader: Vec<String>,
-    /// Template for the GMCP character name. Empty hides it; set to
-    /// `"\x1b[2m{name}\x1b[0m"` to re-enable the top-right name.
-    pub name_template: String,
-    /// Template for the GMCP vitals HUD. Empty hides it.
-    pub vitals_template: String,
-    /// Template for active Group conditions. Empty hides them.
-    pub conditions_template: String,
-    /// Template for the current room occupants. `{room}`, `{area}`, `{terrain}`,
-    /// and `{exits}` expose `Room.Info`. Empty leaves a blank reserved row so the
-    /// dock height stays stable.
-    pub room_chars_template: String,
     /// Template for the completion carousel. Empty hides it.
     pub completion_template: String,
-    /// Window title template. `{threat}` is a bracket-prefixed attacker list
-    /// while under attack; `{attackers}` is the comma-separated names,
-    /// `{combat}` is the combat marker, `{attacker_count}` is the count,
-    /// `{mud}` is the MSSP server name and `{mud_suffix}` is `" - name"` when
-    /// known. `{name}` is the GMCP character name, `{name_suffix}` is
-    /// `" - name"` when known, and `{vitals}` / `{vitals_suffix}` carry HP,
-    /// mana, and moves, preferring the descriptive MUME strings when present
-    /// (shown bare, e.g. `Fine Warm Tired`).
-    /// Individual `{hp}`, `{hp-string}`, `{maxhp}`, `{mana}`, `{mana-string}`,
-    /// `{maxmana}`, `{moves}`, `{mp-string}`, and `{maxmoves}` values are also
-    /// available. `{room}`, `{area}`, `{terrain}`, `{exits}`, and `{room_suffix}`
-    /// expose `Room.Info`.
-    pub title_template: String,
-    /// User bindings from shell variables to surfaces. Empty templates keep the
-    /// current typed dock behavior.
+    /// User bindings from shell variables to surfaces. Empty templates hide
+    /// the surface.
     pub bindings: ShellBindings,
     /// Ordered live-dock sections below the stream/help area.
     pub dock_order: DockOrder,
@@ -139,12 +115,7 @@ impl Default for ShellConfig {
                 .chars()
                 .map(|frame| format!("\x1b[36m{frame}\x1b[0m"))
                 .collect(),
-            name_template: String::new(),
-            vitals_template: "\x1b[2m{mood} {position}\x1b[0m".to_owned(),
-            conditions_template: "\x1b[2m{conditions}\x1b[0m".to_owned(),
-            room_chars_template: "\x1b[2mroom: {chars}\x1b[0m".to_owned(),
             completion_template: "\x1b[2m{completion}\x1b[0m".to_owned(),
-            title_template: "{threat}Halbarad{mud_suffix}{name_suffix}{vitals_suffix}".to_owned(),
             bindings: ShellBindings::default(),
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
@@ -317,15 +288,8 @@ mod tests {
         let config = ShellConfig::default();
         assert!(config.status.contains("{status}"));
         assert!(config.banner.contains("{endpoint}"));
-        assert!(config.name_template.is_empty());
-        assert!(config.conditions_template.contains("{conditions}"));
-        assert!(config.room_chars_template.contains("{chars}"));
         assert!(config.completion_template.contains("{completion}"));
         assert_eq!(config.completion_preview_chars, 4);
-        assert!(config.title_template.contains("{threat}"));
-        assert!(config.title_template.contains("{mud_suffix}"));
-        assert!(config.title_template.contains("{name_suffix}"));
-        assert!(config.title_template.contains("{vitals_suffix}"));
         assert_eq!(config.bindings, ShellBindings::default());
         assert_eq!(config.dock_order, DockOrder::default());
         assert!(

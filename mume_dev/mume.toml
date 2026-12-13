@@ -1,12 +1,14 @@
-# Load with: /config mume_dev/mume.toml
+# Load with: cargo run -- --config mume_dev/mume.toml
 # Connect automatically when no endpoint is passed on the command line.
 endpoint = "localhost:4242"
-# Unknown sections/keys are ignored; endpoint and [shell.bindings] are understood.
-# Shell bindings are expanded from Lua globals at the next 25ms tick.
-# A missing variable expands to an empty string; an empty template keeps the
-# current typed dock behavior for that surface.
+# Script paths are relative to this file and load automatically.
+scripts = ["scripts/shell_vars.luau"]
+# Unknown sections/keys are ignored; endpoint, scripts, and [shell.bindings] are
+# understood. Shell bindings are expanded from Lua globals at the next 25ms tick.
+# A missing variable expands to an empty string; an empty template hides the
+# surface. The scripts list loads the GMCP provider automatically.
 [shell.bindings]
-# title = "${title}"
-# status_left = "${char_status} ${target}"
-# status_right = "${status}"
-# status2 = "${room_chars}"
+title = "${title}"
+status_left = "${char_status}"
+status_right = "${status}"
+status2 = "${room_chars}"

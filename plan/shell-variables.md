@@ -1,7 +1,7 @@
 # Shell Variables
 
-**Status:** active; core data layer and bindings implemented, typed GMCP
-migration remains
+**Status:** core complete; Lua provider and bindings landed; profile auto-load
+remains
 **Last updated:** 2026-12-12
 **Related:** `plan/gmcp-dock.md`, `plan/scripting-lifecycle.md`,
 `plan/backlog.md` B-069
@@ -31,13 +31,19 @@ title, or somewhere else.
 - `ConfigDocument` (app layer) parses the TOML document; the shell only returns
   control outcomes. The app supervisor owns the connection, engine, and shell
   lifecycle, so `/config` can replace bindings without killing the session.
-  Today `endpoint` and `[shell.bindings]` are understood.
+  Today `endpoint`, `scripts`, and `[shell.bindings]` are understood.
+- Config `scripts = [...]` paths load on startup and reload on `/config`,
+  resolved relative to the config file. Failed reloads keep the old script.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
   sanitization are implemented.
 - Tick polling updates only referenced names and marks the shell dirty on change.
-- Typed GMCP formatting remains as the fallback when a surface binding is empty.
-- TUI smoke coverage loads config and a script, then observes globals in the
-  dock and title.
+- `mume_dev/scripts/shell_vars.luau` is the MUME GMCP provider; it assigns
+  `title`, `char_status`, and `room_chars` from `Char`, `Room`, `Room.Chars`,
+  and `Group` traffic.
+- Typed GMCP dock formatting was removed. Empty bindings hide their surface;
+  the shell no longer formats GMCP state.
+- TUI smoke coverage loads config and the provider, then observes GMCP-driven
+  globals in the dock and title.
 
 ## Terminology
 
@@ -89,6 +95,25 @@ status_left = "${char_status}"
 status_right = "${status}"
 status2 = "${room_chars}"
 ```
+
+`mume_dev/mume.toml` enables these bindings and auto-loads the provider:
+
+```toml
+scripts = ["scripts/shell_vars.luau"]
+```
+
+```text
+cargo run -- --config mume_dev/mume.toml
+```
+
+Or at runtime:
+
+```text
+/config mume_dev/mume.toml
+```
+
+Script paths are relative to the config file. `/config` reloads listed scripts;
+a failed reload keeps the previous generation.
 
 Shell config loads at runtime:
 
@@ -210,22 +235,23 @@ required for the first slice.
 
 ## Migration
 
-1. Add `ShellVarSource`, the binding parser, and tick invalidation.
-2. Add shell bindings and `${name}` expansion. Keep current templates working
-   during migration.
-3. Add a MUD provider script that assigns `char_status`, `room_chars`, and
-   `title` from GMCP.
-4. Switch the dock surfaces to bindings.
-5. Remove Rust dock formatting:
+Complete:
+
+1. Added the binding parser and tick invalidation.
+2. Added shell bindings and `${name}` expansion.
+3. Added the MUME provider script (`mume_dev/scripts/shell_vars.luau`) and
+   config-driven `scripts = [...]` loading.
+4. Switched the dock surfaces to bindings.
+5. Removed Rust dock formatting:
    - `vitals_template`
    - `conditions_template`
    - `room_chars_template`
    - `title_template`
    - typed `GmcpView` consumption by the dock
-6. Keep generic GMCP decoding and the `gmcp` object for Lua.
+6. Kept generic GMCP decoding and the `gmcp` object for Lua.
 
-The shell has no MUD-specific data until a provider script assigns it. That is
-intentional.
+The shell has no MUD-specific live data until a provider script assigns it.
+That is intentional.
 
 ## Tests
 
@@ -241,6 +267,11 @@ intentional.
 - `/config` reloads the document; invalid paths keep the active config.
 - `/disconnect` keeps the shell running; `/connect` replaces the transport.
 - A config endpoint applies only while disconnected.
+- The MUME provider maps GMCP `Char.Name`, `Char.Vitals`, `Group`, `Room.Chars`,
+  and `Room.Info` into bound globals.
+- A config `scripts` list loads providers on startup and reloads them on
+  `/config`; relative paths resolve from the config file. Failed reloads keep
+  the old script.
 
 ## Open issues
 
@@ -249,7 +280,8 @@ intentional.
 - Whether provider scripts can ship default bindings that users override.
 - Whether a MUD profile is auto-loaded or manually loaded.
 - Polling cost if a profile references many globals.
-- Migrating title/status surfaces off typed GMCP once a provider script ships.
+- Auto-loading a MUD profile (config selection) instead of requiring a manual
+  `--config` or `/config`. Provider scripts already auto-load from config.
 
 ## Deferred
 

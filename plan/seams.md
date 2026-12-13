@@ -249,7 +249,8 @@ Implemented:
   shell imports.
 - GMCP is state-only: Core handshake/liveness, typed `Char`, `Room`, `Room.Chars`,
   `Group`, and `Comm.Channel` state, dynamic `Core.Supports.Add/Remove`, and a
-  `WONT GMCP` reset that blanks the dock. GMCP RTT ping is intentionally absent:
+  `WONT GMCP` reset. The shell no longer formats GMCP; Lua providers bind
+  globals to surfaces. GMCP RTT ping is intentionally absent:
   MUME replies on its game-loop tick, so the value measures application latency,
   not network RTT. `Comm.Channel.Text` is parsed but deliberately not rendered;
   room data is textual/status only, with no mapping. See `plan/gmcp-dock.md` and

@@ -43,16 +43,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let (config_path, endpoint) = parse_args(&args).map_err(std::io::Error::other)?;
-    let (bindings, config_endpoint) = match config_path {
+    let (bindings, config_endpoint, scripts) = match config_path {
         Some(path) => {
             let config = ConfigDocument::from_file(path).map_err(std::io::Error::other)?;
-            (config.bindings, config.endpoint)
+            (config.bindings, config.endpoint, config.scripts)
         }
-        None => (ShellBindings::default(), None),
+        None => (ShellBindings::default(), None, Vec::new()),
     };
     let endpoint = endpoint.map(str::to_owned).or(config_endpoint);
 
-    app::run(&runtime, endpoint, bindings)
+    app::run(&runtime, endpoint, bindings, scripts)
 }
 
 #[cfg(test)]

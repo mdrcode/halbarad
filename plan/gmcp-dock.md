@@ -1,27 +1,29 @@
 # GMCP Dock Surface
 
-**Status:** living plan; implemented surface, deferred candidates, and basic Comm.Channel support  
+**Status:** historical typed-dock plan; typed formatting removed in B-069
 **Last updated:** 2026-12-12
 **Related:** `plan/backlog.md` B-029/B-069, `plan/seams.md`,
 `plan/shell-variables.md`  
-**Direction:** MUD-specific live dock data is planned to move to Lua-published
-shell variables. This document describes the current typed surface until that
-migration lands.  
+**Direction:** MUD-specific live dock data now comes from Lua-published shell
+variables. GMCP remains decoded in the engine and exposed to scripts; the shell
+renders bindings only. See `plan/shell-variables.md` and
+`mume_dev/scripts/shell_vars.luau`. The typed surface details below are kept as
+the provider's behavioral specification.
 **Code:** `crates/halbarad-engine/src/gmcp.rs`,
-`crates/halbarad-shell/src/state.rs`, `crates/halbarad-shell/src/config.rs`,
+`mume_dev/scripts/shell_vars.luau`, `crates/halbarad-shell/src/state/display.rs`,
 `crates/halbarad-renderer/src/dock.rs`
 
 ## Implemented
 
 | GMCP source | Dock surface | Current behavior |
 |---|---|---|
-| `Char.Name` | Decoded only | Hidden by default; set `name_template` to re-enable the top-right name |
-| `Char.Vitals` | Status row, left | `{mood} {position}` template; all decoded vitals fields are available to the template |
-| `Group` self conditions | Status row, left after vitals | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
-| `Room.Info` | Engine state + template placeholders | `num`, `name`, `area`/`zone`, `terrain`/`environment`, `exits`, `coord`, and `details` are decoded; `{room}`, `{area}`, `{terrain}`, `{exits}`, and `{room_suffix}` are available in title and room-row templates |
-| `Room.Chars` | Secondary status row, right | `room: {chars}` with compact markers, folding, and combat ordering |
+| `Char.Name` | Provider global | Feeds `title`; the shell no longer formats it directly |
+| `Char.Vitals` | Provider globals | Feeds `title` and `char_status`; the shell no longer formats it directly |
+| `Group` self conditions | Provider global | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
+| `Room.Info` | Provider state | `num`, `name`, `area`/`zone`, `terrain`/`environment`, `exits`, `coord`, and `details` are decoded and available to Lua |
+| `Room.Chars` | Provider global | Feeds `room_chars` with compact markers, folding, and combat ordering |
 | `Comm.Channel` | Engine/shell seam only | All advertised channels are enabled; `Comm.Channel.Text` is parsed and delivered to the shell, which deliberately discards it for now |
-| `WONT GMCP` | All GMCP surfaces | Resets the `GmcpState` aggregate and emits one empty `GmcpView`; the dock blanks naturally |
+| `WONT GMCP` | All GMCP surfaces | Resets the `GmcpState` aggregate; the provider clears its globals on the next event |
 | `/gmcp <module> on\|off` | Dynamic support lifecycle | Sends `Core.Supports.Add`/`Remove`, clears disabled module state, and ignores traffic for disabled modules |
 | `Group` members | Not surfaced | Members and their fields are decoded and stored |
 | `Char.StatusVars` | Not surfaced | Stored by the engine; no shell action or template yet |
@@ -39,11 +41,9 @@ engine then:
   conditions, channel metadata, and channel enablements.
 - Emits existing empty snapshots (`CharName`, `Vitals`, `Conditions`,
   `RoomChars`) plus a `gmcp: disabled` status.
-- The shell has no disable-specific branch; empty state renders blank.
+- The shell has no disable-specific branch; bindings render empty after the
+  provider clears its globals.
 - On the next `WILL GMCP` and `Comm.Channel.List`, channels are enabled again.
-
-`vitals_text` treats an empty `CharVitals` as absent, so a reset does not leave
-dim whitespace behind.
 
 ## Room occupant rules
 
@@ -59,8 +59,8 @@ dim whitespace behind.
 - Groups sort: target → fighting you → fighting others → remaining by id.
 - Within a category, groups retain first-seen id order.
 - The row is right-aligned and clipped to terminal width.
-- `room_chars_template` is configurable; empty hides the content but the row
-  reservation remains.
+- The provider's `room_chars` string follows these rules; an empty binding hides
+  the content but the row reservation remains.
 
 Implemented in commit `01acbd6`; Room.Chars state landed in `b1bd01f` and
 Group self conditions in `cda09d9`.

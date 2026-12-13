@@ -85,7 +85,7 @@ where
             }
 
             let outcome = run_loop(&mut state, engine, connection).await;
-            let _ = state.reset_title();
+            let _ = state.refresh_title();
 
             let remaining = state.display.stream.finish();
             if !remaining.is_empty() {
