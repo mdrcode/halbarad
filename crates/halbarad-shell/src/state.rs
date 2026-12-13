@@ -326,8 +326,12 @@ impl ShellState {
     }
 
     pub(super) fn transcript_leader(&self) -> String {
-        self.display
-            .transcript_leader(&self.endpoint, &self.input, &self.config)
+        self.display.transcript_leader(
+            &self.endpoint,
+            &self.input,
+            &self.config,
+            self.shell_vars.values(),
+        )
     }
 
     pub(super) fn input_action(
@@ -340,8 +344,12 @@ impl ShellState {
     }
 
     pub(super) fn banner_text(&self) -> String {
-        self.display
-            .banner_text(&self.endpoint, &self.input, &self.config)
+        self.display.banner_text(
+            &self.endpoint,
+            &self.input,
+            &self.config,
+            self.shell_vars.values(),
+        )
     }
 
     pub(super) fn poll_shell_vars<E: MudEngine>(&mut self, engine: &E) -> bool {

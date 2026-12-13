@@ -87,7 +87,7 @@ impl ShellBindings {
 
 /// Text templates and shell surfaces for a shell instance.
 ///
-/// Templates support `{endpoint}`, `{app_status}`, `{mode}`, and `{prompt}` placeholders.
+/// Templates support `${endpoint}`, `${app_status}`, `${mode}`, and `${prompt}` placeholders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellConfig {
     /// Local leader shown before idle input.
@@ -128,20 +128,20 @@ impl Default for ShellConfig {
                 .chars()
                 .map(|frame| format!("\x1b[36m{frame}\x1b[0m"))
                 .collect(),
-            completion_template: "\x1b[2m{completion}\x1b[0m".to_owned(),
+            completion_template: "\x1b[2m${completion}\x1b[0m".to_owned(),
             bindings: ShellBindings::default(),
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
             completions: Vec::new(),
             completion_preview_chars: 4,
-            banner: "Halbarad shell\nConnection: {endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
+            banner: "Halbarad shell\nConnection: ${endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
                 .to_owned(),
             help: Vec::new(),
             chrome: DockChrome {
                 blank_before: true,
                 top: RuleChrome {
                     fill: String::new(),
-                    left: "{prompt}".to_owned(),
+                    left: "${prompt}".to_owned(),
                     ..RuleChrome::default()
                 },
                 ..DockChrome::default()
@@ -292,17 +292,8 @@ fn rule_chrome(
     Ok(chrome)
 }
 
-/// Expand `{name}` placeholders in a typed shell template.
-pub fn expand_template(template: &str, variables: &[(&str, &str)]) -> String {
-    let mut output = template.to_owned();
-    for (name, value) in variables {
-        output = output.replace(&format!("{{{name}}}"), value);
-    }
-    output
-}
-
-/// Expand `${name}` placeholders in a binding. Missing names expand empty.
-pub(crate) fn expand_binding(template: &str, variables: &[(&str, &str)]) -> String {
+/// Expand `${name}` placeholders in a shell template. Missing names expand empty.
+pub(crate) fn expand_template(template: &str, variables: &[(&str, &str)]) -> String {
     let mut output = String::with_capacity(template.len());
     let mut rest = template;
     while let Some((prefix, name, next)) = next_binding(rest) {
@@ -335,24 +326,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expands_known_placeholders_and_leaves_unknowns() {
+    fn expands_known_placeholders_and_drops_unknowns() {
         assert_eq!(
             expand_template(
-                "{mode}: {app_status} @ {endpoint} {unknown}",
+                "${mode}: ${app_status} @ ${endpoint} ${unknown}",
                 &[
                     ("mode", "line"),
                     ("app_status", "ready"),
                     ("endpoint", "host:1")
                 ]
             ),
-            "line: ready @ host:1 {unknown}"
+            "line: ready @ host:1 "
         );
         assert_eq!(
-            expand_binding("${known} ${unknown}", &[("known", "value")]),
+            expand_template("${known} ${unknown}", &[("known", "value")]),
             "value "
         );
         assert_eq!(
-            expand_binding(
+            expand_template(
                 "${app_status}",
                 &[("app_status", "builtin"), ("app_status", "script")]
             ),
@@ -411,8 +402,8 @@ mod tests {
     fn default_config_has_templates_without_help_overrides() {
         let config = ShellConfig::default();
         assert!(config.bindings.status_right.contains("${app_status}"));
-        assert!(config.banner.contains("{endpoint}"));
-        assert!(config.completion_template.contains("{completion}"));
+        assert!(config.banner.contains("${endpoint}"));
+        assert!(config.completion_template.contains("${completion}"));
         assert_eq!(config.completion_preview_chars, 4);
         assert_eq!(config.bindings, ShellBindings::default());
         assert_eq!(config.dock_order, DockOrder::default());

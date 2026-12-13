@@ -10,7 +10,7 @@ use halbarad_renderer::{
 };
 
 use crate::chrome::{blank_leader, completion_line};
-use crate::config::{ShellConfig, expand_binding, expand_template};
+use crate::config::{ShellConfig, expand_template};
 use crate::stream::StreamBuffer;
 
 use super::InputState;
@@ -84,16 +84,27 @@ impl DisplayState {
 }
 
 impl DisplayState {
-    fn expand(&self, template: &str, endpoint: &str, input: &InputState) -> String {
-        expand_template(
-            template,
-            &[
-                ("endpoint", endpoint),
-                ("app_status", self.status.as_str()),
-                ("mode", input.mode()),
-                ("prompt", input.prompt_text()),
-            ],
-        )
+    fn expand(
+        &self,
+        template: &str,
+        endpoint: &str,
+        input: &InputState,
+        shell_vars: &BTreeMap<String, String>,
+        extra: &[(&str, &str)],
+    ) -> String {
+        let mut variables = vec![
+            ("endpoint", endpoint),
+            ("app_status", self.status.as_str()),
+            ("mode", input.mode()),
+            ("prompt", input.prompt_text()),
+        ];
+        variables.extend(extra.iter().copied());
+        variables.extend(
+            shell_vars
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        expand_template(template, &variables)
     }
 
     fn binding_text(
@@ -106,18 +117,7 @@ impl DisplayState {
         if template.is_empty() {
             return None;
         }
-        let mut variables = vec![
-            ("endpoint", endpoint),
-            ("app_status", self.status.as_str()),
-            ("mode", input.mode()),
-            ("prompt", input.prompt_text()),
-        ];
-        variables.extend(
-            shell_vars
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        Some(expand_binding(template, &variables))
+        Some(self.expand(template, endpoint, input, shell_vars, &[]))
     }
 
     pub(super) fn transcript_leader(
@@ -125,8 +125,9 @@ impl DisplayState {
         endpoint: &str,
         input: &InputState,
         config: &ShellConfig,
+        shell_vars: &BTreeMap<String, String>,
     ) -> String {
-        self.expand(&config.input_leader, endpoint, input)
+        self.expand(&config.input_leader, endpoint, input, shell_vars, &[])
     }
 
     fn input_leader_text(
@@ -134,6 +135,7 @@ impl DisplayState {
         endpoint: &str,
         input: &InputState,
         config: &ShellConfig,
+        shell_vars: &BTreeMap<String, String>,
     ) -> String {
         let activity = if self.ready {
             None
@@ -146,7 +148,7 @@ impl DisplayState {
         format!(
             "{}{}",
             activity.unwrap_or(" "),
-            self.expand(&config.input_leader, endpoint, input)
+            self.expand(&config.input_leader, endpoint, input, shell_vars, &[])
         )
     }
 
@@ -155,8 +157,9 @@ impl DisplayState {
         endpoint: &str,
         input: &InputState,
         config: &ShellConfig,
+        shell_vars: &BTreeMap<String, String>,
     ) -> String {
-        self.expand(&config.banner, endpoint, input)
+        self.expand(&config.banner, endpoint, input, shell_vars, &[])
     }
 
     pub(super) fn compose(
@@ -169,9 +172,12 @@ impl DisplayState {
         let size = self.renderer.size();
         let width = size.cols as usize;
         let leader = if input.secret {
-            format!(" {}", self.expand(&config.secret_leader, endpoint, input))
+            format!(
+                " {}",
+                self.expand(&config.secret_leader, endpoint, input, shell_vars, &[])
+            )
         } else {
-            self.input_leader_text(endpoint, input, config)
+            self.input_leader_text(endpoint, input, config, shell_vars)
         };
         let composer = if input.character_mode {
             ComposerView {
@@ -187,14 +193,22 @@ impl DisplayState {
             .completion
             .as_ref()
             .map(completion_line)
-            .map(|line| expand_template(&config.completion_template, &[("completion", &line)]))
+            .map(|line| {
+                self.expand(
+                    &config.completion_template,
+                    endpoint,
+                    input,
+                    shell_vars,
+                    &[("completion", &line)],
+                )
+            })
             .filter(|line| !line.is_empty());
         let status = self
             .binding_text(&config.bindings.status_right, endpoint, input, shell_vars)
             .unwrap_or_default();
         let top = &config.chrome.top;
-        let top_center = self.expand(&top.center, endpoint, input);
-        let mut top_right = self.expand(&top.right, endpoint, input);
+        let top_center = self.expand(&top.center, endpoint, input, shell_vars, &[]);
+        let mut top_right = self.expand(&top.right, endpoint, input, shell_vars, &[]);
         if let Some(completion) = completion.as_deref() {
             if !top_right.is_empty() {
                 top_right.push(' ');
@@ -203,7 +217,7 @@ impl DisplayState {
         }
         let top = RuleChrome {
             fill: top.fill.clone(),
-            left: self.expand(&top.left, endpoint, input),
+            left: self.expand(&top.left, endpoint, input, shell_vars, &[]),
             center: top_center,
             right: top_right,
             style: top.style.clone(),
@@ -213,9 +227,9 @@ impl DisplayState {
             .unwrap_or_default();
         let bottom = config.chrome.bottom.as_ref().map(|bottom| RuleChrome {
             fill: bottom.fill.clone(),
-            left: self.expand(&bottom.left, endpoint, input),
-            center: self.expand(&bottom.center, endpoint, input),
-            right: self.expand(&bottom.right, endpoint, input),
+            left: self.expand(&bottom.left, endpoint, input, shell_vars, &[]),
+            center: self.expand(&bottom.center, endpoint, input, shell_vars, &[]),
+            right: self.expand(&bottom.right, endpoint, input, shell_vars, &[]),
             style: bottom.style.clone(),
         });
         let chrome = DockChrome {

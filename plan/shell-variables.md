@@ -144,10 +144,9 @@ top_left = "${target}"
 
 Expansion rules:
 
+- All shell templates use `${name}`.
 - `${name}` expands once.
 - Missing `${name}` variables expand to an empty string.
-- Legacy `{name}` templates keep their previous behavior: unknown names remain
-  literal.
 - Built-in variables are read-only and take precedence over script globals
   with the same name.
 - No recursive expansion.
