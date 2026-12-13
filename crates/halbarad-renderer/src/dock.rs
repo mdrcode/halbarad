@@ -123,9 +123,10 @@ pub struct DockContent<'a> {
     pub order: &'a DockOrder,
     /// Whether Status2 owns a row even when its text is empty.
     pub reserve_status2: bool,
-    pub status2: &'a str,
-    pub status_left: &'a str,
-    pub status: &'a str,
+    pub status1_left: &'a str,
+    pub status1_right: &'a str,
+    pub status2_left: &'a str,
+    pub status2_right: &'a str,
     pub character_mode: bool,
     pub chrome: DockChrome,
 }
@@ -199,11 +200,19 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
                 }
             }
             DockSlot::Status1 => {
-                lines.push(status_line(width, content.status_left, content.status));
+                lines.push(status_line(
+                    width,
+                    content.status1_left,
+                    content.status1_right,
+                ));
             }
             DockSlot::Status2 => {
                 if content.reserve_status2 {
-                    lines.push(right_align(content.status2, width));
+                    lines.push(status_line(
+                        width,
+                        content.status2_left,
+                        content.status2_right,
+                    ));
                 }
             }
         }
@@ -345,10 +354,11 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "",
+                status1_left: "",
                 reserve_status2: false,
-                status2: "",
-                status: "ready",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: chrome("server>"),
             },
@@ -376,10 +386,11 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "",
+                status1_left: "",
                 reserve_status2: false,
-                status2: "",
-                status: "ready",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: DockChrome {
                     top: RuleChrome {
@@ -398,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn status_left_and_right_share_a_row() {
+    fn status1_left_and_right_share_a_row() {
         let view = render_dock(
             20,
             6,
@@ -407,15 +418,38 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "HP 71/100",
+                status1_left: "HP 71/100",
                 reserve_status2: false,
-                status2: "",
-                status: "connected",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "connected",
                 character_mode: false,
                 chrome: chrome(""),
             },
         );
         assert_eq!(view.lines.last().unwrap(), "HP 71/100  connected");
+    }
+
+    #[test]
+    fn status2_left_and_right_share_a_row() {
+        let view = render_dock(
+            20,
+            7,
+            DockContent {
+                stream_partial: "",
+                help: &mut HelpPane::new(Vec::new()),
+                composer: composer(),
+                order: &DockOrder::default(),
+                status1_left: "poison",
+                reserve_status2: true,
+                status2_left: "left",
+                status2_right: "right",
+                status1_right: "ready",
+                character_mode: false,
+                chrome: chrome(""),
+            },
+        );
+        assert_eq!(view.lines.last().unwrap(), "left           right");
     }
 
     #[test]
@@ -435,10 +469,11 @@ mod tests {
                     DockSlot::Status2,
                 ])
                 .unwrap(),
-                status_left: "poison",
+                status1_left: "poison",
                 reserve_status2: true,
-                status2: "room: Guard",
-                status: "ready",
+                status2_left: "",
+                status2_right: "room: Guard",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: DockChrome {
                     blank_before: false,
@@ -478,9 +513,10 @@ mod tests {
                 composer: composer(),
                 order: &DockOrder::default(),
                 reserve_status2: false,
-                status2: "room: Guard",
-                status_left: "poison",
-                status: "ready",
+                status2_left: "",
+                status2_right: "room: Guard",
+                status1_left: "poison",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: chrome(""),
             },
@@ -498,10 +534,11 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "poison",
+                status1_left: "poison",
                 reserve_status2: true,
-                status2: "",
-                status: "ready",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: chrome(""),
             },
@@ -520,10 +557,11 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "poison",
+                status1_left: "poison",
                 reserve_status2: true,
-                status2: "room: Guard",
-                status: "ready",
+                status2_left: "",
+                status2_right: "room: Guard",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: chrome(""),
             },
@@ -546,10 +584,11 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "",
+                status1_left: "",
                 reserve_status2: false,
-                status2: "",
-                status: "ready",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: DockChrome {
                     blank_before: false,
@@ -582,10 +621,11 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "",
+                status1_left: "",
                 reserve_status2: false,
-                status2: "",
-                status: "ready",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: DockChrome {
                     blank_before: false,
@@ -617,10 +657,11 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "",
+                status1_left: "",
                 reserve_status2: false,
-                status2: "",
-                status: "ready",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: DockChrome {
                     blank_before: false,
@@ -651,10 +692,11 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status_left: "",
+                status1_left: "",
                 reserve_status2: false,
-                status2: "",
-                status: "ready",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "ready",
                 character_mode: false,
                 chrome: chrome("a very long prompt"),
             },
@@ -676,10 +718,11 @@ mod tests {
                     cursor: LiveCursor { row: 0, col: 0 },
                 },
                 order: &DockOrder::default(),
-                status_left: "",
+                status1_left: "",
                 reserve_status2: false,
-                status2: "",
-                status: "ready",
+                status2_left: "",
+                status2_right: "",
+                status1_right: "ready",
                 character_mode: true,
                 chrome: chrome("server>"),
             },

@@ -203,8 +203,8 @@ impl DisplayState {
                 )
             })
             .filter(|line| !line.is_empty());
-        let status = self
-            .binding_text(&config.bindings.status_right, endpoint, input, shell_vars)
+        let status1_right = self
+            .binding_text(&config.bindings.status1_right, endpoint, input, shell_vars)
             .unwrap_or_default();
         let top = &config.chrome.top;
         let top_center = self.expand(&top.center, endpoint, input, shell_vars, &[]);
@@ -222,8 +222,8 @@ impl DisplayState {
             right: top_right,
             style: top.style.clone(),
         };
-        let status_left = self
-            .binding_text(&config.bindings.status_left, endpoint, input, shell_vars)
+        let status1_left = self
+            .binding_text(&config.bindings.status1_left, endpoint, input, shell_vars)
             .unwrap_or_default();
         let bottom = config.chrome.bottom.as_ref().map(|bottom| RuleChrome {
             fill: bottom.fill.clone(),
@@ -237,8 +237,11 @@ impl DisplayState {
             top,
             bottom,
         };
-        let status2 = self
-            .binding_text(&config.bindings.status2, endpoint, input, shell_vars)
+        let status2_left = self
+            .binding_text(&config.bindings.status2_left, endpoint, input, shell_vars)
+            .unwrap_or_default();
+        let status2_right = self
+            .binding_text(&config.bindings.status2_right, endpoint, input, shell_vars)
             .unwrap_or_default();
         render_dock(
             width,
@@ -249,9 +252,10 @@ impl DisplayState {
                 composer,
                 order: &config.dock_order,
                 reserve_status2: true,
-                status2: &status2,
-                status_left: &status_left,
-                status: &status,
+                status1_left: &status1_left,
+                status1_right: &status1_right,
+                status2_left: &status2_left,
+                status2_right: &status2_right,
                 character_mode: input.character_mode,
                 chrome,
             },

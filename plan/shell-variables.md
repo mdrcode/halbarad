@@ -18,7 +18,7 @@ rendering, template expansion, and a lazy global snapshot only.
 GMCP / MUD facts
   -> Lua provider script
   -> Lua globals             char_status, room_chars, target
-  -> user shell bindings      status_left = "${char_status}"
+  -> user shell bindings      status1_left = "${char_status}"
   -> shell surfaces           dock, title, prompt, banner, ...
 ```
 
@@ -51,8 +51,8 @@ title, or somewhere else.
 - **Shell variable:** a named Lua global, read by name.
 - **Binding:** a shell-config template that places variables into a surface.
 - **Provider:** a Lua script that assigns globals.
-- **Surface:** a generic shell location such as `title`, `status_left`,
-  `status_right`, or `status2`.
+- **Surface:** a generic shell location such as `title`, `status1_left`,
+  `status1_right`, `status2_left`, or `status2_right`.
 - **Built-in variable:** a read-only value supplied by Rust, such as
   `endpoint`, `app_status`, `mode`, or `prompt`.
 
@@ -92,9 +92,10 @@ Initial surface set:
 ```toml
 [shell.bindings]
 title = "${title}"
-status_left = "${char_status}"
-status_right = "${app_status}"
-status2 = "${room_chars}"
+status1_left = "${char_status}"
+status1_right = "${app_status}"
+status2_left = ""
+status2_right = "${room_chars}"
 ```
 
 `mume_dev/mume.toml` enables these bindings and auto-loads the provider:
@@ -159,9 +160,10 @@ Expansion rules:
 ```rust
 pub struct ShellBindings {
     pub title: String,
-    pub status_left: String,
-    pub status_right: String,
-    pub status2: String,
+    pub status1_left: String,
+    pub status1_right: String,
+    pub status2_left: String,
+    pub status2_right: String,
 }
 
 // app layer
@@ -229,9 +231,10 @@ Initial surfaces:
 | Surface | Current use |
 | --- | --- |
 | `title` | terminal/window title |
-| `status_left` | left side of the status row |
-| `status_right` | right side of the status row |
-| `status2` | secondary status row |
+| `status1_left` | left side of the primary status row |
+| `status1_right` | right side of the primary status row |
+| `status2_left` | left side of the secondary status row |
+| `status2_right` | right side of the secondary status row |
 
 The existing `DockOrder` and `render_dock` stay generic. No new dock slots are
 required for the first slice.

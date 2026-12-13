@@ -100,14 +100,14 @@ mod tests {
 
                 [shell.bindings]
                 title = "${title}"
-                status_left = "${char_status}"
+                status1_left = "${char_status}"
             "#,
         )
         .unwrap();
         assert_eq!(document.endpoint.as_deref(), Some("localhost:4242"));
         assert_eq!(document.scripts, [PathBuf::from("scripts/shell_vars.luau")]);
         assert_eq!(document.shell.bindings.title, "${title}");
-        assert_eq!(document.shell.bindings.status_left, "${char_status}");
+        assert_eq!(document.shell.bindings.status1_left, "${char_status}");
     }
 
     #[test]
@@ -168,15 +168,27 @@ mod tests {
                 root.join("mume_dev/scripts/shell_vars.luau"),
             ]
         );
-        assert!(document.shell.bindings.status_left.starts_with("\u{1b}[2m"));
         assert!(
             document
                 .shell
                 .bindings
-                .status_left
+                .status1_left
+                .starts_with("\u{1b}[2m")
+        );
+        assert!(
+            document
+                .shell
+                .bindings
+                .status1_left
                 .contains("${char_status}")
         );
-        assert!(document.shell.bindings.status2.contains("${room_chars}"));
+        assert!(
+            document
+                .shell
+                .bindings
+                .status2_right
+                .contains("${room_chars}")
+        );
     }
 
     #[test]

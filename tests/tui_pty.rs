@@ -316,9 +316,9 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         r#"
             [shell.bindings]
             title = "${title}"
-            status_left = "${char_status}"
-            status_right = "${app_status}"
-            status2 = "${room_chars}"
+            status1_left = "${char_status}"
+            status1_right = "${app_status}"
+            status2_right = "${room_chars}"
         "#,
     )
     .unwrap();
@@ -963,9 +963,9 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
         r#"
             [shell.bindings]
             title = "T:${title}:${endpoint}"
-            status_left = "VAR:${char_status}"
-            status_right = "${app_status}"
-            status2 = "${room_chars}"
+            status1_left = "VAR:${char_status}"
+            status1_right = "${app_status}"
+            status2_right = "${room_chars}"
         "#,
     )
     .unwrap();
@@ -1085,9 +1085,9 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
         r#"
             [shell.bindings]
             title = "T:${title}:${endpoint}"
-            status_left = "VAR:${char_status}"
-            status_right = "${app_status}"
-            status2 = "${room_chars}"
+            status1_left = "VAR:${char_status}"
+            status1_right = "${app_status}"
+            status2_right = "${room_chars}"
         "#,
     )
     .unwrap();
@@ -1145,8 +1145,8 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
 
             [shell.bindings]
             title = "T:${title}"
-            status_left = "VAR:${char_status}"
-            status2 = "${room_chars}"
+            status1_left = "VAR:${char_status}"
+            status2_right = "${room_chars}"
         "#,
     )
     .unwrap();

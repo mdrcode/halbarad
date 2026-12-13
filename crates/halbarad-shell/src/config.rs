@@ -20,18 +20,20 @@ pub(crate) const DISCONNECT_COMMAND: &str = "/disconnect";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellBindings {
     pub title: String,
-    pub status_left: String,
-    pub status_right: String,
-    pub status2: String,
+    pub status1_left: String,
+    pub status1_right: String,
+    pub status2_left: String,
+    pub status2_right: String,
 }
 
 impl Default for ShellBindings {
     fn default() -> Self {
         Self {
             title: String::new(),
-            status_left: String::new(),
-            status_right: "\x1b[2m${app_status}\x1b[0m".to_owned(),
-            status2: String::new(),
+            status1_left: String::new(),
+            status1_right: "\x1b[2m${app_status}\x1b[0m".to_owned(),
+            status2_left: String::new(),
+            status2_right: String::new(),
         }
     }
 }
@@ -56,9 +58,10 @@ impl ShellBindings {
         };
         Ok(Self {
             title: field("title"),
-            status_left: field("status_left"),
-            status_right: field("status_right"),
-            status2: field("status2"),
+            status1_left: field("status1_left"),
+            status1_right: field("status1_right"),
+            status2_left: field("status2_left"),
+            status2_right: field("status2_right"),
         })
     }
 
@@ -66,9 +69,10 @@ impl ShellBindings {
         let mut names = Vec::new();
         for template in [
             &self.title,
-            &self.status_left,
-            &self.status_right,
-            &self.status2,
+            &self.status1_left,
+            &self.status1_right,
+            &self.status2_left,
+            &self.status2_right,
         ] {
             let mut rest = template.as_str();
             while let Some((_, name, next)) = next_binding(rest) {
@@ -355,9 +359,10 @@ mod tests {
     fn bindings_collect_unique_variable_names() {
         let bindings = ShellBindings {
             title: "${title} ${title}".to_owned(),
-            status_left: "${char_status} ${target}".to_owned(),
-            status_right: "${app_status}".to_owned(),
-            status2: "${char_status}".to_owned(),
+            status1_left: "${char_status} ${target}".to_owned(),
+            status1_right: "${app_status}".to_owned(),
+            status2_left: String::new(),
+            status2_right: "${char_status}".to_owned(),
         };
         assert_eq!(
             bindings.variable_names(),
@@ -382,14 +387,15 @@ mod tests {
 
                 [shell.bindings]
                 title = "${title}"
-                status_left = "${char_status}"
-                status2 = "${room_chars}"
+                status1_left = "${char_status}"
+                status2_right = "${room_chars}"
             "#,
         );
         assert_eq!(bindings.title, "${title}");
-        assert_eq!(bindings.status_left, "${char_status}");
-        assert_eq!(bindings.status_right, "");
-        assert_eq!(bindings.status2, "${room_chars}");
+        assert_eq!(bindings.status1_left, "${char_status}");
+        assert_eq!(bindings.status1_right, "");
+        assert_eq!(bindings.status2_left, "");
+        assert_eq!(bindings.status2_right, "${room_chars}");
     }
 
     #[test]
@@ -401,7 +407,7 @@ mod tests {
     #[test]
     fn default_config_has_templates_without_help_overrides() {
         let config = ShellConfig::default();
-        assert!(config.bindings.status_right.contains("${app_status}"));
+        assert!(config.bindings.status1_right.contains("${app_status}"));
         assert!(config.banner.contains("${endpoint}"));
         assert!(config.completion_template.contains("${completion}"));
         assert_eq!(config.completion_preview_chars, 4);
