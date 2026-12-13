@@ -1179,8 +1179,19 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
+    let config_notice = format!("Loaded: {}", config.display());
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains(&config_notice))?;
     terminal.wait_until(|screen| screen.contains("Loaded: vars.luau [auto]"))?;
+    let text = terminal.screen().full_text();
+    let config_at = text.find(&config_notice).expect("config notice");
+    let script_at = text
+        .find("Loaded: vars.luau [auto]")
+        .expect("script notice");
+    assert!(
+        config_at < script_at,
+        "config notice should precede script notices"
+    );
     terminal.wait_until(|screen| screen.contains("auto script loaded"))?;
     terminal.wait_until(|screen| screen.contains("VAR:auto"))?;
     terminal.wait_until(|screen| screen.contains("auto room"))?;
@@ -1199,6 +1210,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     .unwrap();
     terminal.send_str(&format!("/config {}", config.display()))?;
     terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.full_text().matches(&config_notice).count() >= 2)?;
     terminal.wait_until(|screen| screen.contains("Reloaded: vars.luau [reloaded]"))?;
     terminal.wait_until(|screen| screen.contains("auto script reloaded"))?;
     terminal.wait_until(|screen| screen.contains("VAR:reloaded"))?;

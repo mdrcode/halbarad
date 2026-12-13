@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Config loads now print `Loaded: <path>` at startup and on `/config`.
+
 ### Changed
 
 - Combat-start detection now only sends a notification; it no longer echoes

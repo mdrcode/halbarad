@@ -68,6 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         scripts,
         script_root,
         gmcp_packages,
+        config_path.map(std::path::PathBuf::from),
     )
 }
 

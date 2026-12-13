@@ -28,6 +28,7 @@ struct SupervisorConfig {
     scripts: Vec<PathBuf>,
     script_root: Option<PathBuf>,
     gmcp_packages: Option<Vec<String>>,
+    config_path: Option<PathBuf>,
 }
 
 impl AppConnection {
@@ -232,6 +233,9 @@ fn run_supervisor(
     engine.set_script_root(config.script_root.clone());
 
     let mut pending_notices = Vec::new();
+    if let Some(path) = &config.config_path {
+        pending_notices.push(format!("Loaded: {}", path.display()));
+    }
     load_config_scripts(
         runtime,
         &mut engine,
@@ -266,6 +270,8 @@ fn run_supervisor(
                     config.script_root = path.parent().map(|parent| parent.to_path_buf());
                     config.gmcp_packages = document.gmcp_packages;
                     engine.set_script_root(config.script_root.clone());
+                    pending_notices.push(format!("Loaded: {}", path.display()));
+                    config.config_path = Some(path);
 
                     // A connected session keeps its transport. A disconnected
                     // session may reconnect from the config document.
@@ -402,6 +408,7 @@ pub(crate) fn run(
     scripts: Vec<PathBuf>,
     script_root: Option<PathBuf>,
     gmcp_packages: Option<Vec<String>>,
+    config_path: Option<PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
     match endpoint {
         // The in-memory transport is startup-only; no runtime endpoint selects it.
@@ -415,6 +422,7 @@ pub(crate) fn run(
                 scripts,
                 script_root,
                 gmcp_packages,
+                config_path: config_path.clone(),
             },
             None,
         ),
@@ -448,6 +456,7 @@ pub(crate) fn run(
                     scripts,
                     script_root,
                     gmcp_packages,
+                    config_path: config_path.clone(),
                 },
                 emitter,
             );
