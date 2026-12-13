@@ -294,6 +294,18 @@ mod tests {
     }
 
     #[test]
+    fn mume_target_script_loads_and_sets_target() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../mume_dev/scripts/target.luau"
+        );
+        engine.load_script(path).unwrap();
+        let actions = engine.apply(EngineEvent::Input("t goblin".to_owned()));
+        assert!(actions.contains(&ShellAction::Print("🎯 Target set: goblin".to_owned())));
+    }
+
+    #[test]
     fn script_actions_are_appended_to_engine_actions() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         engine
