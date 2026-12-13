@@ -316,9 +316,8 @@ and manual native-terminal checks as documented in
 `runbook/headless-harness.md` and `runbook/compatibility-matrix.md`; native iTerm2,
 Terminal.app, tmux/screen, and ConPTY cells remain manual.
 
-Next implementation work lives in `plan/backlog.md`. Current immediate items:
+Next implementation work lives in `plan/backlog.md`. Current open items:
 
-- B-007 stateful engine; room/chat/game semantics still open.
 - B-006 extension layers.
 - Native compatibility runs tracked in `runbook/compatibility-matrix.md`.
 

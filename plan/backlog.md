@@ -95,7 +95,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
 | B-024 | Renderer dock/view abstraction | done | P2 | — | `halbarad_renderer::DockContent` / `render_dock` own stream, help, content rows, composer, wrapping, row reservation, and cursor placement; `DockLayout` holds four `ContentRow`s with `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`; `DockOrder` controls the ordered Content1/Input/Content2/Content3/Content4 slots. |
 | B-025 | Extract `halbarad-shell` crate | done | P2 | B-024 | `TerminalShell`, shell state, prompt tracking, input loop, and terminal wiring now live in `crates/halbarad-shell`; app injects `ShellConfig` for dock rows, input leaders, banner, and help templates. |
-| B-007 | Real MUD engine and action policy | active | P0 | — | Stateful `SessionEngine` owns readiness, ECHO/SGA, password prompts, GMCP/MSDP/MSSP, and local input/submit policy; room/chat/game semantics remain. |
+| B-007 | Real MUD engine and action policy | queued | P0 | — | Stateful `SessionEngine` owns readiness, ECHO/SGA, password prompts, GMCP/MSDP/MSSP, and local input/submit policy; room/chat/game semantics remain. |
 | B-008 | Multiline composer and selection | done | P2 | — | Line-based editing, newline paste, shift-arrow selection, selection-aware editing and rendering. |
 | B-009 | OSC 8 hyperlinks | done | P2 | — | Links pass through wrapping and history; Markdown styling split to B-020. |
 | B-020 | Markdown styling | deferred | P2 | B-009 | Tracked; semantic spans and markdown rendering are not implemented. |
@@ -126,8 +126,7 @@ Before the next release, run **MR-10**. The remaining MR items are follow-ups.
 
 1. B-077 Linux D-Bus notification fallback.
 2. B-048 app storage inventory and platform paths.
-3. B-007 engine continuation.
-4. B-039 reverse history search.
-5. B-006 extension layers when needed.
-6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+3. B-039 reverse history search.
+4. B-006 extension layers when needed.
+5. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.
