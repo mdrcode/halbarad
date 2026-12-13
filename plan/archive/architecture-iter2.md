@@ -4,7 +4,7 @@
 **Baseline:** `c8a1bdf`  
 **Last updated:** 2026-12-08  
 **Related:** `plan/seams.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
-`plan/gmcp-dock.md`
+`plan/archive/gmcp-dock.md`
 
 ## Verdict
 

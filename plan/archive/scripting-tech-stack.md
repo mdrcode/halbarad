@@ -1,11 +1,11 @@
 # Scripting Tech Stack: Runtime, Binding, Sandbox, and Regex Audit
 
-**Status:** research draft; Luau-only, Rust-regex-only v1 proposed; portability
-tests deferred
-**Last updated:** 2026-12-11
+**Status:** archived research; Luau-only, Rust-regex-only v1 adopted in
+`plan/scripting-design-v1.md`; portability tests deferred
+**Last updated:** 2026-12-12
 **Priority:** P0 performance and power; P1 mechanical/AI-assisted portability
-**Related:** `plan/scripting-ecosystem-compat.md`, `plan/seams.md`,
-`plan/backlog.md` B-007/B-038
+**Related:** `plan/scripting-design-v1.md`, `plan/scripting-ecosystem-compat.md`,
+`plan/seams.md`, `plan/backlog.md` B-007/B-038
 
 ## Purpose
 

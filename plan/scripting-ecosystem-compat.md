@@ -5,7 +5,7 @@ porting, package management, and portability tests deferred
 **Last updated:** 2026-12-11
 **Priority:** P0 language performance and power; P1 mechanical/AI-assisted
 portability
-**Related:** `plan/scripting-tech-stack.md`, `plan/seams.md`,
+**Related:** `plan/archive/scripting-tech-stack.md`, `plan/seams.md`,
 `plan/backlog.md` B-007/B-038, `crates/halbarad-engine`,
 `crates/halbarad-shell`, `crates/halbarad-renderer`
 

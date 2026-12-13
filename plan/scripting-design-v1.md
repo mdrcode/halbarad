@@ -4,7 +4,7 @@
 **Last updated:** 2026-12-11
 **Implementation:** `crates/halbarad-script` (initial slice)
 **Related:** `plan/scripting-ecosystem-compat.md`,
-`plan/scripting-tech-stack.md`, `plan/scripting-semantics-research.md`,
+`plan/archive/scripting-tech-stack.md`, `plan/scripting-semantics-research.md`,
 `plan/scripting-lifecycle.md`, `plan/shell-tick.md`, `plan/seams.md`,
 `plan/backlog.md` B-058/B-059/B-060/B-061/B-064/B-065
 

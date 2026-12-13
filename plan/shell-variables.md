@@ -1,9 +1,8 @@
 # Shell Variables
 
-**Status:** core complete; Lua provider and bindings landed; profile auto-load
-remains
+**Status:** core complete; Lua provider, bindings, and dock content rows landed
 **Last updated:** 2026-12-12
-**Related:** `plan/gmcp-dock.md`, `plan/scripting-lifecycle.md`,
+**Related:** `plan/archive/gmcp-dock.md`, `plan/scripting-lifecycle.md`,
 `plan/backlog.md` B-069
 
 ## Goal
@@ -18,8 +17,8 @@ rendering, template expansion, and a lazy global snapshot only.
 GMCP / MUD facts
   -> Lua provider script
   -> Lua globals             mume_char_status, mume_room_chars, target
-  -> user shell bindings      status1_left = "${mume_char_status}"
-  -> shell surfaces           dock, title, prompt, banner, ...
+  -> user shell templates     content3.left = "${mume_char_status}"
+  -> shell surfaces           dock content rows, input, title, banner, ...
 ```
 
 A script should not need to know whether `mume_char_status` appears in the dock,
@@ -31,8 +30,9 @@ title, or somewhere else.
 - `ConfigDocument` (app layer) parses the TOML document; the shell only returns
   control outcomes. The app supervisor owns the connection, engine, and shell
   lifecycle, so `/config` can replace shell config without killing the session.
-  Today `endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.chrome]`,
-  `[shell.keys]`, and `[shell.bindings]` are understood.
+  Today `endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.dock]`,
+  `[shell.keys]`, and `[shell.bindings]` are understood. `[shell.dock]` owns
+  `content1` through `content4` and the `input` row.
 - Config `scripts = [...]` paths load on startup and reload on `/config`,
   resolved relative to the config file. Failed reloads keep the old script.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
@@ -48,7 +48,8 @@ title, or somewhere else.
   `mume_char_critical`. It requires `room_chars.luau` to be loaded first.
 - `mume_char_critical` is a space-separated condition list: `snared`, `bashed`,
   `blind`, `slept`, `wound`, `poison`, `hunger`, `thirst`. Health and position
-  are handled separately. Empty means no urgent condition.
+  are handled separately. Empty means no urgent condition. The MUME profile
+  renders it in `content1.right` ahead of `${completion}`.
 - `mume_dev/scripts/target.luau` publishes `mume_target_status` as
   `target: <name>`, or `target:` when empty.
 - Typed GMCP dock formatting was removed. Empty bindings hide their surface;
@@ -61,10 +62,10 @@ title, or somewhere else.
 - **Shell variable:** a named Lua global, read by name.
 - **Binding:** a shell-config template that places variables into a surface.
 - **Provider:** a Lua script that assigns globals.
-- **Surface:** a generic shell location such as `title`, `status1_left`,
-  `status1_right`, `status2_left`, or `status2_right`.
+- **Surface:** a generic shell location such as `title`, a dock row slot
+  (`content1.left`, `content3.right`), or an input leader.
 - **Built-in variable:** a read-only value supplied by Rust, such as
-  `endpoint`, `app_status`, `mode`, or `prompt`.
+  `endpoint`, `app_status`, `mode`, `prompt`, or `completion`.
 
 `dock` remains a layout/render concept. It is one consumer of shell bindings,
 not the name of the data layer.
@@ -83,7 +84,7 @@ There is no `shell.set` API and no host-owned variable map.
 
 Rules:
 
-- Bindings reference globals by name.
+- Shell templates reference globals by name.
 - Only referenced names are read.
 - Missing or unrenderable values expand to empty.
 - Values are display text. The shell sanitizes control sequences.
@@ -93,22 +94,45 @@ Rules:
 - The MUME provider namespaces its globals, e.g. `mume_char_status` and
   `mume_room_chars`. Flat names remain valid for other scripts.
 
-## Shell bindings
+## Shell dock and bindings
 
-Bindings live in user shell configuration, not in provider scripts.
+Templates live in user shell configuration, not in provider scripts. Dock
+content rows use `[shell.dock.content1]` through `[shell.dock.content4]`; the
+input row uses `[shell.dock.input]`. `[shell.bindings]` remains for non-dock
+surfaces such as the terminal title.
 
 Initial surface set:
 
 ```toml
+[shell.dock]
+order = ["content1", "input", "content2", "content3", "content4"]
+
+[shell.dock.content1]
+base_style = "\u001b[2m"
+left = "\u001b[0m${prompt}\u001b[0m"
+right = "${mume_char_critical} ${completion}"
+
+[shell.dock.content2]
+fill = "─"
+base_style = "\u001b[2m"
+
+[shell.dock.content3]
+left = "${mume_target_status}"
+right = "${mume_char_status}"
+
+[shell.dock.content4]
+right = "${mume_room_chars}"
+
+[shell.dock.input]
+leader = "\u001b[36m❯\u001b[0m "
+
 [shell.bindings]
 title = "${mume_app_title}"
-status1_left = "${mume_char_status}"
-status1_right = "${app_status}"
-status2_left = ""
-status2_right = "${mume_room_chars}"
 ```
 
-`mume_dev/mume.toml` enables these bindings and auto-loads the provider:
+`base_style` is an ANSI SGR prefix applied to the whole content row. Individual
+slots carry their own ANSI and must cancel the base style when they need to.
+`mume_dev/mume.toml` enables these templates and auto-loads the provider:
 
 ```toml
 scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau"]
@@ -134,7 +158,7 @@ Shell config loads at runtime:
 ```
 
 The whole TOML document is parsed; unknown sections and keys are ignored. Today
-`endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.chrome]`, `[shell.keys]`, and
+`endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.dock]`, `[shell.keys]`, and
 `[shell.bindings]` are understood. `/config` asks the app to reload; the app
 parses the document and re-creates the shell with the new configuration, leaving
 the connection and engine alive. A connected session ignores
@@ -145,13 +169,9 @@ A successful load replaces known config; absent known sections reset to their
 defaults. The new shell recomputes referenced names, clears the snapshot, and
 the next tick pulls values. `mume_dev/mume.toml` is a starter file.
 
-Future surfaces can include:
-
-```toml
-prompt = "${prompt}"
-banner = "${banner}"
-top_left = "${target}"
-```
+Additional surfaces can use the existing content-row slots or add a new row in
+the renderer/config layer. Provider scripts do not need to know which slot a
+global is bound to.
 
 Expansion rules:
 
@@ -170,10 +190,26 @@ Expansion rules:
 ```rust
 pub struct ShellBindings {
     pub title: String,
-    pub status1_left: String,
-    pub status1_right: String,
-    pub status2_left: String,
-    pub status2_right: String,
+}
+
+pub struct InputRow {
+    pub leader: String,
+    pub secret_leader: String,
+    pub busy_leader: Vec<String>,
+}
+
+pub struct ContentRow {
+    pub fill: String,
+    pub base_style: String,
+    pub left: String,
+    pub center: String,
+    pub right: String,
+    pub hide_if_empty: bool,
+}
+
+pub struct DockLayout {
+    pub blank_before: bool,
+    pub rows: [ContentRow; 4],
 }
 
 // app layer
@@ -196,8 +232,8 @@ pub trait MudEngine {
 current sanitized snapshot. `DisplayState` receives the snapshot by reference
 while composing; it does not own subscription state. `ScriptedEngine`
 implements `shell_vars` by reading `Lua::globals()` and looking up only those
-names. If no bindings reference variables, the shell does not call into Lua at
-all. Non-string, non-number, and non-boolean globals are ignored.
+names. If no shell template references variables, the shell does not call into
+Lua at all. Non-string, non-number, and non-boolean globals are ignored.
 
 ## Render invalidation
 
@@ -207,7 +243,7 @@ tick:
 
 ```text
 tick
-  -> if bindings reference names:
+  -> if shell templates reference names:
        next = engine.shell_vars(names)
        if next != state.shell_vars:
            state.shell_vars = next
@@ -219,20 +255,20 @@ This keeps rendering event-driven from the user's perspective while making
 global changes visible within one tick. Implemented by `ShellVars::poll`, called
 from `ShellState` and the tick branch of `run_loop`.
 
-If no bindings reference variables, no Lua call and no comparison occur.
+If no shell template references variables, no Lua call and no comparison occur.
 
 ## Refresh cadence
 
 Shell variables are tick-driven, like script timers. See
 [shell tick](shell-tick.md) for the 25 ms decision:
 
-- Bindings refresh at most once per shell tick (25 ms nominal).
-- There is no sub-tick binding refresh guarantee.
+- Shell variables refresh at most once per shell tick (25 ms nominal).
+- There is no sub-tick variable refresh guarantee.
 - Timer callbacks run before the variable snapshot on that tick, so a timer's
   global changes are visible in the same tick.
 - A global changed by a server-event callback is visible on the next tick,
   unless some other action marks the shell dirty sooner.
-- If no bindings reference variables, no Lua access occurs.
+- If no shell template references variables, no Lua access occurs.
 
 ## Surfaces
 
@@ -241,13 +277,18 @@ Initial surfaces:
 | Surface | Current use |
 | --- | --- |
 | `title` | terminal/window title |
-| `status1_left` | left side of the primary status row |
-| `status1_right` | right side of the primary status row |
-| `status2_left` | left side of the secondary status row |
-| `status2_right` | right side of the secondary status row |
+| `content1.left` | live server prompt |
+| `content1.right` | critical status and completion preview |
+| `content2.fill` | horizontal rule |
+| `content3.left` | target status |
+| `content3.right` | character status |
+| `content4.right` | room occupants |
+| `input.leader` | idle input leader |
 
-The existing `DockOrder` and `render_dock` stay generic. No new dock slots are
-required for the first slice.
+`DockOrder` orders `content1` through `content4` plus the single `input` row.
+`DockLayout` owns row configuration. `render_dock` owns wrapping, reservation,
+`base_style`, and cursor placement. Adding a surface is a renderer/config change,
+not a provider-script change.
 
 ## Migration
 
@@ -269,7 +310,7 @@ Complete:
 7. Removed typed MUME GMCP state/actions from the engine; Lua owns gameplay
    semantics and the engine owns framing, Core lifecycle, MSSP, and MSDP.
 8. Added configurable GMCP packages (`[gmcp] packages`) and the shell config
-   schema (`[shell]`, `[shell.chrome]`, `[shell.keys]`).
+   schema (`[shell]`, `[shell.dock]`, `[shell.keys]`, `[shell.bindings]`).
 
 The shell has no MUD-specific live data until a provider script assigns it.
 That is intentional.
@@ -293,11 +334,18 @@ That is intentional.
 - A config `scripts` list loads providers on startup and reloads them on
   `/config`; relative paths resolve from the config file. Failed reloads keep
   the old script.
+- Dock content rows expand `left`, `center`, and `right` templates.
+- `base_style` applies to labels and fill; slot ANSI resets and base style is
+  reapplied between segments.
+- `hide_if_empty` omits an empty content row.
+- `${completion}` is available to row templates without a separate
+  `completion_template` config key.
+- The MUME profile binds `mume_char_critical` in `content1.right`.
 
 ## Open issues
 
 - Variable naming/namespacing for packages.
-- Keep the config schema documented as `[shell]`, `[shell.chrome]`,
+- Keep the config schema documented as `[shell]`, `[shell.dock]`,
   `[shell.keys]`, `[shell.bindings]`, and `[gmcp]` grow.
 - Whether provider scripts can ship default bindings that users override.
 - Whether a MUD profile is auto-loaded or manually loaded.

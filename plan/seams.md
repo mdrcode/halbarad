@@ -3,7 +3,7 @@
 **Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
 editing/history/paste/undo, grapheme-aware display/editing, input completion, GMCP liveness/name chrome, character-at-a-time mode, stream buffering,
 scrollable help, resize redraw, generic Telnet shell implemented
-**Last updated:** 2026-12-09
+**Last updated:** 2026-12-12
 **Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
 `crates/halbarad-renderer`, `crates/halbarad-input`, `crates/halbarad-telnet`,
 `crates/halbarad-connection`
@@ -215,12 +215,14 @@ Implemented:
 - `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking, keymap,
   raw character-mode encoding, submission policy, `StreamBuffer`, the
   render/input loop, and the tokio-driven connection loop. `ShellConfig`
-  injects input leaders, status, banner, and help templates; the app supplies
-  MUD/demo-specific content.
-- `halbarad-renderer::DockContent` composes stream, help, chrome rule, composer,
-  and status rows, including wrapping, reservation, and cursor placement.
-- `DockChrome` renders a configurable horizontal rule with left/center/right
-  labels; the app places the live server prompt on the left.
+  injects dock content rows, input leaders, banner, and help templates; the app
+  supplies MUD/demo-specific content.
+- `halbarad-renderer::DockContent` composes stream, help, content rows,
+  composer, and input, including wrapping, reservation, and cursor placement.
+- `DockLayout` holds `content1` through `content4`; each `ContentRow` has
+  `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`. The app
+  places the live server prompt in `content1.left` and completion in
+  `content1.right`.
 - The shell is generic over `MudConnection`/`MudEngine`, with `ShellAction` as
   the engine-action vocabulary. Outbound actions are connection effects:
   `ShellAction::SubmitInput` and `SendGmcp` must be routed from every engine
@@ -253,7 +255,7 @@ Implemented:
   globals to surfaces. GMCP RTT ping is intentionally absent:
   MUME replies on its game-loop tick, so the value measures application latency,
   not network RTT. `Comm.Channel.Text` is parsed but deliberately not rendered;
-  room data is textual/status only, with no mapping. See `plan/gmcp-dock.md` and
+  room data is textual/status only, with no mapping. See `plan/archive/gmcp-dock.md` and
   backlog B-026–B-041.
 - `ServerOutputBuffer` handles common MUD prompt replacement: bare CR clears the
   prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR

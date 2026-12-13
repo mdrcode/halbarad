@@ -1,7 +1,7 @@
 # GMCP Dock Surface
 
-**Status:** historical typed-dock plan; typed GMCP state removed in
-MUME-GMCP-01 and formatting removed in B-069
+**Status:** archived; historical typed-dock plan. Typed GMCP state was removed
+in MUME-GMCP-01 and formatting was removed in B-069.
 **Last updated:** 2026-12-12
 **Related:** `plan/backlog.md` B-029/B-069/B-073/B-074, `plan/seams.md`,
 `plan/shell-variables.md`  
