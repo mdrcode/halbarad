@@ -12,8 +12,10 @@
 
 - Combat-start detection now only sends a notification; it no longer echoes
   `Combat started` into the transcript or scrollback.
-- `/connect` now reports when it is already connected and reconnects to the
-  same endpoint.
+- `/connect` without an endpoint now reports the current connection in the
+  transcript, or the usage line when disconnected.
+- Same-endpoint `/connect` while connected now reports
+  `already connected to <endpoint>` and does not reconnect.
 
 ## [0.1.0] - 2026-12-13
 

@@ -20,6 +20,7 @@ use vars::ShellVars;
 
 pub(super) struct ShellState {
     endpoint: String,
+    connected: bool,
     config: ShellConfig,
     pub(super) input: InputState,
     pub(super) display: DisplayState,
@@ -34,10 +35,12 @@ impl ShellState {
         endpoint: &str,
         config: ShellConfig,
         preserve_screen: bool,
+        connected: bool,
     ) -> Result<Self, Box<dyn Error>> {
         let shell_vars = ShellVars::new(&config);
         let mut state = Self {
             endpoint: endpoint.to_owned(),
+            connected,
             input: InputState::new(),
             display: DisplayState::new(endpoint, &config, preserve_screen)?,
             pending_input: Vec::new(),
@@ -354,6 +357,14 @@ impl ShellState {
 
     pub(super) fn compound_delimiter(&self) -> char {
         self.config.compound_delimiter
+    }
+
+    pub(super) fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    pub(super) fn is_connected(&self) -> bool {
+        self.connected
     }
 
     pub(super) fn transcript_leader(&self) -> String {

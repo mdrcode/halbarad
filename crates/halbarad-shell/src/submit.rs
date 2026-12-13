@@ -104,8 +104,20 @@ where
         }
         if let Some(endpoint) = command_arg(&command, CONNECT_COMMAND) {
             if endpoint.is_empty() {
-                let usage = format!("usage: {CONNECT_COMMAND} <endpoint>");
-                if !state.apply(ShellAction::Status(StatusEvent::Text(usage)))? {
+                let message = if state.is_connected() {
+                    format!("already connected to {}", state.endpoint())
+                } else {
+                    format!("usage: {CONNECT_COMMAND} <endpoint>")
+                };
+                if !state.apply(ShellAction::Print(message))? {
+                    return Ok(SubmitOutcome::Quit);
+                }
+                continue;
+            }
+            if state.is_connected() && endpoint == state.endpoint() {
+                if !state.apply(ShellAction::Print(format!(
+                    "already connected to {endpoint}"
+                )))? {
                     return Ok(SubmitOutcome::Quit);
                 }
                 continue;

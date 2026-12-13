@@ -36,6 +36,7 @@ pub struct TerminalShell<C, E> {
     config: ShellConfig,
     notices: VecDeque<String>,
     preserve_screen: bool,
+    connected: bool,
     started: Instant,
     marker: PhantomData<(C, E)>,
 }
@@ -51,6 +52,7 @@ impl<C, E> TerminalShell<C, E> {
             config,
             notices: VecDeque::new(),
             preserve_screen: false,
+            connected: true,
             started: Instant::now(),
             marker: PhantomData,
         }
@@ -64,6 +66,11 @@ impl<C, E> TerminalShell<C, E> {
     /// Keep the current visible screen when this shell starts.
     pub fn preserve_visible_screen(&mut self) {
         self.preserve_screen = true;
+    }
+
+    /// Set whether the shell starts with a live transport.
+    pub fn set_connected(&mut self, connected: bool) {
+        self.connected = connected;
     }
 
     /// Use an engine-lifetime epoch for ticks.
@@ -91,7 +98,8 @@ where
         let config = self.config.clone();
 
         let result = runtime.block_on(async {
-            let mut state = ShellState::new(&endpoint, config, self.preserve_screen)?;
+            let mut state =
+                ShellState::new(&endpoint, config, self.preserve_screen, self.connected)?;
             let banner = state.banner_text();
             state.push_text(&banner)?;
             while let Some(notice) = self.notices.pop_front() {

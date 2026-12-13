@@ -1028,6 +1028,10 @@ fn disconnect_keeps_shell_alive_and_connect_switches_endpoint() -> termlens::Res
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
 
+    terminal.send_str("/connect")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("usage: /connect <endpoint>"))?;
+
     terminal.send_str(&format!("/connect {endpoint}"))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
@@ -1041,27 +1045,40 @@ fn disconnect_keeps_shell_alive_and_connect_switches_endpoint() -> termlens::Res
 }
 
 #[test]
-fn connect_same_endpoint_reports_reconnect() -> termlens::Result<()> {
+fn connect_same_endpoint_reports_already_connected_without_reconnecting() -> termlens::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap();
-    let (release, hold) = std::sync::mpsc::channel();
+    let (probe, probe_rx) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel();
+    let (result_tx, result_rx) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         let _first = listener.accept().unwrap();
-        let _second = listener.accept().unwrap();
-        let _ = hold.recv();
+        probe_rx.recv().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        result_tx.send(listener.accept().is_ok()).unwrap();
+        let _ = release_rx.recv();
     });
 
     let mut terminal = builder()
         .args([endpoint.to_string()])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
+    let connected = format!("already connected to {endpoint}");
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
     terminal.send_str(&format!("/connect {endpoint}"))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| {
-        screen.contains(&format!("already connected: {endpoint}; reconnecting"))
-    })?;
+    terminal.wait_until(|screen| screen.contains(&connected))?;
+
+    probe.send(()).unwrap();
+    assert!(
+        !result_rx.recv().unwrap(),
+        "same-endpoint /connect must not reconnect"
+    );
+
+    terminal.send_str("/connect")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.full_text().matches(&connected).count() >= 2)?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;

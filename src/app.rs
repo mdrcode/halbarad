@@ -256,6 +256,7 @@ fn run_supervisor(
             shell.preserve_visible_screen();
         }
         shell.set_epoch(epoch);
+        shell.set_connected(connection.is_connected());
         first_shell = false;
         for notice in pending_notices.drain(..) {
             shell.enqueue_notice(notice);
@@ -338,9 +339,8 @@ fn run_supervisor(
             },
             Ok(ShellOutcome::Connect(new_endpoint)) => {
                 if connection.is_connected() && new_endpoint == endpoint {
-                    pending_notices.push(format!("already connected: {endpoint}; reconnecting"));
-                }
-                if new_endpoint == endpoint {
+                    pending_notices.push(format!("already connected to {endpoint}"));
+                } else if new_endpoint == endpoint {
                     match switch_transport(
                         runtime,
                         &mut connection,

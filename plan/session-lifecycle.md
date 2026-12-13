@@ -34,7 +34,8 @@ new engine; that is intentional and documented.
 | Action | Connection | Engine / script host | Scripts |
 |---|---|---|---|
 | Startup | connect to configured endpoint | new | load `config.scripts` |
-| `/connect` same endpoint | replace transport | keep | keep |
+| `/connect` same endpoint while connected | unchanged | keep | keep |
+| `/connect` same endpoint while disconnected | connect | keep | keep |
 | `/connect` different endpoint | replace transport | **new, empty VM** | **none loaded** |
 | `/config` while connected | keep | keep | reload `config.scripts` |
 | `/config` while disconnected, same endpoint | reconnect transport | keep | reload `config.scripts` |
@@ -45,7 +46,10 @@ Rules:
 
 - `/connect` never loads scripts. It is a transport command.
 - A same-endpoint `/connect` while connected emits
-  `already connected: <endpoint>; reconnecting` and replaces the transport.
+  `already connected to <endpoint>` and leaves the transport, engine, and
+  scripts unchanged. Disconnect first to reconnect.
+- A bare `/connect` reports the current connection in the transcript when
+  connected, or the usage line when disconnected.
 - `/config` is the only runtime path that applies the config's `scripts = [...]`
   list. There are no hidden automatic scripts.
 - Switching endpoints deliberately discards script state. Old-MUD globals,
