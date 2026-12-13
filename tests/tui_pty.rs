@@ -1041,6 +1041,37 @@ fn disconnect_keeps_shell_alive_and_connect_switches_endpoint() -> termlens::Res
 }
 
 #[test]
+fn connect_same_endpoint_reports_reconnect() -> termlens::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let (release, hold) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let _first = listener.accept().unwrap();
+        let _second = listener.accept().unwrap();
+        let _ = hold.recv();
+    });
+
+    let mut terminal = builder()
+        .args([endpoint.to_string()])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+    terminal.send_str(&format!("/connect {endpoint}"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| {
+        screen.contains(&format!("already connected: {endpoint}; reconnecting"))
+    })?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    release.send(()).unwrap();
+    server.join().unwrap();
+    Ok(())
+}
+
+#[test]
 fn config_endpoint_connects_after_disconnect() -> termlens::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap();

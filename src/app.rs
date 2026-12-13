@@ -337,6 +337,9 @@ fn run_supervisor(
                 Err(error) => pending_notices.push(format!("config failed: {error}")),
             },
             Ok(ShellOutcome::Connect(new_endpoint)) => {
+                if connection.is_connected() && new_endpoint == endpoint {
+                    pending_notices.push(format!("already connected: {endpoint}; reconnecting"));
+                }
                 if new_endpoint == endpoint {
                     match switch_transport(
                         runtime,

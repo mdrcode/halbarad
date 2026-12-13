@@ -12,6 +12,8 @@
 
 - Combat-start detection now only sends a notification; it no longer echoes
   `Combat started` into the transcript or scrollback.
+- `/connect` now reports when it is already connected and reconnects to the
+  same endpoint.
 
 ## [0.1.0] - 2026-12-13
 

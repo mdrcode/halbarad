@@ -44,6 +44,8 @@ new engine; that is intentional and documented.
 Rules:
 
 - `/connect` never loads scripts. It is a transport command.
+- A same-endpoint `/connect` while connected emits
+  `already connected: <endpoint>; reconnecting` and replaces the transport.
 - `/config` is the only runtime path that applies the config's `scripts = [...]`
   list. There are no hidden automatic scripts.
 - Switching endpoints deliberately discards script state. Old-MUD globals,
