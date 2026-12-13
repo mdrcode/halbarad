@@ -194,14 +194,14 @@ mod tests {
                 .shell
                 .bindings
                 .status2_left
-                .contains("${app_status}")
+                .contains("${mume_room_chars}")
         );
         assert!(
             document
                 .shell
                 .bindings
                 .status2_right
-                .contains("${mume_room_chars}")
+                .contains("${app_status}")
         );
     }
 

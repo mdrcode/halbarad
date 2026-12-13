@@ -40,7 +40,8 @@ title, or somewhere else.
 - Tick polling updates only referenced names and marks the shell dirty on change.
 - `mume_dev/scripts/shell_vars.luau` is the MUME GMCP provider; it assigns
   `mume_app_title`, `mume_char_status`, and `mume_room_chars` from `Char`, `Room`, `Room.Chars`,
-  and `Group` traffic.
+  and `Group` traffic. Room chars whose id appears in `Group` are excluded from
+  `mume_room_chars`, and `fighting` targets are resolved to names.
 - `mume_dev/scripts/target.luau` publishes `mume_target_status` as `t: <name>` or
   an empty string.
 - Typed GMCP dock formatting was removed. Empty bindings hide their surface;

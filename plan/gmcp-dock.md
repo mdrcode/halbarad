@@ -22,7 +22,7 @@ surface details below are kept as the provider's behavioral specification.
 | `Char.Vitals` | Provider globals | Feeds `mume_app_title` and `mume_char_status`; the shell no longer formats it directly |
 | `Group` self conditions | Provider global | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
 | `Room.Info` | Provider state | `num`, `name`, `area`/`zone`, `terrain`/`environment`, `exits`, `coord`, and `details` are decoded and available to Lua |
-| `Room.Chars` | Provider global | Feeds `mume_room_chars` with compact markers, folding, and combat ordering |
+| `Room.Chars` | Provider global | Feeds `mume_room_chars` with compact markers, folding, and combat ordering; group-member ids are excluded and fighting targets are resolved to names |
 | `Comm.Channel` | Engine/shell seam only | All advertised channels are enabled; `Comm.Channel.Text` is parsed and delivered to the shell, which deliberately discards it for now |
 | `WONT GMCP` | All GMCP surfaces | Resets the `GmcpState` aggregate; the provider clears its globals on the next event |
 | `/gmcp <module> on\|off` | Dynamic support lifecycle | Sends `Core.Supports.Add`/`Remove`, clears disabled module state, and ignores traffic for disabled modules |

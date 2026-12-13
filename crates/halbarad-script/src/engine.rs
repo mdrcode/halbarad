@@ -263,10 +263,10 @@ mod tests {
             "Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}",
         ));
         engine.apply(gmcp(
-            "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true}]",
+            "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true},{\"id\":2,\"name\":\"Guard\",\"type\":\"ally\"}]",
         ));
         engine.apply(gmcp(
-            "Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"}]",
+            "Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"},{\"id\":4,\"name\":\"orc\",\"fighting\":2},{\"id\":5,\"name\":\"dwarf\",\"fighting\":\"Gimli\"},{\"id\":6,\"name\":\"guard\",\"fighting\":\"Gimli\"},{\"id\":7,\"name\":\"guard\",\"fighting\":\"Gimli\"}]",
         ));
         engine.apply(gmcp(
             "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}",
@@ -277,11 +277,18 @@ mod tests {
         assert_eq!(vars["mume_char_status"], "wimpy standing poison");
         assert_eq!(
             vars["mume_room_chars"],
-            "room: \u{f04fe}snake \u{f0787}YOU, Guard H"
+            "room: \u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli"
         );
         assert_eq!(
             vars["mume_app_title"],
             "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine Warm Tired]"
+        );
+
+        engine.apply(gmcp("Group.Remove 2"));
+        let vars = engine.shell_vars(&names);
+        assert_eq!(
+            vars["mume_room_chars"],
+            "room: \u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli, Guard H"
         );
 
         engine.apply(gmcp("Char.Vitals {\"hp\":72}"));

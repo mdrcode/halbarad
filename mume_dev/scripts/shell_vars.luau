@@ -81,15 +81,35 @@ local function flag(character, name)
     return false
 end
 
-local function sorted_chars()
+local function sorted_chars(exclude_group)
     local list = {}
     for id, character in pairs(chars) do
-        table.insert(list, { id = tonumber(id) or 0, character = character })
+        if not exclude_group or group[id] == nil then
+            table.insert(list, { id = tonumber(id) or 0, character = character })
+        end
     end
     table.sort(list, function(a, b)
         return a.id < b.id
     end)
     return list
+end
+
+local function fighting_name(value)
+    if value == nil or value == "you" then
+        return nil
+    end
+    local key = tostring(value)
+    local character = chars[key] or group[key]
+    if character ~= nil and type(character.name) == "string" and character.name ~= "" then
+        return character.name
+    end
+    if type(value) == "string" then
+        return value
+    end
+    if type(value) == "number" then
+        return tostring(value)
+    end
+    return nil
 end
 
 local function room_char_label(character)
@@ -107,7 +127,10 @@ local function room_char_label(character)
     if character.fighting == "you" then
         table.insert(marks, FIGHTING .. "YOU")
     elseif character.fighting ~= nil then
-        table.insert(marks, FIGHTING)
+        local opponent = fighting_name(character.fighting)
+        if opponent ~= nil then
+            table.insert(marks, FIGHTING .. opponent)
+        end
     end
     if #marks > 0 then
         label = label .. " " .. table.concat(marks, " ")
@@ -166,22 +189,33 @@ local function refresh()
     end
     mume_char_status = table.concat(status, " ")
 
-    local room_labels = {}
-    for _, entry in ipairs(sorted_chars()) do
+    local room_groups = {}
+    local room_order = {}
+    for _, entry in ipairs(sorted_chars(true)) do
         local label = room_char_label(entry.character)
         if label ~= nil then
-            table.insert(room_labels, label)
+            local group = room_groups[label.label]
+            if group == nil then
+                group = { label = label.label, order = label.order, count = 0, id = entry.id }
+                room_groups[label.label] = group
+                table.insert(room_order, group)
+            end
+            group.count = group.count + 1
         end
     end
-    table.sort(room_labels, function(a, b)
+    table.sort(room_order, function(a, b)
         if a.order ~= b.order then
             return a.order < b.order
         end
-        return a.label < b.label
+        return a.id < b.id
     end)
     local labels = {}
-    for _, entry in ipairs(room_labels) do
-        table.insert(labels, entry.label)
+    for _, entry in ipairs(room_order) do
+        if entry.count > 1 then
+            table.insert(labels, tostring(entry.count) .. "x " .. entry.label)
+        else
+            table.insert(labels, entry.label)
+        end
     end
     mume_room_chars = #labels > 0 and ("room: " .. table.concat(labels, ", ")) or ""
 
