@@ -1,3 +1,4 @@
+use std::net::TcpListener;
 use std::time::Duration;
 
 use termlens::{Key, Terminal};
@@ -19,9 +20,25 @@ fn interactive_smoke_uses_the_rendered_screen() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("echo: hello"))?;
 
-    terminal.send_str("/stream 3")?;
+    terminal.send_str("stream 3")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("stream 00002"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn stream_command_keeps_partial_tail_live() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("stream")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Hello from the in-memory connection."))?;
+    terminal.wait_until(|screen| screen.contains("Partial tail stays live."))?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
@@ -429,12 +446,12 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str("/stream 10")?;
+    terminal.send_str("stream 10")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("stream 00009"))?;
 
     terminal.resize_and_wait(120, 40, |screen| screen.size() == (120, 40))?;
-    terminal.send_str("/stream 3")?;
+    terminal.send_str("stream 3")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("bulk stream: 3 lines"))?;
 
@@ -445,7 +462,7 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
     assert!(screen.full_text().contains("stream 00009"));
 
     terminal.resize_and_wait(80, 24, |screen| screen.size() == (80, 24))?;
-    terminal.send_str("/stream 2")?;
+    terminal.send_str("stream 2")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("bulk stream: 2 lines"))?;
     let screen = terminal.screen();
@@ -889,13 +906,90 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str(&format!("/config {}", bindings.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("config loaded"))?;
+    terminal.wait_until(|screen| screen.contains("VAR:"))?;
     terminal.send_str(&format!("/load {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("loaded "))?;
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
     terminal.wait_until(|screen| screen.contains("an orc"))?;
     terminal.wait_until(|screen| screen.title() == "T:Bound:in-memory")?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn disconnect_keeps_shell_alive_and_connect_switches_endpoint() -> termlens::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let (release, hold) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let _stream = listener.accept().unwrap();
+        let _ = hold.recv();
+    });
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+
+    terminal.send_str("/disconnect")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+
+    terminal.send_str(&format!("/connect {endpoint}"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    release.send(()).unwrap();
+    server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn config_endpoint_connects_after_disconnect() -> termlens::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let (release, hold) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let _stream = listener.accept().unwrap();
+        let _ = hold.recv();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(&config, format!("endpoint = \"{endpoint}\"\n")).unwrap();
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("/disconnect")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+
+    terminal.send_str(&format!("/config {}", config.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    release.send(()).unwrap();
+    server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn config_failure_notice_is_rendered() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.toml");
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/config {}", missing.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("config failed:"))?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
@@ -946,5 +1040,49 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn config_endpoint_auto_connects() -> termlens::Result<()> {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .unwrap();
+        let mut buffer = [0u8; 64];
+        let deadline = Instant::now() + StdDuration::from_secs(5);
+        while Instant::now() < deadline {
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(_) => {}
+            }
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("mume.toml");
+    std::fs::write(&config, format!("endpoint = \"{address}\"\n")).unwrap();
+
+    let mut terminal = Terminal::builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .args(["--config", config.to_str().unwrap()])
+        .timeout(Duration::from_secs(10))
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    server.join().unwrap();
     Ok(())
 }

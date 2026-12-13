@@ -11,4 +11,4 @@ mod stream;
 mod submit;
 
 pub use config::{ShellBindings, ShellConfig};
-pub use run::TerminalShell;
+pub use run::{ShellOutcome, TerminalShell};

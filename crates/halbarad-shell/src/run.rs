@@ -1,6 +1,8 @@
+use std::collections::VecDeque;
 use std::error::Error;
 use std::io::{self, Write};
 use std::marker::PhantomData;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
@@ -19,10 +21,20 @@ use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
 use super::submit::{SubmitOutcome, submit};
 
+/// Control returned to the app when the shell exits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShellOutcome {
+    Quit,
+    ReloadConfig(PathBuf),
+    Connect(String),
+    Disconnect,
+}
+
 /// Main-screen shell backed by the pinned renderer.
 pub struct TerminalShell<C, E> {
     endpoint: String,
     config: ShellConfig,
+    notices: VecDeque<String>,
     marker: PhantomData<(C, E)>,
 }
 
@@ -35,8 +47,14 @@ impl<C, E> TerminalShell<C, E> {
         Self {
             endpoint: endpoint.into(),
             config,
+            notices: VecDeque::new(),
             marker: PhantomData,
         }
+    }
+
+    /// Queue a notice to render at the next shell start.
+    pub fn enqueue_notice(&mut self, notice: impl Into<String>) {
+        self.notices.push_back(notice.into());
     }
 }
 
@@ -46,49 +64,36 @@ where
     C::Error: Error + 'static,
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
-    /// Run the interface until shutdown, creating a private runtime.
-    pub fn run(&mut self, engine: E, connection: C) -> Result<(), Box<dyn Error>> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        self.run_on(&runtime, engine, connection)
-    }
-
     /// Run the interface until shutdown on a caller-owned runtime.
     pub fn run_on(
         &mut self,
         runtime: &tokio::runtime::Runtime,
-        mut engine: E,
-        mut connection: C,
-    ) -> Result<(), Box<dyn Error>> {
+        engine: &mut E,
+        connection: &mut C,
+    ) -> Result<ShellOutcome, Box<dyn Error>> {
         tracing::info!(endpoint = %self.endpoint, "shell starting");
         let _guard = TerminalGuard::enter()?;
         let endpoint = self.endpoint.clone();
         let config = self.config.clone();
 
-        let result = runtime.block_on(async move {
-            let result = async {
-                connection.connect(&endpoint).await?;
-
-                let mut state = ShellState::new(&endpoint, config)?;
-                let banner = state.banner_text();
-                state.push_text(&banner)?;
-
-                let result = run_loop(&mut state, &mut engine, &mut connection).await;
-                let _ = state.reset_title();
-
-                let remaining = state.display.stream.finish();
-                if !remaining.is_empty() {
-                    let _ = state.display.renderer.push_history(&remaining);
-                }
-                let _ = state.display.renderer.clear_live();
-
-                result
+        let result = runtime.block_on(async {
+            let mut state = ShellState::new(&endpoint, config)?;
+            let banner = state.banner_text();
+            state.push_text(&banner)?;
+            while let Some(notice) = self.notices.pop_front() {
+                state.push_text(&notice)?;
             }
-            .await;
 
-            let _ = connection.close().await;
-            result
+            let outcome = run_loop(&mut state, engine, connection).await;
+            let _ = state.reset_title();
+
+            let remaining = state.display.stream.finish();
+            if !remaining.is_empty() {
+                let _ = state.display.renderer.push_history(&remaining);
+            }
+            let _ = state.display.renderer.clear_live();
+
+            outcome
         });
 
         let mut out = io::stdout();
@@ -109,7 +114,7 @@ async fn run_loop<C, E>(
     state: &mut ShellState,
     engine: &mut E,
     connection: &mut C,
-) -> Result<(), Box<dyn Error>>
+) -> Result<ShellOutcome, Box<dyn Error>>
 where
     C: MudConnection<Event = ConnectionEvent>,
     C::Error: Error + 'static,
@@ -118,6 +123,7 @@ where
     let mut probe = LatencyProbe::default();
     let mut dirty = true;
     let mut running = true;
+    let mut outcome = ShellOutcome::Quit;
     let mut reported_size = None;
     let started = Instant::now();
     let mut ticker = interval(Duration::from_millis(25));
@@ -247,6 +253,21 @@ where
                                     SubmitOutcome::Secret(secret) => {
                                         submitted_secret = Some(secret);
                                     }
+                                    SubmitOutcome::ReloadConfig(path) => {
+                                        probe.cancel_submit();
+                                        outcome = ShellOutcome::ReloadConfig(path);
+                                        running = false;
+                                    }
+                                    SubmitOutcome::Connect(endpoint) => {
+                                        probe.cancel_submit();
+                                        outcome = ShellOutcome::Connect(endpoint);
+                                        running = false;
+                                    }
+                                    SubmitOutcome::Disconnect => {
+                                        probe.cancel_submit();
+                                        outcome = ShellOutcome::Disconnect;
+                                        running = false;
+                                    }
                                 },
                             }
                         }
@@ -291,7 +312,7 @@ where
         }
     }
 
-    Ok(())
+    Ok(outcome)
 }
 
 async fn flush_input<C>(state: &mut ShellState, connection: &mut C) -> Result<usize, Box<dyn Error>>

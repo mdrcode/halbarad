@@ -1,0 +1,352 @@
+//! Application supervisor: owns the transport, engine, and shell lifecycle.
+
+use std::convert::Infallible;
+use std::error::Error;
+use std::io;
+use std::sync::Arc;
+
+use halbarad::config::ConfigDocument;
+use halbarad::demo::InMemoryConnection;
+use halbarad::{
+    ConnectionEvent, MudConnection, ProtocolEmitter, ScriptedEngine, SessionEngine, ShellConfig,
+    ShellOutcome, TelnetConnection, TerminalShell,
+};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
+use halbarad_renderer::{DockChrome, RuleChrome};
+use halbarad_shell::ShellBindings;
+
+fn shell_config(bindings: ShellBindings) -> ShellConfig {
+    let mut config = ShellConfig {
+        bindings,
+        input_leader: "\x1b[36m\u{276f}\x1b[0m ".to_owned(),
+        secret_leader: "\x1b[35m\u{f023}\x1b[0m ".to_owned(),
+        chrome: DockChrome {
+            blank_before: true,
+            top: RuleChrome {
+                fill: String::new(),
+                left: "{prompt}".to_owned(),
+                ..RuleChrome::default()
+            },
+            ..DockChrome::default()
+        },
+        ..ShellConfig::default()
+    };
+
+    config.banner =
+        "Halbarad shell\nConnection: {endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
+            .to_owned();
+    config
+        .help
+        .extend(ScriptedEngine::<SessionEngine>::command_help());
+    config
+        .completions
+        .extend(ScriptedEngine::<SessionEngine>::command_names().map(str::to_owned));
+    config
+}
+
+enum AppConnection {
+    InMemory(InMemoryConnection),
+    Telnet(TelnetConnection),
+    Disconnected,
+}
+
+impl AppConnection {
+    fn is_connected(&self) -> bool {
+        !matches!(self, Self::Disconnected)
+    }
+}
+
+fn infallible_to_io(error: Infallible) -> io::Error {
+    match error {}
+}
+
+impl MudConnection for AppConnection {
+    type Event = ConnectionEvent;
+    type Error = io::Error;
+
+    async fn connect(&mut self, endpoint: &str) -> io::Result<()> {
+        match self {
+            Self::InMemory(connection) => {
+                connection.connect(endpoint).await.map_err(infallible_to_io)
+            }
+            Self::Telnet(connection) => connection.connect(endpoint).await,
+            Self::Disconnected => Err(io::Error::other("not connected")),
+        }
+    }
+
+    async fn send_line(&mut self, line: &str) -> io::Result<()> {
+        match self {
+            Self::InMemory(connection) => {
+                connection.send_line(line).await.map_err(infallible_to_io)
+            }
+            Self::Telnet(connection) => connection.send_line(line).await,
+            Self::Disconnected => Ok(()),
+        }
+    }
+
+    async fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        match self {
+            Self::InMemory(connection) => {
+                connection.send_bytes(bytes).await.map_err(infallible_to_io)
+            }
+            Self::Telnet(connection) => connection.send_bytes(bytes).await,
+            Self::Disconnected => Ok(()),
+        }
+    }
+
+    async fn send_gmcp(&mut self, message: &str) -> io::Result<()> {
+        match self {
+            Self::InMemory(connection) => connection
+                .send_gmcp(message)
+                .await
+                .map_err(infallible_to_io),
+            Self::Telnet(connection) => connection.send_gmcp(message).await,
+            Self::Disconnected => Ok(()),
+        }
+    }
+
+    async fn send_secret(&mut self, line: &str) -> io::Result<()> {
+        match self {
+            Self::InMemory(connection) => {
+                connection.send_secret(line).await.map_err(infallible_to_io)
+            }
+            Self::Telnet(connection) => connection.send_secret(line).await,
+            Self::Disconnected => Ok(()),
+        }
+    }
+
+    async fn next_event(&mut self) -> Option<ConnectionEvent> {
+        match self {
+            Self::InMemory(connection) => connection.next_event().await,
+            Self::Telnet(connection) => connection.next_event().await,
+            Self::Disconnected => std::future::pending().await,
+        }
+    }
+
+    async fn resize(&mut self, size: halbarad::TerminalSize) -> io::Result<()> {
+        match self {
+            Self::InMemory(connection) => connection.resize(size).await.map_err(infallible_to_io),
+            Self::Telnet(connection) => connection.resize(size).await,
+            Self::Disconnected => Ok(()),
+        }
+    }
+
+    async fn close(&mut self) -> io::Result<()> {
+        // The supervisor owns the transition to `Disconnected`.
+        match self {
+            Self::InMemory(connection) => connection.close().await.map_err(infallible_to_io),
+            Self::Telnet(connection) => connection.close().await,
+            Self::Disconnected => Ok(()),
+        }
+    }
+
+    fn set_protocol_emitter(&mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) {
+        if let Self::Telnet(connection) = self {
+            connection.set_protocol_emitter(emitter);
+        }
+    }
+}
+
+type AppEngine = ScriptedEngine<SessionEngine>;
+
+fn normalize_endpoint(endpoint: &str) -> String {
+    endpoint
+        .strip_prefix("telnet://")
+        .unwrap_or(endpoint)
+        .trim()
+        .to_owned()
+}
+
+fn connect_app(
+    runtime: &tokio::runtime::Runtime,
+    endpoint: &str,
+    emitter: Option<&Arc<dyn ProtocolEmitter>>,
+) -> Result<(AppConnection, AppEngine), Box<dyn Error>> {
+    let mut connection = TelnetConnection::new();
+    if let Some(emitter) = emitter {
+        connection.set_protocol_emitter(Some(Arc::clone(emitter)));
+    }
+    runtime.block_on(connection.connect(endpoint))?;
+    Ok((
+        AppConnection::Telnet(connection),
+        scripted(SessionEngine::new())?,
+    ))
+}
+
+fn switch_endpoint(
+    runtime: &tokio::runtime::Runtime,
+    connection: &mut AppConnection,
+    engine: &mut AppEngine,
+    endpoint: &mut String,
+    new_endpoint: &str,
+    emitter: Option<&Arc<dyn ProtocolEmitter>>,
+) -> Result<(), String> {
+    let new_endpoint = normalize_endpoint(new_endpoint);
+    match connect_app(runtime, &new_endpoint, emitter) {
+        Ok((new_connection, new_engine)) => {
+            let close_error = runtime.block_on(connection.close()).err();
+            *connection = new_connection;
+            *engine = new_engine;
+            *endpoint = new_endpoint;
+            match close_error {
+                Some(error) => Err(format!("disconnect failed: {error}")),
+                None => Ok(()),
+            }
+        }
+        Err(error) => Err(format!("connect failed: {error}")),
+    }
+}
+
+fn scripted<E>(engine: E) -> Result<ScriptedEngine<E>, Box<dyn Error>> {
+    ScriptedEngine::new(engine)
+        .map_err(|error| Box::new(std::io::Error::other(error.to_string())) as Box<dyn Error>)
+}
+
+fn run_supervisor(
+    runtime: &tokio::runtime::Runtime,
+    mut endpoint: String,
+    mut engine: AppEngine,
+    mut connection: AppConnection,
+    mut bindings: ShellBindings,
+    emitter: Option<Arc<dyn ProtocolEmitter>>,
+) -> Result<(), Box<dyn Error>> {
+    connection.set_protocol_emitter(emitter.clone());
+    runtime.block_on(connection.connect(&endpoint))?;
+
+    let mut pending_notices = Vec::new();
+    let run_result: Result<(), Box<dyn Error>> = loop {
+        let mut shell = TerminalShell::<AppConnection, AppEngine>::with_config(
+            endpoint.clone(),
+            shell_config(bindings.clone()),
+        );
+        for notice in pending_notices.drain(..) {
+            shell.enqueue_notice(notice);
+        }
+        match shell.run_on(runtime, &mut engine, &mut connection) {
+            Ok(ShellOutcome::Quit) => break Ok(()),
+            Ok(ShellOutcome::ReloadConfig(path)) => match ConfigDocument::from_file(&path) {
+                Ok(document) => {
+                    bindings = document.bindings;
+                    // A connected session keeps its transport; a config endpoint
+                    // only applies while disconnected.
+                    if !connection.is_connected()
+                        && let Some(new_endpoint) = document.endpoint
+                        && let Err(notice) = switch_endpoint(
+                            runtime,
+                            &mut connection,
+                            &mut engine,
+                            &mut endpoint,
+                            &new_endpoint,
+                            emitter.as_ref(),
+                        )
+                    {
+                        pending_notices.push(notice);
+                    }
+                }
+                Err(error) => pending_notices.push(format!("config failed: {error}")),
+            },
+            Ok(ShellOutcome::Connect(new_endpoint)) => {
+                if let Err(notice) = switch_endpoint(
+                    runtime,
+                    &mut connection,
+                    &mut engine,
+                    &mut endpoint,
+                    &new_endpoint,
+                    emitter.as_ref(),
+                ) {
+                    pending_notices.push(notice);
+                }
+            }
+            Ok(ShellOutcome::Disconnect) => {
+                if let Err(error) = runtime.block_on(connection.close()) {
+                    pending_notices.push(format!("disconnect failed: {error}"));
+                }
+                connection = AppConnection::Disconnected;
+                endpoint = "disconnected".to_owned();
+            }
+            Err(error) => break Err(error),
+        }
+    };
+
+    let close_result = runtime.block_on(connection.close());
+    run_result?;
+    close_result?;
+    Ok(())
+}
+
+pub(crate) fn run(
+    runtime: &tokio::runtime::Runtime,
+    endpoint: Option<String>,
+    bindings: ShellBindings,
+) -> Result<(), Box<dyn Error>> {
+    match endpoint {
+        // The in-memory transport is startup-only; no runtime endpoint selects it.
+        None => run_supervisor(
+            runtime,
+            "in-memory".to_owned(),
+            scripted(SessionEngine::new())?,
+            AppConnection::InMemory(InMemoryConnection::new()),
+            bindings,
+            None,
+        ),
+        Some(endpoint) => {
+            let endpoint = normalize_endpoint(&endpoint);
+            let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
+                Ok(diagnostics) => Some(diagnostics),
+                Err(error) => {
+                    tracing::error!(error = %error, "diagnostics disabled");
+                    None
+                }
+            };
+            let emitter = diagnostics
+                .as_ref()
+                .filter(|diagnostics| diagnostics.is_enabled())
+                .map(|diagnostics| {
+                    Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>
+                });
+
+            let result = run_supervisor(
+                runtime,
+                endpoint,
+                scripted(SessionEngine::new())?,
+                AppConnection::Telnet(TelnetConnection::new()),
+                bindings,
+                emitter,
+            );
+            if let Some(diagnostics) = diagnostics {
+                runtime.block_on(diagnostics.shutdown());
+            }
+            result
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disconnected_connection_reports_not_connected() {
+        assert!(AppConnection::InMemory(InMemoryConnection::new()).is_connected());
+        assert!(!AppConnection::Disconnected.is_connected());
+    }
+
+    #[test]
+    fn normalizes_telnet_endpoint() {
+        assert_eq!(normalize_endpoint("telnet://host:1"), "host:1");
+        assert_eq!(normalize_endpoint(" host:1 "), "host:1");
+    }
+
+    #[test]
+    fn shell_config_does_not_advertise_demo_commands() {
+        let config = shell_config(ShellBindings::default());
+        assert!(!config.banner.contains("stream"));
+        assert!(!config.help.iter().any(|line| line.contains("stream")));
+        assert!(
+            !config
+                .completions
+                .iter()
+                .any(|command| command == "stream" || command == "/stream")
+        );
+    }
+}

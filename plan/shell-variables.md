@@ -28,8 +28,10 @@ title, or somewhere else.
 ## Implementation status
 
 - Lua globals are read on demand; there is no host-owned variable map.
-- `ShellBindings` loads at runtime with `/config <path>`; unknown sections/keys are ignored.
-  Today only `[shell.bindings]` is understood.
+- `ConfigDocument` (app layer) parses the TOML document; the shell only returns
+  control outcomes. The app supervisor owns the connection, engine, and shell
+  lifecycle, so `/config` can replace bindings without killing the session.
+  Today `endpoint` and `[shell.bindings]` are understood.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
   sanitization are implemented.
 - Tick polling updates only referenced names and marks the shell dirty on change.
@@ -91,16 +93,19 @@ status2 = "${room_chars}"
 Shell config loads at runtime:
 
 ```text
-/config mume_dev/shell.toml
+/config mume_dev/mume.toml
 ```
 
 The whole TOML document is parsed; unknown sections and keys are ignored. Today
-the only understood section is `[shell.bindings]`. The command parses before
-replacing known config, so a
-failed load keeps the active config. A successful load replaces known config;
-absent known sections reset to their defaults. It recomputes referenced names,
-clears the snapshot, and the next tick pulls values. `mume_dev/shell.toml` is a
-starter file.
+`endpoint` and `[shell.bindings]` are understood. `/config` asks the app to
+reload; the app parses the document and re-creates the shell with the new
+bindings, leaving the connection and engine alive. A connected session ignores
+the document's `endpoint`; after `/disconnect`, a config endpoint reconnects.
+`/connect <endpoint>` and `/disconnect` are also shell outcomes handled by the
+app. A failed parse keeps the active bindings and recreates the shell with them.
+A successful load replaces known config; absent known sections reset to their
+defaults. The new shell recomputes referenced names, clears the snapshot, and
+the next tick pulls values. `mume_dev/mume.toml` is a starter file.
 
 Future surfaces can include:
 
@@ -131,6 +136,12 @@ pub struct ShellBindings {
     pub status_left: String,
     pub status_right: String,
     pub status2: String,
+}
+
+// app layer
+pub struct ConfigDocument {
+    pub endpoint: Option<String>,
+    pub bindings: ShellBindings,
 }
 
 pub trait MudEngine {
@@ -227,7 +238,9 @@ intentional.
 - non-string/number/boolean globals are ignored or converted predictably.
 - control sequences in values are sanitized.
 - unload leaves stale values (documented behavior).
-- `/config` loads the document; invalid paths keep the active config.
+- `/config` reloads the document; invalid paths keep the active config.
+- `/disconnect` keeps the shell running; `/connect` replaces the transport.
+- A config endpoint applies only while disconnected.
 
 ## Open issues
 

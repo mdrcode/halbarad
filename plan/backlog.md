@@ -66,6 +66,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-051 | Diagnostics: batch writer and single-pass serialization | done | P2 | B-050 | Use `insert_many` for event batches, serialize meta once, and remove queue-size JSON serialization. Measure writer throughput before/after. |
 | B-052 | Diagnostics: overhead benchmarks and instrumentation | done | P2 | B-044 | Add emission allocation/timing benchmarks, writer throughput benchmarks, queue-overflow tests, and UI frame-time measurements under diagnostics load. |
 | B-053 | Test: consolidate performance harnesses | done | P2 | — | Move the render PTY benchmark and diagnostics throughput benchmark into the shared `tests/perf` target; update the perf runbook. |
+| B-071 | Test: isolate PTY diagnostics from production state | next | P1 | B-002, B-044 | TUI/PTY tests inherit the default `HALBARAD_STATE_DIR` and diagnostics enabled, so every spawned app journals a loopback session into the production DB. In the observed DB, 143 of 146 sessions were test sessions; retention (100 sessions) then evicted real MUME sessions. Fix all `CARGO_BIN_EXE_halbarad` test builders to use `HALBARAD_DIAGNOSTICS=0` or a unique temp `HALBARAD_STATE_DIR`; keep diagnostics-specific tests on their own temp state. Add a regression assertion that the default test harness does not create sessions in the user's production DB. Audit `tests/tui_pty.rs` and `tests/perf/pty.rs`. |
 | B-054 | Observability: audit tracing for warnings and errors | queued | P2 | — | Audit fallible paths for swallowed errors and missing `tracing::warn!`/`tracing::error!`: ignored `Result`s, background task failures, config/database startup failures, and degraded paths. Log at the source; callers need not inspect every status. Avoid per-event or expected-condition noise. |
 | B-058 | Scripting: package management | deferred | P2 | v1 scripting | Manifest, dependency resolution, install/update/remove, import adapters, repository policy, and the capability model: `fs.read`, `fs.write`, `net`, `process`, `clipboard`, `secrets`, `gmcp.send`, default-deny permissions, and package trust/signatures. Explicitly out of the initial scripting release. |
 | B-059 | Scripting: portability tests and PUC Lua oracle | deferred | P2 | v1 scripting | Deferred out of v1. Future fixture-based translation verification, differential tests against PUC Lua 5.1, and portability reporting. Do not add PUC Lua to the v1 runtime. |
@@ -95,10 +96,11 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 ## Near-term order
 
-1. B-048 app storage inventory and platform paths.
-2. B-007 engine continuation.
-3. B-038 configurable keymaps.
-4. B-039 reverse history search.
-5. B-006 extension layers when needed.
-6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+1. B-071 PTY diagnostics isolation.
+2. B-048 app storage inventory and platform paths.
+3. B-007 engine continuation.
+4. B-038 configurable keymaps.
+5. B-039 reverse history search.
+6. B-006 extension layers when needed.
+7. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.

@@ -1,5 +1,7 @@
-# Load with: /config mume_dev/shell.toml
-# Unknown sections/keys are ignored; currently only [shell.bindings] is understood.
+# Load with: /config mume_dev/mume.toml
+# Connect automatically when no endpoint is passed on the command line.
+endpoint = "localhost:4242"
+# Unknown sections/keys are ignored; endpoint and [shell.bindings] are understood.
 # Shell bindings are expanded from Lua globals at the next 25ms tick.
 # A missing variable expands to an empty string; an empty template keeps the
 # current typed dock behavior for that surface.

@@ -226,9 +226,11 @@ Implemented:
   `ShellAction::SubmitInput` and `SendGmcp` must be routed from every engine
   action batch, not only the user-submit path. `ShellState::apply` should stay
   display/input state only. This is required before scripting can inject input.
-- `InMemoryConnection` and `DemoEngine` live in `src/demo.rs`; the demo engine
-  owns `/stream` and otherwise delegates to `SessionEngine`.
-- The root app supplies `ShellConfig` help/banner text, including `/stream`.
+- `InMemoryConnection` lives in `src/demo.rs`; it is a fake server that
+  recognizes `stream [count]` as ordinary input and emits line/chunk events.
+  The shell does not own demo commands.
+- The root app supplies `ShellConfig` help/banner text; demo commands are not
+  advertised in the shell.
 - `halbarad-engine` owns `SessionEngine`, `ShellAction`, engine events, and the
   `MudEngine` port. `SessionEngine` is a Telnet session engine, not a
   transport-neutral gameplay engine: it consumes `ConnectionEvent` and Telnet

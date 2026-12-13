@@ -24,7 +24,7 @@ Coverage:
 
 - startup and prompt
 - normal input and rendered echo
-- `/stream` output reaching the screen
+- `stream` output reaching the screen
 - masked `/password` input not reaching the rendered screen
 - `/quit` exit status
 - resize growth/shrink with the dock at the new bottom and history retained
@@ -60,7 +60,7 @@ sleep 1
 
 tmux -L "$SOCK" send-keys -t halbarad 'hello' Enter
 sleep 0.2
-tmux -L "$SOCK" send-keys -t halbarad '/stream 40' Enter
+tmux -L "$SOCK" send-keys -t halbarad 'stream 40' Enter
 sleep 0.2
 
 # Visible screen and full history.
@@ -107,7 +107,7 @@ kitty --config NONE --start-as=hidden \
 
 kitten @ --to "unix:$SOCK" ls
 kitten @ --to "unix:$SOCK" get-text --match id:1
-kitten @ --to "unix:$SOCK" send-text --match id:1 '/stream 2'
+kitten @ --to "unix:$SOCK" send-text --match id:1 'stream 2'
 kitten @ --to "unix:$SOCK" send-key --match id:1 enter
 kitten @ --to "unix:$SOCK" get-text --match id:1
 kitten @ --to "unix:$SOCK" action quit
@@ -162,7 +162,7 @@ Terminal/ConPTY path:
 
 - startup has a fixed dock and a working composer
 - typing, editing, history, and paste work
-- `/stream 5000` keeps history and does not overwrite the dock
+- `stream 5000` keeps history and does not overwrite the dock
 - resize while the dock is tall
 - `/password` masks input; no secret appears in the visible transcript
 - colors, wide characters, and OSC 8 links render

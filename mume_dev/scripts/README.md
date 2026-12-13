@@ -30,17 +30,17 @@ process working directory.
 | `tea.luau` | Starts a three-minute tea timer. | `tea` |
 | `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `xx` examines; `sh` shoots |
-| `shell_vars.luau` | Assigns example dock globals. | `/config mume_dev/shell.toml` first |
+| `shell_vars.luau` | Assigns example dock globals. | `/config mume_dev/mume.toml` first |
 
 ## Shell bindings
 
 Lua globals can feed shell surfaces without changing Rust. The config file is a
-normal TOML document; unknown sections are ignored. Today only
-`[shell.bindings]` is understood. Uncomment the bindings you want, load the
+normal TOML document; unknown sections are ignored. Today `endpoint` and
+`[shell.bindings]` are understood. Uncomment the bindings you want, load the
 config, then load a script that assigns the globals:
 
 ```text
-/config mume_dev/shell.toml
+/config mume_dev/mume.toml
 /load mume_dev/scripts/shell_vars.luau
 ```
 

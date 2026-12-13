@@ -1,10 +1,11 @@
 use std::error::Error;
+use std::path::PathBuf;
 
 use zeroize::Zeroize;
 
 use halbarad_engine::{EngineEvent, MudEngine, PromptEchoPolicy, ShellAction, StatusEvent};
 
-use super::config::CONFIG_COMMAND;
+use super::config::{CONFIG_COMMAND, CONNECT_COMMAND, DISCONNECT_COMMAND};
 use super::prompt::LivePrompt;
 use super::state::ShellState;
 
@@ -12,6 +13,9 @@ pub(super) enum SubmitOutcome {
     None,
     Quit,
     Secret(String),
+    ReloadConfig(PathBuf),
+    Connect(String),
+    Disconnect,
 }
 
 pub(super) fn submit<E>(
@@ -82,7 +86,7 @@ where
     state.push_text(&input_echo)?;
 
     for command in split_compound_input(&line, state.compound_delimiter()) {
-        if let Some(path) = config_path(&command) {
+        if let Some(path) = command_arg(&command, CONFIG_COMMAND) {
             if path.is_empty() {
                 let usage = format!("usage: {CONFIG_COMMAND} <path>");
                 if !state.apply(ShellAction::Status(StatusEvent::Text(usage)))? {
@@ -90,14 +94,24 @@ where
                 }
                 continue;
             }
-            let message = match state.load_config(path) {
-                Ok(message) => {
-                    state.poll_shell_vars(engine);
-                    message
+            return Ok(SubmitOutcome::ReloadConfig(PathBuf::from(path)));
+        }
+        if let Some(endpoint) = command_arg(&command, CONNECT_COMMAND) {
+            if endpoint.is_empty() {
+                let usage = format!("usage: {CONNECT_COMMAND} <endpoint>");
+                if !state.apply(ShellAction::Status(StatusEvent::Text(usage)))? {
+                    return Ok(SubmitOutcome::Quit);
                 }
-                Err(error) => format!("config failed: {error}"),
-            };
-            if !state.apply(ShellAction::Status(StatusEvent::Text(message)))? {
+                continue;
+            }
+            return Ok(SubmitOutcome::Connect(endpoint.to_owned()));
+        }
+        if let Some(args) = command_arg(&command, DISCONNECT_COMMAND) {
+            if args.is_empty() {
+                return Ok(SubmitOutcome::Disconnect);
+            }
+            let usage = format!("usage: {DISCONNECT_COMMAND}");
+            if !state.apply(ShellAction::Status(StatusEvent::Text(usage)))? {
                 return Ok(SubmitOutcome::Quit);
             }
             continue;
@@ -111,9 +125,9 @@ where
     Ok(SubmitOutcome::None)
 }
 
-fn config_path(line: &str) -> Option<&str> {
-    let (name, args) = line.split_once(' ').unwrap_or((line, ""));
-    (name == CONFIG_COMMAND).then(|| args.trim())
+fn command_arg<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let (command, args) = line.split_once(' ').unwrap_or((line, ""));
+    (command == name).then(|| args.trim())
 }
 
 fn combine_prompt_input(prompt: &str, input: &str) -> String {
@@ -160,10 +174,24 @@ mod tests {
 
     #[test]
     fn parses_config_command() {
-        assert_eq!(config_path("/config shell.toml"), Some("shell.toml"));
-        assert_eq!(config_path("/config a/b c.toml"), Some("a/b c.toml"));
-        assert_eq!(config_path("/config"), Some(""));
-        assert_eq!(config_path("/configuration shell.toml"), None);
+        assert_eq!(
+            command_arg("/config shell.toml", CONFIG_COMMAND),
+            Some("shell.toml")
+        );
+        assert_eq!(
+            command_arg("/config a/b c.toml", CONFIG_COMMAND),
+            Some("a/b c.toml")
+        );
+        assert_eq!(command_arg("/config", CONFIG_COMMAND), Some(""));
+        assert_eq!(
+            command_arg("/configuration shell.toml", CONFIG_COMMAND),
+            None
+        );
+        assert_eq!(
+            command_arg("/connect host:1", CONNECT_COMMAND),
+            Some("host:1")
+        );
+        assert_eq!(command_arg("/disconnect", DISCONNECT_COMMAND), Some(""));
     }
 
     #[test]

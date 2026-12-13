@@ -9,6 +9,12 @@ pub(crate) const BUILTIN_VARIABLES: [&str; 4] = ["endpoint", "status", "mode", "
 /// Local command that loads shell config at runtime.
 pub(crate) const CONFIG_COMMAND: &str = "/config";
 
+/// Local command that asks the app to connect.
+pub(crate) const CONNECT_COMMAND: &str = "/connect";
+
+/// Local command that asks the app to disconnect.
+pub(crate) const DISCONNECT_COMMAND: &str = "/disconnect";
+
 /// Templates that bind shell variables to dock surfaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShellBindings {
@@ -19,13 +25,8 @@ pub struct ShellBindings {
 }
 
 impl ShellBindings {
-    pub fn from_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-        Self::from_toml(&text)
-    }
-
-    pub(crate) fn from_toml(text: &str) -> Result<Self, String> {
-        let value: toml::Value = toml::from_str(text).map_err(|error| error.to_string())?;
+    /// Extract bindings from an already-parsed config document.
+    pub fn from_value(value: &toml::Value) -> Result<Self, String> {
         let table = value
             .get("shell")
             .and_then(toml::Value::as_table)
@@ -148,7 +149,7 @@ impl Default for ShellConfig {
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
             completions: local_command_names()
-                .chain([CONFIG_COMMAND])
+                .chain([CONFIG_COMMAND, CONNECT_COMMAND, DISCONNECT_COMMAND])
                 .map(str::to_owned)
                 .collect(),
             completion_preview_chars: 4,
@@ -167,6 +168,11 @@ fn default_help() -> Vec<String> {
     ];
     help.extend(local_command_help());
     help.push(format!("{:<16}load shell config from TOML", CONFIG_COMMAND));
+    help.push(format!("{:<16}connect to an endpoint", CONNECT_COMMAND));
+    help.push(format!(
+        "{:<16}close the current connection",
+        DISCONNECT_COMMAND
+    ));
     help.extend(
         [
             "Shift/Alt-Enter newline; Ctrl-J newline",
@@ -273,9 +279,14 @@ mod tests {
         );
     }
 
+    fn parse_bindings(text: &str) -> ShellBindings {
+        let value: toml::Value = toml::from_str(text).unwrap();
+        ShellBindings::from_value(&value).unwrap()
+    }
+
     #[test]
     fn parses_bindings_from_toml() {
-        let bindings = ShellBindings::from_toml(
+        let bindings = parse_bindings(
             r#"
                 [future]
                 enabled = true
@@ -288,8 +299,7 @@ mod tests {
                 status_left = "${char_status}"
                 status2 = "${room_chars}"
             "#,
-        )
-        .unwrap();
+        );
         assert_eq!(bindings.title, "${title}");
         assert_eq!(bindings.status_left, "${char_status}");
         assert_eq!(bindings.status_right, "");
@@ -298,7 +308,7 @@ mod tests {
 
     #[test]
     fn missing_bindings_section_is_empty() {
-        let bindings = ShellBindings::from_toml("[future]\nenabled = true").unwrap();
+        let bindings = parse_bindings("[future]\nenabled = true");
         assert_eq!(bindings, ShellBindings::default());
     }
 
@@ -332,6 +342,8 @@ mod tests {
         );
         let mut expected = local_command_names().map(str::to_owned).collect::<Vec<_>>();
         expected.push(CONFIG_COMMAND.to_owned());
+        expected.push(CONNECT_COMMAND.to_owned());
+        expected.push(DISCONNECT_COMMAND.to_owned());
         assert_eq!(config.completions, expected);
         assert!(config.help.iter().any(|line| line.contains("/prompt-echo")));
     }

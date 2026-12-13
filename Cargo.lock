@@ -796,6 +796,7 @@ dependencies = [
  "tempfile",
  "termlens",
  "tokio",
+ "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

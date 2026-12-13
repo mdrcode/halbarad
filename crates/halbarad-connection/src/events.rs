@@ -23,6 +23,8 @@ pub struct ServerLine {
 pub enum ConnectionEvent {
     /// A completed line of application data.
     Line(String),
+    /// A partial chunk of application data; render as a live stream tail.
+    Chunk(String),
     /// Server prompt flushed by IAC GA; render live, not as history.
     ServerPrompt(ServerPrompt),
     /// A completed line from the prompt buffer, tagged so a just-submitted

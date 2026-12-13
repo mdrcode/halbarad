@@ -3,11 +3,8 @@ use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::future::pending;
 
-use halbarad_engine::MudEngine;
-
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::{MudConnection, TerminalSize};
-use halbarad_engine::{EngineEvent, SessionEngine, ShellAction, StatusEvent};
 
 const MAX_BULK_LINES: usize = 100_000;
 
@@ -33,6 +30,10 @@ impl MudConnection for InMemoryConnection {
     }
 
     async fn send_line(&mut self, line: &str) -> Result<(), Self::Error> {
+        if let Some(events) = stream_events(line) {
+            self.events.extend(events);
+            return Ok(());
+        }
         self.events
             .push_back(ConnectionEvent::Line(format!("echo: {line}")));
         self.events.push_back(ConnectionEvent::Ready);
@@ -72,64 +73,32 @@ impl MudConnection for InMemoryConnection {
     }
 }
 
-/// Session engine plus demo-only stream commands.
-#[derive(Debug, Default)]
-pub struct DemoEngine {
-    session: SessionEngine,
-}
-
-impl DemoEngine {
-    pub fn new() -> Self {
-        Self::default()
+fn stream_events(line: &str) -> Option<Vec<ConnectionEvent>> {
+    let line = line.trim();
+    if line == "stream" {
+        return Some(vec![
+            ConnectionEvent::Chunk("Hello ".to_owned()),
+            ConnectionEvent::Chunk("from ".to_owned()),
+            ConnectionEvent::Chunk("the in-memory connection.\n".to_owned()),
+            ConnectionEvent::Chunk("Partial tail stays live.".to_owned()),
+            ConnectionEvent::Status("demo stream: partial tail live".to_owned()),
+        ]);
     }
-}
 
-impl MudEngine for DemoEngine {
-    type Event = EngineEvent;
-    type Action = ShellAction;
-
-    fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
-        if let EngineEvent::Input(line) = &event
-            && let Some(actions) = stream_actions(line)
-        {
-            return actions;
-        }
-        self.session.apply(event)
-    }
-}
-
-fn stream_actions(line: &str) -> Option<Vec<ShellAction>> {
-    if line == "/stream" {
-        let mut actions = [
-            "Hello ",
-            "from ",
-            "the in-memory connection.\n",
-            "Partial tail stays live.",
-        ]
-        .into_iter()
-        .map(|chunk| ShellAction::StreamChunk(chunk.to_owned()))
-        .collect::<Vec<_>>();
-        actions.push(ShellAction::Status(StatusEvent::Text(
-            "demo stream: partial tail live".to_owned(),
-        )));
-        return Some(actions);
-    }
-    let rest = line.strip_prefix("/stream ")?;
+    let rest = line.strip_prefix("stream ")?;
     Some(match rest.trim().parse::<usize>() {
         Ok(count) if count > 0 => {
             let requested = count;
             let count = count.min(MAX_BULK_LINES);
             vec![
-                ShellAction::StreamChunk(bulk_text(count)),
-                ShellAction::Status(StatusEvent::Text(format!(
+                ConnectionEvent::Chunk(bulk_text(count)),
+                ConnectionEvent::Status(format!(
                     "bulk stream: {count} lines{}",
                     if requested > count { " (capped)" } else { "" }
-                ))),
+                )),
             ]
         }
-        _ => vec![ShellAction::Status(StatusEvent::Text(
-            "usage: /stream [count]".to_owned(),
-        ))],
+        _ => vec![ConnectionEvent::Status("usage: stream [count]".to_owned())],
     })
 }
 
@@ -145,25 +114,61 @@ fn bulk_text(count: usize) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn stream_commands_emit_chunks() {
-        let mut engine = DemoEngine::new();
-        let actions = engine.apply(EngineEvent::Input("/stream 3".to_owned()));
+    #[tokio::test]
+    async fn stream_commands_emit_chunks() {
+        let mut connection = InMemoryConnection::new();
+        connection.send_line("stream 3").await.unwrap();
         assert!(matches!(
-            &actions[0],
-            ShellAction::StreamChunk(chunk)
+            connection.next_event().await,
+            Some(ConnectionEvent::Chunk(chunk))
                 if chunk.lines().count() == 3
                     && chunk.starts_with("stream 00000 | bulk scroll test\n")
         ));
         assert_eq!(
-            actions[1],
-            ShellAction::Status(StatusEvent::Text("bulk stream: 3 lines".to_owned()))
+            connection.next_event().await,
+            Some(ConnectionEvent::Status("bulk stream: 3 lines".to_owned()))
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_keeps_partial_tail_live() {
+        let mut connection = InMemoryConnection::new();
+        connection.send_line("stream").await.unwrap();
+        assert_eq!(
+            connection.next_event().await,
+            Some(ConnectionEvent::Chunk("Hello ".to_owned()))
         );
         assert_eq!(
-            engine.apply(EngineEvent::Input("/stream nope".to_owned())),
-            [ShellAction::Status(StatusEvent::Text(
-                "usage: /stream [count]".to_owned()
-            ))]
+            connection.next_event().await,
+            Some(ConnectionEvent::Chunk("from ".to_owned()))
+        );
+        assert_eq!(
+            connection.next_event().await,
+            Some(ConnectionEvent::Chunk(
+                "the in-memory connection.\n".to_owned()
+            ))
+        );
+        assert_eq!(
+            connection.next_event().await,
+            Some(ConnectionEvent::Chunk(
+                "Partial tail stays live.".to_owned()
+            ))
+        );
+        assert_eq!(
+            connection.next_event().await,
+            Some(ConnectionEvent::Status(
+                "demo stream: partial tail live".to_owned()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_stream_count_reports_usage() {
+        let mut connection = InMemoryConnection::new();
+        connection.send_line("stream nope").await.unwrap();
+        assert_eq!(
+            connection.next_event().await,
+            Some(ConnectionEvent::Status("usage: stream [count]".to_owned()))
         );
     }
 

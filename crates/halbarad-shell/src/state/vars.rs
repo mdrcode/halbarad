@@ -19,11 +19,6 @@ impl ShellVars {
         }
     }
 
-    pub(crate) fn set_bindings(&mut self, bindings: &ShellBindings) {
-        self.names = bindings.variable_names();
-        self.values.clear();
-    }
-
     pub(crate) fn values(&self) -> &BTreeMap<String, String> {
         &self.values
     }

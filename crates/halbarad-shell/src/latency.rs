@@ -42,6 +42,7 @@ impl LatencyProbe {
     pub(super) fn begin_server_event(&mut self, event: &ConnectionEvent) {
         let kind = match event {
             ConnectionEvent::Line(_) => "raw_line",
+            ConnectionEvent::Chunk(_) => "chunk",
             ConnectionEvent::ServerPrompt(_) => "prompt",
             ConnectionEvent::ServerLine(_) => "line",
             _ => return,

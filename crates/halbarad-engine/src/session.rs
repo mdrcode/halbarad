@@ -123,6 +123,7 @@ impl SessionEngine {
                 }
                 actions
             }
+            ConnectionEvent::Chunk(chunk) => vec![ShellAction::StreamChunk(chunk)],
             ConnectionEvent::ServerLine(line) => {
                 tracing::trace!(line = %line.text, "server prompt line");
                 let secret = self.policy.note_line(&line.text);
@@ -333,6 +334,15 @@ mod tests {
             ]
         );
         assert!(!engine.is_ready());
+    }
+
+    #[test]
+    fn maps_chunks_to_stream_actions() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Chunk("partial".to_owned())),
+            [ShellAction::StreamChunk("partial".to_owned())]
+        );
     }
 
     #[test]
