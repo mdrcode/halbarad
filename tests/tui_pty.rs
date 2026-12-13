@@ -316,9 +316,13 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         r#"
             [shell.bindings]
             title = "${mume_app_title}"
-            status1_left = "${mume_char_status}"
-            status1_right = "${app_status}"
-            status2_right = "${mume_room_chars}"
+
+            [shell.dock.content3]
+            left = "${mume_char_status}"
+            right = "${app_status}"
+
+            [shell.dock.content4]
+            right = "${mume_room_chars}"
         "#,
     )
     .unwrap();
@@ -939,8 +943,8 @@ fn transcript_uses_configured_input_leader() -> termlens::Result<()> {
     std::fs::write(
         &config,
         r#"
-            [shell]
-            input_leader = "LEAD> "
+            [shell.dock.input]
+            leader = "LEAD> "
         "#,
     )
     .unwrap();
@@ -967,9 +971,13 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
         r#"
             [shell.bindings]
             title = "T:${mume_app_title}:${endpoint}"
-            status1_left = "VAR:${mume_char_status}"
-            status1_right = "${app_status}"
-            status2_right = "${mume_room_chars}"
+
+            [shell.dock.content3]
+            left = "VAR:${mume_char_status}"
+            right = "${app_status}"
+
+            [shell.dock.content4]
+            right = "${mume_room_chars}"
         "#,
     )
     .unwrap();
@@ -1089,9 +1097,13 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
         r#"
             [shell.bindings]
             title = "T:${mume_app_title}:${endpoint}"
-            status1_left = "VAR:${mume_char_status}"
-            status1_right = "${app_status}"
-            status2_right = "${mume_room_chars}"
+
+            [shell.dock.content3]
+            left = "VAR:${mume_char_status}"
+            right = "${app_status}"
+
+            [shell.dock.content4]
+            right = "${mume_room_chars}"
         "#,
     )
     .unwrap();
@@ -1150,8 +1162,12 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
 
             [shell.bindings]
             title = "T:${mume_app_title}"
-            status1_left = "VAR:${mume_char_status}"
-            status2_right = "${mume_room_chars}"
+
+            [shell.dock.content3]
+            left = "VAR:${mume_char_status}"
+
+            [shell.dock.content4]
+            right = "${mume_room_chars}"
         "#,
     )
     .unwrap();

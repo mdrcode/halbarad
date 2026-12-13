@@ -29,7 +29,7 @@ pub(super) struct ShellState {
 
 impl ShellState {
     pub(super) fn new(endpoint: &str, config: ShellConfig) -> Result<Self, Box<dyn Error>> {
-        let shell_vars = ShellVars::new(&config.bindings);
+        let shell_vars = ShellVars::new(&config);
         let mut state = Self {
             endpoint: endpoint.to_owned(),
             input: InputState::new(),
@@ -257,7 +257,7 @@ impl ShellState {
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {
-        self.display.tick_busy(&self.config.busy_leader)
+        self.display.tick_busy(&self.config.input.busy_leader)
     }
 
     pub(super) fn apply_stream_chunk(&mut self, chunk: &str) -> Result<(), Box<dyn Error>> {

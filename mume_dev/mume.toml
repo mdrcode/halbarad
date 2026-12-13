@@ -6,13 +6,42 @@ scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars
 # MUME-specific GMCP extensions. The generic client default is Core/Char/Room.
 [gmcp]
 packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Channel 1"]
-# Unknown sections/keys are ignored. Shell bindings are expanded from Lua globals
-# at the next 25ms tick. A missing variable expands to an empty string; an empty
-# template hides the surface. The scripts list loads the targeting aliases and
-# GMCP provider.
+# Unknown sections/keys are ignored. Shell templates are expanded from Lua globals
+# at the next 25ms tick. A missing variable expands to an empty string. The
+# scripts list loads the targeting aliases and GMCP provider.
+[shell.dock]
+order = ["content1", "input", "content2", "content3", "content4"]
+blank_before = true
+
+[shell.dock.content1]
+fill = ""
+base_style = "\u001b[2m"
+left = "\u001b[0m${prompt}\u001b[0m"
+right = "${mume_char_critical} ${completion}"
+
+[shell.dock.content2]
+fill = "─"
+base_style = "\u001b[2m"
+
+[shell.dock.content3]
+fill = ""
+base_style = "\u001b[2m"
+left = "${mume_target_status}"
+right = "${mume_char_status}"
+
+[shell.dock.content4]
+fill = ""
+base_style = "\u001b[2m"
+right = "${mume_room_chars}"
+
+[shell.dock.input]
+leader = "\u001b[36m❯\u001b[0m "
+secret_leader = "\u001b[35m\uf023\u001b[0m "
+busy_leader = [
+    "\u001b[36m○\u001b[0m",
+    "\u001b[36m◎\u001b[0m",
+    "\u001b[36m○\u001b[0m",
+]
+
 [shell.bindings]
 title = "${mume_app_title}"
-status1_left = "\u001b[2m${mume_target_status}\u001b[0m"
-status1_right = "\u001b[2m${mume_char_status}\u001b[0m"
-status2_left = ""
-status2_right = "\u001b[2m${mume_room_chars}\u001b[0m"

@@ -100,14 +100,16 @@ mod tests {
 
                 [shell.bindings]
                 title = "${title}"
-                status1_left = "${mume_char_status}"
+
+                [shell.dock.content3]
+                left = "${mume_char_status}"
             "#,
         )
         .unwrap();
         assert_eq!(document.endpoint.as_deref(), Some("localhost:4242"));
         assert_eq!(document.scripts, [PathBuf::from("scripts/shell_vars.luau")]);
         assert_eq!(document.shell.bindings.title, "${title}");
-        assert_eq!(document.shell.bindings.status1_left, "${mume_char_status}");
+        assert_eq!(document.shell.dock.rows[2].left, "${mume_char_status}");
     }
 
     #[test]
@@ -118,16 +120,18 @@ mod tests {
                 packages = ["Core 1", "Char 1", "Room.Chars 1"]
 
                 [shell]
-                input_leader = "> "
                 banner = "B ${endpoint}"
-                dock_order = ["chrome1", "input", "chrome2", "status1", "status2"]
 
-                [shell.chrome]
+                [shell.dock]
                 blank_before = false
+                order = ["content1", "input", "content2", "content3", "content4"]
 
-                [shell.chrome.top]
+                [shell.dock.content1]
                 fill = "-"
                 left = "${prompt}"
+
+                [shell.dock.input]
+                leader = "> "
 
                 [shell.keys]
                 "ctrl-l" = "toggle_help"
@@ -137,13 +141,13 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(document.shell.input_leader, "> ");
+        assert_eq!(document.shell.input.leader, "> ");
         assert_eq!(document.shell.banner, "B ${endpoint}");
         assert!(document.shell.help.is_empty());
         assert!(document.shell.completions.is_empty());
-        assert!(!document.shell.chrome.blank_before);
-        assert_eq!(document.shell.chrome.top.fill, "-");
-        assert_eq!(document.shell.chrome.top.left, "${prompt}");
+        assert!(!document.shell.dock.blank_before);
+        assert_eq!(document.shell.dock.rows[0].fill, "-");
+        assert_eq!(document.shell.dock.rows[0].left, "${prompt}");
         assert_eq!(document.shell.dock_order.slots().len(), 5);
         assert_eq!(document.shell.bindings.title, "${title}");
         assert_eq!(
@@ -169,35 +173,19 @@ mod tests {
                 root.join("mume_dev/scripts/shell_vars.luau"),
             ]
         );
-        assert!(
-            document
-                .shell
-                .bindings
-                .status1_left
-                .starts_with("\u{1b}[2m")
+        assert_eq!(
+            document.shell.dock.rows[0].left,
+            "\u{1b}[0m${prompt}\u{1b}[0m"
         );
-        assert!(
-            document
-                .shell
-                .bindings
-                .status1_left
-                .contains("${mume_target_status}")
+        assert_eq!(
+            document.shell.dock.rows[0].right,
+            "${mume_char_critical} ${completion}"
         );
-        assert!(
-            document
-                .shell
-                .bindings
-                .status1_right
-                .contains("${mume_char_status}")
-        );
-        assert!(document.shell.bindings.status2_left.is_empty());
-        assert!(
-            document
-                .shell
-                .bindings
-                .status2_right
-                .contains("${mume_room_chars}")
-        );
+        assert_eq!(document.shell.dock.rows[2].left, "${mume_target_status}");
+        assert_eq!(document.shell.dock.rows[2].right, "${mume_char_status}");
+        assert_eq!(document.shell.dock.rows[2].base_style, "\u{1b}[2m");
+        assert!(document.shell.dock.rows[3].left.is_empty());
+        assert_eq!(document.shell.dock.rows[3].right, "${mume_room_chars}");
     }
 
     #[test]

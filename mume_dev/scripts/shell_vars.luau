@@ -1,4 +1,4 @@
--- MUME Char/Comm provider for [shell.bindings].
+-- MUME Char/Comm provider for shell dock templates.
 -- Requires room_chars.luau; load that first.
 --
 -- Publishes mume_char_status, mume_char_critical, and mume_app_title. Room chars and

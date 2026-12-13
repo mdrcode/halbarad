@@ -14,8 +14,8 @@ pub mod terminal;
 pub mod traits;
 
 pub use dock::{
-    DEFAULT_DOCK_ORDER, DockChrome, DockContent, DockOrder, DockOrderError, DockSlot, DockView,
-    RuleChrome, render_dock,
+    ContentRow, DEFAULT_DOCK_ORDER, DockContent, DockLayout, DockOrder, DockOrderError, DockSlot,
+    DockView, render_dock,
 };
 pub use help::HelpPane;
 pub use lifecycle::TerminalGuard;

@@ -35,12 +35,16 @@ process working directory.
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
 
-## Shell bindings
+## Shell dock and bindings
 
 Lua globals can feed shell surfaces without changing Rust. The config file is a
 normal TOML document; unknown sections are ignored. Today `endpoint`, `scripts`,
-and `[shell.bindings]` are understood. `mume_dev/mume.toml` enables the MUME
-bindings and auto-loads the GMCP provider:
+`[shell.dock]`, and `[shell.bindings]` are understood. `[shell.dock]` owns the
+ordered `content1` through `content4` rows and the `input` row. Each content row
+has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
+`base_style` is an ANSI SGR prefix applied to the whole row; individual slots
+carry their own ANSI and must cancel the base style when they need to.
+`mume_dev/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
 
 ```text
 cargo run -- --config mume_dev/mume.toml
@@ -61,10 +65,11 @@ mume_room_chars = "an orc"
 mume_app_title = "Halbarad"
 ```
 
-The shell reads only the globals named by bindings and refreshes them on the
-25 ms tick. Missing globals render as empty strings; an empty binding hides
-that surface. `${app_status}`, `${endpoint}`, `${mode}`, and `${prompt}` are
-built-in values.
+The shell reads only the globals named by bindings and dock templates and
+refreshes them on the 25 ms tick. Missing globals render as empty strings; an
+empty binding hides that surface, and a content row with `hide_if_empty = true`
+is omitted when its fill and slots are empty. `${app_status}`, `${endpoint}`,
+`${mode}`, `${prompt}`, and `${completion}` are built-in values.
 
 `room_chars.luau` registers `Room.Info`, `Room.Chars`, and `Group`, maintains
 their state, and publishes:

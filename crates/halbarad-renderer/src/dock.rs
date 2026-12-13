@@ -1,48 +1,68 @@
-//! Live dock composition: stream tail, chrome rule, composer, help, and status.
+//! Live dock composition: stream tail, content rows, composer, and help.
 
-use halbarad_input::{
-    ComposerView, LiveCursor, display_width, right_align, truncate_to_width, wrap_to_width,
-};
+use halbarad_input::{ComposerView, LiveCursor, display_width, wrap_to_width};
 
 use crate::help::HelpPane;
 
-/// Styled horizontal rule and labels.
+/// One content row in the live dock.
+///
+/// `fill` is a single character repeated to occupy unused cells; an empty fill
+/// renders the row with spaces. `base_style` is an ANSI SGR prefix applied to
+/// every segment of the row, including labels. Label content is responsible for
+/// cancelling or replacing that base style when it needs its own styling.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuleChrome {
-    /// Fill character; an empty string renders labels without a visible line.
+pub struct ContentRow {
     pub fill: String,
+    pub base_style: String,
     pub left: String,
     pub center: String,
     pub right: String,
-    pub style: String,
+    pub hide_if_empty: bool,
 }
 
-impl Default for RuleChrome {
+impl Default for ContentRow {
     fn default() -> Self {
         Self {
             fill: "─".to_owned(),
+            base_style: "\x1b[2m".to_owned(),
             left: String::new(),
             center: String::new(),
             right: String::new(),
-            style: "\x1b[2m".to_owned(),
+            hide_if_empty: false,
         }
     }
 }
 
-/// Chrome for the dock rules above and below the composer.
+/// Live-dock layout: blank-line policy and four content rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DockChrome {
+pub struct DockLayout {
     pub blank_before: bool,
-    pub top: RuleChrome,
-    pub bottom: Option<RuleChrome>,
+    pub rows: [ContentRow; 4],
 }
 
-impl Default for DockChrome {
+impl Default for DockLayout {
     fn default() -> Self {
         Self {
             blank_before: true,
-            top: RuleChrome::default(),
-            bottom: Some(RuleChrome::default()),
+            rows: [
+                ContentRow {
+                    fill: String::new(),
+                    base_style: String::new(),
+                    left: "${prompt}".to_owned(),
+                    right: "\x1b[2m${completion}\x1b[0m".to_owned(),
+                    ..ContentRow::default()
+                },
+                ContentRow::default(),
+                ContentRow {
+                    fill: String::new(),
+                    right: "${app_status}".to_owned(),
+                    ..ContentRow::default()
+                },
+                ContentRow {
+                    fill: String::new(),
+                    ..ContentRow::default()
+                },
+            ],
         }
     }
 }
@@ -50,20 +70,32 @@ impl Default for DockChrome {
 /// Ordered sections of the live dock below the stream/help area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockSlot {
-    Chrome1,
+    Content1,
     Input,
-    Chrome2,
-    Status1,
-    Status2,
+    Content2,
+    Content3,
+    Content4,
+}
+
+impl DockSlot {
+    fn content_index(self) -> Option<usize> {
+        match self {
+            Self::Content1 => Some(0),
+            Self::Input => None,
+            Self::Content2 => Some(1),
+            Self::Content3 => Some(2),
+            Self::Content4 => Some(3),
+        }
+    }
 }
 
 /// Default dock order; preserves the established layout.
 pub const DEFAULT_DOCK_ORDER: &[DockSlot] = &[
-    DockSlot::Chrome1,
+    DockSlot::Content1,
     DockSlot::Input,
-    DockSlot::Chrome2,
-    DockSlot::Status1,
-    DockSlot::Status2,
+    DockSlot::Content2,
+    DockSlot::Content3,
+    DockSlot::Content4,
 ];
 
 /// A dock order that is guaranteed to contain exactly one input slot.
@@ -121,14 +153,8 @@ pub struct DockContent<'a> {
     pub help: &'a mut HelpPane,
     pub composer: ComposerView,
     pub order: &'a DockOrder,
-    /// Whether Status2 owns a row even when its text is empty.
-    pub reserve_status2: bool,
-    pub status1_left: &'a str,
-    pub status1_right: &'a str,
-    pub status2_left: &'a str,
-    pub status2_right: &'a str,
+    pub layout: DockLayout,
     pub character_mode: bool,
-    pub chrome: DockChrome,
 }
 
 /// Rendered live tail and terminal cursor position.
@@ -141,28 +167,24 @@ pub struct DockView {
 /// Compose the live dock for the given terminal size.
 ///
 /// The shell supplies content, order, and policy; this function owns wrapping,
-/// row reservation, chrome rendering, help sizing, and cursor placement.
+/// row reservation, content-row rendering, help sizing, and cursor placement.
 pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> DockView {
     let stream_rows = if content.stream_partial.is_empty() {
         Vec::new()
     } else {
         wrap_to_width(content.stream_partial, width)
     };
-    let rule = render_rule(width, &content.chrome.top);
-    let bottom_rule = content
-        .chrome
-        .bottom
-        .as_ref()
-        .map(|chrome| render_rule(width, chrome));
+    let content_lines: [Option<String>; 4] =
+        std::array::from_fn(|index| render_content_row(width, &content.layout.rows[index]));
 
     let slot_rows = |slot: DockSlot| match slot {
-        DockSlot::Chrome1 => 1,
+        DockSlot::Content1 => usize::from(content_lines[0].is_some()),
         DockSlot::Input => content.composer.lines.len(),
-        DockSlot::Chrome2 => usize::from(bottom_rule.is_some()),
-        DockSlot::Status1 => 1,
-        DockSlot::Status2 => usize::from(content.reserve_status2),
+        DockSlot::Content2 => usize::from(content_lines[1].is_some()),
+        DockSlot::Content3 => usize::from(content_lines[2].is_some()),
+        DockSlot::Content4 => usize::from(content_lines[3].is_some()),
     };
-    let dock_rows = usize::from(content.chrome.blank_before)
+    let dock_rows = usize::from(content.layout.blank_before)
         + content
             .order
             .slots()
@@ -176,56 +198,36 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
 
     let mut lines = stream_rows;
     lines.extend(help_rows);
-    if content.chrome.blank_before {
+    if content.layout.blank_before {
         lines.push(String::new());
     }
 
     let mut input_line = None;
-    let mut chrome1_line = None;
+    let mut content1_line = None;
     for slot in content.order.slots().iter().copied() {
-        match slot {
-            DockSlot::Chrome1 => {
-                chrome1_line = Some(lines.len());
-                lines.push(rule.clone());
-            }
-            DockSlot::Input => {
-                if input_line.is_none() {
-                    input_line = Some(lines.len());
-                    lines.extend(content.composer.lines.iter().cloned());
+        if let Some(index) = slot.content_index() {
+            if let Some(line) = &content_lines[index] {
+                if slot == DockSlot::Content1 {
+                    content1_line = Some(lines.len());
                 }
+                lines.push(line.clone());
             }
-            DockSlot::Chrome2 => {
-                if let Some(bottom_rule) = &bottom_rule {
-                    lines.push(bottom_rule.clone());
-                }
-            }
-            DockSlot::Status1 => {
-                lines.push(status_line(
-                    width,
-                    content.status1_left,
-                    content.status1_right,
-                ));
-            }
-            DockSlot::Status2 => {
-                if content.reserve_status2 {
-                    lines.push(status_line(
-                        width,
-                        content.status2_left,
-                        content.status2_right,
-                    ));
-                }
-            }
+            continue;
+        }
+        if input_line.is_none() {
+            input_line = Some(lines.len());
+            lines.extend(content.composer.lines.iter().cloned());
         }
     }
 
     let input_line = input_line.expect("DockOrder guarantees exactly one Input slot");
     let cursor_row = if content.character_mode {
-        chrome1_line.unwrap_or(input_line)
+        content1_line.unwrap_or(input_line)
     } else {
         input_line + content.composer.cursor.row as usize
     };
     let cursor_col = if content.character_mode {
-        display_width(&rule).saturating_sub(1)
+        width.saturating_sub(1)
     } else {
         content.composer.cursor.col as usize
     };
@@ -239,84 +241,83 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
     }
 }
 
-fn status_line(width: usize, left: &str, right: &str) -> String {
-    let left = left.trim_end();
-    let right = right.trim_end();
-    if left.is_empty() {
-        return right_align(right, width);
-    }
-    if right.is_empty() {
-        return left.to_owned();
-    }
-
-    let left = truncate_to_width(left, width);
-    let left_width = display_width(left);
-    let right = truncate_to_width(right, width.saturating_sub(left_width + 1));
-    let right_width = display_width(right);
-    let gap = width.saturating_sub(left_width + right_width);
-    format!("{left}{}{right}", " ".repeat(gap))
-}
-
-fn render_rule(width: usize, chrome: &RuleChrome) -> String {
-    let fill = chrome.fill.chars().next().unwrap_or(' ').to_string();
-    let style = if chrome.style.is_empty() {
-        String::new()
-    } else {
-        chrome.style.clone()
-    };
-    let reset = if style.is_empty() {
-        String::new()
-    } else {
-        "\x1b[0m".to_owned()
-    };
-    let fill_segment = |cells: usize| {
-        if cells == 0 {
-            String::new()
-        } else {
-            format!("{style}{}{reset}", fill.repeat(cells))
-        }
-    };
-    let left = chrome.left.trim_end();
-    let center = chrome.center.trim_end();
-    let right = chrome.right.trim_end();
-
-    if left.is_empty() && center.is_empty() && right.is_empty() {
-        return fill_segment(width);
-    }
-
+fn render_content_row(width: usize, row: &ContentRow) -> Option<String> {
+    let left = row.left.trim_end();
+    let center = row.center.trim_end();
+    let right = row.right.trim_end();
     let left_width = display_width(left);
     let center_width = display_width(center);
     let right_width = display_width(right);
+
+    if row.hide_if_empty
+        && row.fill.is_empty()
+        && left_width == 0
+        && center_width == 0
+        && right_width == 0
+    {
+        return None;
+    }
+
+    let fill = row.fill.chars().next().unwrap_or(' ');
+    let mut line = String::new();
     let label_width = left_width + center_width + right_width;
-    let spaces = usize::from(!left.is_empty())
-        + usize::from(!center.is_empty()) * 2
-        + usize::from(!right.is_empty());
-    let minimum_fill = usize::from(!center.is_empty());
+    let spaces = usize::from(left_width > 0)
+        + usize::from(center_width > 0) * 2
+        + usize::from(right_width > 0);
+    let minimum_fill = usize::from(center_width > 0);
     if label_width + spaces + minimum_fill > width {
-        return fill_segment(width);
+        push_fill(&mut line, fill, width, &row.base_style);
+        return Some(line);
     }
 
     let remaining = width - label_width - spaces;
-    let mut line = String::new();
-    if !left.is_empty() {
-        line.push_str(left);
-        line.push(' ');
+    if left_width > 0 {
+        push_styled(&mut line, left, &row.base_style);
+        push_styled(&mut line, " ", &row.base_style);
     }
-    if center.is_empty() {
-        line.push_str(&fill_segment(remaining));
+    if center_width == 0 {
+        push_fill(&mut line, fill, remaining, &row.base_style);
     } else {
         let left_fill = remaining / 2;
-        line.push_str(&fill_segment(left_fill));
-        line.push(' ');
-        line.push_str(center);
-        line.push(' ');
-        line.push_str(&fill_segment(remaining - left_fill));
+        push_fill(&mut line, fill, left_fill, &row.base_style);
+        push_styled(&mut line, " ", &row.base_style);
+        push_styled(&mut line, center, &row.base_style);
+        push_styled(&mut line, " ", &row.base_style);
+        push_fill(&mut line, fill, remaining - left_fill, &row.base_style);
     }
-    if !right.is_empty() {
-        line.push(' ');
-        line.push_str(right);
+    if right_width > 0 {
+        push_styled(&mut line, " ", &row.base_style);
+        push_styled(&mut line, right, &row.base_style);
     }
-    line
+    Some(line)
+}
+
+fn push_styled(line: &mut String, text: &str, style: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if !style.is_empty() {
+        line.push_str(style);
+    }
+    line.push_str(text);
+    if !style.is_empty() {
+        line.push_str("\x1b[0m");
+    }
+}
+
+fn push_fill(line: &mut String, fill: char, cells: usize, style: &str) {
+    if cells == 0 {
+        return;
+    }
+    if !style.is_empty() {
+        line.push_str(style);
+    }
+    for _ in 0..cells {
+        line.push(fill);
+    }
+    if !style.is_empty() {
+        line.push_str("\x1b[0m");
+    }
 }
 
 #[cfg(test)]
@@ -331,21 +332,41 @@ mod tests {
         }
     }
 
-    fn chrome(left: &str) -> DockChrome {
-        DockChrome {
+    fn row(left: &str) -> ContentRow {
+        ContentRow {
+            fill: String::new(),
+            base_style: String::new(),
+            left: left.to_owned(),
+            ..ContentRow::default()
+        }
+    }
+
+    fn layout(rows: [ContentRow; 4]) -> DockLayout {
+        DockLayout {
             blank_before: false,
-            top: RuleChrome {
-                left: left.to_owned(),
-                style: String::new(),
-                ..RuleChrome::default()
-            },
-            bottom: None,
+            rows,
         }
     }
 
     #[test]
-    fn composition_places_rule_between_stream_and_composer() {
+    fn composition_places_content1_between_stream_and_composer() {
         let mut help = HelpPane::new(Vec::new());
+        let rows = [
+            row("server>"),
+            ContentRow {
+                base_style: String::new(),
+                ..ContentRow::default()
+            },
+            ContentRow {
+                base_style: String::new(),
+                right: "ready".to_owned(),
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             40,
             10,
@@ -354,13 +375,8 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "",
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: chrome("server>"),
             },
         );
         assert_eq!(view.lines[0], "tail");
@@ -376,8 +392,28 @@ mod tests {
     }
 
     #[test]
-    fn rule_style_applies_to_fill_not_labels() {
+    fn base_style_applies_to_labels_and_fill() {
         let mut help = HelpPane::new(Vec::new());
+        let rows = [
+            ContentRow {
+                base_style: "\x1b[2m".to_owned(),
+                left: "server>".to_owned(),
+                ..ContentRow::default()
+            },
+            ContentRow {
+                base_style: String::new(),
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             40,
             10,
@@ -386,30 +422,75 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "",
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: DockChrome {
-                    top: RuleChrome {
-                        style: "\x1b[2m".to_owned(),
-                        left: "server>".to_owned(),
-                        ..RuleChrome::default()
-                    },
-                    ..DockChrome::default()
-                },
             },
         );
-        let rule = view.lines.iter().find(|line| line.contains('─')).unwrap();
-        assert!(rule.starts_with("server> "));
-        assert!(!rule.starts_with("\x1b[2m"));
-        assert!(rule.contains("\x1b[2m"));
+        let line = &view.lines[0];
+        assert!(line.starts_with("\x1b[2mserver>"));
+        assert!(line.contains("\x1b[2m─"));
     }
 
     #[test]
-    fn status1_left_and_right_share_a_row() {
+    fn base_style_is_reapplied_after_slot_ansi() {
+        let mut help = HelpPane::new(Vec::new());
+        let rows = [
+            ContentRow {
+                base_style: "\x1b[2m".to_owned(),
+                left: "\x1b[0mP\x1b[0m".to_owned(),
+                ..ContentRow::default()
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
+        let view = render_dock(
+            20,
+            8,
+            DockContent {
+                stream_partial: "",
+                help: &mut help,
+                composer: composer(),
+                order: &DockOrder::default(),
+                layout: layout(rows),
+                character_mode: false,
+            },
+        );
+        let line = &view.lines[0];
+        assert!(line.starts_with("\x1b[2m\x1b[0mP\x1b[0m"));
+        assert!(line.contains("\x1b[2m─"));
+    }
+
+    #[test]
+    fn content3_left_and_right_share_a_row() {
+        let rows = [
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                left: "HP 71/100".to_owned(),
+                right: "connected".to_owned(),
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             6,
@@ -418,20 +499,34 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "HP 71/100",
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "connected",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: chrome(""),
             },
         );
         assert_eq!(view.lines.last().unwrap(), "HP 71/100  connected");
     }
 
     #[test]
-    fn status2_left_and_right_share_a_row() {
+    fn content4_left_and_right_share_a_row() {
+        let rows = [
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                left: "left".to_owned(),
+                right: "right".to_owned(),
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             7,
@@ -440,13 +535,8 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "poison",
-                reserve_status2: true,
-                status2_left: "left",
-                status2_right: "right",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: chrome(""),
             },
         );
         assert_eq!(view.lines.last().unwrap(), "left           right");
@@ -454,6 +544,25 @@ mod tests {
 
     #[test]
     fn custom_order_controls_dock_geometry() {
+        let rows = [
+            ContentRow {
+                base_style: String::new(),
+                ..ContentRow::default()
+            },
+            ContentRow {
+                base_style: String::new(),
+                ..ContentRow::default()
+            },
+            ContentRow {
+                left: "poison".to_owned(),
+                right: "ready".to_owned(),
+                ..row("")
+            },
+            ContentRow {
+                right: "room: Guard".to_owned(),
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             8,
@@ -462,23 +571,15 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::new([
-                    DockSlot::Chrome1,
+                    DockSlot::Content1,
                     DockSlot::Input,
-                    DockSlot::Chrome2,
-                    DockSlot::Status1,
-                    DockSlot::Status2,
+                    DockSlot::Content2,
+                    DockSlot::Content3,
+                    DockSlot::Content4,
                 ])
                 .unwrap(),
-                status1_left: "poison",
-                reserve_status2: true,
-                status2_left: "",
-                status2_right: "room: Guard",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: DockChrome {
-                    blank_before: false,
-                    ..DockChrome::default()
-                },
             },
         );
         assert!(view.lines[0].contains('─'));
@@ -492,7 +593,7 @@ mod tests {
     #[test]
     fn dock_order_requires_exactly_one_input() {
         assert_eq!(
-            DockOrder::new([DockSlot::Chrome1, DockSlot::Chrome2]),
+            DockOrder::new([DockSlot::Content1, DockSlot::Content2]),
             Err(DockOrderError::MissingInput)
         );
         assert_eq!(
@@ -503,7 +604,26 @@ mod tests {
     }
 
     #[test]
-    fn unreserved_status2_text_is_hidden() {
+    fn empty_hidden_content4_is_not_rendered() {
+        let rows = [
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                left: "poison".to_owned(),
+                right: "ready".to_owned(),
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             7,
@@ -512,20 +632,34 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "room: Guard",
-                status1_left: "poison",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: chrome(""),
             },
         );
         assert_eq!(view.lines.last().unwrap(), "poison         ready");
     }
 
     #[test]
-    fn empty_status2_keeps_a_reserved_row() {
+    fn empty_visible_content4_keeps_a_reserved_row() {
+        let rows = [
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                left: "poison".to_owned(),
+                right: "ready".to_owned(),
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: false,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             7,
@@ -534,13 +668,8 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "poison",
-                reserve_status2: true,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: chrome(""),
             },
         );
         assert!(view.lines.last().unwrap().trim().is_empty());
@@ -548,7 +677,26 @@ mod tests {
     }
 
     #[test]
-    fn status2_sits_below_primary_status() {
+    fn content4_sits_below_content3() {
+        let rows = [
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                left: "poison".to_owned(),
+                right: "ready".to_owned(),
+                ..row("")
+            },
+            ContentRow {
+                right: "room: Guard".to_owned(),
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             7,
@@ -557,13 +705,8 @@ mod tests {
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "poison",
-                reserve_status2: true,
-                status2_left: "",
-                status2_right: "room: Guard",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: chrome(""),
             },
         );
         assert_eq!(
@@ -574,8 +717,27 @@ mod tests {
     }
 
     #[test]
-    fn bottom_rule_sits_between_input_and_status() {
+    fn content2_sits_between_input_and_content3() {
         let mut help = HelpPane::new(Vec::new());
+        let rows = [
+            ContentRow {
+                left: "server>".to_owned(),
+                base_style: String::new(),
+                ..row("")
+            },
+            ContentRow {
+                base_style: String::new(),
+                ..ContentRow::default()
+            },
+            ContentRow {
+                right: "ready".to_owned(),
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             10,
@@ -584,24 +746,8 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "",
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: DockChrome {
-                    blank_before: false,
-                    top: RuleChrome {
-                        left: "server>".to_owned(),
-                        style: String::new(),
-                        ..RuleChrome::default()
-                    },
-                    bottom: Some(RuleChrome {
-                        style: String::new(),
-                        ..RuleChrome::default()
-                    }),
-                },
             },
         );
         assert!(view.lines[0].starts_with("server>"));
@@ -611,8 +757,29 @@ mod tests {
     }
 
     #[test]
-    fn top_and_bottom_rules_use_separate_chrome() {
+    fn content1_and_content2_use_separate_fills() {
         let mut help = HelpPane::new(Vec::new());
+        let rows = [
+            ContentRow {
+                fill: "=".to_owned(),
+                base_style: String::new(),
+                ..row("")
+            },
+            ContentRow {
+                fill: "-".to_owned(),
+                base_style: String::new(),
+                ..ContentRow::default()
+            },
+            ContentRow {
+                right: "ready".to_owned(),
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             10,
@@ -621,25 +788,8 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "",
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: DockChrome {
-                    blank_before: false,
-                    top: RuleChrome {
-                        fill: "=".to_owned(),
-                        style: String::new(),
-                        ..RuleChrome::default()
-                    },
-                    bottom: Some(RuleChrome {
-                        fill: "-".to_owned(),
-                        style: String::new(),
-                        ..RuleChrome::default()
-                    }),
-                },
             },
         );
         assert!(view.lines[0].starts_with("="));
@@ -649,6 +799,27 @@ mod tests {
     #[test]
     fn empty_fill_keeps_labels_without_a_visible_line() {
         let mut help = HelpPane::new(Vec::new());
+        let rows = [
+            ContentRow {
+                fill: String::new(),
+                left: "server>".to_owned(),
+                right: "spin".to_owned(),
+                base_style: String::new(),
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             20,
             10,
@@ -657,23 +828,8 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "",
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: DockChrome {
-                    blank_before: false,
-                    top: RuleChrome {
-                        fill: String::new(),
-                        left: "server>".to_owned(),
-                        right: "spin".to_owned(),
-                        style: String::new(),
-                        ..RuleChrome::default()
-                    },
-                    bottom: None,
-                },
             },
         );
         assert!(view.lines[0].starts_with("server>"));
@@ -684,6 +840,25 @@ mod tests {
     #[test]
     fn long_labels_fall_back_to_plain_rule() {
         let mut help = HelpPane::new(Vec::new());
+        let rows = [
+            ContentRow {
+                base_style: String::new(),
+                left: "a very long prompt".to_owned(),
+                ..ContentRow::default()
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             5,
             10,
@@ -692,21 +867,31 @@ mod tests {
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
-                status1_left: "",
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: false,
-                chrome: chrome("a very long prompt"),
             },
         );
         assert_eq!(view.lines[0], "─────");
     }
 
     #[test]
-    fn character_mode_anchors_cursor_to_rule() {
+    fn character_mode_anchors_cursor_to_content1() {
         let mut help = HelpPane::new(Vec::new());
+        let rows = [
+            row("server>"),
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+            ContentRow {
+                hide_if_empty: true,
+                ..row("")
+            },
+        ];
         let view = render_dock(
             40,
             10,
@@ -718,13 +903,8 @@ mod tests {
                     cursor: LiveCursor { row: 0, col: 0 },
                 },
                 order: &DockOrder::default(),
-                status1_left: "",
-                reserve_status2: false,
-                status2_left: "",
-                status2_right: "",
-                status1_right: "ready",
+                layout: layout(rows),
                 character_mode: true,
-                chrome: chrome("server>"),
             },
         );
         assert_eq!(view.cursor.row, 0);

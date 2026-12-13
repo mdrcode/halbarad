@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use halbarad_engine::MudEngine;
 
-use crate::config::ShellBindings;
+use crate::config::ShellConfig;
 
 pub(crate) struct ShellVars {
     names: Vec<String>,
@@ -12,9 +12,9 @@ pub(crate) struct ShellVars {
 }
 
 impl ShellVars {
-    pub(crate) fn new(bindings: &ShellBindings) -> Self {
+    pub(crate) fn new(config: &ShellConfig) -> Self {
         Self {
-            names: bindings.variable_names(),
+            names: config.variable_names(),
             values: BTreeMap::new(),
         }
     }

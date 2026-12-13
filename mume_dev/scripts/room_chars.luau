@@ -1,4 +1,4 @@
--- MUME Room.Chars provider for [shell.bindings].
+-- MUME Room.Chars provider for shell dock templates.
 -- Load before shell_vars.luau.
 --
 -- Publishes:
