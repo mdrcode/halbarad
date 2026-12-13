@@ -282,14 +282,26 @@ mod tests {
     use super::*;
     use halbarad_engine::SessionEngine;
 
+    fn script_path(name: &str) -> String {
+        format!(
+            "{}/../../mume_dev/scripts/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    }
+
+    fn load_room_chars(engine: &mut ScriptedEngine<SessionEngine>) {
+        engine.load_script(script_path("room_chars.luau")).unwrap();
+    }
+
+    fn load_shell_vars(engine: &mut ScriptedEngine<SessionEngine>) {
+        load_room_chars(engine);
+        engine.load_script(script_path("shell_vars.luau")).unwrap();
+    }
+
     #[test]
     fn mume_shell_vars_provider_sets_bindings_from_gmcp() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../mume_dev/scripts/shell_vars.luau"
-        );
-        engine.apply(EngineEvent::Input(format!("/load {path}")));
+        load_shell_vars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
@@ -316,7 +328,7 @@ mod tests {
         assert_eq!(vars["mume_char_status"], "wimpy standing poison");
         assert_eq!(
             vars["mume_room_chars"],
-            "room: \u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli"
+            "\u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli"
         );
         assert_eq!(
             vars["mume_app_title"],
@@ -327,7 +339,7 @@ mod tests {
         let vars = engine.shell_vars(&names);
         assert_eq!(
             vars["mume_room_chars"],
-            "room: \u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli, Guard H"
+            "\u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli, Guard H"
         );
 
         engine.apply(gmcp("Char.Vitals {\"hp\":72}"));
@@ -349,11 +361,7 @@ mod tests {
     #[test]
     fn mume_room_chars_does_not_filter_colliding_group_ids() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../mume_dev/scripts/shell_vars.luau"
-        );
-        engine.load_script(path).unwrap();
+        load_room_chars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
@@ -374,17 +382,13 @@ mod tests {
 
         let names = ["mume_room_chars".to_owned()];
         let vars = engine.shell_vars(&names);
-        assert_eq!(vars["mume_room_chars"], "room: Beorning man, man");
+        assert_eq!(vars["mume_room_chars"], "Beorning man, man");
     }
 
     #[test]
     fn mume_room_chars_filters_only_labelled_group_members() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../mume_dev/scripts/shell_vars.luau"
-        );
-        engine.load_script(path).unwrap();
+        load_room_chars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
@@ -403,25 +407,21 @@ mod tests {
 
         let names = ["mume_room_chars".to_owned()];
         let vars = engine.shell_vars(&names);
-        assert_eq!(vars["mume_room_chars"], "room: Gimli, orc");
+        assert_eq!(vars["mume_room_chars"], "Gimli, orc");
 
         engine.apply(gmcp("Room.Chars.Update {\"id\":1,\"labels\":[\"g\"]}"));
         let vars = engine.shell_vars(&names);
-        assert_eq!(vars["mume_room_chars"], "room: orc");
+        assert_eq!(vars["mume_room_chars"], "orc");
 
         engine.apply(gmcp("Room.Info {\"id\":999}"));
         let vars = engine.shell_vars(&names);
-        assert_eq!(vars["mume_room_chars"], "room: Gimli, orc");
+        assert_eq!(vars["mume_room_chars"], "Gimli, orc");
     }
 
     #[test]
     fn mume_room_chars_uses_the_category_order() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../mume_dev/scripts/shell_vars.luau"
-        );
-        engine.load_script(path).unwrap();
+        load_room_chars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
@@ -438,18 +438,14 @@ mod tests {
         let vars = engine.shell_vars(&names);
         assert_eq!(
             vars["mume_room_chars"],
-            "room: \u{f04fe}target, fighting-you \u{f0787}YOU, enemy, fighting-other \u{f0787}9, ally, npc"
+            "\u{f04fe}target, fighting-you \u{f0787}YOU, enemy, fighting-other \u{f0787}9, ally, npc"
         );
     }
 
     #[test]
     fn mume_shell_vars_provider_enables_channels_once() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../mume_dev/scripts/shell_vars.luau"
-        );
-        engine.load_script(path).unwrap();
+        load_shell_vars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
         let list = EngineEvent::Connection(ConnectionEvent::Subnegotiation {
             option: halbarad_connection::telnet::TelnetOption::Gmcp,

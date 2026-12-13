@@ -38,12 +38,14 @@ title, or somewhere else.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
   sanitization are implemented.
 - Tick polling updates only referenced names and marks the shell dirty on change.
-- `mume_dev/scripts/shell_vars.luau` is the MUME GMCP provider; it assigns
-  `mume_app_title`, `mume_char_status`, and `mume_room_chars` from `Char`, `Room`, `Room.Chars`,
-  and `Group` traffic. Room chars are excluded from `mume_room_chars` only when they have at least
-  one label and are identified as group members. Unlabelled group entries fall
-  back to exact name plus matching `mapid`. `fighting` targets are resolved to
-  names.
+- `mume_dev/scripts/room_chars.luau` owns `Room.Info`, `Room.Chars`, and
+  `Group` state and publishes `mume_room_chars`. Room chars are excluded only
+  when they have at least one label and are identified as group members.
+  Unlabelled group entries fall back to exact name plus matching `mapid`.
+  `fighting` targets are resolved to names.
+- `mume_dev/scripts/shell_vars.luau` owns `Char.Name`, `Char.Vitals`, and
+  `Comm.Channel`, and publishes `mume_app_title` and `mume_char_status`. It
+  requires `room_chars.luau` to be loaded first.
 - `mume_dev/scripts/target.luau` publishes `mume_target_status` as `t: <name>` or
   an empty string.
 - Typed GMCP dock formatting was removed. Empty bindings hide their surface;
@@ -106,7 +108,7 @@ status2_right = "${mume_room_chars}"
 `mume_dev/mume.toml` enables these bindings and auto-loads the provider:
 
 ```toml
-scripts = ["scripts/shell_vars.luau"]
+scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau"]
 ```
 
 ```text
@@ -250,8 +252,9 @@ Complete:
 
 1. Added the binding parser and tick invalidation.
 2. Added shell bindings and `${name}` expansion.
-3. Added the MUME provider script (`mume_dev/scripts/shell_vars.luau`) and
-   config-driven `scripts = [...]` loading.
+3. Added the MUME provider scripts (`mume_dev/scripts/room_chars.luau` and
+   `mume_dev/scripts/shell_vars.luau`) and config-driven `scripts = [...]`
+   loading.
 4. Switched the dock surfaces to bindings.
 5. Removed Rust dock formatting:
    - `vitals_template`

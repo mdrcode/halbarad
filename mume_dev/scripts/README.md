@@ -12,11 +12,13 @@ Load these from the repo root:
 /load mume_dev/scripts/tea.luau
 /load mume_dev/scripts/sparkle.luau
 /load mume_dev/scripts/target.luau
+/load mume_dev/scripts/room_chars.luau
 /load mume_dev/scripts/shell_vars.luau
 ```
 
-Each file is standalone; load any subset. `/load` is load-only: no hot reload,
-and loading the same path twice is an error. Paths are relative to the client
+Most files are standalone; load any subset. `shell_vars.luau` requires
+`room_chars.luau` to be loaded first. `/load` is load-only: no hot reload, and
+loading the same path twice is an error. Paths are relative to the client
 process working directory.
 
 | Script | What it does | Try |
@@ -30,7 +32,8 @@ process working directory.
 | `tea.luau` | Starts a three-minute tea timer. | `tea` |
 | `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `t0` clears; `xx` examines; `sh` shoots |
-| `shell_vars.luau` | MUME GMCP provider for dock bindings. | Loaded automatically by `mume_dev/mume.toml` |
+| `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
+| `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
 
 ## Shell bindings
 
@@ -63,12 +66,16 @@ The shell reads only the globals named by bindings and refreshes them on the
 that surface. `${app_status}`, `${endpoint}`, `${mode}`, and `${prompt}` are
 built-in values.
 
-`shell_vars.luau` registers `Char.Name`, `Char.Vitals`, `Room.Info`,
-`Room.Chars`, and `Group`, maintains their state, and publishes:
+`room_chars.luau` registers `Room.Info`, `Room.Chars`, and `Group`, maintains
+their state, and publishes:
+
+- `mume_room_chars` — current room occupants; group members are hidden only when their entry has at least one `labels` value. Labels match `Group.label`; unlabelled group entries fall back to exact name plus matching `mapid`. Target/fighting-target/hidden markers and exact-label `Nx` folding apply.
+
+`shell_vars.luau` registers `Char.Name`, `Char.Vitals`, and `Comm.Channel`, and
+publishes:
 
 - `mume_app_title` — terminal title with threat, character, MUD, and vitals.
 - `mume_char_status` — mood, position, and active conditions.
-- `mume_room_chars` — current room occupants; group members are hidden only when their entry has at least one `labels` value. Labels match `Group.label`; unlabelled group entries fall back to exact name plus matching `mapid`. Target/fighting-target/hidden markers and exact-label `Nx` folding apply.
 
 `target.luau` publishes `mume_target_status` as `t: <name>` or an empty string.
 

@@ -2,7 +2,7 @@
 # Connect automatically when no endpoint is passed on the command line.
 endpoint = "localhost:4242"
 # Script paths are relative to this file and load automatically.
-scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
+scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau"]
 # MUME-specific GMCP extensions. The generic client default is Core/Char/Room.
 [gmcp]
 packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Channel 1"]

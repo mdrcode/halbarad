@@ -322,6 +322,8 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         "#,
     )
     .unwrap();
+    let room_chars =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume_dev/scripts/room_chars.luau");
     let script =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume_dev/scripts/shell_vars.luau");
     let endpoint = address.to_string();
@@ -333,12 +335,14 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/load {}", room_chars.display()))?;
+    terminal.send(Key::Enter)?;
     terminal.send_str(&format!("/load {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:") && screen.contains("MUME GMCP"))?;
     terminal.send_str("script-gmcp-go")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("room: \u{f04fe}snake \u{f0787}YOU, Guard H"))?;
+    terminal.wait_until(|screen| screen.contains("\u{f04fe}snake \u{f0787}YOU, Guard H"))?;
     terminal.wait_until(|screen| {
         screen.title() == "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine Warm Tired]"
     })?;
@@ -354,7 +358,7 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         terminal
             .screen()
             .row_text(23)
-            .contains("room: \u{f04fe}snake \u{f0787}YOU, Guard H")
+            .contains("\u{f04fe}snake \u{f0787}YOU, Guard H")
     );
 
     terminal.send_str("/quit")?;

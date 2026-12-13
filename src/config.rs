@@ -165,6 +165,7 @@ mod tests {
             document.scripts,
             [
                 root.join("mume_dev/scripts/target.luau"),
+                root.join("mume_dev/scripts/room_chars.luau"),
                 root.join("mume_dev/scripts/shell_vars.luau"),
             ]
         );

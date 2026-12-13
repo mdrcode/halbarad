@@ -8,10 +8,12 @@ MUME-GMCP-01 and formatting removed in B-069
 **Direction:** MUD-specific live dock data now comes from Lua-published shell
 variables. The engine only frames raw GMCP and owns Core lifecycle, keepalive,
 MSSP, and MSDP; gameplay semantics live in Lua. The shell renders bindings only.
-See `plan/shell-variables.md` and `mume_dev/scripts/shell_vars.luau`. The typed
+See `plan/shell-variables.md`, `mume_dev/scripts/room_chars.luau`, and
+`mume_dev/scripts/shell_vars.luau`. The typed
 surface details below are kept as the provider's behavioral specification.
 **Code:** `crates/halbarad-engine/src/session/gmcp_session.rs`,
-`mume_dev/scripts/shell_vars.luau`, `crates/halbarad-shell/src/state/display.rs`,
+`mume_dev/scripts/room_chars.luau`, `mume_dev/scripts/shell_vars.luau`,
+`crates/halbarad-shell/src/state/display.rs`,
 `crates/halbarad-renderer/src/dock.rs`
 
 ## Implemented
