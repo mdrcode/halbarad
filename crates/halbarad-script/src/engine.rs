@@ -291,6 +291,36 @@ mod tests {
             vars["title"],
             "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine Warm Tired]"
         );
+
+        engine.apply(gmcp("Char.Vitals {\"hp\":72}"));
+        let vars = engine.shell_vars(&names);
+        assert_eq!(
+            vars["title"],
+            "[snake \u{2694}YOU] Halbarad - MUME - Helfric [HP 72/100 Warm Tired]"
+        );
+    }
+
+    #[test]
+    fn mume_shell_vars_provider_enables_channels_once() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../mume_dev/scripts/shell_vars.luau"
+        );
+        engine.load_script(path).unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        let list = EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+            option: halbarad_connection::telnet::TelnetOption::Gmcp,
+            payload: br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#.to_vec(),
+        });
+        let actions = engine.apply(list.clone());
+        assert!(actions.contains(&ShellAction::SendGmcp(
+            "Comm.Channel.Enable \"tells\"".to_owned()
+        )));
+        assert!(actions.contains(&ShellAction::SendGmcp(
+            "Comm.Channel.Enable \"songs\"".to_owned()
+        )));
+        assert!(engine.apply(list).is_empty());
     }
 
     #[test]

@@ -68,6 +68,7 @@ fn submit_line<E>(state: &mut ShellState, engine: &mut E) -> Result<SubmitOutcom
 where
     E: MudEngine<Event = EngineEvent, Action = ShellAction>,
 {
+    let transcript_leader = state.transcript_leader();
     let line = state.input.composer.take();
     let prompt = state.take_echo_prompt();
     if line.is_empty() {
@@ -79,7 +80,12 @@ where
     }
 
     state.input.history.record(&line);
-    let (prompt_echo, input_echo) = echo_plan(state.input.prompt_echo, prompt.as_ref(), &line);
+    let (prompt_echo, input_echo) = echo_plan(
+        state.input.prompt_echo,
+        prompt.as_ref(),
+        &line,
+        &transcript_leader,
+    );
     if let Some(prompt_echo) = prompt_echo {
         state.push_text(&prompt_echo)?;
     }
@@ -139,9 +145,6 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     line
 }
 
-/// Fixed transcript marker. The configurable dock prompt must not leak into history.
-const TRANSCRIPT_PROMPT: &str = "\x1b[36m>\x1b[0m ";
-
 fn split_compound_input(line: &str, delimiter: char) -> Vec<String> {
     if !line.contains(delimiter) {
         return vec![line.to_owned()];
@@ -157,8 +160,9 @@ fn echo_plan(
     policy: PromptEchoPolicy,
     prompt: Option<&LivePrompt>,
     input: &str,
+    leader: &str,
 ) -> (Option<String>, String) {
-    let local = format!("{TRANSCRIPT_PROMPT}{input}");
+    let local = format!("{leader}{input}");
     match (policy, prompt) {
         (PromptEchoPolicy::Inline, Some(prompt)) => {
             (None, combine_prompt_input(&prompt.text, input))
@@ -211,23 +215,20 @@ mod tests {
             generation: 1,
         };
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Inline, Some(&prompt), "look"),
+            echo_plan(PromptEchoPolicy::Inline, Some(&prompt), "look", "> "),
             (None, "HP: 100> look".to_owned())
         );
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Separate, Some(&prompt), "look"),
-            (
-                Some("HP: 100>".to_owned()),
-                format!("{TRANSCRIPT_PROMPT}look")
-            )
+            echo_plan(PromptEchoPolicy::Separate, Some(&prompt), "look", "> "),
+            (Some("HP: 100>".to_owned()), "> look".to_owned())
         );
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Off, Some(&prompt), "look"),
-            (None, format!("{TRANSCRIPT_PROMPT}look"))
+            echo_plan(PromptEchoPolicy::Off, Some(&prompt), "look", "> "),
+            (None, "> look".to_owned())
         );
         assert_eq!(
-            echo_plan(PromptEchoPolicy::Inline, None, "look"),
-            (None, format!("{TRANSCRIPT_PROMPT}look"))
+            echo_plan(PromptEchoPolicy::Inline, None, "look", "> "),
+            (None, "> look".to_owned())
         );
     }
 }

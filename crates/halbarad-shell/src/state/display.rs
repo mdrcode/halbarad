@@ -120,6 +120,15 @@ impl DisplayState {
         Some(expand_binding(template, &variables))
     }
 
+    pub(super) fn transcript_leader(
+        &self,
+        endpoint: &str,
+        input: &InputState,
+        config: &ShellConfig,
+    ) -> String {
+        self.expand(&config.input_leader, endpoint, input)
+    }
+
     fn input_leader_text(
         &self,
         endpoint: &str,

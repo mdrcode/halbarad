@@ -837,7 +837,6 @@ name = "halbarad-engine"
 version = "0.1.0"
 dependencies = [
  "halbarad-connection",
- "serde_json",
  "tracing",
 ]
 

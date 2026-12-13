@@ -10,6 +10,7 @@ local vitals = {}
 local room = {}
 local chars = {}
 local group = {}
+local enabled_channels = {}
 
 local function merge(target, data)
     if type(data) ~= "table" then
@@ -18,6 +19,22 @@ local function merge(target, data)
     for key, value in pairs(data) do
         target[key] = value
     end
+end
+
+local function merge_vitals(data)
+    if type(data) ~= "table" then
+        return
+    end
+    for _, pair in ipairs({
+        { "hp", "hp-string" },
+        { "mana", "mana-string" },
+        { "mp", "mp-string" },
+    }) do
+        if data[pair[1]] ~= nil and data[pair[2]] == nil then
+            vitals[pair[2]] = nil
+        end
+    end
+    merge(vitals, data)
 end
 
 local function set_map(map, data)
@@ -41,6 +58,15 @@ local function set_map(map, data)
     elseif type(data) == "number" then
         map[tostring(data)] = nil
     end
+end
+
+local function enable_channel(name)
+    if type(name) ~= "string" or name == "" or enabled_channels[name] then
+        return
+    end
+    enabled_channels[name] = true
+    local escaped = name:gsub("\\", "\\\\"):gsub('"', '\\"')
+    send_gmcp('Comm.Channel.Enable "' .. escaped .. '"')
 end
 
 local function flag(character, name)
@@ -193,7 +219,14 @@ local function refresh()
     title = threat .. table.concat(title_parts, "")
 end
 
-local modules = { "Char.Name", "Char.Vitals", "Room.Info", "Room.Chars", "Group" }
+local modules = {
+    "Char.Name",
+    "Char.Vitals",
+    "Room.Info",
+    "Room.Chars",
+    "Group",
+    "Comm.Channel",
+}
 if gmcp and gmcp.register then
     for _, module in ipairs(modules) do
         gmcp.register(module)
@@ -208,7 +241,7 @@ if gmcp and gmcp.receive then
         refresh()
     end)
     gmcp.receive("Char.Vitals", function(data)
-        merge(vitals, data)
+        merge_vitals(data)
         refresh()
     end)
     gmcp.receive("Room.Info", function(data)
@@ -237,6 +270,15 @@ if gmcp and gmcp.receive then
             refresh()
         end)
     end
+    gmcp.receive("Comm.Channel.List", function(data)
+        if type(data) == "table" then
+            for _, channel in ipairs(data) do
+                if type(channel) == "table" then
+                    enable_channel(channel.name)
+                end
+            end
+        end
+    end)
 end
 
 refresh()

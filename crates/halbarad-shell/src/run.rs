@@ -15,7 +15,7 @@ use halbarad_connection::{ConnectionEvent, MudConnection, TerminalSize};
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
 
 use super::config::ShellConfig;
-use super::keymap::{InputAction, KeyContext, input_action};
+use super::keymap::{InputAction, KeyContext};
 use super::latency::LatencyProbe;
 use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
@@ -234,7 +234,7 @@ where
                             secret: state.input.secret,
                             help_open: state.display.help.is_open(),
                         };
-                        if let Some(action) = input_action(key.code, key.modifiers, context) {
+                        if let Some(action) = state.input_action(key.code, key.modifiers, context) {
                             if action == InputAction::Submit {
                                 probe.begin_submit();
                             }

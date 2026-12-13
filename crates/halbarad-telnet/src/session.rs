@@ -89,6 +89,11 @@ impl TelnetSession {
         }
     }
 
+    /// Replace the packages advertised in the initial GMCP handshake.
+    pub fn set_gmcp_packages(&mut self, packages: &[String]) {
+        self.gmcp.set(packages.iter().map(String::as_str));
+    }
+
     pub fn compression_active(&self) -> bool {
         self.compression.is_some()
     }
@@ -750,9 +755,27 @@ mod tests {
                     env!("CARGO_PKG_VERSION")
                 )
                 .as_bytes(),
-                b"Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Room.Chars 1\",\"Group 1\",\"Comm.Channel 1\"]"
+                b"Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\"]"
             ]
         );
+    }
+
+    #[test]
+    fn advertises_configured_gmcp_packages() {
+        let mut session = TelnetSession::new(SessionConfig::default());
+        session.set_gmcp_packages(&["Core 1".to_owned(), "Group 1".to_owned()]);
+        let events = session.feed(&[255, 251, 201]); // IAC WILL GMCP
+
+        let mut codec = TelnetCodec::new();
+        let mut decoded = Vec::new();
+        codec.feed(&sent_bytes(&events), &mut decoded);
+        assert!(decoded.iter().any(|event| matches!(
+            event,
+            TelnetEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload
+            } if payload == b"Core.Supports.Set [\"Core 1\",\"Group 1\"]"
+        )));
     }
 
     #[test]

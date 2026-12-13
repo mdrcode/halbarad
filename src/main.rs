@@ -2,7 +2,7 @@ use std::error::Error;
 
 use halbarad::config::ConfigDocument;
 use halbarad::replay;
-use halbarad_shell::ShellBindings;
+use halbarad_shell::ShellConfig;
 
 mod app;
 mod telemetry;
@@ -43,16 +43,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let (config_path, endpoint) = parse_args(&args).map_err(std::io::Error::other)?;
-    let (bindings, config_endpoint, scripts) = match config_path {
+    let (shell, config_endpoint, scripts, gmcp_packages) = match config_path {
         Some(path) => {
             let config = ConfigDocument::from_file(path).map_err(std::io::Error::other)?;
-            (config.bindings, config.endpoint, config.scripts)
+            (
+                config.shell,
+                config.endpoint,
+                config.scripts,
+                config.gmcp_packages,
+            )
         }
-        None => (ShellBindings::default(), None, Vec::new()),
+        None => (ShellConfig::default(), None, Vec::new(), None),
     };
     let endpoint = endpoint.map(str::to_owned).or(config_endpoint);
 
-    app::run(&runtime, endpoint, bindings, scripts)
+    app::run(&runtime, endpoint, shell, scripts, gmcp_packages)
 }
 
 #[cfg(test)]

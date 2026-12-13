@@ -34,6 +34,7 @@ pub struct TelnetConnection {
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     session_id: Option<String>,
     session_end_reason: SessionEndReason,
+    gmcp_packages: Option<Vec<String>>,
 }
 
 impl TelnetConnection {
@@ -49,6 +50,20 @@ impl TelnetConnection {
             emitter: None,
             session_id: None,
             session_end_reason: SessionEndReason::Normal,
+            gmcp_packages: None,
+        }
+    }
+
+    /// Advertise a profile-provided GMCP package list on the next handshake.
+    pub fn with_gmcp_packages(mut self, packages: Vec<String>) -> Self {
+        self.gmcp_packages = Some(packages);
+        self.apply_gmcp_packages();
+        self
+    }
+
+    fn apply_gmcp_packages(&mut self) {
+        if let Some(packages) = &self.gmcp_packages {
+            self.session.set_gmcp_packages(packages);
         }
     }
 
@@ -272,6 +287,7 @@ impl MudConnection for TelnetConnection {
         stream.set_nodelay(true)?;
         self.stream = Some(stream);
         self.session = TelnetSession::new(SessionConfig::default());
+        self.apply_gmcp_packages();
         self.mccp3 = None;
         self.encoding = CharacterEncoding::Utf8;
         self.input.clear();

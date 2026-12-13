@@ -96,10 +96,7 @@ impl ShellState {
                 }
             }
             // GMCP is exposed to Lua; the shell only renders bindings.
-            ShellAction::Gmcp(_) | ShellAction::MudName(_) => {}
-            // Parsed for a future chat surface; never write channel text to the
-            // transcript implicitly.
-            ShellAction::CommText(_) => {}
+            ShellAction::MudName(_) => {}
             ShellAction::Status(status) => self.display.status = format_status(status),
             ShellAction::SendGmcp(message) => self.pending_gmcp.push(message),
             ShellAction::SubmitInput(text) => self.pending_input.push(text),
@@ -326,6 +323,20 @@ impl ShellState {
 
     pub(super) fn compound_delimiter(&self) -> char {
         self.config.compound_delimiter
+    }
+
+    pub(super) fn transcript_leader(&self) -> String {
+        self.display
+            .transcript_leader(&self.endpoint, &self.input, &self.config)
+    }
+
+    pub(super) fn input_action(
+        &self,
+        code: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+        context: super::keymap::KeyContext,
+    ) -> Option<InputAction> {
+        self.config.keymap.input_action(code, modifiers, context)
     }
 
     pub(super) fn banner_text(&self) -> String {

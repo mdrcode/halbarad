@@ -385,21 +385,11 @@ fn render_engine(
 }
 
 fn engine_state(engine: &SessionEngine) -> String {
-    let room = engine
-        .room_info()
-        .and_then(|room| room.name())
-        .unwrap_or("-");
     format!(
-        "ready={} echo={} gmcp={:?} char={} vitals={} room={} room_chars={} group={} channels={} msdp={} mssp={}",
+        "ready={} echo={} gmcp={:?} msdp={} mssp={}",
         engine.is_ready(),
         echo_state(engine.echo()),
         engine.gmcp_package(),
-        engine.char_name().is_some(),
-        engine.vitals().is_some_and(|vitals| !vitals.is_empty()),
-        room,
-        engine.room_chars().len(),
-        engine.group().len(),
-        engine.comm_channels().len(),
         engine.msdp().is_some(),
         engine.mssp().is_some(),
     )
@@ -425,12 +415,6 @@ fn engine_state_json(engine: &SessionEngine) -> Value {
         "ready": engine.is_ready(),
         "echo": echo_state(engine.echo()),
         "gmcp": engine.gmcp_package(),
-        "char": engine.char_name().is_some(),
-        "vitals": engine.vitals().is_some_and(|vitals| !vitals.is_empty()),
-        "room": engine.room_info().and_then(|room| room.name()),
-        "room_chars": engine.room_chars().len(),
-        "group": engine.group().len(),
-        "channels": engine.comm_channels().len(),
         "msdp": engine.msdp().is_some(),
         "mssp": engine.mssp().is_some(),
     })

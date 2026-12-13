@@ -1,7 +1,9 @@
 //! Shell prompt, status, banner, and help configuration.
 
 use halbarad_engine::{local_command_help, local_command_names};
-use halbarad_renderer::DockOrder;
+use halbarad_renderer::{DockChrome, DockOrder, DockSlot, RuleChrome};
+
+use crate::keymap::Keymap;
 
 /// Variables supplied by the shell itself, never read from Lua.
 pub(crate) const BUILTIN_VARIABLES: [&str; 4] = ["endpoint", "status", "mode", "prompt"];
@@ -104,13 +106,14 @@ pub struct ShellConfig {
     pub banner: String,
     pub help: Vec<String>,
     pub chrome: halbarad_renderer::DockChrome,
+    pub keymap: Keymap,
 }
 
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
-            input_leader: "\x1b[36m>\x1b[0m ".to_owned(),
-            secret_leader: "\x1b[35mpassword>\x1b[0m ".to_owned(),
+            input_leader: "\x1b[36m\u{276f}\x1b[0m ".to_owned(),
+            secret_leader: "\x1b[35m\u{f023}\x1b[0m ".to_owned(),
             busy_leader: "○◎○"
                 .chars()
                 .map(|frame| format!("\x1b[36m{frame}\x1b[0m"))
@@ -125,11 +128,171 @@ impl Default for ShellConfig {
                 .collect(),
             completion_preview_chars: 4,
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
-            banner: "Halbarad shell\nConnection: {endpoint}\n".to_owned(),
+            banner: "Halbarad shell\nConnection: {endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
+                .to_owned(),
             help: default_help(),
-            chrome: halbarad_renderer::DockChrome::default(),
+            chrome: DockChrome {
+                blank_before: true,
+                top: RuleChrome {
+                    fill: String::new(),
+                    left: "{prompt}".to_owned(),
+                    ..RuleChrome::default()
+                },
+                ..DockChrome::default()
+            },
+            keymap: Keymap::default(),
         }
     }
+}
+
+impl ShellConfig {
+    /// Apply a `[shell]` table over the default configuration.
+    pub fn from_value(value: &toml::Value) -> Result<Self, String> {
+        let mut config = Self::default();
+        let Some(shell) = value.get("shell").and_then(toml::Value::as_table) else {
+            return Ok(config);
+        };
+
+        if let Some(value) = shell.get("input_leader") {
+            config.input_leader = string_field(value, "shell.input_leader")?.to_owned();
+        }
+        if let Some(value) = shell.get("secret_leader") {
+            config.secret_leader = string_field(value, "shell.secret_leader")?.to_owned();
+        }
+        if let Some(value) = shell.get("busy_leader") {
+            config.busy_leader = string_array(value, "shell.busy_leader")?;
+        }
+        if let Some(value) = shell.get("completion_template") {
+            config.completion_template =
+                string_field(value, "shell.completion_template")?.to_owned();
+        }
+        if let Some(value) = shell.get("compound_delimiter") {
+            let delimiter = string_field(value, "shell.compound_delimiter")?;
+            let mut chars = delimiter.chars();
+            config.compound_delimiter = match (chars.next(), chars.next()) {
+                (Some(delimiter), None) => delimiter,
+                _ => return Err("shell.compound_delimiter must be one character".to_owned()),
+            };
+        }
+        if let Some(value) = shell.get("completion_preview_chars") {
+            let count = value
+                .as_integer()
+                .ok_or_else(|| "shell.completion_preview_chars must be an integer".to_owned())?;
+            config.completion_preview_chars = usize::try_from(count)
+                .map_err(|_| "shell.completion_preview_chars must be non-negative".to_owned())?;
+        }
+        if let Some(value) = shell.get("status") {
+            config.status = string_field(value, "shell.status")?.to_owned();
+        }
+        if let Some(value) = shell.get("banner") {
+            config.banner = string_field(value, "shell.banner")?.to_owned();
+        }
+        if let Some(value) = shell.get("help") {
+            config.help = string_array(value, "shell.help")?;
+        }
+        if let Some(value) = shell.get("completions") {
+            config.completions = string_array(value, "shell.completions")?;
+        }
+        if let Some(value) = shell.get("dock_order") {
+            config.dock_order = dock_order(value)?;
+        }
+        if let Some(value) = shell.get("chrome") {
+            config.chrome = dock_chrome(value)?;
+        }
+        config.bindings = ShellBindings::from_value(value)?;
+        config.keymap = Keymap::from_value(value)?;
+        Ok(config)
+    }
+}
+
+fn string_field<'a>(value: &'a toml::Value, name: &str) -> Result<&'a str, String> {
+    value
+        .as_str()
+        .ok_or_else(|| format!("{name} must be a string"))
+}
+
+fn string_array(value: &toml::Value, name: &str) -> Result<Vec<String>, String> {
+    value
+        .as_array()
+        .ok_or_else(|| format!("{name} must be an array"))?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{name} entries must be strings"))
+        })
+        .collect()
+}
+
+fn dock_order(value: &toml::Value) -> Result<DockOrder, String> {
+    let slots = string_array(value, "shell.dock_order")?
+        .into_iter()
+        .map(|name| match name.to_ascii_lowercase().as_str() {
+            "chrome1" => Ok(DockSlot::Chrome1),
+            "input" => Ok(DockSlot::Input),
+            "chrome2" => Ok(DockSlot::Chrome2),
+            "status1" => Ok(DockSlot::Status1),
+            "status2" => Ok(DockSlot::Status2),
+            other => Err(format!("unknown dock slot: {other}")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    DockOrder::new(slots).map_err(|error| error.to_string())
+}
+
+fn dock_chrome(value: &toml::Value) -> Result<DockChrome, String> {
+    let table = value
+        .as_table()
+        .ok_or_else(|| "shell.chrome must be a table".to_owned())?;
+    let mut chrome = DockChrome::default();
+    if let Some(value) = table.get("blank_before") {
+        chrome.blank_before = value
+            .as_bool()
+            .ok_or_else(|| "shell.chrome.blank_before must be a boolean".to_owned())?;
+    }
+    if let Some(value) = table.get("top") {
+        chrome.top = rule_chrome(value, chrome.top, "shell.chrome.top")?;
+    }
+    if let Some(value) = table.get("bottom") {
+        chrome.bottom = match value {
+            toml::Value::Boolean(false) => None,
+            toml::Value::Table(_) => Some(rule_chrome(
+                value,
+                chrome.bottom.unwrap_or_default(),
+                "shell.chrome.bottom",
+            )?),
+            _ => {
+                return Err("shell.chrome.bottom must be a table or false".to_owned());
+            }
+        };
+    }
+    Ok(chrome)
+}
+
+fn rule_chrome(
+    value: &toml::Value,
+    mut chrome: RuleChrome,
+    name: &str,
+) -> Result<RuleChrome, String> {
+    let table = value
+        .as_table()
+        .ok_or_else(|| format!("{name} must be a table"))?;
+    if let Some(value) = table.get("fill") {
+        chrome.fill = string_field(value, &format!("{name}.fill"))?.to_owned();
+    }
+    if let Some(value) = table.get("left") {
+        chrome.left = string_field(value, &format!("{name}.left"))?.to_owned();
+    }
+    if let Some(value) = table.get("center") {
+        chrome.center = string_field(value, &format!("{name}.center"))?.to_owned();
+    }
+    if let Some(value) = table.get("right") {
+        chrome.right = string_field(value, &format!("{name}.right"))?.to_owned();
+    }
+    if let Some(value) = table.get("style") {
+        chrome.style = string_field(value, &format!("{name}.style"))?.to_owned();
+    }
+    Ok(chrome)
 }
 
 fn default_help() -> Vec<String> {

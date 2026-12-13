@@ -30,8 +30,9 @@ title, or somewhere else.
 - Lua globals are read on demand; there is no host-owned variable map.
 - `ConfigDocument` (app layer) parses the TOML document; the shell only returns
   control outcomes. The app supervisor owns the connection, engine, and shell
-  lifecycle, so `/config` can replace bindings without killing the session.
-  Today `endpoint`, `scripts`, and `[shell.bindings]` are understood.
+  lifecycle, so `/config` can replace shell config without killing the session.
+  Today `endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.chrome]`,
+  `[shell.keys]`, and `[shell.bindings]` are understood.
 - Config `scripts = [...]` paths load on startup and reload on `/config`,
   resolved relative to the config file. Failed reloads keep the old script.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
@@ -122,12 +123,13 @@ Shell config loads at runtime:
 ```
 
 The whole TOML document is parsed; unknown sections and keys are ignored. Today
-`endpoint` and `[shell.bindings]` are understood. `/config` asks the app to
-reload; the app parses the document and re-creates the shell with the new
-bindings, leaving the connection and engine alive. A connected session ignores
+`endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.chrome]`, `[shell.keys]`, and
+`[shell.bindings]` are understood. `/config` asks the app to reload; the app
+parses the document and re-creates the shell with the new configuration, leaving
+the connection and engine alive. A connected session ignores
 the document's `endpoint`; after `/disconnect`, a config endpoint reconnects.
 `/connect <endpoint>` and `/disconnect` are also shell outcomes handled by the
-app. A failed parse keeps the active bindings and recreates the shell with them.
+app. A failed parse keeps the active shell config and recreates the shell with it.
 A successful load replaces known config; absent known sections reset to their
 defaults. The new shell recomputes referenced names, clears the snapshot, and
 the next tick pulls values. `mume_dev/mume.toml` is a starter file.
@@ -166,7 +168,9 @@ pub struct ShellBindings {
 // app layer
 pub struct ConfigDocument {
     pub endpoint: Option<String>,
-    pub bindings: ShellBindings,
+    pub shell: ShellConfig,
+    pub scripts: Vec<PathBuf>,
+    pub gmcp_packages: Option<Vec<String>>,
 }
 
 pub trait MudEngine {
@@ -249,6 +253,10 @@ Complete:
    - `title_template`
    - typed `GmcpView` consumption by the dock
 6. Kept generic GMCP decoding and the `gmcp` object for Lua.
+7. Removed typed MUME GMCP state/actions from the engine; Lua owns gameplay
+   semantics and the engine owns framing, Core lifecycle, MSSP, and MSDP.
+8. Added configurable GMCP packages (`[gmcp] packages`) and the shell config
+   schema (`[shell]`, `[shell.chrome]`, `[shell.keys]`).
 
 The shell has no MUD-specific live data until a provider script assigns it.
 That is intentional.
@@ -276,7 +284,8 @@ That is intentional.
 ## Open issues
 
 - Variable naming/namespacing for packages.
-- Define the broader config schema; today only `[shell.bindings]` is understood.
+- Keep the config schema documented as `[shell]`, `[shell.chrome]`,
+  `[shell.keys]`, `[shell.bindings]`, and `[gmcp]` grow.
 - Whether provider scripts can ship default bindings that users override.
 - Whether a MUD profile is auto-loaded or manually loaded.
 - Polling cost if a profile references many globals.

@@ -52,7 +52,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-034 | Decide legacy Renderer and StreamBuffer ownership | done | P2 | B-030 | Retired the unused `Renderer` and moved `StreamBuffer` into shell; renderer now owns only production drawing primitives. |
 | B-035 | Compound input and history recall | done | P2 | B-030 | Semicolon-delimited commands preserve joined history; Tab plus Ctrl-P/N provide backward recall. |
 | B-036 | Input completion | done | P1 | B-023 | Case-insensitive token completion over local commands and history words, with common-prefix extension, Tab cycling, four-grapheme auto-preview, and history-safe invalidation. See [input completion plan](input-completion.md). |
-| B-038 | Configurable keymaps | queued | P2 | B-031 | Data-driven bindings for edit, history, submit, and navigation actions. |
+| B-038 | Configurable keymaps | done | P2 | B-031 | Data-driven `[shell.keys]` bindings for edit, history, submit, and navigation actions; defaults remain in Rust. |
 | B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |
 | B-040 | GMCP disable lifecycle | done | P2 | B-028 | `WONT GMCP` emits `GmcpDisabled`; engine stops keepalive, clears GMCP-owned state and channel enablements, and emits empty snapshots so the dock blanks naturally. Re-enable re-handshakes and re-enables channels. |
 | B-041 | GMCP `Comm.Channel` | done | P2 | B-028 | Advertises/decodes `Comm.Channel` and enables all advertised channels. `Comm.Channel.Text` is parsed but deliberately not rendered; a live duplicate-output check precedes any chat surface. See [GMCP dock plan](gmcp-dock.md#commchannel). |
@@ -82,6 +82,9 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-069 | Shell: variables and bindings | done | P2 | B-065 | Core complete: Lua globals read on demand, runtime `/config <path>` document, `${name}` expansion, tick refresh, MUME GMCP provider, and typed dock formatting removed. Shell surfaces are bindings only; no `shell.set`/ownership map by design. Profile auto-load remains B-072. See [shell variables](shell-variables.md). |
 | B-070 | Shell: tick cadence and deadline scheduler | deferred | P2 | B-069 | Revisit the fixed 25 ms shell tick only if measurements justify it. Future option: next-deadline scheduling for script timers, busy frames, GMCP keepalive, and variable polling. See [shell tick](shell-tick.md). |
 | B-072 | Shell: config-driven script loading | done | P2 | B-069 | Config `scripts = [...]` loads provider scripts on startup and reloads them on `/config`, resolved relative to the config file. Failed loads/reloads become shell notices; a failed reload keeps the old script. Profile/config selection still uses `--config` or `/config`. |
+| B-073 | GMCP: remove typed MUME state | done | P0 | B-069 | Removed typed MUME GMCP state, parsers, accessors, and shell actions. The engine keeps raw GMCP framing, Core handshake/keepalive/Goodbye, MSSP, and MSDP; Lua owns gameplay semantics. |
+| B-074 | GMCP: configurable initial packages | done | P0 | B-073 | `[gmcp] packages` controls the initial `Core.Supports.Set`; the generic default is `Core`, `Char`, `Room`. `mume_dev/mume.toml` lists MUME extensions. |
+| B-075 | Shell: config schema | done | P1 | B-069 | `[shell]`, `[shell.chrome]`, and `[shell.keys]` configure appearance, help, chrome, dock order, and key bindings; `src/app.rs` no longer hardcodes shell appearance. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
@@ -99,8 +102,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 1. B-048 app storage inventory and platform paths.
 2. B-007 engine continuation.
-3. B-038 configurable keymaps.
-4. B-039 reverse history search.
-5. B-006 extension layers when needed.
-6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+3. B-039 reverse history search.
+4. B-006 extension layers when needed.
+5. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.

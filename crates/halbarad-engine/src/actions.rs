@@ -1,7 +1,6 @@
 use halbarad_connection::{ServerLine, ServerPrompt};
 
 use crate::events::PromptEchoPolicy;
-use crate::gmcp::{CommText, GmcpView};
 
 /// Typed engine status. The shell owns the user-facing wording.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,12 +44,8 @@ pub enum ShellAction {
     SubmitSecret,
     /// Send a GMCP package message.
     SendGmcp(String),
-    /// One display-relevant GMCP snapshot.
-    Gmcp(GmcpView),
     /// The MUD's own name from MSSP `NAME`.
     MudName(String),
-    /// One channel message from GMCP.
-    CommText(CommText),
     Status(StatusEvent),
     Quit,
 }

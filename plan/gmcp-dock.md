@@ -1,15 +1,16 @@
 # GMCP Dock Surface
 
-**Status:** historical typed-dock plan; typed formatting removed in B-069
+**Status:** historical typed-dock plan; typed GMCP state removed in
+MUME-GMCP-01 and formatting removed in B-069
 **Last updated:** 2026-12-12
-**Related:** `plan/backlog.md` B-029/B-069, `plan/seams.md`,
+**Related:** `plan/backlog.md` B-029/B-069/B-073/B-074, `plan/seams.md`,
 `plan/shell-variables.md`  
 **Direction:** MUD-specific live dock data now comes from Lua-published shell
-variables. GMCP remains decoded in the engine and exposed to scripts; the shell
-renders bindings only. See `plan/shell-variables.md` and
-`mume_dev/scripts/shell_vars.luau`. The typed surface details below are kept as
-the provider's behavioral specification.
-**Code:** `crates/halbarad-engine/src/gmcp.rs`,
+variables. The engine only frames raw GMCP and owns Core lifecycle, keepalive,
+MSSP, and MSDP; gameplay semantics live in Lua. The shell renders bindings only.
+See `plan/shell-variables.md` and `mume_dev/scripts/shell_vars.luau`. The typed
+surface details below are kept as the provider's behavioral specification.
+**Code:** `crates/halbarad-engine/src/session/gmcp_session.rs`,
 `mume_dev/scripts/shell_vars.luau`, `crates/halbarad-shell/src/state/display.rs`,
 `crates/halbarad-renderer/src/dock.rs`
 

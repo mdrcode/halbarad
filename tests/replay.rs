@@ -154,7 +154,6 @@ async fn emits_engine_state() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("final state="));
     assert!(stdout.contains("ready=true"));
-    assert!(stdout.contains("room=A dark room"));
     assert!(stdout.contains(r#"gmcp=Some("Room.Info")"#));
 }
 

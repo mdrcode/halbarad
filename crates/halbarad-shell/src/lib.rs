@@ -11,4 +11,5 @@ mod stream;
 mod submit;
 
 pub use config::{ShellBindings, ShellConfig};
+pub use keymap::Keymap;
 pub use run::{ShellOutcome, TerminalShell};

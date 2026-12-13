@@ -929,6 +929,32 @@ fn tracing_writes_to_the_state_directory() -> termlens::Result<()> {
 }
 
 #[test]
+fn transcript_uses_configured_input_leader() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(
+        &config,
+        r#"
+            [shell]
+            input_leader = "LEAD> "
+        "#,
+    )
+    .unwrap();
+
+    let mut terminal = builder()
+        .args(["--config", config.to_str().unwrap()])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("hello")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("LEAD> hello"))?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let bindings = dir.path().join("shell.toml");

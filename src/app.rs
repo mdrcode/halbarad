@@ -13,42 +13,30 @@ use halbarad::{
     ShellConfig, ShellOutcome, StatusEvent, TelnetConnection, TerminalShell,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
-use halbarad_renderer::{DockChrome, RuleChrome};
-use halbarad_shell::ShellBindings;
 
-fn shell_config(bindings: ShellBindings) -> ShellConfig {
-    let mut config = ShellConfig {
-        bindings,
-        input_leader: "\x1b[36m\u{276f}\x1b[0m ".to_owned(),
-        secret_leader: "\x1b[35m\u{f023}\x1b[0m ".to_owned(),
-        chrome: DockChrome {
-            blank_before: true,
-            top: RuleChrome {
-                fill: String::new(),
-                left: "{prompt}".to_owned(),
-                ..RuleChrome::default()
-            },
-            ..DockChrome::default()
-        },
-        ..ShellConfig::default()
-    };
-
-    config.banner =
-        "Halbarad shell\nConnection: {endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
-            .to_owned();
-    config
-        .help
-        .extend(ScriptedEngine::<SessionEngine>::command_help());
-    config
-        .completions
-        .extend(ScriptedEngine::<SessionEngine>::command_names().map(str::to_owned));
-    config
+fn extend_script_commands(shell: &mut ShellConfig) {
+    for line in ScriptedEngine::<SessionEngine>::command_help() {
+        if !shell.help.contains(&line) {
+            shell.help.push(line);
+        }
+    }
+    for name in ScriptedEngine::<SessionEngine>::command_names() {
+        if !shell.completions.iter().any(|command| command == name) {
+            shell.completions.push(name.to_owned());
+        }
+    }
 }
 
 enum AppConnection {
     InMemory(InMemoryConnection),
     Telnet(TelnetConnection),
     Disconnected,
+}
+
+struct SupervisorConfig {
+    shell: ShellConfig,
+    scripts: Vec<PathBuf>,
+    gmcp_packages: Option<Vec<String>>,
 }
 
 impl AppConnection {
@@ -162,8 +150,12 @@ fn connect_app(
     runtime: &tokio::runtime::Runtime,
     endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
+    gmcp_packages: Option<&[String]>,
 ) -> Result<(AppConnection, AppEngine), Box<dyn Error>> {
     let mut connection = TelnetConnection::new();
+    if let Some(packages) = gmcp_packages {
+        connection = connection.with_gmcp_packages(packages.to_vec());
+    }
     if let Some(emitter) = emitter {
         connection.set_protocol_emitter(Some(Arc::clone(emitter)));
     }
@@ -181,9 +173,10 @@ fn switch_endpoint(
     endpoint: &mut String,
     new_endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
+    gmcp_packages: Option<&[String]>,
 ) -> Result<(), String> {
     let new_endpoint = normalize_endpoint(new_endpoint);
-    match connect_app(runtime, &new_endpoint, emitter) {
+    match connect_app(runtime, &new_endpoint, emitter, gmcp_packages) {
         Ok((new_connection, new_engine)) => {
             let close_error = runtime.block_on(connection.close()).err();
             *connection = new_connection;
@@ -243,26 +236,26 @@ fn run_supervisor(
     mut endpoint: String,
     mut engine: AppEngine,
     mut connection: AppConnection,
-    mut bindings: ShellBindings,
-    scripts: Vec<PathBuf>,
+    mut config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
 ) -> Result<(), Box<dyn Error>> {
     connection.set_protocol_emitter(emitter.clone());
     runtime.block_on(connection.connect(&endpoint))?;
+    extend_script_commands(&mut config.shell);
 
     let mut pending_notices = Vec::new();
     load_config_scripts(
         runtime,
         &mut engine,
         &mut connection,
-        &scripts,
+        &config.scripts,
         false,
         &mut pending_notices,
     );
     let run_result: Result<(), Box<dyn Error>> = loop {
         let mut shell = TerminalShell::<AppConnection, AppEngine>::with_config(
             endpoint.clone(),
-            shell_config(bindings.clone()),
+            config.shell.clone(),
         );
         for notice in pending_notices.drain(..) {
             shell.enqueue_notice(notice);
@@ -271,7 +264,10 @@ fn run_supervisor(
             Ok(ShellOutcome::Quit) => break Ok(()),
             Ok(ShellOutcome::ReloadConfig(path)) => match ConfigDocument::from_file(&path) {
                 Ok(document) => {
-                    bindings = document.bindings;
+                    config.shell = document.shell;
+                    extend_script_commands(&mut config.shell);
+                    config.scripts = document.scripts;
+                    config.gmcp_packages = document.gmcp_packages;
                     // A connected session keeps its transport; a config endpoint
                     // only applies while disconnected.
                     if !connection.is_connected()
@@ -283,6 +279,7 @@ fn run_supervisor(
                             &mut endpoint,
                             &new_endpoint,
                             emitter.as_ref(),
+                            config.gmcp_packages.as_deref(),
                         )
                     {
                         pending_notices.push(notice);
@@ -291,7 +288,7 @@ fn run_supervisor(
                         runtime,
                         &mut engine,
                         &mut connection,
-                        &document.scripts,
+                        &config.scripts,
                         true,
                         &mut pending_notices,
                     );
@@ -306,6 +303,7 @@ fn run_supervisor(
                     &mut endpoint,
                     &new_endpoint,
                     emitter.as_ref(),
+                    config.gmcp_packages.as_deref(),
                 ) {
                     pending_notices.push(notice);
                 }
@@ -330,8 +328,9 @@ fn run_supervisor(
 pub(crate) fn run(
     runtime: &tokio::runtime::Runtime,
     endpoint: Option<String>,
-    bindings: ShellBindings,
+    shell_config: ShellConfig,
     scripts: Vec<PathBuf>,
+    gmcp_packages: Option<Vec<String>>,
 ) -> Result<(), Box<dyn Error>> {
     match endpoint {
         // The in-memory transport is startup-only; no runtime endpoint selects it.
@@ -340,8 +339,11 @@ pub(crate) fn run(
             "in-memory".to_owned(),
             scripted(SessionEngine::new())?,
             AppConnection::InMemory(InMemoryConnection::new()),
-            bindings,
-            scripts,
+            SupervisorConfig {
+                shell: shell_config,
+                scripts,
+                gmcp_packages,
+            },
             None,
         ),
         Some(endpoint) => {
@@ -360,13 +362,20 @@ pub(crate) fn run(
                     Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>
                 });
 
+            let mut connection = TelnetConnection::new();
+            if let Some(packages) = &gmcp_packages {
+                connection = connection.with_gmcp_packages(packages.clone());
+            }
             let result = run_supervisor(
                 runtime,
                 endpoint,
                 scripted(SessionEngine::new())?,
-                AppConnection::Telnet(TelnetConnection::new()),
-                bindings,
-                scripts,
+                AppConnection::Telnet(connection),
+                SupervisorConfig {
+                    shell: shell_config,
+                    scripts,
+                    gmcp_packages,
+                },
                 emitter,
             );
             if let Some(diagnostics) = diagnostics {
@@ -395,7 +404,8 @@ mod tests {
 
     #[test]
     fn shell_config_does_not_advertise_demo_commands() {
-        let config = shell_config(ShellBindings::default());
+        let mut config = ShellConfig::default();
+        extend_script_commands(&mut config);
         assert!(!config.banner.contains("stream"));
         assert!(!config.help.iter().any(|line| line.contains("stream")));
         assert!(

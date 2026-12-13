@@ -39,78 +39,316 @@ pub(super) enum InputAction {
     Escape,
 }
 
+impl InputAction {
+    fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "quit" => Self::Quit,
+            "submit" => Self::Submit,
+            "toggle_help" => Self::ToggleHelp,
+            "help_page_up" => Self::HelpPageUp,
+            "help_page_down" => Self::HelpPageDown,
+            "move_home" => Self::MoveHome,
+            "move_home_selecting" => Self::MoveHomeSelecting,
+            "move_end" => Self::MoveEnd,
+            "move_end_selecting" => Self::MoveEndSelecting,
+            "move_left" => Self::MoveLeft,
+            "move_left_selecting" => Self::MoveLeftSelecting,
+            "move_right" => Self::MoveRight,
+            "move_right_selecting" => Self::MoveRightSelecting,
+            "move_word_left" => Self::MoveWordLeft,
+            "move_word_left_selecting" => Self::MoveWordLeftSelecting,
+            "move_word_right" => Self::MoveWordRight,
+            "move_word_right_selecting" => Self::MoveWordRightSelecting,
+            "move_up" => Self::MoveUp,
+            "move_up_selecting" => Self::MoveUpSelecting,
+            "move_down" => Self::MoveDown,
+            "move_down_selecting" => Self::MoveDownSelecting,
+            "history_previous" => Self::HistoryPrevious,
+            "history_next" => Self::HistoryNext,
+            "tab" => Self::Tab,
+            "delete_word_left" => Self::DeleteWordLeft,
+            "delete_word_right" => Self::DeleteWordRight,
+            "delete_to_start" => Self::DeleteToStart,
+            "delete_to_end" => Self::DeleteToEnd,
+            "undo" => Self::Undo,
+            "redo" => Self::Redo,
+            "insert_newline" => Self::InsertNewline,
+            "backspace" => Self::Backspace,
+            "delete" => Self::Delete,
+            "escape" => Self::Escape,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct KeyContext {
     pub secret: bool,
     pub help_open: bool,
 }
 
-pub(super) fn input_action(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContextFilter {
+    Any,
+    NotSecret,
+    HelpOpen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeyBinding {
     code: KeyCode,
     modifiers: KeyModifiers,
-    context: KeyContext,
-) -> Option<InputAction> {
-    let control = modifiers.contains(KeyModifiers::CONTROL);
-    let shift = modifiers.contains(KeyModifiers::SHIFT);
-    let alt = modifiers.contains(KeyModifiers::ALT);
+    action: InputAction,
+    context: ContextFilter,
+}
 
-    if code == KeyCode::F(1) {
-        return Some(InputAction::ToggleHelp);
-    }
-    if code == KeyCode::PageUp && context.help_open {
-        return Some(InputAction::HelpPageUp);
-    }
-    if code == KeyCode::PageDown && context.help_open {
-        return Some(InputAction::HelpPageDown);
+impl KeyBinding {
+    const fn new(
+        code: KeyCode,
+        modifiers: KeyModifiers,
+        action: InputAction,
+        context: ContextFilter,
+    ) -> Self {
+        Self {
+            code,
+            modifiers,
+            action,
+            context,
+        }
     }
 
-    let action = match code {
-        KeyCode::Char('c' | 'C') if control => InputAction::Quit,
-        KeyCode::Char('a' | 'A') if control => InputAction::MoveHome,
-        KeyCode::Char('e' | 'E') if control => InputAction::MoveEnd,
-        KeyCode::Char('w' | 'W') if control => InputAction::DeleteWordLeft,
-        KeyCode::Char('u' | 'U') if control => InputAction::DeleteToStart,
-        KeyCode::Char('k' | 'K') if control => InputAction::DeleteToEnd,
-        KeyCode::Char('z' | 'Z') if control => InputAction::Undo,
-        KeyCode::Char('y' | 'Y') if control => InputAction::Redo,
-        KeyCode::Char('j' | 'J') if control => InputAction::InsertNewline,
-        KeyCode::Char('b' | 'B') if alt => InputAction::MoveWordLeft,
-        KeyCode::Char('f' | 'F') if alt => InputAction::MoveWordRight,
-        KeyCode::Char('d' | 'D') if alt => InputAction::DeleteWordRight,
-        KeyCode::Char('p' | 'P') if control && !context.secret => InputAction::HistoryPrevious,
-        KeyCode::Char('n' | 'N') if control && !context.secret => InputAction::HistoryNext,
-        KeyCode::Tab if context.secret => return None,
-        KeyCode::Tab => InputAction::Tab,
-        KeyCode::Char('\n') => InputAction::InsertNewline,
-        KeyCode::Enter if shift || alt => InputAction::InsertNewline,
-        KeyCode::Enter => InputAction::Submit,
-        KeyCode::Char(ch) if !alt && !control => InputAction::InsertChar(ch),
-        KeyCode::Backspace if control || alt => InputAction::DeleteWordLeft,
-        KeyCode::Backspace => InputAction::Backspace,
-        KeyCode::Delete if control || alt => InputAction::DeleteWordRight,
-        KeyCode::Delete => InputAction::Delete,
-        KeyCode::Left if (control || alt) && shift => InputAction::MoveWordLeftSelecting,
-        KeyCode::Left if control || alt => InputAction::MoveWordLeft,
-        KeyCode::Left if shift => InputAction::MoveLeftSelecting,
-        KeyCode::Left => InputAction::MoveLeft,
-        KeyCode::Right if (control || alt) && shift => InputAction::MoveWordRightSelecting,
-        KeyCode::Right if control || alt => InputAction::MoveWordRight,
-        KeyCode::Right if shift => InputAction::MoveRightSelecting,
-        KeyCode::Right => InputAction::MoveRight,
-        KeyCode::Home if shift => InputAction::MoveHomeSelecting,
-        KeyCode::Home => InputAction::MoveHome,
-        KeyCode::End if shift => InputAction::MoveEndSelecting,
-        KeyCode::End => InputAction::MoveEnd,
-        KeyCode::Up if context.secret => return None,
-        KeyCode::Up if shift => InputAction::MoveUpSelecting,
-        KeyCode::Up => InputAction::MoveUp,
-        KeyCode::Down if context.secret => return None,
-        KeyCode::Down if shift => InputAction::MoveDownSelecting,
-        KeyCode::Down => InputAction::MoveDown,
-        KeyCode::Esc => InputAction::Escape,
-        _ => return None,
-    };
-    Some(action)
+    fn matches(&self, code: KeyCode, modifiers: KeyModifiers, context: KeyContext) -> bool {
+        if self.context == ContextFilter::NotSecret && context.secret {
+            return false;
+        }
+        if self.context == ContextFilter::HelpOpen && !context.help_open {
+            return false;
+        }
+        if !code_matches(self.code, code) {
+            return false;
+        }
+        modifier_matches(self.code, self.modifiers, modifiers)
+    }
+}
+
+fn code_matches(expected: KeyCode, actual: KeyCode) -> bool {
+    match (expected, actual) {
+        (KeyCode::Char(expected), KeyCode::Char(actual)) => {
+            expected == actual || expected.eq_ignore_ascii_case(&actual)
+        }
+        _ => expected == actual,
+    }
+}
+
+fn modifier_matches(expected_code: KeyCode, expected: KeyModifiers, actual: KeyModifiers) -> bool {
+    let relevant = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT;
+    let expected = expected & relevant;
+    let actual = actual & relevant;
+    if matches!(expected_code, KeyCode::Char(_))
+        && expected.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        // Ctrl/Alt character bindings ignore Shift so `Ctrl-C` and
+        // `Ctrl-Shift-C` reach the same action.
+        actual & (KeyModifiers::CONTROL | KeyModifiers::ALT)
+            == expected & (KeyModifiers::CONTROL | KeyModifiers::ALT)
+    } else if expected.is_empty() {
+        actual.is_empty()
+    } else {
+        actual.contains(expected)
+    }
+}
+
+/// Configurable key bindings. Defaults are compiled in and config entries
+/// override them by appearing first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keymap {
+    bindings: Vec<KeyBinding>,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Self {
+            bindings: default_bindings(),
+        }
+    }
+}
+
+impl Keymap {
+    /// Apply `[shell.keys]` entries over the default bindings.
+    pub(crate) fn from_value(value: &toml::Value) -> Result<Self, String> {
+        let mut keymap = Self::default();
+        let Some(keys) = value
+            .get("shell")
+            .and_then(toml::Value::as_table)
+            .and_then(|shell| shell.get("keys"))
+            .and_then(toml::Value::as_table)
+        else {
+            return Ok(keymap);
+        };
+
+        let mut custom = Vec::new();
+        for (spec, action) in keys {
+            let action = action
+                .as_str()
+                .ok_or_else(|| format!("shell.keys.{spec} must be a string"))?;
+            let action = InputAction::parse(action)
+                .ok_or_else(|| format!("unknown key action: {action}"))?;
+            let (code, modifiers) =
+                parse_key(spec).ok_or_else(|| format!("unknown key binding: {spec}"))?;
+            custom.push(KeyBinding::new(code, modifiers, action, ContextFilter::Any));
+        }
+        custom.extend(keymap.bindings);
+        keymap.bindings = custom;
+        Ok(keymap)
+    }
+
+    pub(super) fn input_action(
+        &self,
+        code: KeyCode,
+        modifiers: KeyModifiers,
+        context: KeyContext,
+    ) -> Option<InputAction> {
+        if let Some(action) = self
+            .bindings
+            .iter()
+            .find(|binding| binding.matches(code, modifiers, context))
+            .map(|binding| binding.action)
+        {
+            return Some(action);
+        }
+        if !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && let KeyCode::Char(ch) = code
+        {
+            return Some(InputAction::InsertChar(ch));
+        }
+        None
+    }
+}
+
+fn default_bindings() -> Vec<KeyBinding> {
+    use ContextFilter::{Any, HelpOpen, NotSecret};
+    use InputAction::*;
+
+    let alt = KeyModifiers::ALT;
+    let control = KeyModifiers::CONTROL;
+    let none = KeyModifiers::NONE;
+    let shift = KeyModifiers::SHIFT;
+
+    vec![
+        KeyBinding::new(KeyCode::F(1), none, ToggleHelp, Any),
+        KeyBinding::new(KeyCode::PageUp, none, HelpPageUp, HelpOpen),
+        KeyBinding::new(KeyCode::PageDown, none, HelpPageDown, HelpOpen),
+        KeyBinding::new(KeyCode::Char('c'), control, Quit, Any),
+        KeyBinding::new(KeyCode::Char('a'), control, MoveHome, Any),
+        KeyBinding::new(KeyCode::Char('e'), control, MoveEnd, Any),
+        KeyBinding::new(KeyCode::Char('w'), control, DeleteWordLeft, Any),
+        KeyBinding::new(KeyCode::Char('u'), control, DeleteToStart, Any),
+        KeyBinding::new(KeyCode::Char('k'), control, DeleteToEnd, Any),
+        KeyBinding::new(KeyCode::Char('z'), control, Undo, Any),
+        KeyBinding::new(KeyCode::Char('y'), control, Redo, Any),
+        KeyBinding::new(KeyCode::Char('j'), control, InsertNewline, Any),
+        KeyBinding::new(KeyCode::Char('b'), alt, MoveWordLeft, Any),
+        KeyBinding::new(KeyCode::Char('f'), alt, MoveWordRight, Any),
+        KeyBinding::new(KeyCode::Char('d'), alt, DeleteWordRight, Any),
+        KeyBinding::new(KeyCode::Char('p'), control, HistoryPrevious, NotSecret),
+        KeyBinding::new(KeyCode::Char('n'), control, HistoryNext, NotSecret),
+        KeyBinding::new(KeyCode::Tab, none, Tab, NotSecret),
+        KeyBinding::new(KeyCode::Char('\n'), none, InsertNewline, Any),
+        KeyBinding::new(KeyCode::Enter, shift, InsertNewline, Any),
+        KeyBinding::new(KeyCode::Enter, alt, InsertNewline, Any),
+        KeyBinding::new(KeyCode::Enter, none, Submit, Any),
+        KeyBinding::new(KeyCode::Backspace, control, DeleteWordLeft, Any),
+        KeyBinding::new(KeyCode::Backspace, alt, DeleteWordLeft, Any),
+        KeyBinding::new(KeyCode::Backspace, none, Backspace, Any),
+        KeyBinding::new(KeyCode::Delete, control, DeleteWordRight, Any),
+        KeyBinding::new(KeyCode::Delete, alt, DeleteWordRight, Any),
+        KeyBinding::new(KeyCode::Delete, none, Delete, Any),
+        KeyBinding::new(KeyCode::Left, control | shift, MoveWordLeftSelecting, Any),
+        KeyBinding::new(KeyCode::Left, alt | shift, MoveWordLeftSelecting, Any),
+        KeyBinding::new(KeyCode::Left, control, MoveWordLeft, Any),
+        KeyBinding::new(KeyCode::Left, alt, MoveWordLeft, Any),
+        KeyBinding::new(KeyCode::Left, shift, MoveLeftSelecting, Any),
+        KeyBinding::new(KeyCode::Left, none, MoveLeft, Any),
+        KeyBinding::new(KeyCode::Right, control | shift, MoveWordRightSelecting, Any),
+        KeyBinding::new(KeyCode::Right, alt | shift, MoveWordRightSelecting, Any),
+        KeyBinding::new(KeyCode::Right, control, MoveWordRight, Any),
+        KeyBinding::new(KeyCode::Right, alt, MoveWordRight, Any),
+        KeyBinding::new(KeyCode::Right, shift, MoveRightSelecting, Any),
+        KeyBinding::new(KeyCode::Right, none, MoveRight, Any),
+        KeyBinding::new(KeyCode::Home, shift, MoveHomeSelecting, Any),
+        KeyBinding::new(KeyCode::Home, none, MoveHome, Any),
+        KeyBinding::new(KeyCode::End, shift, MoveEndSelecting, Any),
+        KeyBinding::new(KeyCode::End, none, MoveEnd, Any),
+        KeyBinding::new(KeyCode::Up, shift, MoveUpSelecting, NotSecret),
+        KeyBinding::new(KeyCode::Up, none, MoveUp, NotSecret),
+        KeyBinding::new(KeyCode::Down, shift, MoveDownSelecting, NotSecret),
+        KeyBinding::new(KeyCode::Down, none, MoveDown, NotSecret),
+        KeyBinding::new(KeyCode::Esc, none, Escape, Any),
+    ]
+}
+
+fn parse_key(spec: &str) -> Option<(KeyCode, KeyModifiers)> {
+    let spec = spec.trim().to_ascii_lowercase();
+    let mut parts: Vec<&str> = spec.split('+').collect();
+    if parts.len() == 1 {
+        let mut tokens = Vec::new();
+        let mut rest = spec.as_str();
+        while let Some((head, tail)) = rest.split_once('-') {
+            if matches!(head, "ctrl" | "control" | "alt" | "shift") {
+                tokens.push(head);
+                rest = tail;
+            } else {
+                break;
+            }
+        }
+        tokens.push(rest);
+        parts = tokens;
+    }
+
+    let key = parts.pop()?;
+    let mut modifiers = KeyModifiers::NONE;
+    for part in parts {
+        modifiers |= match part {
+            "ctrl" | "control" => KeyModifiers::CONTROL,
+            "alt" => KeyModifiers::ALT,
+            "shift" => KeyModifiers::SHIFT,
+            _ => return None,
+        };
+    }
+    Some((parse_key_code(key)?, modifiers))
+}
+
+fn parse_key_code(key: &str) -> Option<KeyCode> {
+    Some(match key {
+        "enter" | "return" => KeyCode::Enter,
+        "tab" => KeyCode::Tab,
+        "esc" | "escape" => KeyCode::Esc,
+        "backspace" => KeyCode::Backspace,
+        "delete" | "del" => KeyCode::Delete,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "pageup" | "pgup" => KeyCode::PageUp,
+        "pagedown" | "pgdn" => KeyCode::PageDown,
+        "space" => KeyCode::Char(' '),
+        _ => {
+            if let Some(number) = key.strip_prefix('f').and_then(|n| n.parse().ok())
+                && (1..=12).contains(&number)
+            {
+                KeyCode::F(number)
+            } else {
+                let mut chars = key.chars();
+                let ch = chars.next()?;
+                if chars.next().is_some() {
+                    return None;
+                }
+                KeyCode::Char(ch)
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -124,26 +362,30 @@ mod tests {
         }
     }
 
+    fn action(code: KeyCode, modifiers: KeyModifiers) -> Option<InputAction> {
+        Keymap::default().input_action(code, modifiers, context())
+    }
+
     #[test]
     fn maps_readline_navigation_and_history() {
         assert_eq!(
-            input_action(KeyCode::Char('a'), KeyModifiers::CONTROL, context()),
+            action(KeyCode::Char('a'), KeyModifiers::CONTROL),
             Some(InputAction::MoveHome)
         );
         assert_eq!(
-            input_action(KeyCode::Char('e'), KeyModifiers::CONTROL, context()),
+            action(KeyCode::Char('e'), KeyModifiers::CONTROL),
             Some(InputAction::MoveEnd)
         );
         assert_eq!(
-            input_action(KeyCode::Char('p'), KeyModifiers::CONTROL, context()),
+            action(KeyCode::Char('p'), KeyModifiers::CONTROL),
             Some(InputAction::HistoryPrevious)
         );
         assert_eq!(
-            input_action(KeyCode::Char('n'), KeyModifiers::CONTROL, context()),
+            action(KeyCode::Char('n'), KeyModifiers::CONTROL),
             Some(InputAction::HistoryNext)
         );
         assert_eq!(
-            input_action(KeyCode::Tab, KeyModifiers::NONE, context()),
+            action(KeyCode::Tab, KeyModifiers::NONE),
             Some(InputAction::Tab)
         );
     }
@@ -154,22 +396,25 @@ mod tests {
             secret: true,
             help_open: false,
         };
-        assert_eq!(input_action(KeyCode::Up, KeyModifiers::NONE, secret), None);
         assert_eq!(
-            input_action(KeyCode::Char('p'), KeyModifiers::CONTROL, secret),
+            Keymap::default().input_action(KeyCode::Up, KeyModifiers::NONE, secret),
             None
         );
-        assert_eq!(input_action(KeyCode::Tab, KeyModifiers::NONE, secret), None);
+        assert_eq!(
+            Keymap::default().input_action(KeyCode::Char('p'), KeyModifiers::CONTROL, secret),
+            None
+        );
+        assert_eq!(
+            Keymap::default().input_action(KeyCode::Tab, KeyModifiers::NONE, secret),
+            None
+        );
     }
 
     #[test]
     fn help_pages_require_open_help() {
+        assert_eq!(action(KeyCode::PageUp, KeyModifiers::NONE), None);
         assert_eq!(
-            input_action(KeyCode::PageUp, KeyModifiers::NONE, context()),
-            None
-        );
-        assert_eq!(
-            input_action(
+            Keymap::default().input_action(
                 KeyCode::PageUp,
                 KeyModifiers::NONE,
                 KeyContext {
@@ -185,32 +430,32 @@ mod tests {
     fn maps_readline_word_editing_aliases() {
         for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
             assert_eq!(
-                input_action(KeyCode::Backspace, modifiers, context()),
+                action(KeyCode::Backspace, modifiers),
                 Some(InputAction::DeleteWordLeft)
             );
             assert_eq!(
-                input_action(KeyCode::Delete, modifiers, context()),
+                action(KeyCode::Delete, modifiers),
                 Some(InputAction::DeleteWordRight)
             );
         }
         assert_eq!(
-            input_action(KeyCode::Char('b'), KeyModifiers::ALT, context()),
+            action(KeyCode::Char('b'), KeyModifiers::ALT),
             Some(InputAction::MoveWordLeft)
         );
         assert_eq!(
-            input_action(KeyCode::Char('f'), KeyModifiers::ALT, context()),
+            action(KeyCode::Char('f'), KeyModifiers::ALT),
             Some(InputAction::MoveWordRight)
         );
         assert_eq!(
-            input_action(KeyCode::Char('d'), KeyModifiers::ALT, context()),
+            action(KeyCode::Char('d'), KeyModifiers::ALT),
             Some(InputAction::DeleteWordRight)
         );
         assert_eq!(
-            input_action(KeyCode::Left, KeyModifiers::ALT, context()),
+            action(KeyCode::Left, KeyModifiers::ALT),
             Some(InputAction::MoveWordLeft)
         );
         assert_eq!(
-            input_action(KeyCode::Right, KeyModifiers::ALT, context()),
+            action(KeyCode::Right, KeyModifiers::ALT),
             Some(InputAction::MoveWordRight)
         );
     }
@@ -218,16 +463,37 @@ mod tests {
     #[test]
     fn maps_submit_and_editing() {
         assert_eq!(
-            input_action(KeyCode::Enter, KeyModifiers::NONE, context()),
+            action(KeyCode::Enter, KeyModifiers::NONE),
             Some(InputAction::Submit)
         );
         assert_eq!(
-            input_action(KeyCode::Enter, KeyModifiers::SHIFT, context()),
+            action(KeyCode::Enter, KeyModifiers::SHIFT),
             Some(InputAction::InsertNewline)
         );
         assert_eq!(
-            input_action(KeyCode::Char('x'), KeyModifiers::NONE, context()),
+            action(KeyCode::Char('x'), KeyModifiers::NONE),
             Some(InputAction::InsertChar('x'))
+        );
+    }
+
+    #[test]
+    fn config_bindings_override_defaults() {
+        let value: toml::Value = toml::from_str(
+            r#"
+                [shell.keys]
+                "ctrl-l" = "toggle_help"
+                "alt-enter" = "submit"
+            "#,
+        )
+        .unwrap();
+        let keymap = Keymap::from_value(&value).unwrap();
+        assert_eq!(
+            keymap.input_action(KeyCode::Char('l'), KeyModifiers::CONTROL, context()),
+            Some(InputAction::ToggleHelp)
+        );
+        assert_eq!(
+            keymap.input_action(KeyCode::Enter, KeyModifiers::ALT, context()),
+            Some(InputAction::Submit)
         );
     }
 }

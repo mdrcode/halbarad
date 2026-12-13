@@ -2,14 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use halbarad_shell::ShellBindings;
+use halbarad_shell::ShellConfig;
 
 /// Parsed config document. Unknown sections and keys are ignored.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigDocument {
     pub endpoint: Option<String>,
-    pub bindings: ShellBindings,
+    pub shell: ShellConfig,
     pub scripts: Vec<PathBuf>,
+    pub gmcp_packages: Option<Vec<String>>,
 }
 
 impl ConfigDocument {
@@ -58,10 +59,27 @@ impl ConfigDocument {
                 .collect::<Result<Vec<_>, _>>()?,
             None => Vec::new(),
         };
+        let gmcp_packages = match value.get("gmcp").and_then(|gmcp| gmcp.get("packages")) {
+            Some(value) => Some(
+                value
+                    .as_array()
+                    .ok_or_else(|| "gmcp.packages must be an array".to_owned())?
+                    .iter()
+                    .map(|package| {
+                        package
+                            .as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| "GMCP packages must be strings".to_owned())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            None => None,
+        };
         Ok(Self {
             endpoint,
-            bindings: ShellBindings::from_value(&value)?,
+            shell: ShellConfig::from_value(&value)?,
             scripts,
+            gmcp_packages,
         })
     }
 }
@@ -88,15 +106,77 @@ mod tests {
         .unwrap();
         assert_eq!(document.endpoint.as_deref(), Some("localhost:4242"));
         assert_eq!(document.scripts, [PathBuf::from("scripts/shell_vars.luau")]);
-        assert_eq!(document.bindings.title, "${title}");
-        assert_eq!(document.bindings.status_left, "${char_status}");
+        assert_eq!(document.shell.bindings.title, "${title}");
+        assert_eq!(document.shell.bindings.status_left, "${char_status}");
+    }
+
+    #[test]
+    fn parses_shell_appearance_keys_and_gmcp_packages() {
+        let document = ConfigDocument::from_toml(
+            r#"
+                [gmcp]
+                packages = ["Core 1", "Char 1", "Room.Chars 1"]
+
+                [shell]
+                input_leader = "> "
+                banner = "B {endpoint}"
+                help = ["help"]
+                dock_order = ["chrome1", "input", "chrome2", "status1", "status2"]
+
+                [shell.chrome]
+                blank_before = false
+
+                [shell.chrome.top]
+                fill = "-"
+                left = "{prompt}"
+
+                [shell.keys]
+                "ctrl-l" = "toggle_help"
+
+                [shell.bindings]
+                title = "${title}"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(document.shell.input_leader, "> ");
+        assert_eq!(document.shell.banner, "B {endpoint}");
+        assert_eq!(document.shell.help, ["help"]);
+        assert!(!document.shell.chrome.blank_before);
+        assert_eq!(document.shell.chrome.top.fill, "-");
+        assert_eq!(document.shell.chrome.top.left, "{prompt}");
+        assert_eq!(document.shell.dock_order.slots().len(), 5);
+        assert_eq!(document.shell.bindings.title, "${title}");
+        assert_eq!(
+            document.gmcp_packages,
+            Some(vec![
+                "Core 1".to_owned(),
+                "Char 1".to_owned(),
+                "Room.Chars 1".to_owned()
+            ])
+        );
+    }
+
+    #[test]
+    fn mume_profile_parses_with_packages_and_relative_scripts() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let document = ConfigDocument::from_file(root.join("mume_dev/mume.toml")).unwrap();
+        assert_eq!(document.gmcp_packages.as_ref().map(Vec::len), Some(6));
+        assert_eq!(
+            document.scripts,
+            [
+                root.join("mume_dev/scripts/target.luau"),
+                root.join("mume_dev/scripts/shell_vars.luau"),
+            ]
+        );
+        assert_eq!(document.shell.bindings.status_left, "${char_status}");
     }
 
     #[test]
     fn missing_endpoint_and_bindings_are_empty() {
         let document = ConfigDocument::from_toml("[future]\nenabled = true").unwrap();
         assert_eq!(document.endpoint, None);
-        assert_eq!(document.bindings, ShellBindings::default());
+        assert_eq!(document.shell, ShellConfig::default());
         assert!(document.scripts.is_empty());
+        assert_eq!(document.gmcp_packages, None);
     }
 }
