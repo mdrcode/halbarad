@@ -5,12 +5,13 @@ use std::error::Error;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use halbarad::config::ConfigDocument;
 use halbarad::demo::InMemoryConnection;
 use halbarad::{
-    ConnectionEvent, MudConnection, ProtocolEmitter, ScriptedEngine, SessionEngine, ShellAction,
-    ShellConfig, ShellOutcome, StatusEvent, TelnetConnection, TerminalShell,
+    ConnectionEvent, MudConnection, MudEngine, ProtocolEmitter, ScriptedEngine, SessionEngine,
+    ShellAction, ShellConfig, ShellOutcome, StatusEvent, TelnetConnection, TerminalShell,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 
@@ -136,12 +137,12 @@ fn normalize_endpoint(endpoint: &str) -> String {
         .to_owned()
 }
 
-fn connect_app(
+fn connect_transport(
     runtime: &tokio::runtime::Runtime,
     endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
     gmcp_packages: Option<&[String]>,
-) -> Result<(AppConnection, AppEngine), Box<dyn Error>> {
+) -> Result<AppConnection, Box<dyn Error>> {
     let mut connection = TelnetConnection::new();
     if let Some(packages) = gmcp_packages {
         connection = connection.with_gmcp_packages(packages.to_vec());
@@ -150,32 +151,22 @@ fn connect_app(
         connection.set_protocol_emitter(Some(Arc::clone(emitter)));
     }
     runtime.block_on(connection.connect(endpoint))?;
-    Ok((
-        AppConnection::Telnet(Box::new(connection)),
-        scripted(SessionEngine::new())?,
-    ))
+    Ok(AppConnection::Telnet(Box::new(connection)))
 }
 
-fn switch_endpoint(
+fn switch_transport(
     runtime: &tokio::runtime::Runtime,
     connection: &mut AppConnection,
-    engine: &mut AppEngine,
-    endpoint: &mut String,
     new_endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
     gmcp_packages: Option<&[String]>,
-) -> Result<(), String> {
-    let new_endpoint = normalize_endpoint(new_endpoint);
-    match connect_app(runtime, &new_endpoint, emitter, gmcp_packages) {
-        Ok((new_connection, new_engine)) => {
+) -> Result<Option<String>, String> {
+    let dial_endpoint = normalize_endpoint(new_endpoint);
+    match connect_transport(runtime, &dial_endpoint, emitter, gmcp_packages) {
+        Ok(new_connection) => {
             let close_error = runtime.block_on(connection.close()).err();
             *connection = new_connection;
-            *engine = new_engine;
-            *endpoint = new_endpoint;
-            match close_error {
-                Some(error) => Err(format!("disconnect failed: {error}")),
-                None => Ok(()),
-            }
+            Ok(close_error.map(|error| format!("disconnect failed: {error}")))
         }
         Err(error) => Err(format!("connect failed: {error}")),
     }
@@ -245,15 +236,18 @@ fn run_supervisor(
         false,
         &mut pending_notices,
     );
+    let mut shell_endpoint = endpoint.clone();
+    let mut epoch = Instant::now();
     let mut first_shell = true;
     let run_result: Result<(), Box<dyn Error>> = loop {
         let mut shell = TerminalShell::<AppConnection, AppEngine>::with_config(
-            endpoint.clone(),
+            shell_endpoint.clone(),
             config.shell.clone(),
         );
         if !first_shell {
             shell.preserve_visible_screen();
         }
+        shell.set_epoch(epoch);
         first_shell = false;
         for notice in pending_notices.drain(..) {
             shell.enqueue_notice(notice);
@@ -268,22 +262,59 @@ fn run_supervisor(
                     config.script_root = path.parent().map(|parent| parent.to_path_buf());
                     config.gmcp_packages = document.gmcp_packages;
                     engine.set_script_root(config.script_root.clone());
-                    // A connected session keeps its transport; a config endpoint
-                    // only applies while disconnected.
+
+                    // A connected session keeps its transport. A disconnected
+                    // session may reconnect from the config document.
                     if !connection.is_connected()
                         && let Some(new_endpoint) = document.endpoint
-                        && let Err(notice) = switch_endpoint(
-                            runtime,
-                            &mut connection,
-                            &mut engine,
-                            &mut endpoint,
-                            &new_endpoint,
-                            emitter.as_ref(),
-                            config.gmcp_packages.as_deref(),
-                        )
                     {
-                        pending_notices.push(notice);
+                        if new_endpoint == endpoint {
+                            match switch_transport(
+                                runtime,
+                                &mut connection,
+                                &new_endpoint,
+                                emitter.as_ref(),
+                                config.gmcp_packages.as_deref(),
+                            ) {
+                                Ok(notice) => {
+                                    if let Some(notice) = notice {
+                                        pending_notices.push(notice);
+                                    }
+                                    engine.reset_connection();
+                                    shell_endpoint = new_endpoint;
+                                }
+                                Err(notice) => pending_notices.push(notice),
+                            }
+                        } else {
+                            match scripted(SessionEngine::new()) {
+                                Ok(mut new_engine) => {
+                                    new_engine.set_script_root(config.script_root.clone());
+                                    match switch_transport(
+                                        runtime,
+                                        &mut connection,
+                                        &new_endpoint,
+                                        emitter.as_ref(),
+                                        config.gmcp_packages.as_deref(),
+                                    ) {
+                                        Ok(notice) => {
+                                            if let Some(notice) = notice {
+                                                pending_notices.push(notice);
+                                            }
+                                            engine = new_engine;
+                                            endpoint = new_endpoint.clone();
+                                            shell_endpoint = new_endpoint;
+                                            epoch = Instant::now();
+                                        }
+                                        Err(notice) => pending_notices.push(notice),
+                                    }
+                                }
+                                Err(error) => {
+                                    pending_notices.push(format!("engine failed: {error}"));
+                                }
+                            }
+                        }
                     }
+
                     load_config_scripts(
                         runtime,
                         &mut engine,
@@ -296,16 +327,50 @@ fn run_supervisor(
                 Err(error) => pending_notices.push(format!("config failed: {error}")),
             },
             Ok(ShellOutcome::Connect(new_endpoint)) => {
-                if let Err(notice) = switch_endpoint(
-                    runtime,
-                    &mut connection,
-                    &mut engine,
-                    &mut endpoint,
-                    &new_endpoint,
-                    emitter.as_ref(),
-                    config.gmcp_packages.as_deref(),
-                ) {
-                    pending_notices.push(notice);
+                if new_endpoint == endpoint {
+                    match switch_transport(
+                        runtime,
+                        &mut connection,
+                        &new_endpoint,
+                        emitter.as_ref(),
+                        config.gmcp_packages.as_deref(),
+                    ) {
+                        Ok(notice) => {
+                            if let Some(notice) = notice {
+                                pending_notices.push(notice);
+                            }
+                            engine.reset_connection();
+                            shell_endpoint = new_endpoint;
+                        }
+                        Err(notice) => pending_notices.push(notice),
+                    }
+                } else {
+                    match scripted(SessionEngine::new()) {
+                        Ok(mut new_engine) => {
+                            new_engine.set_script_root(config.script_root.clone());
+                            match switch_transport(
+                                runtime,
+                                &mut connection,
+                                &new_endpoint,
+                                emitter.as_ref(),
+                                config.gmcp_packages.as_deref(),
+                            ) {
+                                Ok(notice) => {
+                                    if let Some(notice) = notice {
+                                        pending_notices.push(notice);
+                                    }
+                                    engine = new_engine;
+                                    endpoint = new_endpoint.clone();
+                                    shell_endpoint = new_endpoint;
+                                    epoch = Instant::now();
+                                }
+                                Err(notice) => pending_notices.push(notice),
+                            }
+                        }
+                        Err(error) => {
+                            pending_notices.push(format!("engine failed: {error}"));
+                        }
+                    }
                 }
             }
             Ok(ShellOutcome::Disconnect) => {
@@ -313,7 +378,8 @@ fn run_supervisor(
                     pending_notices.push(format!("disconnect failed: {error}"));
                 }
                 connection = AppConnection::Disconnected;
-                endpoint = "disconnected".to_owned();
+                engine.reset_connection();
+                shell_endpoint = "disconnected".to_owned();
             }
             Err(error) => break Err(error),
         }

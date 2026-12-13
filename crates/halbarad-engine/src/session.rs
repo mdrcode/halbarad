@@ -33,6 +33,13 @@ impl SessionEngine {
         Self::default()
     }
 
+    /// Clear transport-scoped state without touching the engine lifetime.
+    pub fn reset_connection(&mut self) {
+        self.policy.reset();
+        self.gmcp.reset();
+        self.last_option = None;
+    }
+
     pub fn is_ready(&self) -> bool {
         self.policy.ready()
     }
@@ -61,6 +68,10 @@ impl SessionEngine {
 impl MudEngine for SessionEngine {
     type Event = EngineEvent;
     type Action = ShellAction;
+
+    fn reset_connection(&mut self) {
+        SessionEngine::reset_connection(self);
+    }
 
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
         match event {
@@ -303,6 +314,34 @@ mod tests {
             ]
         );
         assert!(!engine.is_ready());
+    }
+
+    #[test]
+    fn reset_connection_clears_transport_state() {
+        let mut engine = SessionEngine::new();
+        engine.apply_connection(ConnectionEvent::Ready);
+        engine.apply_connection(ConnectionEvent::Echo {
+            enabled: true,
+            sga: true,
+        });
+        engine.apply_connection(ConnectionEvent::GmcpReady);
+        engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Room.Info {"name":"On a hill"}"#.to_vec(),
+        });
+        assert!(engine.is_ready());
+        assert!(engine.echo().is_some());
+        assert_eq!(engine.gmcp_package(), Some("Room.Info"));
+        assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
+
+        MudEngine::reset_connection(&mut engine);
+
+        assert!(!engine.is_ready());
+        assert!(engine.echo().is_none());
+        assert!(engine.gmcp_package().is_none());
+        assert!(engine.msdp().is_none());
+        assert!(engine.mssp().is_none());
+        assert!(engine.last_option().is_none());
     }
 
     #[test]

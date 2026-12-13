@@ -18,6 +18,10 @@ pub(super) struct GmcpSession {
 }
 
 impl GmcpSession {
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     pub(super) fn package(&self) -> Option<&str> {
         self.package.as_deref()
     }

@@ -14,6 +14,9 @@ pub trait MudEngine {
     /// Apply one event and return the actions it produced.
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action>;
 
+    /// Clear transport-scoped state while keeping the engine lifetime.
+    fn reset_connection(&mut self) {}
+
     /// Read the requested shell variables from the engine.
     ///
     /// Engines without script variables return an empty map.

@@ -1,10 +1,9 @@
 # Session and Script Lifecycle
 
-**Status:** active; script lifecycle implemented, connection/engine target
-semantics pending MR-03/MR-04
+**Status:** implemented; MR-10 native terminal verification pending
 **Last updated:** 2026-12-13
 **Related:** `plan/scripting-design-v1.md`, `plan/shell-variables.md`,
-`plan/backlog.md` MR-03/MR-04, B-065/B-066/B-067/B-068
+`plan/backlog.md` MR-03/MR-04/MR-10, B-065/B-066/B-067/B-068
 
 ## Goal
 
@@ -307,5 +306,5 @@ Script lifecycle:
 3. Add `/unload`.
 4. Add `/reload`.
 5. Add command help/completion and tests.
-6. Add same-endpoint engine preservation and connection reset (MR-03).
-7. Make the engine tick clock monotonic across shell recreation (MR-04).
+6. Done: same-endpoint engine preservation and connection reset (MR-03).
+7. Done: engine tick clock monotonic across shell recreation (MR-04).

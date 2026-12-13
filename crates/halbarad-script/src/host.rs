@@ -527,6 +527,11 @@ impl ScriptHost {
         }
     }
 
+    pub(crate) fn reset_connection(&mut self) {
+        self.clear_gmcp();
+        self.state.borrow_mut().gmcp_ready = false;
+    }
+
     fn clear_gmcp(&self) {
         let keys = self
             .gmcp
@@ -1254,6 +1259,34 @@ mod tests {
                 ScriptAction::SendGmcp("Core.Supports.Add [\"Room 1\"]".to_owned()),
                 ScriptAction::SendGmcp("Core.Supports.Remove [\"Room.Chars\"]".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn reset_connection_preserves_scripts_and_clears_gmcp() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "state.luau",
+            r#"
+                marker = "kept"
+                trigger_literal("go", function() echo(marker) end)
+                trigger_literal("check", function() echo(tostring(gmcp.M)) end)
+                gmcp.receive("M", function() echo("data") end)
+            "#,
+        )
+        .unwrap();
+
+        host.on_event(&ScriptEvent::GmcpReady);
+        host.on_event(&gmcp("M", r#"{"value":1}"#));
+        host.reset_connection();
+
+        assert_eq!(
+            host.on_event(&line("go")),
+            [ScriptAction::Print("kept".to_owned())]
+        );
+        assert_eq!(
+            host.on_event(&line("check")),
+            [ScriptAction::Print("nil".to_owned())]
         );
     }
 

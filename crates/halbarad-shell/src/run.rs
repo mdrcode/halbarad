@@ -36,6 +36,7 @@ pub struct TerminalShell<C, E> {
     config: ShellConfig,
     notices: VecDeque<String>,
     preserve_screen: bool,
+    started: Instant,
     marker: PhantomData<(C, E)>,
 }
 
@@ -50,6 +51,7 @@ impl<C, E> TerminalShell<C, E> {
             config,
             notices: VecDeque::new(),
             preserve_screen: false,
+            started: Instant::now(),
             marker: PhantomData,
         }
     }
@@ -62,6 +64,11 @@ impl<C, E> TerminalShell<C, E> {
     /// Keep the current visible screen when this shell starts.
     pub fn preserve_visible_screen(&mut self) {
         self.preserve_screen = true;
+    }
+
+    /// Use an engine-lifetime epoch for ticks.
+    pub fn set_epoch(&mut self, started: Instant) {
+        self.started = started;
     }
 }
 
@@ -91,7 +98,7 @@ where
                 state.push_text(&notice)?;
             }
 
-            let outcome = run_loop(&mut state, engine, connection).await;
+            let outcome = run_loop(&mut state, engine, connection, self.started).await;
             let _ = state.refresh_title();
 
             let remaining = state.display.stream.finish();
@@ -121,6 +128,7 @@ async fn run_loop<C, E>(
     state: &mut ShellState,
     engine: &mut E,
     connection: &mut C,
+    started: Instant,
 ) -> Result<ShellOutcome, Box<dyn Error>>
 where
     C: MudConnection<Event = ConnectionEvent>,
@@ -132,7 +140,6 @@ where
     let mut running = true;
     let mut outcome = ShellOutcome::Quit;
     let mut reported_size = None;
-    let started = Instant::now();
     let mut ticker = interval(Duration::from_millis(25));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut inputs = EventStream::new();

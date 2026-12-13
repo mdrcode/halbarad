@@ -116,6 +116,11 @@ where
         self.host.shell_vars(names)
     }
 
+    fn reset_connection(&mut self) {
+        self.engine.reset_connection();
+        self.host.reset_connection();
+    }
+
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
         if let EngineEvent::Input(line) = &event {
             if let Some(actions) = self.script_command(line) {
@@ -941,6 +946,26 @@ mod tests {
             payload: b"Char.Vitals {\"hp\":10}".to_vec(),
         }));
         assert!(actions.contains(&ShellAction::Print("10".to_owned())));
+    }
+
+    #[test]
+    fn reset_connection_keeps_script_registrations() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "state.luau",
+                r#"trigger_literal("go", function() echo("kept") end)"#,
+            )
+            .unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        engine.reset_connection();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "go".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::Print("kept".to_owned())));
     }
 
     #[test]

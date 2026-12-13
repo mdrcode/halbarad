@@ -18,6 +18,10 @@ pub(super) struct PromptPolicy {
 }
 
 impl PromptPolicy {
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.ready
     }

@@ -111,8 +111,8 @@ Stable IDs for the branch review. Do not renumber.
 |---|---|---|---|
 | MR-01 | P1 | done | Preserve `gmcp.register` / `gmcp.unregister` across `GmcpReady`; reserved module names are rejected. `crates/halbarad-script/src/host.rs`. |
 | MR-02 | P1 | done | GMCP registration is ready-gated: call `gmcp.register` inside `gmcp.on_ready`; pre-ready calls error; `on_ready` runs immediately when already ready. No replay queue. |
-| MR-03 | P1 | next | Same-endpoint reconnect keeps the engine and scripts; a different endpoint gets a new empty VM. `/connect` never loads scripts; `/config` owns script loading. See [session lifecycle](session-lifecycle.md). |
-| MR-04 | P1 | next | Keep the engine tick clock monotonic across shell recreation so script timers and GMCP keepalive do not stall after `/config` or `/connect`. `crates/halbarad-shell/src/run.rs`, `src/app.rs`. |
+| MR-03 | P1 | done | Same-endpoint reconnect keeps the engine and scripts; a different endpoint gets a new empty VM. `/connect` never loads scripts; `/config` owns script loading. See [session lifecycle](session-lifecycle.md). |
+| MR-04 | P1 | done | Engine tick clock is monotonic across shell recreation; script timers and GMCP keepalive survive `/config` and `/connect`. |
 | MR-05 | P2 | queued | Forward config-script load-time `send()` actions instead of dropping `ShellAction::SubmitInput`. `src/app.rs`. |
 | MR-06 | P2 | done | Preserve the visible screen across `/config` and `/connect` shell recreation. `PinnedRenderer::new_preserving_screen`; existing visible rows are treated as history. |
 | MR-07 | P2 | done | Reject multi-cell/wide `fill` values in config and fall back to a space in the renderer for programmatic rows. |
@@ -120,7 +120,7 @@ Stable IDs for the branch review. Do not renumber.
 | MR-09 | P3 | done | Clippy is clean with `-D warnings`; plan trailing whitespace removed. |
 | MR-10 | P1 | next | Fresh native terminal smoke pass after the dock/config rewrite: Kitty, iTerm2, Terminal.app, tmux, and ConPTY where available. |
 
-Before the next release, resolve **MR-03–MR-04** and run **MR-10**. The other MR items are follow-ups.
+Before the next release, run **MR-10**. The remaining MR items are follow-ups.
 
 ## Near-term order
 
