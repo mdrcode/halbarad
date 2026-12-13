@@ -120,7 +120,6 @@ mod tests {
                 [shell]
                 input_leader = "> "
                 banner = "B {endpoint}"
-                help = ["help"]
                 dock_order = ["chrome1", "input", "chrome2", "status1", "status2"]
 
                 [shell.chrome]
@@ -140,7 +139,8 @@ mod tests {
         .unwrap();
         assert_eq!(document.shell.input_leader, "> ");
         assert_eq!(document.shell.banner, "B {endpoint}");
-        assert_eq!(document.shell.help, ["help"]);
+        assert!(document.shell.help.is_empty());
+        assert!(document.shell.completions.is_empty());
         assert!(!document.shell.chrome.blank_before);
         assert_eq!(document.shell.chrome.top.fill, "-");
         assert_eq!(document.shell.chrome.top.left, "{prompt}");

@@ -14,18 +14,7 @@ use halbarad::{
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 
-fn extend_script_commands(shell: &mut ShellConfig) {
-    for line in ScriptedEngine::<SessionEngine>::command_help() {
-        if !shell.help.contains(&line) {
-            shell.help.push(line);
-        }
-    }
-    for name in ScriptedEngine::<SessionEngine>::command_names() {
-        if !shell.completions.iter().any(|command| command == name) {
-            shell.completions.push(name.to_owned());
-        }
-    }
-}
+use crate::help;
 
 enum AppConnection {
     InMemory(InMemoryConnection),
@@ -241,7 +230,7 @@ fn run_supervisor(
 ) -> Result<(), Box<dyn Error>> {
     connection.set_protocol_emitter(emitter.clone());
     runtime.block_on(connection.connect(&endpoint))?;
-    extend_script_commands(&mut config.shell);
+    help::apply(&mut config.shell);
 
     let mut pending_notices = Vec::new();
     load_config_scripts(
@@ -265,7 +254,7 @@ fn run_supervisor(
             Ok(ShellOutcome::ReloadConfig(path)) => match ConfigDocument::from_file(&path) {
                 Ok(document) => {
                     config.shell = document.shell;
-                    extend_script_commands(&mut config.shell);
+                    help::apply(&mut config.shell);
                     config.scripts = document.scripts;
                     config.gmcp_packages = document.gmcp_packages;
                     // A connected session keeps its transport; a config endpoint
@@ -405,7 +394,7 @@ mod tests {
     #[test]
     fn shell_config_does_not_advertise_demo_commands() {
         let mut config = ShellConfig::default();
-        extend_script_commands(&mut config);
+        help::apply(&mut config);
         assert!(!config.banner.contains("stream"));
         assert!(!config.help.iter().any(|line| line.contains("stream")));
         assert!(

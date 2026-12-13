@@ -5,6 +5,7 @@ use halbarad::replay;
 use halbarad_shell::ShellConfig;
 
 mod app;
+mod help;
 mod telemetry;
 
 fn parse_args(args: &[String]) -> Result<(Option<&str>, Option<&str>), String> {

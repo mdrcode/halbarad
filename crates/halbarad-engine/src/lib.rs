@@ -16,9 +16,7 @@ pub mod session;
 pub mod traits;
 
 pub use actions::{ShellAction, StatusEvent};
-pub use commands::{
-    LOCAL_COMMANDS, LocalCommand, LocalCommandSpec, local_command_help, local_command_names,
-};
+pub use commands::{LOCAL_COMMANDS, LocalCommand, LocalCommandSpec};
 pub use events::{EngineEvent, PromptEchoPolicy};
 pub use session::{EchoMode, SessionEngine};
 pub use traits::MudEngine;

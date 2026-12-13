@@ -1,4 +1,4 @@
-//! Local command vocabulary shared by dispatch, completion, and help.
+//! Local command vocabulary shared by dispatch and usage text.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalCommand {
@@ -13,7 +13,6 @@ pub struct LocalCommandSpec {
     pub command: LocalCommand,
     pub name: &'static str,
     pub args: &'static str,
-    pub summary: &'static str,
 }
 
 pub const LOCAL_COMMANDS: &[LocalCommandSpec] = &[
@@ -21,25 +20,21 @@ pub const LOCAL_COMMANDS: &[LocalCommandSpec] = &[
         command: LocalCommand::Gmcp,
         name: "/gmcp",
         args: "<module> on|off",
-        summary: "GMCP module lifecycle",
     },
     LocalCommandSpec {
         command: LocalCommand::Password,
         name: "/password",
         args: "",
-        summary: "masked secret input",
     },
     LocalCommandSpec {
         command: LocalCommand::PromptEcho,
         name: "/prompt-echo",
         args: "inline|separate|off",
-        summary: "prompt echo policy",
     },
     LocalCommandSpec {
         command: LocalCommand::Quit,
         name: "/quit",
         args: "",
-        summary: "quit",
     },
 ];
 
@@ -75,26 +70,6 @@ impl LocalCommandSpec {
             format!("{} {}", self.name, self.args)
         }
     }
-
-    pub fn help_line(&self) -> String {
-        let detail = if self.args.is_empty() {
-            self.summary
-        } else {
-            self.args
-        };
-        format!("{:<16}{detail}", self.name)
-    }
-}
-
-pub fn local_command_help() -> Vec<String> {
-    LOCAL_COMMANDS
-        .iter()
-        .map(LocalCommandSpec::help_line)
-        .collect()
-}
-
-pub fn local_command_names() -> impl Iterator<Item = &'static str> {
-    LOCAL_COMMANDS.iter().map(|spec| spec.name)
 }
 
 #[cfg(test)]
@@ -133,15 +108,5 @@ mod tests {
         ] {
             assert_eq!(command.spec().command, command);
         }
-    }
-
-    #[test]
-    fn help_covers_every_command() {
-        assert_eq!(local_command_help().len(), LOCAL_COMMANDS.len());
-        assert!(
-            local_command_help()
-                .iter()
-                .any(|line| line.contains("/quit"))
-        );
     }
 }

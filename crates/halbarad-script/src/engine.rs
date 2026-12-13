@@ -11,14 +11,6 @@ pub struct ScriptedEngine<E> {
 }
 
 impl<E> ScriptedEngine<E> {
-    pub fn command_help() -> Vec<String> {
-        crate::command::script_command_help()
-    }
-
-    pub fn command_names() -> impl Iterator<Item = &'static str> {
-        crate::command::script_command_names()
-    }
-
     /// Load a config-provided script if it is not already loaded.
     pub fn load_script(
         &mut self,

@@ -1,4 +1,4 @@
-//! Host-level script commands shared by dispatch, completion, and help.
+//! Host-level script commands shared by dispatch and usage text.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScriptCommand {
@@ -13,7 +13,6 @@ struct ScriptCommandSpec {
     command: ScriptCommand,
     name: &'static str,
     args: &'static str,
-    summary: &'static str,
 }
 
 const SCRIPT_COMMANDS: &[ScriptCommandSpec] = &[
@@ -21,25 +20,21 @@ const SCRIPT_COMMANDS: &[ScriptCommandSpec] = &[
         command: ScriptCommand::Load,
         name: "/load",
         args: "<path>",
-        summary: "load a Luau script",
     },
     ScriptCommandSpec {
         command: ScriptCommand::Reload,
         name: "/reload",
         args: "<path>",
-        summary: "reload a loaded Luau script",
     },
     ScriptCommandSpec {
         command: ScriptCommand::Unload,
         name: "/unload",
         args: "<path>",
-        summary: "unload a loaded Luau script",
     },
     ScriptCommandSpec {
         command: ScriptCommand::Scripts,
         name: "/scripts",
         args: "",
-        summary: "list loaded scripts",
     },
 ];
 
@@ -61,24 +56,6 @@ impl ScriptCommand {
             format!("{} {}", spec.name, spec.args)
         }
     }
-}
-
-pub(crate) fn script_command_help() -> Vec<String> {
-    SCRIPT_COMMANDS
-        .iter()
-        .map(|spec| {
-            let detail = if spec.args.is_empty() {
-                spec.summary.to_owned()
-            } else {
-                format!("{}    {}", spec.args, spec.summary)
-            };
-            format!("{:<16}{detail}", spec.name)
-        })
-        .collect()
-}
-
-pub(crate) fn script_command_names() -> impl Iterator<Item = &'static str> {
-    SCRIPT_COMMANDS.iter().map(|spec| spec.name)
 }
 
 #[cfg(test)]
@@ -111,14 +88,7 @@ mod tests {
     }
 
     #[test]
-    fn help_and_names_come_from_one_registry() {
-        let help = &script_command_help()[0];
-        assert!(help.starts_with("/load"));
-        assert!(help.contains("<path>"));
-        assert_eq!(
-            script_command_names().collect::<Vec<_>>(),
-            ["/load", "/reload", "/unload", "/scripts"]
-        );
+    fn usages_come_from_the_registry() {
         assert_eq!(ScriptCommand::Load.usage(), "/load <path>");
         assert_eq!(ScriptCommand::Reload.usage(), "/reload <path>");
         assert_eq!(ScriptCommand::Unload.usage(), "/unload <path>");

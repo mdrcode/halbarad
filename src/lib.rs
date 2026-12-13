@@ -15,8 +15,7 @@ pub use halbarad_connection::{
 };
 pub use halbarad_engine::{
     EchoMode, EngineEvent, LOCAL_COMMANDS, LocalCommand, LocalCommandSpec, MudEngine,
-    PromptEchoPolicy, SessionEngine, ShellAction, StatusEvent, local_command_help,
-    local_command_names,
+    PromptEchoPolicy, SessionEngine, ShellAction, StatusEvent,
 };
 pub use halbarad_script::ScriptedEngine;
 pub use halbarad_shell::{ShellConfig, ShellOutcome, TerminalShell};

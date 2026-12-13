@@ -1,6 +1,5 @@
-//! Shell prompt, status, banner, and help configuration.
+//! Shell prompt, status, banner, and layout configuration.
 
-use halbarad_engine::{local_command_help, local_command_names};
 use halbarad_renderer::{DockChrome, DockOrder, DockSlot, RuleChrome};
 
 use crate::keymap::Keymap;
@@ -75,7 +74,7 @@ impl ShellBindings {
     }
 }
 
-/// Text templates and help content for a shell instance.
+/// Text templates and shell surfaces for a shell instance.
 ///
 /// Templates support `{endpoint}`, `{status}`, `{mode}`, and `{prompt}` placeholders.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,13 +96,14 @@ pub struct ShellConfig {
     pub dock_order: DockOrder,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
-    /// Command names offered as local completion candidates.
+    /// App-supplied command names offered as local completion candidates.
     pub completions: Vec<String>,
     /// Show the completion carousel automatically once the token reaches this
     /// many graphemes. Zero disables automatic preview.
     pub completion_preview_chars: usize,
     pub status: String,
     pub banner: String,
+    /// App-supplied help pane lines.
     pub help: Vec<String>,
     pub chrome: halbarad_renderer::DockChrome,
     pub keymap: Keymap,
@@ -122,15 +122,12 @@ impl Default for ShellConfig {
             bindings: ShellBindings::default(),
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
-            completions: local_command_names()
-                .chain([CONFIG_COMMAND, CONNECT_COMMAND, DISCONNECT_COMMAND])
-                .map(str::to_owned)
-                .collect(),
+            completions: Vec::new(),
             completion_preview_chars: 4,
             status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
                 .to_owned(),
-            help: default_help(),
+            help: Vec::new(),
             chrome: DockChrome {
                 blank_before: true,
                 top: RuleChrome {
@@ -186,12 +183,6 @@ impl ShellConfig {
         }
         if let Some(value) = shell.get("banner") {
             config.banner = string_field(value, "shell.banner")?.to_owned();
-        }
-        if let Some(value) = shell.get("help") {
-            config.help = string_array(value, "shell.help")?;
-        }
-        if let Some(value) = shell.get("completions") {
-            config.completions = string_array(value, "shell.completions")?;
         }
         if let Some(value) = shell.get("dock_order") {
             config.dock_order = dock_order(value)?;
@@ -293,45 +284,6 @@ fn rule_chrome(
         chrome.style = string_field(value, &format!("{name}.style"))?.to_owned();
     }
     Ok(chrome)
-}
-
-fn default_help() -> Vec<String> {
-    let mut help = vec![
-        "\x1b[1mKey bindings\x1b[0m".to_owned(),
-        "Enter           submit; blank line".to_owned(),
-    ];
-    help.extend(local_command_help());
-    help.push(format!("{:<16}load shell config from TOML", CONFIG_COMMAND));
-    help.push(format!("{:<16}connect to an endpoint", CONNECT_COMMAND));
-    help.push(format!(
-        "{:<16}close the current connection",
-        DISCONNECT_COMMAND
-    ));
-    help.extend(
-        [
-            "Shift/Alt-Enter newline; Ctrl-J newline",
-            "Shift-arrows    extend selection",
-            "Shift-Home/End  extend selection",
-            "Left/Right      move cursor",
-            "Ctrl/Alt-Left/Right  move by word",
-            "Alt-B/F          move by word",
-            "Home/End Ctrl-A/E line start/end",
-            "Backspace/Delete delete before/at cursor",
-            "Ctrl-W Alt-Backspace delete word left",
-            "Ctrl-U/K        delete to start/end",
-            "Alt-D Ctrl-Delete delete word right",
-            "Ctrl-Z/Y        undo/redo",
-            "Up/Down Ctrl-P/N input history",
-            "Tab             empty/history: history; else complete",
-            "PageUp/PageDown scroll this pane",
-            "F1              close help",
-            "Ctrl-C          quit",
-            "Paste           bracketed paste",
-        ]
-        .into_iter()
-        .map(str::to_owned),
-    );
-    help
 }
 
 /// Expand `{name}` placeholders in a typed shell template.
@@ -447,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn default_config_has_templates() {
+    fn default_config_has_templates_without_help_overrides() {
         let config = ShellConfig::default();
         assert!(config.status.contains("{status}"));
         assert!(config.banner.contains("{endpoint}"));
@@ -455,23 +407,7 @@ mod tests {
         assert_eq!(config.completion_preview_chars, 4);
         assert_eq!(config.bindings, ShellBindings::default());
         assert_eq!(config.dock_order, DockOrder::default());
-        assert!(
-            config
-                .completions
-                .iter()
-                .any(|command| command == CONFIG_COMMAND)
-        );
-        assert!(
-            config
-                .help
-                .iter()
-                .any(|line| line.starts_with(CONFIG_COMMAND))
-        );
-        let mut expected = local_command_names().map(str::to_owned).collect::<Vec<_>>();
-        expected.push(CONFIG_COMMAND.to_owned());
-        expected.push(CONNECT_COMMAND.to_owned());
-        expected.push(DISCONNECT_COMMAND.to_owned());
-        assert_eq!(config.completions, expected);
-        assert!(config.help.iter().any(|line| line.contains("/prompt-echo")));
+        assert!(config.completions.is_empty());
+        assert!(config.help.is_empty());
     }
 }
