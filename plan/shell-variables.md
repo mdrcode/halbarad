@@ -39,7 +39,7 @@ title, or somewhere else.
   sanitization are implemented.
 - Tick polling updates only referenced names and marks the shell dirty on change.
 - `mume_dev/scripts/shell_vars.luau` is the MUME GMCP provider; it assigns
-  `title`, `char_status`, and `room_chars` from `Char`, `Room`, `Room.Chars`,
+  `mume_app_title`, `char_status`, and `room_chars` from `Char`, `Room`, `Room.Chars`,
   and `Group` traffic.
 - Typed GMCP dock formatting was removed. Empty bindings hide their surface;
   the shell no longer formats GMCP state.
@@ -91,7 +91,7 @@ Initial surface set:
 
 ```toml
 [shell.bindings]
-title = "${title}"
+title = "${mume_app_title}"
 status1_left = "${char_status}"
 status1_right = "${app_status}"
 status2_left = ""

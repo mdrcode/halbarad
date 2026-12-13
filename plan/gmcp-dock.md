@@ -18,8 +18,8 @@ surface details below are kept as the provider's behavioral specification.
 
 | GMCP source | Dock surface | Current behavior |
 |---|---|---|
-| `Char.Name` | Provider global | Feeds `title`; the shell no longer formats it directly |
-| `Char.Vitals` | Provider globals | Feeds `title` and `char_status`; the shell no longer formats it directly |
+| `Char.Name` | Provider global | Feeds `mume_app_title`; the shell no longer formats it directly |
+| `Char.Vitals` | Provider globals | Feeds `mume_app_title` and `char_status`; the shell no longer formats it directly |
 | `Group` self conditions | Provider global | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
 | `Room.Info` | Provider state | `num`, `name`, `area`/`zone`, `terrain`/`environment`, `exits`, `coord`, and `details` are decoded and available to Lua |
 | `Room.Chars` | Provider global | Feeds `room_chars` with compact markers, folding, and combat ordering |

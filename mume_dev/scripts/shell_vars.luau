@@ -216,7 +216,7 @@ local function refresh()
     if #vital_parts > 0 then
         table.insert(title_parts, " [" .. table.concat(vital_parts, " ") .. "]")
     end
-    title = threat .. table.concat(title_parts, "")
+    mume_app_title = threat .. table.concat(title_parts, "")
 end
 
 local modules = {

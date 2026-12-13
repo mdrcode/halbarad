@@ -272,7 +272,7 @@ mod tests {
             "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}",
         ));
 
-        let names = ["char_status", "room_chars", "title"].map(str::to_owned);
+        let names = ["char_status", "room_chars", "mume_app_title"].map(str::to_owned);
         let vars = engine.shell_vars(&names);
         assert_eq!(vars["char_status"], "wimpy standing poison");
         assert_eq!(
@@ -280,14 +280,14 @@ mod tests {
             "room: \u{f04fe}snake \u{f0787}YOU, Guard H"
         );
         assert_eq!(
-            vars["title"],
+            vars["mume_app_title"],
             "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine Warm Tired]"
         );
 
         engine.apply(gmcp("Char.Vitals {\"hp\":72}"));
         let vars = engine.shell_vars(&names);
         assert_eq!(
-            vars["title"],
+            vars["mume_app_title"],
             "[snake \u{2694}YOU] Halbarad - MUME - Helfric [HP 72/100 Warm Tired]"
         );
     }

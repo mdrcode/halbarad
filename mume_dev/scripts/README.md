@@ -55,7 +55,7 @@ reloads the listed scripts; a failed reload keeps the previous generation.
 ```lua
 char_status = "poisoned"
 room_chars = "an orc"
-title = "Halbarad"
+mume_app_title = "Halbarad"
 ```
 
 The shell reads only the globals named by bindings and refreshes them on the
@@ -66,7 +66,7 @@ built-in values.
 `shell_vars.luau` registers `Char.Name`, `Char.Vitals`, `Room.Info`,
 `Room.Chars`, and `Group`, maintains their state, and publishes:
 
-- `title` — terminal title with threat, character, MUD, and vitals.
+- `mume_app_title` — terminal title with threat, character, MUD, and vitals.
 - `char_status` — mood, position, and active conditions.
 - `room_chars` — current room occupants with target/fighting/hidden markers.
 

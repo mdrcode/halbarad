@@ -315,7 +315,7 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         &config,
         r#"
             [shell.bindings]
-            title = "${title}"
+            title = "${mume_app_title}"
             status1_left = "${char_status}"
             status1_right = "${app_status}"
             status2_right = "${room_chars}"
@@ -962,7 +962,7 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
         &bindings,
         r#"
             [shell.bindings]
-            title = "T:${title}:${endpoint}"
+            title = "T:${mume_app_title}:${endpoint}"
             status1_left = "VAR:${char_status}"
             status1_right = "${app_status}"
             status2_right = "${room_chars}"
@@ -975,7 +975,7 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
         r#"
             char_status = "poisoned"
             room_chars = "an orc"
-            title = "Bound"
+            mume_app_title = "Bound"
         "#,
     )
     .unwrap();
@@ -1084,7 +1084,7 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
         &config,
         r#"
             [shell.bindings]
-            title = "T:${title}:${endpoint}"
+            title = "T:${mume_app_title}:${endpoint}"
             status1_left = "VAR:${char_status}"
             status1_right = "${app_status}"
             status2_right = "${room_chars}"
@@ -1097,7 +1097,7 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
         r#"
             char_status = "poisoned"
             room_chars = "an orc"
-            title = "Flag"
+            mume_app_title = "Flag"
         "#,
     )
     .unwrap();
@@ -1132,7 +1132,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         r#"
             char_status = "auto"
             room_chars = "auto room"
-            title = "Auto"
+            mume_app_title = "Auto"
             echo("auto script loaded")
         "#,
     )
@@ -1144,7 +1144,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
             scripts = ["vars.luau"]
 
             [shell.bindings]
-            title = "T:${title}"
+            title = "T:${mume_app_title}"
             status1_left = "VAR:${char_status}"
             status2_right = "${room_chars}"
         "#,
@@ -1169,7 +1169,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         r#"
             char_status = "reloaded"
             room_chars = "reloaded room"
-            title = "Reloaded"
+            mume_app_title = "Reloaded"
             echo("auto script reloaded")
         "#,
     )
