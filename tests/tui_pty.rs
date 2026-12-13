@@ -317,7 +317,7 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
             [shell.bindings]
             title = "${title}"
             status_left = "${char_status}"
-            status_right = "${status}"
+            status_right = "${app_status}"
             status2 = "${room_chars}"
         "#,
     )
@@ -964,6 +964,7 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
             [shell.bindings]
             title = "T:${title}:${endpoint}"
             status_left = "VAR:${char_status}"
+            status_right = "${app_status}"
             status2 = "${room_chars}"
         "#,
     )
@@ -1085,6 +1086,7 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
             [shell.bindings]
             title = "T:${title}:${endpoint}"
             status_left = "VAR:${char_status}"
+            status_right = "${app_status}"
             status2 = "${room_chars}"
         "#,
     )

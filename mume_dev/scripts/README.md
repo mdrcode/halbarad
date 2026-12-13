@@ -60,7 +60,7 @@ title = "Halbarad"
 
 The shell reads only the globals named by bindings and refreshes them on the
 25 ms tick. Missing globals render as empty strings; an empty binding hides
-that surface. `${status}`, `${endpoint}`, `${mode}`, and `${prompt}` are
+that surface. `${app_status}`, `${endpoint}`, `${mode}`, and `${prompt}` are
 built-in values.
 
 `shell_vars.luau` registers `Char.Name`, `Char.Vitals`, `Room.Info`,

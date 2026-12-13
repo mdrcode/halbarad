@@ -5,7 +5,7 @@ use halbarad_renderer::{DockChrome, DockOrder, DockSlot, RuleChrome};
 use crate::keymap::Keymap;
 
 /// Variables supplied by the shell itself, never read from Lua.
-pub(crate) const BUILTIN_VARIABLES: [&str; 4] = ["endpoint", "status", "mode", "prompt"];
+pub(crate) const BUILTIN_VARIABLES: [&str; 4] = ["endpoint", "app_status", "mode", "prompt"];
 
 /// Local command that loads shell config at runtime.
 pub(crate) const CONFIG_COMMAND: &str = "/config";
@@ -17,12 +17,23 @@ pub(crate) const CONNECT_COMMAND: &str = "/connect";
 pub(crate) const DISCONNECT_COMMAND: &str = "/disconnect";
 
 /// Templates that bind shell variables to dock surfaces.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellBindings {
     pub title: String,
     pub status_left: String,
     pub status_right: String,
     pub status2: String,
+}
+
+impl Default for ShellBindings {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            status_left: String::new(),
+            status_right: "\x1b[2m${app_status}\x1b[0m".to_owned(),
+            status2: String::new(),
+        }
+    }
 }
 
 impl ShellBindings {
@@ -76,7 +87,7 @@ impl ShellBindings {
 
 /// Text templates and shell surfaces for a shell instance.
 ///
-/// Templates support `{endpoint}`, `{status}`, `{mode}`, and `{prompt}` placeholders.
+/// Templates support `{endpoint}`, `{app_status}`, `{mode}`, and `{prompt}` placeholders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellConfig {
     /// Local leader shown before idle input.
@@ -101,7 +112,6 @@ pub struct ShellConfig {
     /// Show the completion carousel automatically once the token reaches this
     /// many graphemes. Zero disables automatic preview.
     pub completion_preview_chars: usize,
-    pub status: String,
     pub banner: String,
     /// App-supplied help pane lines.
     pub help: Vec<String>,
@@ -124,7 +134,6 @@ impl Default for ShellConfig {
             compound_delimiter: ';',
             completions: Vec::new(),
             completion_preview_chars: 4,
-            status: "\x1b[2m{status}\x1b[0m".to_owned(),
             banner: "Halbarad shell\nConnection: {endpoint}\nType /prompt-echo; F1 help; Ctrl-C quits.\n"
                 .to_owned(),
             help: Vec::new(),
@@ -177,9 +186,6 @@ impl ShellConfig {
                 .ok_or_else(|| "shell.completion_preview_chars must be an integer".to_owned())?;
             config.completion_preview_chars = usize::try_from(count)
                 .map_err(|_| "shell.completion_preview_chars must be non-negative".to_owned())?;
-        }
-        if let Some(value) = shell.get("status") {
-            config.status = string_field(value, "shell.status")?.to_owned();
         }
         if let Some(value) = shell.get("banner") {
             config.banner = string_field(value, "shell.banner")?.to_owned();
@@ -332,10 +338,10 @@ mod tests {
     fn expands_known_placeholders_and_leaves_unknowns() {
         assert_eq!(
             expand_template(
-                "{mode}: {status} @ {endpoint} {unknown}",
+                "{mode}: {app_status} @ {endpoint} {unknown}",
                 &[
                     ("mode", "line"),
-                    ("status", "ready"),
+                    ("app_status", "ready"),
                     ("endpoint", "host:1")
                 ]
             ),
@@ -346,7 +352,10 @@ mod tests {
             "value "
         );
         assert_eq!(
-            expand_binding("${status}", &[("status", "builtin"), ("status", "script")]),
+            expand_binding(
+                "${app_status}",
+                &[("app_status", "builtin"), ("app_status", "script")]
+            ),
             "builtin"
         );
     }
@@ -356,7 +365,7 @@ mod tests {
         let bindings = ShellBindings {
             title: "${title} ${title}".to_owned(),
             status_left: "${char_status} ${target}".to_owned(),
-            status_right: "${status}".to_owned(),
+            status_right: "${app_status}".to_owned(),
             status2: "${char_status}".to_owned(),
         };
         assert_eq!(
@@ -401,7 +410,7 @@ mod tests {
     #[test]
     fn default_config_has_templates_without_help_overrides() {
         let config = ShellConfig::default();
-        assert!(config.status.contains("{status}"));
+        assert!(config.bindings.status_right.contains("${app_status}"));
         assert!(config.banner.contains("{endpoint}"));
         assert!(config.completion_template.contains("{completion}"));
         assert_eq!(config.completion_preview_chars, 4);

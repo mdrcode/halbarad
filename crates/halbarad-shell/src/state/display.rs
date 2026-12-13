@@ -89,7 +89,7 @@ impl DisplayState {
             template,
             &[
                 ("endpoint", endpoint),
-                ("status", self.status.as_str()),
+                ("app_status", self.status.as_str()),
                 ("mode", input.mode()),
                 ("prompt", input.prompt_text()),
             ],
@@ -108,7 +108,7 @@ impl DisplayState {
         }
         let mut variables = vec![
             ("endpoint", endpoint),
-            ("status", self.status.as_str()),
+            ("app_status", self.status.as_str()),
             ("mode", input.mode()),
             ("prompt", input.prompt_text()),
         ];
@@ -148,10 +148,6 @@ impl DisplayState {
             activity.unwrap_or(" "),
             self.expand(&config.input_leader, endpoint, input)
         )
-    }
-
-    fn status_text(&self, endpoint: &str, input: &InputState, config: &ShellConfig) -> String {
-        self.expand(&config.status, endpoint, input)
     }
 
     pub(super) fn banner_text(
@@ -195,7 +191,7 @@ impl DisplayState {
             .filter(|line| !line.is_empty());
         let status = self
             .binding_text(&config.bindings.status_right, endpoint, input, shell_vars)
-            .unwrap_or_else(|| self.status_text(endpoint, input, config));
+            .unwrap_or_default();
         let top = &config.chrome.top;
         let top_center = self.expand(&top.center, endpoint, input);
         let mut top_right = self.expand(&top.right, endpoint, input);

@@ -54,7 +54,7 @@ title, or somewhere else.
 - **Surface:** a generic shell location such as `title`, `status_left`,
   `status_right`, or `status2`.
 - **Built-in variable:** a read-only value supplied by Rust, such as
-  `endpoint`, `status`, `mode`, or `prompt`.
+  `endpoint`, `app_status`, `mode`, or `prompt`.
 
 `dock` remains a layout/render concept. It is one consumer of shell bindings,
 not the name of the data layer.
@@ -93,7 +93,7 @@ Initial surface set:
 [shell.bindings]
 title = "${title}"
 status_left = "${char_status}"
-status_right = "${status}"
+status_right = "${app_status}"
 status2 = "${room_chars}"
 ```
 
