@@ -118,6 +118,43 @@ rm -f "$SOCK" "$LOG"
 Use a unique socket and instance group; never attach this to the user's running
 kitty. This is optional/manual and not part of `cargo test`.
 
+## Tier 2c — optional: native Ghostty via AppleScript
+
+Ghostty 1.4 exposes a scripting API. Launch a disposable window with a surface
+configuration, then capture the screen or scrollback:
+
+```sh
+osascript <<'APPLESCRIPT'
+tell application "Ghostty"
+  activate
+  set cfg to new surface configuration
+  set command of cfg to "/absolute/path/to/halbarad"
+  set initial working directory of cfg to "/absolute/path/to/repo"
+  set wait after command of cfg to true
+  set w to new window with configuration cfg
+  delay 1.5
+  set t to focused terminal of selected tab of w
+  input text "stream 2" to t
+  send key "enter" to t
+  delay 1
+  perform action "write_screen_file:copy" on t
+end tell
+APPLESCRIPT
+pbpaste  # path to the captured file
+```
+
+`write_screen_file:copy` captures the visible screen; use
+`write_scrollback_file:copy` for history. Both put a temporary file path on the
+clipboard, so save and restore the clipboard if needed. Close the disposable
+window by id:
+
+```sh
+osascript -e 'tell application "Ghostty" to close window (first window whose id is "window-…")'
+```
+
+Do not rely on `open -na Ghostty.app --args -e …`; the surface-configuration
+route above is the one that works here.
+
 ## Tier 3 — compatibility matrix: termless
 
 Use termless when validating B-012 across emulator engines. This is optional and

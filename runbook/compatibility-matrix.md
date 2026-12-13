@@ -1,7 +1,7 @@
 # Terminal Compatibility Matrix
 
-**Status:** active; automated baseline complete, native cells pending manual runs
-**Last updated:** 2026-12-06
+**Status:** active; automated baseline and native macOS/tmux/kitty cells pass; optional backends pending
+**Last updated:** 2026-12-13
 **Harness plan:** `headless-harness.md`
 **Backlog:** B-012
 
@@ -13,10 +13,11 @@ user's iTerm2/Terminal.app session and says nothing about their terminal.
 - Darwin 24.6.0 arm64
 - tool shell reports `TERM=dumb`; `TERM_PROGRAM` unset
 - kitty 0.51.1 installed; headless hidden mode passes
-- tmux 3.8 installed; headless sessions pass
-- iTerm2 3.7.3 installed; AppleScript sessions pass
+- tmux 3.8a installed; headless sessions pass
+- iTerm2 3.7.9 installed; AppleScript sessions pass
 - Terminal.app 2.14 installed; `do script` sessions pass
-- Ghostty app installed; AppleScript API present, command-launch probe failed
+- Ghostty 1.4.0 installed; AppleScript surface configuration and
+  screen/scrollback capture pass
 - WezTerm dropped from scope
 - Alacritty not installed
 - Bun/Node available
@@ -34,12 +35,12 @@ Status values: `pass`, `fail`, `unverified`, `unavailable`.
 
 | Target | Backend | Mode | Status | Evidence / notes |
 |---|---|---|---|---|
-| termlens | `vt100` crate | automated cargo | **pass** | `cargo test --test tui_pty`; 5 flows |
-| tmux | tmux screen model | headless socket | **pass** | tmux 3.8: startup, `stream 2` |
-| Kitty | native | headless `--start-as=hidden` | **pass** | kitty 0.51.1: startup, `stream 2`, masked `/password`; remote `get-text` |
-| iTerm2 | native macOS | AppleScript | **pass** | iTerm2 3.7.3: startup, `stream 2`, masked `/password`; resize 80×25 → 120×38 |
-| Terminal.app | native macOS | AppleScript | **pass** | 2.14: startup, `stream 2` |
-| Ghostty | native | AppleScript/GUI | **unverified** | 1.4.0; API exists, command-launch probe failed; no screen-content API |
+| termlens | `vt100` crate | automated cargo | **pass** | `cargo test --test tui_pty`; 32 tests |
+| tmux | tmux screen model | headless socket | **pass** | tmux 3.8a: startup, `stream 5000`, resize 100×30 → 80×24, `/password`, `/config`, script lifecycle |
+| Kitty | native | headless `--start-as=hidden` | **pass** | kitty 0.51.1: startup, `stream 5000` (last `stream 04999` in scrollback), `/config`; remote `get-text` |
+| iTerm2 | native macOS | AppleScript | **pass** | iTerm2 3.7.9: startup, `stream 5000`, `/config`, masked `/password`; resize 80×25 → 120×38 |
+| Terminal.app | native macOS | AppleScript | **pass** | 2.14: startup, `stream 5000`, `/config` |
+| Ghostty | native | AppleScript | **pass** | 1.4.0: surface config, `stream 5000` (last `stream 04999` across scrollback+screen), `/config`; `write_screen_file`/`write_scrollback_file` |
 | Alacritty | native | manual | **unavailable** | cask not installed |
 | termless | `xtermjs` | optional Node/Bun | **unverified** | CLI setup needed |
 | termless | Ghostty native/WASM | optional native | **unverified** | needs Zig/build or WASM package |
@@ -70,11 +71,28 @@ cargo test --test tui_pty
 ```
 
 tmux, termless, and native GUI procedures are in
-[`headless-harness.md`](headless-harness.md). Record each run by changing
-the row status and appending a dated note below.
+[`headless-harness.md`](headless-harness.md); Ghostty uses tier 2c. Record
+each run by changing the row status and appending a dated note below.
 
 ## Result log
 
+- **2026-12-13** — Full native smoke on `main` at `bfea9a5` (after
+  `feat/scripting-v1` merge). termlens `cargo test --test tui_pty`: 32 passed.
+  tmux 3.8a headless: startup, `stream 5000`, resize 100×30 → 80×24,
+  `/password`, `/config`, `/load`/`/reload`/`/unload`; old history remained in
+  scrollback. Kitty 0.51.1 headless: startup, `stream 5000`, `/config`;
+  scrollback ended at `stream 04999`. iTerm2 3.7.9 AppleScript: startup,
+  `stream 5000`, `/config`. Terminal.app 2.14 AppleScript: startup,
+  `stream 5000`, `/config`. Ghostty 1.4.0 AppleScript: startup, `stream 5000`,
+  `/config`; `write_scrollback_file` + `write_screen_file` captured
+  `stream 00000`–`stream 04999` and the post-`/config` dock.
+- **2026-12-13** — Ghostty launch note: use `new window with configuration`
+  and `write_screen_file:copy` / `write_scrollback_file:copy`; `open -na
+  Ghostty.app --args -e` remains unreliable here.
+- **2026-12-13** — Native smoke used the in-memory shell; `/connect` endpoint
+  switching remains covered by unit/integration tests, not this terminal pass.
+- **2026-12-13** — ConPTY/Windows Terminal unavailable (no Windows host);
+  termless, GNU screen, and Alacritty remain unverified/unavailable.
 - **2026-12-06** — termlens/vt100 passed startup, normal input, `stream`,
   masked secret input, multiline paste, resize growth/shrink, and
   character-at-a-time raw input.
