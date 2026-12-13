@@ -111,7 +111,7 @@ Stable IDs for the branch review. Do not renumber.
 |---|---|---|---|
 | MR-01 | P1 | done | Preserve `gmcp.register` / `gmcp.unregister` across `GmcpReady`; reserved module names are rejected. `crates/halbarad-script/src/host.rs`. |
 | MR-02 | P1 | done | GMCP registration is ready-gated: call `gmcp.register` inside `gmcp.on_ready`; pre-ready calls error; `on_ready` runs immediately when already ready. No replay queue. |
-| MR-03 | P1 | next | Preserve loaded scripts across `/connect`; do not replace the engine for a reconnect, or reload config scripts and restore `script_root`. `src/app.rs`. |
+| MR-03 | P1 | next | Same-endpoint reconnect keeps the engine and scripts; a different endpoint gets a new empty VM. `/connect` never loads scripts; `/config` owns script loading. See [session lifecycle](session-lifecycle.md). |
 | MR-04 | P1 | next | Keep the engine tick clock monotonic across shell recreation so script timers and GMCP keepalive do not stall after `/config` or `/connect`. `crates/halbarad-shell/src/run.rs`, `src/app.rs`. |
 | MR-05 | P2 | queued | Forward config-script load-time `send()` actions instead of dropping `ShellAction::SubmitInput`. `src/app.rs`. |
 | MR-06 | P2 | done | Preserve the visible screen across `/config` and `/connect` shell recreation. `PinnedRenderer::new_preserving_screen`; existing visible rows are treated as history. |

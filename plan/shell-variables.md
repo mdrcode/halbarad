@@ -3,7 +3,7 @@
 **Status:** core complete; Lua provider, bindings, and dock content rows landed
 **Last updated:** 2026-12-12
 **Related:** `plan/archive/gmcp-dock.md`, `plan/scripting-lifecycle.md`,
-`plan/backlog.md` B-069
+`plan/session-lifecycle.md`, `plan/backlog.md` B-069
 
 ## Goal
 
@@ -163,11 +163,14 @@ The whole TOML document is parsed; unknown sections and keys are ignored. Today
 parses the document and re-creates the shell with the new configuration, leaving
 the connection and engine alive. A connected session ignores
 the document's `endpoint`; after `/disconnect`, a config endpoint reconnects.
-`/connect <endpoint>` and `/disconnect` are also shell outcomes handled by the
-app. A failed parse keeps the active shell config and recreates the shell with it.
-A successful load replaces known config; absent known sections reset to their
-defaults. The new shell recomputes referenced names, clears the snapshot, and
-the next tick pulls values. `mume_dev/mume.toml` is a starter file.
+Same-endpoint reconnect keeps the engine; a different endpoint gets a new engine
+and no scripts. `/connect` never loads scripts. See
+[session lifecycle](session-lifecycle.md). `/connect <endpoint>` and
+`/disconnect` are also shell outcomes handled by the app. A failed parse keeps
+the active shell config and recreates the shell with it. A successful load
+replaces known config; absent known sections reset to their defaults. The new
+shell recomputes referenced names, clears the snapshot, and the next tick pulls
+values. `mume_dev/mume.toml` is a starter file.
 
 Additional surfaces can use the existing content-row slots or add a new row in
 the renderer/config layer. Provider scripts do not need to know which slot a

@@ -5,8 +5,8 @@
 **Implementation:** `crates/halbarad-script` (initial slice)
 **Related:** `plan/scripting-ecosystem-compat.md`,
 `plan/archive/scripting-tech-stack.md`, `plan/scripting-semantics-research.md`,
-`plan/scripting-lifecycle.md`, `plan/shell-tick.md`, `plan/seams.md`,
-`plan/backlog.md` B-058/B-059/B-060/B-061/B-064/B-065
+`plan/scripting-lifecycle.md`, `plan/session-lifecycle.md`, `plan/shell-tick.md`,
+`plan/seams.md`, `plan/backlog.md` B-058/B-059/B-060/B-061/B-064/B-065
 
 ## Decision
 
@@ -158,6 +158,8 @@ flushes it after the event.
   `ScriptHost`.
 - A reconnect is the same `ScriptedEngine`, engine, and script host.
 - A new MUD gets a new `ScriptedEngine` and script host.
+- See [session lifecycle](session-lifecycle.md) for the exact `/connect` vs
+  `/config` behavior and the connection/engine/script-host ownership table.
 - “Session” means a sustained connection, not the engine lifetime.
 - Reconnect keeps the same VM; live globals, closures, and timers survive. This
   is not a state migration.
