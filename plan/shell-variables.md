@@ -44,8 +44,11 @@ title, or somewhere else.
   Unlabelled group entries fall back to exact name plus matching `mapid`.
   `fighting` targets are resolved to names.
 - `mume_dev/scripts/shell_vars.luau` owns `Char.Name`, `Char.Vitals`, and
-  `Comm.Channel`, and publishes `mume_app_title` and `mume_char_status`. It
-  requires `room_chars.luau` to be loaded first.
+  `Comm.Channel`, and publishes `mume_app_title`, `mume_char_status`, and
+  `mume_char_critical`. It requires `room_chars.luau` to be loaded first.
+- `mume_char_critical` is a space-separated condition list: `snared`, `bashed`,
+  `blind`, `slept`, `wound`, `poison`, `hunger`, `thirst`. Health and position
+  are handled separately. Empty means no urgent condition.
 - `mume_dev/scripts/target.luau` publishes `mume_target_status` as
   `target: <name>`, or `target:` when empty.
 - Typed GMCP dock formatting was removed. Empty bindings hide their surface;

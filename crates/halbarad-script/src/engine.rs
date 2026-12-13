@@ -323,9 +323,16 @@ mod tests {
             "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}",
         ));
 
-        let names = ["mume_char_status", "mume_room_chars", "mume_app_title"].map(str::to_owned);
+        let names = [
+            "mume_char_status",
+            "mume_char_critical",
+            "mume_room_chars",
+            "mume_app_title",
+        ]
+        .map(str::to_owned);
         let vars = engine.shell_vars(&names);
         assert_eq!(vars["mume_char_status"], "wimpy standing poison");
+        assert_eq!(vars["mume_char_critical"], "poison");
         assert_eq!(
             vars["mume_room_chars"],
             "\u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli"
@@ -439,6 +446,41 @@ mod tests {
         assert_eq!(
             vars["mume_room_chars"],
             "\u{f04fe}target, fighting-you \u{f0787}YOU, enemy, fighting-other \u{f0787}9, ally, npc"
+        );
+    }
+
+    #[test]
+    fn mume_char_critical_lists_urgent_conditions_only() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        load_shell_vars(&mut engine);
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+        let names = ["mume_char_critical".to_owned()];
+        assert_eq!(engine.shell_vars(&names)["mume_char_critical"], "");
+
+        engine.apply(gmcp(
+            "Group.Set [{\"id\":1,\"type\":\"you\",\"slept\":true,\"bashed\":true,\"snared\":true,\"blind\":true,\"poison\":true,\"wound\":true,\"hungry\":true,\"thirsty\":true}]",
+        ));
+        engine.apply(gmcp(
+            "Char.Vitals {\"hp-string\":\"awful\",\"position\":\"stunned\"}",
+        ));
+        assert_eq!(
+            engine.shell_vars(&names)["mume_char_critical"],
+            "snared bashed blind slept wound poison hunger thirst"
+        );
+
+        engine.apply(gmcp(
+            "Char.Vitals {\"hp-string\":\"dying\",\"position\":\"dying\"}",
+        ));
+        assert_eq!(
+            engine.shell_vars(&names)["mume_char_critical"],
+            "snared bashed blind slept wound poison hunger thirst"
         );
     }
 

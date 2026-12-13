@@ -190,19 +190,13 @@ mod tests {
                 .status1_right
                 .contains("${mume_char_status}")
         );
-        assert!(
-            document
-                .shell
-                .bindings
-                .status2_left
-                .contains("${mume_room_chars}")
-        );
+        assert!(document.shell.bindings.status2_left.is_empty());
         assert!(
             document
                 .shell
                 .bindings
                 .status2_right
-                .contains("${app_status}")
+                .contains("${mume_room_chars}")
         );
     }
 

@@ -1,8 +1,13 @@
 -- MUME Char/Comm provider for [shell.bindings].
 -- Requires room_chars.luau; load that first.
 --
--- Publishes mume_char_status and mume_app_title. Room chars and group filtering
--- live in room_chars.luau.
+-- Publishes mume_char_status, mume_char_critical, and mume_app_title. Room chars and
+-- group filtering live in room_chars.luau.
+--
+-- mume_char_critical is a space-separated list of urgent self conditions. Health and
+-- position are intentionally handled separately. The current policy:
+--   snared, bashed, blind, slept, wound, poison, hunger, thirst
+-- Duplicate tokens are removed.
 
 local CROSS = string.char(0xE2, 0x9A, 0x94)
 
@@ -57,6 +62,35 @@ local function vital(label, description, current, maximum)
     return label .. " " .. tostring(current)
 end
 
+local function add_critical(list, seen, value)
+    if value ~= nil and value ~= "" and not seen[value] then
+        seen[value] = true
+        table.insert(list, value)
+    end
+end
+
+local function critical_status(self_char)
+    local list = {}
+    local seen = {}
+    if self_char ~= nil then
+        for _, pair in ipairs({
+            { "snared", "snared" },
+            { "bashed", "bashed" },
+            { "blind", "blind" },
+            { "slept", "slept" },
+            { "wound", "wound" },
+            { "poison", "poison" },
+            { "hungry", "hunger" },
+            { "thirsty", "thirst" },
+        }) do
+            if self_char[pair[1]] == true then
+                add_critical(list, seen, pair[2])
+            end
+        end
+    end
+    return table.concat(list, " ")
+end
+
 local function refresh()
     local status = {}
     if vitals.mood ~= nil then
@@ -84,6 +118,7 @@ local function refresh()
         end
     end
     mume_char_status = table.concat(status, " ")
+    mume_char_critical = critical_status(self_char)
 
     -- The threat title includes group members; room_chars applies filtering
     -- only to the room row.

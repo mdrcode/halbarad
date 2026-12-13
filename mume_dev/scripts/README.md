@@ -76,6 +76,7 @@ publishes:
 
 - `mume_app_title` — terminal title with threat, character, MUD, and vitals.
 - `mume_char_status` — mood, position, and active conditions.
+- `mume_char_critical` — urgent self conditions: `snared`, `bashed`, `blind`, `slept`, `wound`, `poison`, `hunger`, `thirst`. Health and position are separate. Empty when nothing is urgent.
 
 `target.luau` publishes `mume_target_status` as `target: <name>`, or `target:` when empty.
 
