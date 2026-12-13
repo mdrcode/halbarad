@@ -470,13 +470,16 @@ mod tests {
         );
         engine.load_script(path).unwrap();
         let names = ["mume_target_status".to_owned()];
-        assert_eq!(engine.shell_vars(&names)["mume_target_status"], "");
+        assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
         let actions = engine.apply(EngineEvent::Input("t goblin".to_owned()));
         assert!(actions.contains(&ShellAction::Print("🎯 Target set: goblin".to_owned())));
-        assert_eq!(engine.shell_vars(&names)["mume_target_status"], "t: goblin");
+        assert_eq!(
+            engine.shell_vars(&names)["mume_target_status"],
+            "target: goblin"
+        );
         let actions = engine.apply(EngineEvent::Input("t0".to_owned()));
         assert!(actions.contains(&ShellAction::Print("🎯 Target cleared.".to_owned())));
-        assert_eq!(engine.shell_vars(&names)["mume_target_status"], "");
+        assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
     }
 
     #[test]

@@ -77,7 +77,7 @@ publishes:
 - `mume_app_title` — terminal title with threat, character, MUD, and vitals.
 - `mume_char_status` — mood, position, and active conditions.
 
-`target.luau` publishes `mume_target_status` as `t: <name>` or an empty string.
+`target.luau` publishes `mume_target_status` as `target: <name>`, or `target:` when empty.
 
 Notes:
 

@@ -3,7 +3,7 @@
 target = target or nil
 
 local function refresh_target_status()
-    mume_target_status = target and ("t: " .. target) or ""
+    mume_target_status = target and ("target: " .. target) or "target:"
 end
 
 refresh_target_status()
