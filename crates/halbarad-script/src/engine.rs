@@ -274,6 +274,7 @@ fn map_action(action: ScriptAction) -> ShellAction {
         ScriptAction::Print(text) => ShellAction::Print(text),
         ScriptAction::SendInput(text) => ShellAction::SubmitInput(text),
         ScriptAction::SendGmcp(text) => ShellAction::SendGmcp(text),
+        ScriptAction::Notify { title, body } => ShellAction::Notify { title, body },
     }
 }
 
@@ -535,6 +536,7 @@ mod tests {
                     trigger_literal("hello", function()
                         echo("script")
                         send("look")
+                        notify("title", "body")
                     end)
                 "#,
             )
@@ -546,6 +548,10 @@ mod tests {
 
         assert!(actions.contains(&ShellAction::Print("script".to_owned())));
         assert!(actions.contains(&ShellAction::SubmitInput("look".to_owned())));
+        assert!(actions.contains(&ShellAction::Notify {
+            title: Some("title".to_owned()),
+            body: "body".to_owned(),
+        }));
     }
 
     #[test]
@@ -926,6 +932,47 @@ mod tests {
             payload: b"Char.Vitals {\"hp\":10}".to_vec(),
         }));
         assert!(actions.contains(&ShellAction::Print("10".to_owned())));
+    }
+
+    #[test]
+    fn combat_script_detects_not_fighting_to_fighting_transition() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine.load_script(script_path("combat.luau")).unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+
+        let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"standing\"}"));
+        assert!(actions.is_empty());
+
+        let actions = engine.apply(gmcp(
+            "Char.Vitals {\"position\":\"fighting\",\"opponent\":\"orc\"}",
+        ));
+        assert!(actions.contains(&ShellAction::Print("Combat started: orc".to_owned())));
+        assert!(actions.contains(&ShellAction::Notify {
+            title: Some("Combat".to_owned()),
+            body: "Combat started: orc".to_owned(),
+        }));
+
+        let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"fighting\"}"));
+        assert!(actions.is_empty());
+
+        let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"standing\"}"));
+        assert!(actions.is_empty());
+
+        let actions = engine.apply(gmcp(
+            "Char.Vitals {\"position\":\"fighting\",\"opponent\":\"warg\"}",
+        ));
+        assert!(actions.contains(&ShellAction::Print("Combat started: warg".to_owned())));
+        assert!(actions.contains(&ShellAction::Notify {
+            title: Some("Combat".to_owned()),
+            body: "Combat started: warg".to_owned(),
+        }));
     }
 
     #[test]

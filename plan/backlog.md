@@ -1,7 +1,7 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-12
+**Last updated:** 2026-12-13
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
 `plan/archive/gmcp-dock.md`, `plan/input-completion.md`, `plan/diagnostics.md`
@@ -85,6 +85,11 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-073 | GMCP: remove typed MUME state | done | P0 | B-069 | Removed typed MUME GMCP state, parsers, accessors, and shell actions. The engine keeps raw GMCP framing, Core handshake/keepalive/Goodbye, MSSP, and MSDP; Lua owns gameplay semantics. |
 | B-074 | GMCP: configurable initial packages | done | P0 | B-073 | `[gmcp] packages` controls the initial `Core.Supports.Set`; the generic default is `Core`, `Char`, `Room`. `mume_dev/mume.toml` lists MUME extensions. |
 | B-075 | Shell: config schema | done | P1 | B-069 | `[shell]`, `[shell.dock]`, and `[shell.keys]` configure appearance, content rows, input leaders, dock order, and key bindings. `[shell.bindings]` is limited to non-dock surfaces such as the title. In-app help and completion names are centralized in `src/help.rs`, not config. |
+| B-076 | Shell: terminal notifications | done | P2 | B-065 | macOS v1 implemented: runtime-only Luau `notify` action, DECSET 1004 focus tracking, OSC 9 fallback, Kitty OSC 99, Ghostty OSC 777, and `[shell.notifications] when = "background" / "always" / "never"` defaulting to background. Linux and Windows Terminal are tracked but not v1-critical. See [terminal notifications](terminal-notifications.md). |
+| B-077 | Shell: Linux D-Bus notification fallback | queued | P2 | B-076 | Fast follow after B-076. Linux is capability-based: VTE-family terminals, Alacritty, and xterm have no OSC toast path; add `org.freedesktop.Notifications` when a session bus is available. Keep shell-side focus gating and the same `notify` script API. See [terminal notifications](terminal-notifications.md). |
+| B-078 | Shell: player-facing notice/warning channel | queued | P2 | — | Add a first-class `ShellAction::Notice { level, text }` with severity, a bounded notice queue, and a runtime app-supervisor → shell path. Render transient dock notices and/or styled transcript lines. Replace the ad-hoc mix of `ShellAction::Print`, `StatusEvent::Text`/`${app_status}`, startup-only `enqueue_notice`, and log-only `tracing` warnings for nonfatal player-facing issues. Keep fatal shell/render errors on the terminal-restore + stderr path. |
+| B-079 | Shell: notification protocol override and detection | queued | P2 | B-076 | Add `[shell.notifications] protocol = "auto" | "osc9" | "osc777" | "osc99"` for env misdetection under SSH/tmux. Decide whether `auto` keeps env heuristics or adds active OSC 99 support querying (`OSC 99 ; i=...:p=?` followed by DA1). Consider Kitty `o=unfocused` terminal-side gating for `background` only; `always` must remain unaffected. |
+| B-080 | Shell: notification rate limiting | queued | P2 | B-076 | Add per-script or global notification rate limiting/deduplication so a noisy script cannot spam desktop toasts. Preserve one-shot `notify` semantics and silent policy skips. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
@@ -100,9 +105,10 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 
 ## Near-term order
 
-1. B-048 app storage inventory and platform paths.
-2. B-007 engine continuation.
-3. B-039 reverse history search.
-4. B-006 extension layers when needed.
-5. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+1. B-077 Linux D-Bus notification fallback.
+2. B-048 app storage inventory and platform paths.
+3. B-007 engine continuation.
+4. B-039 reverse history search.
+5. B-006 extension layers when needed.
+6. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.

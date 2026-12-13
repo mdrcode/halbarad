@@ -171,6 +171,7 @@ mod tests {
                 root.join("mume_dev/scripts/target.luau"),
                 root.join("mume_dev/scripts/room_chars.luau"),
                 root.join("mume_dev/scripts/shell_vars.luau"),
+                root.join("mume_dev/scripts/combat.luau"),
             ]
         );
         assert_eq!(
@@ -186,6 +187,10 @@ mod tests {
         assert_eq!(document.shell.dock.rows[2].base_style, "\u{1b}[2m");
         assert!(document.shell.dock.rows[3].left.is_empty());
         assert_eq!(document.shell.dock.rows[3].right, "${mume_room_chars}");
+        assert_eq!(
+            document.shell.notifications.when,
+            halbarad_shell::NotificationWhen::Background
+        );
     }
 
     #[test]

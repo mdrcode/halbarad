@@ -29,4 +29,5 @@ pub(crate) enum ScriptAction {
     Print(String),
     SendInput(String),
     SendGmcp(String),
+    Notify { title: Option<String>, body: String },
 }

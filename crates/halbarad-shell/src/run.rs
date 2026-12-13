@@ -206,6 +206,7 @@ where
 
                 match event {
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        state.note_keypress();
                         dirty = true;
                         let control = key.modifiers.contains(KeyModifiers::CONTROL);
 
@@ -287,6 +288,8 @@ where
                         state.display.renderer.resize()?;
                         dirty = true;
                     }
+                    Event::FocusGained => state.set_focus(true),
+                    Event::FocusLost => state.set_focus(false),
                     _ => {}
                 }
 

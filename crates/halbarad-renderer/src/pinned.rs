@@ -93,6 +93,13 @@ impl<T: Terminal> PinnedRenderer<T> {
         Ok(())
     }
 
+    /// Write a complete OSC sequence and flush it immediately.
+    pub fn write_osc(&mut self, sequence: &str) -> Result<(), PinnedError<T::Error>> {
+        self.terminal.write_all(sequence.as_bytes())?;
+        self.terminal.flush()?;
+        Ok(())
+    }
+
     /// Re-read terminal size and redraw the dock at the new bottom.
     ///
     /// Terminal-owned history above the dock is not rewritten or reflowed. The
@@ -480,6 +487,17 @@ mod tests {
 
         renderer.set_title("Halbarad \u{2694}\x07\x1b").unwrap();
         assert_eq!(renderer.terminal.take(), "\x1b]0;Halbarad \u{2694}\x07");
+    }
+
+    #[test]
+    fn writes_and_flushes_osc_sequences() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        renderer.terminal.take();
+        renderer.terminal.flushes = 0;
+
+        renderer.write_osc("\x1b]9;hello\x1b\\").unwrap();
+        assert_eq!(renderer.terminal.take(), "\x1b]9;hello\x1b\\");
+        assert_eq!(renderer.terminal.flushes, 1);
     }
 
     #[test]

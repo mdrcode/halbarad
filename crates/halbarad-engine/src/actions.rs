@@ -44,6 +44,11 @@ pub enum ShellAction {
     SubmitSecret,
     /// Send a GMCP package message.
     SendGmcp(String),
+    /// Request a desktop notification.
+    Notify {
+        title: Option<String>,
+        body: String,
+    },
     /// The MUD's own name from MSSP `NAME`.
     MudName(String),
     Status(StatusEvent),

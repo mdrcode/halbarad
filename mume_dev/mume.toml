@@ -2,13 +2,13 @@
 # Connect automatically when no endpoint is passed on the command line.
 endpoint = "localhost:4242"
 # Script paths are relative to this file and load automatically.
-scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau"]
+scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau", "scripts/combat.luau"]
 # MUME-specific GMCP extensions. The generic client default is Core/Char/Room.
 [gmcp]
 packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Channel 1"]
 # Unknown sections/keys are ignored. Shell templates are expanded from Lua globals
 # at the next 25ms tick. A missing variable expands to an empty string. The
-# scripts list loads the targeting aliases and GMCP provider.
+# scripts list loads the targeting aliases, GMCP provider, and combat alerts.
 [shell.dock]
 order = ["content1", "input", "content2", "content3", "content4"]
 blank_before = true
@@ -42,6 +42,9 @@ busy_leader = [
     "\u001b[36m◎\u001b[0m",
     "\u001b[36m○\u001b[0m",
 ]
+
+[shell.notifications]
+when = "background"
 
 [shell.bindings]
 title = "${mume_app_title}"

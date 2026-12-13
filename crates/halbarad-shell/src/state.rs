@@ -11,6 +11,7 @@ use halbarad_engine::{MudEngine, PromptEchoPolicy, ShellAction};
 use super::chrome::is_blank_line;
 use super::config::ShellConfig;
 use super::keymap::InputAction;
+use super::notification::{NotificationOutcome, NotificationState};
 use super::prompt::LivePrompt;
 use super::status::format_status;
 pub(super) use display::DisplayState;
@@ -24,6 +25,7 @@ pub(super) struct ShellState {
     pub(super) display: DisplayState,
     pub(super) pending_input: Vec<String>,
     pub(super) pending_gmcp: Vec<String>,
+    notification: NotificationState,
     shell_vars: ShellVars,
 }
 
@@ -36,6 +38,7 @@ impl ShellState {
             display: DisplayState::new(endpoint, &config)?,
             pending_input: Vec::new(),
             pending_gmcp: Vec::new(),
+            notification: NotificationState::default(),
             shell_vars,
             config,
         };
@@ -98,6 +101,22 @@ impl ShellState {
             // GMCP is exposed to Lua; the shell only renders bindings.
             ShellAction::MudName(_) => {}
             ShellAction::Status(status) => self.display.status = format_status(status),
+            ShellAction::Notify { title, body } => {
+                match self
+                    .notification
+                    .prepare(self.config.notifications, title.as_deref(), &body)
+                {
+                    NotificationOutcome::Sequence(sequence) => {
+                        if let Err(error) = self.display.renderer.write_osc(&sequence) {
+                            tracing::warn!(%error, "notification write failed");
+                            return Err(error.into());
+                        }
+                    }
+                    NotificationOutcome::Skipped(reason) => {
+                        tracing::debug!(?reason, "notification skipped");
+                    }
+                }
+            }
             ShellAction::SendGmcp(message) => self.pending_gmcp.push(message),
             ShellAction::SubmitInput(text) => self.pending_input.push(text),
             ShellAction::SubmitSecret => {}
@@ -258,6 +277,14 @@ impl ShellState {
 
     pub(super) fn tick_busy(&mut self) -> bool {
         self.display.tick_busy(&self.config.input.busy_leader)
+    }
+
+    pub(super) fn set_focus(&mut self, focused: bool) {
+        self.notification.set_focus(focused);
+    }
+
+    pub(super) fn note_keypress(&mut self) {
+        self.notification.note_keypress();
     }
 
     pub(super) fn apply_stream_chunk(&mut self, chunk: &str) -> Result<(), Box<dyn Error>> {

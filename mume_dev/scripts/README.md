@@ -14,6 +14,7 @@ Load these from the repo root:
 /load mume_dev/scripts/target.luau
 /load mume_dev/scripts/room_chars.luau
 /load mume_dev/scripts/shell_vars.luau
+/load mume_dev/scripts/combat.luau
 ```
 
 Most files are standalone; load any subset. `shell_vars.luau` requires
@@ -34,6 +35,7 @@ process working directory.
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `t0` clears; `xx` examines; `sh` shoots |
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
+| `combat.luau` | Echoes and notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
 
 ## Shell dock and bindings
 
@@ -70,6 +72,27 @@ refreshes them on the 25 ms tick. Missing globals render as empty strings; an
 empty binding hides that surface, and a content row with `hide_if_empty = true`
 is omitted when its fill and slots are empty. `${app_status}`, `${endpoint}`,
 `${mode}`, `${prompt}`, and `${completion}` are built-in values.
+
+Scripts can request desktop notifications:
+
+```lua
+notify("You have been poisoned")
+notify("MUME", "You have been poisoned")
+```
+
+Notifications are background-only by default. Configure them with:
+
+```toml
+[shell.notifications]
+when = "background" # never | background | always
+```
+
+`never` disables notifications; `always` ignores focus. Focus is assumed until
+the terminal reports otherwise, so `background` delivers only after a focus-loss
+report; terminals that never report focus will not deliver background
+notifications. Use `always` for those terminals. Policy skips are silent; a
+terminal write failure is fatal to the shell. `notify` is runtime-only: calls
+made while a script is loading are ignored.
 
 `room_chars.luau` registers `Room.Info`, `Room.Chars`, and `Group`, maintains
 their state, and publishes:

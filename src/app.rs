@@ -207,6 +207,8 @@ fn load_config_scripts(
                         ShellAction::Print(text) | ShellAction::Status(StatusEvent::Text(text)) => {
                             notices.push(text);
                         }
+                        // Startup notifications are intentionally dropped; `notify` is runtime-only.
+                        ShellAction::Notify { .. } => {}
                         _ => {}
                     }
                 }

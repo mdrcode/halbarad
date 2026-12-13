@@ -928,6 +928,29 @@ fn install_api(lua: &Lua, state: &Rc<RefCell<HostState>>, gmcp: &Table) -> anyho
         )?;
     }
 
+    {
+        let state = state.clone();
+        globals.set(
+            "notify",
+            lua.create_function(move |_, args: mlua::Variadic<String>| {
+                let (title, body) = match args.len() {
+                    1 => (None, args[0].clone()),
+                    2 => (Some(args[0].clone()), args[1].clone()),
+                    _ => {
+                        return Err(mlua::Error::RuntimeError(
+                            "notify expects message or title, message".to_owned(),
+                        ));
+                    }
+                };
+                state
+                    .borrow_mut()
+                    .actions
+                    .push(ScriptAction::Notify { title, body });
+                Ok(())
+            })?,
+        )?;
+    }
+
     install_rule(lua, state, "trigger", false, |pattern| {
         Matcher::regex(pattern).map_err(|error| error.to_string())
     })?;
@@ -1345,6 +1368,37 @@ mod tests {
                 ScriptAction::Print("hi".to_owned()),
                 ScriptAction::SendInput("look".to_owned())
             ]
+        );
+    }
+
+    #[test]
+    fn notify_queues_one_or_two_argument_notifications() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source("notify.luau", r#"notify("body"); notify("title", "body2")"#)
+            .unwrap();
+
+        assert_eq!(
+            host.take_actions(),
+            [
+                ScriptAction::Notify {
+                    title: None,
+                    body: "body".to_owned(),
+                },
+                ScriptAction::Notify {
+                    title: Some("title".to_owned()),
+                    body: "body2".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn notify_requires_one_or_two_arguments() {
+        let mut host = ScriptHost::new().unwrap();
+        assert!(host.load_source("notify-empty.luau", "notify()").is_err());
+        assert!(
+            host.load_source("notify-many.luau", r#"notify("a", "b", "c")"#)
+                .is_err()
         );
     }
 

@@ -1,6 +1,8 @@
 use std::io;
 
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+use crossterm::event::{
+    DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
+};
 use crossterm::terminal;
 
 /// Terminal raw-mode and bracketed-paste guard.
@@ -11,7 +13,9 @@ pub struct TerminalGuard;
 impl TerminalGuard {
     pub fn enter() -> io::Result<Self> {
         terminal::enable_raw_mode()?;
-        if let Err(error) = crossterm::execute!(io::stdout(), EnableBracketedPaste) {
+        if let Err(error) =
+            crossterm::execute!(io::stdout(), EnableBracketedPaste, EnableFocusChange)
+        {
             let _ = terminal::disable_raw_mode();
             return Err(error);
         }
@@ -21,7 +25,7 @@ impl TerminalGuard {
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        let _ = crossterm::execute!(io::stdout(), DisableBracketedPaste);
+        let _ = crossterm::execute!(io::stdout(), DisableBracketedPaste, DisableFocusChange);
         let _ = terminal::disable_raw_mode();
     }
 }
