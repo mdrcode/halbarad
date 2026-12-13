@@ -95,8 +95,8 @@ not JSON or preview formatting.
 
 ## Keypress latency under server flood
 
-Synthetic server floods lines every 1 ms while the PTY benchmark measures
-keypress-to-render.
+Synthetic server floods lines at a configurable rate (default 1,000 lines/s)
+while the PTY benchmark measures keypress-to-render.
 
 | Mode | p50 | p95 | p99 |
 |---|---:|---:|---:|
@@ -105,6 +105,11 @@ keypress-to-render.
 
 A later all-perf run measured diagnostics on at p50 184 µs / p99 468 µs and
 off at p50 190 µs / p99 371 µs. The synthetic flood is noisy.
+
+The 2026-12-13 rate sweep (10/100/1,000 lines/s) shows release stays
+sub-millisecond at p50 across all three rates; debug rises from ~3 ms at
+10/100 Hz to ~68–109 ms at 1,000 Hz. Large flood sample counts belong in
+release; the debug smoke is short. See `runbook/perf-testing.md`.
 
 `pty_keypress_to_render` includes PTY input delivery, the shell loop, rendering,
 terminal-emulator observation, and diagnostics. It is not diagnostics overhead.

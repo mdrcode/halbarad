@@ -23,6 +23,34 @@ fn sample_count() -> usize {
         .unwrap_or(1_000)
 }
 
+fn flood_rates() -> Vec<u64> {
+    std::env::var("HALBARAD_PERF_FLOOD_RATES")
+        .ok()
+        .map(|value| {
+            value
+                .split(',')
+                .filter_map(|rate| rate.trim().parse().ok())
+                .filter(|&rate| rate > 0)
+                .collect::<Vec<_>>()
+        })
+        .filter(|rates| !rates.is_empty())
+        .unwrap_or_else(|| vec![1_000])
+}
+
+fn flood_sample_count() -> usize {
+    std::env::var("HALBARAD_PERF_FLOOD_SAMPLES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|&value| value > 0)
+        .unwrap_or(100)
+}
+
+fn flood_budget_us() -> Option<u64> {
+    std::env::var("HALBARAD_PERF_FLOOD_P99_BUDGET_US")
+        .ok()
+        .and_then(|value| value.parse().ok())
+}
+
 fn composer_row(screen: &termlens::Screen) -> Option<u16> {
     (0..screen.rows())
         .rev()
@@ -168,15 +196,24 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
     use std::thread;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn run(enabled: bool) -> termlens::Result<Vec<Duration>> {
+    fn run(enabled: bool, rate_hz: u64) -> termlens::Result<Vec<Duration>> {
+        let interval = Duration::from_secs_f64(1.0 / rate_hz as f64);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let server_stop = stop.clone();
+        let start = Arc::new(AtomicBool::new(false));
+        let server_start = start.clone();
         let server = thread::spawn(move || {
             let Ok((mut socket, _)) = listener.accept() else {
                 return;
             };
+            while !server_start.load(Ordering::Relaxed) {
+                if server_stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
             let mut reader = socket.try_clone().unwrap();
             reader
                 .set_read_timeout(Some(Duration::from_millis(100)))
@@ -203,7 +240,7 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
                     break;
                 }
                 sequence += 1;
-                thread::sleep(Duration::from_millis(1));
+                thread::sleep(interval);
             }
             let _ = reader.join();
         });
@@ -229,9 +266,11 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
 
         terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
         terminal.wait_until(|screen| composer_row(screen).is_some())?;
+        start.store(true, Ordering::Relaxed);
+        terminal.wait_until(|screen| screen.full_text().contains("forest line"))?;
 
         let mut samples = Vec::new();
-        for _ in 0..sample_count() {
+        for _ in 0..flood_sample_count() {
             let started = Instant::now();
             terminal.send_str("x")?;
             terminal.wait_until(|screen| on_composer(screen, |line| line.contains('x')))?;
@@ -251,23 +290,35 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
         Ok(samples)
     }
 
-    fn report(name: &str, mut samples: Vec<Duration>) {
+    fn report(name: &str, mut samples: Vec<Duration>) -> u64 {
         samples.sort_unstable();
         let n = samples.len();
         let percentile = |q: f64| {
             let rank = ((n as f64 * q).ceil() as usize).saturating_sub(1);
             samples[rank.min(n - 1)]
         };
+        let p99 = percentile(0.99).as_micros() as u64;
         println!(
-            "pty_keypress_to_render_load_{name}: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={} max_duration_us={}",
+            "pty_keypress_to_render_load_{name}: n={n} p50_duration_us={} p95_duration_us={} p99_duration_us={p99} max_duration_us={}",
             percentile(0.50).as_micros(),
             percentile(0.95).as_micros(),
-            percentile(0.99).as_micros(),
             samples[n - 1].as_micros(),
         );
+        p99
     }
 
-    report("diagnostics_on", run(true)?);
-    report("diagnostics_off", run(false)?);
+    let budget = flood_budget_us();
+    for rate_hz in flood_rates() {
+        for (name, enabled) in [("diagnostics_on", true), ("diagnostics_off", false)] {
+            let label = format!("{name}_{rate_hz}hz");
+            let p99 = report(&label, run(enabled, rate_hz)?);
+            if let Some(budget) = budget {
+                assert!(
+                    p99 <= budget,
+                    "{label} p99 {p99}us exceeds budget {budget}us"
+                );
+            }
+        }
+    }
     Ok(())
 }

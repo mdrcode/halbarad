@@ -30,7 +30,8 @@ defaults to debug.
 ./runbook/perf-testing.sh --release
 ```
 
-Use `--debug` to select debug explicitly.
+Use `--debug` to select debug explicitly. The flood smoke is short by default;
+`HALBARAD_PERF_SAMPLES` does not change its sample count.
 
 ## Synthetic benchmark
 
@@ -41,8 +42,9 @@ benchmark. It measures keypress to composer render, with no server involvement.
 cargo test --test perf measures_keypress_to_render_timing -- --ignored --nocapture
 ```
 
-The PTY benchmarks default to 1,000 samples. Set `HALBARAD_PERF_SAMPLES` to
-increase the sample count for more stable tail percentiles:
+The synthetic and trace benchmarks default to 1,000 samples. Set
+`HALBARAD_PERF_SAMPLES` to increase the sample count for more stable tail
+percentiles:
 
 ```sh
 HALBARAD_PERF_SAMPLES=30000 \
@@ -70,15 +72,25 @@ cargo test --release --test perf measures_protocol_event_overhead -- --ignored -
 Keypress latency under server flood:
 
 ```sh
-HALBARAD_PERF_SAMPLES=30000 \
+HALBARAD_PERF_FLOOD_RATES=10,100,1000 \
+HALBARAD_PERF_FLOOD_SAMPLES=100 \
   cargo test --release --test perf measures_keypress_to_render_under_server_flood \
   -- --ignored --nocapture
 ```
 
-This separate test floods the session with server lines every 1 ms and reports
-`pty_keypress_to_render_load_diagnostics_on` and
-`pty_keypress_to_render_load_diagnostics_off`. It is not a
+This separate test floods the session with server lines at each rate in
+`HALBARAD_PERF_FLOOD_RATES` (comma-separated lines/s, default `1000`) and
+reports `pty_keypress_to_render_load_diagnostics_on_<rate>hz` and
+`pty_keypress_to_render_load_diagnostics_off_<rate>hz`. It is not a
 `halbarad::latency` trace metric.
+
+The flood smoke defaults to 100 samples per mode. Set
+`HALBARAD_PERF_FLOOD_SAMPLES` to change it. Large flood sample counts are
+expensive in debug; use release for stable tails. Set
+`HALBARAD_PERF_FLOOD_P99_BUDGET_US` to turn the report into a pass/fail check
+against that p99 budget; when sweeping multiple rates, use a budget that is
+valid for every rate or gate a single rate. The flood starts only after the
+shell has rendered its first prompt, so startup backlog is not included.
 
 ## Trace metrics
 
@@ -169,36 +181,58 @@ microseconds. Use one row per metric; append the event kind to
 ./runbook/perf-testing.sh --release
 ```
 
-Latest run (2026-12-13): debug at 100 samples, release at 1,000 samples:
+Latest run (2026-12-13): `HALBARAD_PERF_SAMPLES=10000`; flood smoke at 100
+samples, 1,000 lines/s:
 
 | Metric | Debug n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release n | Release p50 | Release p95 | Release p99 | Release max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `pty_keypress_to_render` | 100 | 3049 | 3220 | 4496 | 4607 | 1000 | 181 | 211 | 343 | 531 |
-| `pty_keypress_to_render_load_diagnostics_on` | 100 | 61992 | 298976 | 414043 | 506663 | 1000 | 199 | 395 | 484 | 672 |
-| `pty_keypress_to_render_load_diagnostics_off` | 100 | 80042 | 296941 | 499282 | 722758 | 1000 | 196 | 384 | 433 | 691 |
-| `shell_frame_render` | 406 | 1468 | 3022 | 3349 | 4009 | 4006 | 72 | 159 | 191 | 392 |
-| `shell_server_event_to_render:raw_line` | 100 | 2717 | 5771 | 5805 | 6246 | 1000 | 109 | 248 | 297 | 739 |
-| `shell_submit_to_send` | 100 | 1550 | 3009 | 3139 | 4472 | 1000 | 50 | 164 | 236 | 321 |
+| `pty_keypress_to_render` | 10000 | 2990 | 3102 | 3171 | 9202 | 10000 | 181 | 186 | 199 | 547 |
+| `pty_keypress_to_render_load_diagnostics_on_1000hz` | 100 | 67216 | 418917 | 485626 | 635908 | 100 | 228 | 546 | 626 | 630 |
+| `pty_keypress_to_render_load_diagnostics_off_1000hz` | 100 | 108943 | 391879 | 481605 | 598702 | 100 | 191 | 330 | 374 | 387 |
+| `shell_frame_render` | 40006 | 1468 | 2999 | 3069 | 6020 | 40006 | 74 | 155 | 161 | 328 |
+| `shell_server_event_to_render:raw_line` | 10000 | 2966 | 5764 | 5865 | 6380 | 10000 | 106 | 263 | 275 | 446 |
+| `shell_submit_to_send` | 10000 | 1482 | 3004 | 3075 | 4126 | 10000 | 31 | 156 | 162 | 312 |
 
 Latest diagnostics/protocol overhead (2026-12-13):
 
 | Metric | Debug | Release |
 |---|---:|---:|
-| diagnostics enqueue | 438 ns/event | 164 ns/event |
-| diagnostics drain | 885.79 ms | 182.60 ms |
-| diagnostics total | 907.73 ms | 190.83 ms |
-| diagnostics throughput | 55,082 events/s | 262,011 events/s |
-| `protocol_event_application` | 151 ns/event | 23 ns/event |
-| `protocol_event_telnet_send` | 243 ns/event | 38 ns/event |
-| `protocol_event_subnegotiation` | 149 ns/event | 23 ns/event |
+| diagnostics enqueue | 442 ns/event | 160 ns/event |
+| diagnostics drain | 874.28 ms | 175.31 ms |
+| diagnostics total | 896.43 ms | 183.34 ms |
+| diagnostics throughput | 55,777 events/s | 272,725 events/s |
+| `protocol_event_application` | 149 ns/event | 22 ns/event |
+| `protocol_event_telnet_send` | 242 ns/event | 38 ns/event |
+| `protocol_event_subnegotiation` | 146 ns/event | 24 ns/event |
 | `protocol_event_secret` | 15 ns/event | 2 ns/event |
 
-The debug flood test is slow: 1,000 samples take roughly 10 minutes because
-each sample waits for a render under a 1 ms server flood. This run used 100
-debug samples to keep the pass under a minute; release used 1,000.
+### Flood rate sweep (2026-12-13)
+
+Debug at 100 samples; release at 1,000 samples. Values are microseconds.
+
+| Profile | Rate | Diagnostics | p50 | p95 | p99 | max |
+|---|---:|---|---:|---:|---:|---:|
+| debug | 10 Hz | on | 3010 | 3864 | 5991 | 6133 |
+| debug | 10 Hz | off | 2993 | 3196 | 5738 | 6171 |
+| debug | 100 Hz | on | 3099 | 6201 | 7731 | 7771 |
+| debug | 100 Hz | off | 3063 | 6235 | 7355 | 7689 |
+| debug | 1000 Hz | on | 67879 | 297262 | 401595 | 464763 |
+| debug | 1000 Hz | off | 76944 | 249025 | 293956 | 360904 |
+| release | 10 Hz | on | 183 | 219 | 291 | 339 |
+| release | 10 Hz | off | 183 | 194 | 208 | 350 |
+| release | 100 Hz | on | 191 | 206 | 314 | 398 |
+| release | 100 Hz | off | 191 | 208 | 321 | 444 |
+| release | 1000 Hz | on | 198 | 386 | 434 | 468 |
+| release | 1000 Hz | off | 197 | 375 | 392 | 670 |
+
+The debug 1,000 Hz case shows keypress starvation: p50 ~67–109 ms and p99
+~0.48 s, while 10/100 Hz stay near normal. Release stays sub-millisecond at p50
+for all three rates. This is why large flood sample counts belong in release;
+debug flood is a short stress smoke.
 
 Use `HALBARAD_PERF_SAMPLES=10000` for a more stable p99 and `30000` for stable
-tail percentiles of the PTY metrics. Do not compare values across profiles.
+tail percentiles of the synthetic and trace metrics. Do not compare values
+across profiles.
 
 ## Rules
 
