@@ -168,7 +168,15 @@ mod tests {
                 root.join("mume_dev/scripts/shell_vars.luau"),
             ]
         );
-        assert_eq!(document.shell.bindings.status_left, "${char_status}");
+        assert!(document.shell.bindings.status_left.starts_with("\u{1b}[2m"));
+        assert!(
+            document
+                .shell
+                .bindings
+                .status_left
+                .contains("${char_status}")
+        );
+        assert!(document.shell.bindings.status2.contains("${room_chars}"));
     }
 
     #[test]

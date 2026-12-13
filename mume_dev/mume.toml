@@ -12,6 +12,6 @@ packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Chann
 # GMCP provider.
 [shell.bindings]
 title = "${title}"
-status_left = "${char_status}"
-status_right = "${app_status}"
-status2 = "${room_chars}"
+status_left = "\u001b[2m${char_status}\u001b[0m"
+status_right = "\u001b[2m${app_status}\u001b[0m"
+status2 = "\u001b[2m${room_chars}\u001b[0m"
