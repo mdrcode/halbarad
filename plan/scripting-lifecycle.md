@@ -3,8 +3,8 @@
 **Status:** B-065 implemented
 **Last updated:** 2026-12-12
 **Implementation:** `crates/halbarad-script`
-**Related:** `plan/scripting-design-v1.md`, `plan/scripting-ecosystem-compat.md`,
-`plan/backlog.md` B-065
+**Related:** `plan/scripting-design-v1.md`, `plan/session-lifecycle.md`,
+`plan/scripting-ecosystem-compat.md`, `plan/backlog.md` B-065
 
 ## Goal
 

@@ -47,6 +47,44 @@ Rules:
 - A `/load`ed script is not part of `config.scripts`. It survives same-endpoint
   reconnects and is lost on a different endpoint.
 
+## Script command lifecycle
+
+Script commands operate on the **current engine's** script host. They do not
+create, replace, or reconnect transports.
+
+| Command | Requires | Effect | Failure behavior |
+|---|---|---|---|
+| `/load <path>` | not loaded | loads a new script generation | no partial registrations |
+| `/reload <path>` | loaded | replaces the script generation | old script remains active |
+| `/unload <path>` | loaded | removes the script's registrations | nothing removed |
+| `/scripts` | — | lists loaded canonical paths and counts | — |
+
+Details:
+
+- Script identity is the canonical path.
+- `/load` does not silently reload; use `/reload`.
+- `/reload` compiles and executes the new generation before removing the old
+  one. A failed reload never leaves the user with no script.
+- `/unload` removes triggers, aliases, timers, GMCP receive callbacks, and GMCP
+  ready callbacks. It does not undo Lua globals, closures, or external side
+  effects.
+- `/scripts` is engine-scoped. It lists scripts loaded by config and by `/load`.
+- GMCP registration is ready-gated: scripts call `gmcp.register` inside
+  `gmcp.on_ready`. Pre-ready calls are script errors.
+- `/unload` does not yet emit `Core.Supports.Remove` for modules registered by
+  the script; see B-067.
+- `/load` paths are absolute or relative to the client process working
+  directory. Config `scripts` paths are relative to the config file.
+- `/load`ed scripts are not part of `config.scripts`. They survive same-endpoint
+  reconnects and are lost on a different endpoint.
+- Config scripts are loaded at startup and by `/config`; `/connect` never loads
+  them.
+- No filesystem watcher, auto-reload, dependency reload, or package manager in
+  v1.
+
+See [scripting lifecycle](scripting-lifecycle.md) for the full generation and
+failure model.
+
 ## Same-endpoint reconnect reset
 
 Keeping the engine does not mean keeping transport state. On a same-endpoint
