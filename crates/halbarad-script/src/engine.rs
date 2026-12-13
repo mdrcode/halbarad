@@ -794,13 +794,22 @@ mod tests {
     }
 
     #[test]
-    fn load_command_forwards_gmcp_registration_actions() {
+    fn load_command_defers_gmcp_registration_until_ready() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("gmcp.luau");
-        std::fs::write(&path, r#"gmcp.register("Room")"#).unwrap();
+        std::fs::write(
+            &path,
+            r#"gmcp.on_ready(function() gmcp.register("Room") end)"#,
+        )
+        .unwrap();
 
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+        assert!(!actions.contains(&ShellAction::SendGmcp(
+            "Core.Supports.Add [\"Room 1\"]".to_owned()
+        )));
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
         assert!(actions.contains(&ShellAction::SendGmcp(
             "Core.Supports.Add [\"Room 1\"]".to_owned()
         )));

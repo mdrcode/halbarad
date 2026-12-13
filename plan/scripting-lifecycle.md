@@ -201,6 +201,11 @@ Every registration needs an owner:
 `echo`, `send`, and `send_gmcp` are actions, not registrations; they do not need
 ownership. Load-time actions emitted by a script are forwarded normally.
 
+`gmcp.register` / `gmcp.unregister` are ready-time actions, not load-time
+actions. Scripts call them inside `gmcp.on_ready`; calling them before GMCP is
+ready is a script error. `gmcp.on_ready` runs immediately if GMCP is already
+ready, so `/load` during a session still registers modules.
+
 ## Failure and logging
 
 - `/load` failure: log path and error; no registrations.

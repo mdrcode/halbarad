@@ -109,8 +109,8 @@ Stable IDs for the branch review. Do not renumber.
 
 | ID | Severity | Status | Issue |
 |---|---|---|---|
-| MR-01 | P1 | next | Preserve `gmcp.register` / `gmcp.unregister` across `GmcpReady`; add them to `GMCP_RESERVED_KEYS` and reject reserved module names. `crates/halbarad-script/src/host.rs`. |
-| MR-02 | P1 | next | Replay script-owned GMCP registrations after negotiation, or queue outbound GMCP until GMCP is enabled. Overlaps B-067. `crates/halbarad-connection/src/adapter.rs`, `src/app.rs`. |
+| MR-01 | P1 | done | Preserve `gmcp.register` / `gmcp.unregister` across `GmcpReady`; reserved module names are rejected. `crates/halbarad-script/src/host.rs`. |
+| MR-02 | P1 | done | GMCP registration is ready-gated: call `gmcp.register` inside `gmcp.on_ready`; pre-ready calls error; `on_ready` runs immediately when already ready. No replay queue. |
 | MR-03 | P1 | next | Preserve loaded scripts across `/connect`; do not replace the engine for a reconnect, or reload config scripts and restore `script_root`. `src/app.rs`. |
 | MR-04 | P1 | next | Keep the engine tick clock monotonic across shell recreation so script timers and GMCP keepalive do not stall after `/config` or `/connect`. `crates/halbarad-shell/src/run.rs`, `src/app.rs`. |
 | MR-05 | P2 | queued | Forward config-script load-time `send()` actions instead of dropping `ShellAction::SubmitInput`. `src/app.rs`. |
@@ -120,7 +120,7 @@ Stable IDs for the branch review. Do not renumber.
 | MR-09 | P3 | done | Clippy is clean with `-D warnings`; plan trailing whitespace removed. |
 | MR-10 | P1 | next | Fresh native terminal smoke pass after the dock/config rewrite: Kitty, iTerm2, Terminal.app, tmux, and ConPTY where available. |
 
-Before the next release, resolve **MR-01–MR-04** and run **MR-10**. The other MR items are follow-ups.
+Before the next release, resolve **MR-03–MR-04** and run **MR-10**. The other MR items are follow-ups.
 
 ## Near-term order
 

@@ -221,10 +221,11 @@ gmcp.receive("Char.Vitals", function(data, raw)
 end)
 
 gmcp.get_raw("Char.Vitals")
-gmcp.on_ready(function() echo("gmcp ready") end)
-
-gmcp.register("Room")
-gmcp.unregister("Room.Chars")
+gmcp.on_ready(function()
+    echo("gmcp ready")
+    gmcp.register("Room")
+    gmcp.unregister("Room.Chars")
+end)
 ```
 
 `gmcp.register` and `gmcp.unregister` send `Core.Supports.Add` and
@@ -233,14 +234,17 @@ views remain controlled by `/gmcp`.
 
 - `receive`, `on_ready`, `get_raw`, `register`, and `unregister` are reserved
   top-level keys; scripts should not replace the `gmcp` table itself.
-- Load-time `gmcp.register` / `gmcp.unregister` actions are forwarded by
-  `/load`.
+- `gmcp.register` / `gmcp.unregister` require GMCP ready. Call them inside
+  `gmcp.on_ready`; calling them before ready is a script error.
+- `gmcp.on_ready` runs immediately when GMCP is already ready, so `/load` during
+  a session still registers modules. Otherwise it runs on the next `GmcpReady`.
 - `gmcp.receive` callbacks run in registration order before module triggers.
 - Parse failures leave the previous object intact, preserve the raw payload, and
   call callbacks with `data = nil`.
 - Empty payloads clear the module subtree.
 - Payloads are limited to 1 MiB and 64 nesting levels.
-- `gmcp` object and raw state are cleared on GMCP ready and disabled.
+- `gmcp` object and raw state are cleared on GMCP ready and disabled; API
+  functions are preserved.
 - Callback errors are logged and do not stop later callbacks or triggers.
 - No new sandbox capabilities are introduced.
 

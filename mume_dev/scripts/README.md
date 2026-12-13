@@ -37,6 +37,11 @@ process working directory.
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
 | `combat.luau` | Echoes and notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
 
+GMCP registration is lifecycle-gated: call `gmcp.register` inside
+`gmcp.on_ready`. Calling it at load time is an error. `gmcp.on_ready` runs
+immediately when GMCP is already ready, so loading a script mid-session still
+registers its modules.
+
 ## Shell dock and bindings
 
 Lua globals can feed shell surfaces without changing Rust. The config file is a
@@ -117,4 +122,3 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - `companion.luau` and `loot.luau` both watch the same loot lines; load one if
   you want a quieter transcript.
-- `vitals.luau` sends `Core.Supports.Add Char.Vitals` when loaded.

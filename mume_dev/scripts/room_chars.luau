@@ -300,10 +300,12 @@ local modules = {
     "Room.Chars",
     "Group",
 }
-if gmcp and gmcp.register then
-    for _, module in ipairs(modules) do
-        gmcp.register(module)
-    end
+if gmcp and gmcp.on_ready then
+    gmcp.on_ready(function()
+        for _, module in ipairs(modules) do
+            gmcp.register(module)
+        end
+    end)
 end
 
 if gmcp and gmcp.receive then
