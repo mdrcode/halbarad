@@ -169,14 +169,33 @@ microseconds. Use one row per metric; append the event kind to
 ./runbook/perf-testing.sh --release
 ```
 
-Latest run (2026-12-11), `HALBARAD_PERF_SAMPLES=30`:
+Latest run (2026-12-13): debug at 100 samples, release at 1,000 samples:
 
-| Metric | n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release p50 | Release p95 | Release p99 | Release max |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `pty_keypress_to_render` | 30 | 3064 | 4162 | 8382 | 8382 | 350 | 585 | 840 | 840 |
-| `shell_frame_render` | 126 | 1487 | 3224 | 3738 | 4065 | 70 | 264 | 290 | 309 |
-| `shell_server_event_to_render:raw_line` | 30 | 3164 | 6437 | 6473 | 6473 | 158 | 367 | 556 | 556 |
-| `shell_submit_to_send` | 30 | 309 | 3577 | 4522 | 4522 | 149 | 260 | 319 | 319 |
+| Metric | Debug n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release n | Release p50 | Release p95 | Release p99 | Release max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `pty_keypress_to_render` | 100 | 3049 | 3220 | 4496 | 4607 | 1000 | 181 | 211 | 343 | 531 |
+| `pty_keypress_to_render_load_diagnostics_on` | 100 | 61992 | 298976 | 414043 | 506663 | 1000 | 199 | 395 | 484 | 672 |
+| `pty_keypress_to_render_load_diagnostics_off` | 100 | 80042 | 296941 | 499282 | 722758 | 1000 | 196 | 384 | 433 | 691 |
+| `shell_frame_render` | 406 | 1468 | 3022 | 3349 | 4009 | 4006 | 72 | 159 | 191 | 392 |
+| `shell_server_event_to_render:raw_line` | 100 | 2717 | 5771 | 5805 | 6246 | 1000 | 109 | 248 | 297 | 739 |
+| `shell_submit_to_send` | 100 | 1550 | 3009 | 3139 | 4472 | 1000 | 50 | 164 | 236 | 321 |
+
+Latest diagnostics/protocol overhead (2026-12-13):
+
+| Metric | Debug | Release |
+|---|---:|---:|
+| diagnostics enqueue | 438 ns/event | 164 ns/event |
+| diagnostics drain | 885.79 ms | 182.60 ms |
+| diagnostics total | 907.73 ms | 190.83 ms |
+| diagnostics throughput | 55,082 events/s | 262,011 events/s |
+| `protocol_event_application` | 151 ns/event | 23 ns/event |
+| `protocol_event_telnet_send` | 243 ns/event | 38 ns/event |
+| `protocol_event_subnegotiation` | 149 ns/event | 23 ns/event |
+| `protocol_event_secret` | 15 ns/event | 2 ns/event |
+
+The debug flood test is slow: 1,000 samples take roughly 10 minutes because
+each sample waits for a render under a 1 ms server flood. This run used 100
+debug samples to keep the pass under a minute; release used 1,000.
 
 Use `HALBARAD_PERF_SAMPLES=10000` for a more stable p99 and `30000` for stable
 tail percentiles of the PTY metrics. Do not compare values across profiles.
