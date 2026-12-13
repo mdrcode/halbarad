@@ -302,10 +302,10 @@ mod tests {
             "Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}",
         ));
         engine.apply(gmcp(
-            "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true},{\"id\":2,\"name\":\"Guard\",\"type\":\"ally\"}]",
+            "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true},{\"id\":2,\"name\":\"Guard\",\"label\":\"g\",\"type\":\"ally\"}]",
         ));
         engine.apply(gmcp(
-            "Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"},{\"id\":4,\"name\":\"orc\",\"fighting\":2},{\"id\":5,\"name\":\"dwarf\",\"fighting\":\"Gimli\"},{\"id\":6,\"name\":\"guard\",\"fighting\":\"Gimli\"},{\"id\":7,\"name\":\"guard\",\"fighting\":\"Gimli\"}]",
+            "Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"],\"labels\":[\"g\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"},{\"id\":4,\"name\":\"orc\",\"fighting\":2},{\"id\":5,\"name\":\"dwarf\",\"fighting\":\"Gimli\"},{\"id\":6,\"name\":\"guard\",\"fighting\":\"Gimli\"},{\"id\":7,\"name\":\"guard\",\"fighting\":\"Gimli\"}]",
         ));
         engine.apply(gmcp(
             "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}",
@@ -343,6 +343,102 @@ mod tests {
         assert_eq!(
             vars["mume_app_title"],
             "Halbarad - MUME - Helfric [HP 72/100 Warm Tired]"
+        );
+    }
+
+    #[test]
+    fn mume_room_chars_does_not_filter_colliding_group_ids() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../mume_dev/scripts/shell_vars.luau"
+        );
+        engine.load_script(path).unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+        engine.apply(gmcp(
+            "Group.Set [{\"id\":1,\"type\":\"you\"},{\"id\":2,\"name\":\"pack horse\",\"label\":\"p\",\"type\":\"npc\"}]",
+        ));
+        engine.apply(gmcp(
+            "Room.Chars.Add {\"id\":2,\"name\":\"Beorning man\",\"labels\":[],\"type\":\"npc\"}",
+        ));
+        engine.apply(gmcp(
+            "Room.Chars.Add {\"id\":3,\"name\":\"man\",\"labels\":[],\"type\":\"npc\"}",
+        ));
+
+        let names = ["mume_room_chars".to_owned()];
+        let vars = engine.shell_vars(&names);
+        assert_eq!(vars["mume_room_chars"], "room: Beorning man, man");
+    }
+
+    #[test]
+    fn mume_room_chars_filters_only_labelled_group_members() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../mume_dev/scripts/shell_vars.luau"
+        );
+        engine.load_script(path).unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+        engine.apply(gmcp("Room.Info {\"id\":123,\"name\":\"Room\"}"));
+        engine.apply(gmcp(
+            "Group.Set [{\"id\":1,\"type\":\"you\"},{\"id\":2,\"name\":\"Gimli\",\"mapid\":123,\"type\":\"ally\"}]",
+        ));
+        engine.apply(gmcp(
+            "Room.Chars.Set [{\"id\":1,\"name\":\"Gimli\",\"type\":\"ally\"},{\"id\":2,\"name\":\"orc\",\"type\":\"npc\"}]",
+        ));
+
+        let names = ["mume_room_chars".to_owned()];
+        let vars = engine.shell_vars(&names);
+        assert_eq!(vars["mume_room_chars"], "room: Gimli, orc");
+
+        engine.apply(gmcp("Room.Chars.Update {\"id\":1,\"labels\":[\"g\"]}"));
+        let vars = engine.shell_vars(&names);
+        assert_eq!(vars["mume_room_chars"], "room: orc");
+
+        engine.apply(gmcp("Room.Info {\"id\":999}"));
+        let vars = engine.shell_vars(&names);
+        assert_eq!(vars["mume_room_chars"], "room: Gimli, orc");
+    }
+
+    #[test]
+    fn mume_room_chars_uses_the_category_order() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../mume_dev/scripts/shell_vars.luau"
+        );
+        engine.load_script(path).unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+        engine.apply(gmcp(
+            "Room.Chars.Set [{\"id\":1,\"name\":\"target\",\"flags\":[\"opponent\"],\"type\":\"enemy\"},{\"id\":2,\"name\":\"fighting-you\",\"fighting\":\"you\",\"type\":\"enemy\"},{\"id\":3,\"name\":\"enemy\",\"type\":\"enemy\"},{\"id\":4,\"name\":\"fighting-other\",\"fighting\":9,\"type\":\"neutral\"},{\"id\":5,\"name\":\"ally\",\"type\":\"ally\"},{\"id\":6,\"name\":\"npc\",\"type\":\"npc\"}]",
+        ));
+
+        let names = ["mume_room_chars".to_owned()];
+        let vars = engine.shell_vars(&names);
+        assert_eq!(
+            vars["mume_room_chars"],
+            "room: \u{f04fe}target, fighting-you \u{f0787}YOU, enemy, fighting-other \u{f0787}9, ally, npc"
         );
     }
 

@@ -22,7 +22,7 @@ surface details below are kept as the provider's behavioral specification.
 | `Char.Vitals` | Provider globals | Feeds `mume_app_title` and `mume_char_status`; the shell no longer formats it directly |
 | `Group` self conditions | Provider global | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
 | `Room.Info` | Provider state | `num`, `name`, `area`/`zone`, `terrain`/`environment`, `exits`, `coord`, and `details` are decoded and available to Lua |
-| `Room.Chars` | Provider global | Feeds `mume_room_chars` with compact markers, folding, and combat ordering; group-member ids are excluded and fighting targets are resolved to names |
+| `Room.Chars` | Provider global | Feeds `mume_room_chars` with compact markers, folding, and combat ordering; group members are excluded only when their room-char entry has a label, with a same-room name fallback, and fighting targets are resolved to names |
 | `Comm.Channel` | Engine/shell seam only | All advertised channels are enabled; `Comm.Channel.Text` is parsed and delivered to the shell, which deliberately discards it for now |
 | `WONT GMCP` | All GMCP surfaces | Resets the `GmcpState` aggregate; the provider clears its globals on the next event |
 | `/gmcp <module> on\|off` | Dynamic support lifecycle | Sends `Core.Supports.Add`/`Remove`, clears disabled module state, and ignores traffic for disabled modules |
@@ -57,7 +57,8 @@ engine then:
   - `󰞇YOU` — fighting you, suffix
 - Suffix markers share one leading space: `󰓾snake 󰞇YOU`, `Guard H`.
 - Exact labels, including markers, fold as `Nx label`.
-- Groups sort: target → fighting you → fighting others → remaining by id.
+- Group and `Room.Chars` ids are separate namespaces; exclude group members by matching `Group.label` to `Room.Chars.labels`, not by id. Filter only room chars that have at least one label. For unlabelled group entries, fall back to exact name only when `Group.mapid` equals `Room.Info.id`.
+- Groups sort: target → fighting you → enemy type → fighting others → ally type → remaining, then first-seen id.
 - Within a category, groups retain first-seen id order.
 - The row is right-aligned and clipped to terminal width.
 - The provider's `mume_room_chars` string follows these rules; an empty binding hides
@@ -86,7 +87,6 @@ These appeared in a real GMCP trace. None are currently rendered.
 | `Char.Vitals.light` | `"!"`, `"*"`, `"o"` | Unclear encoding; investigate before use |
 | `Char.StatusVars` | level, race, subrace, subclass, sex, next-level XP/TP | Character or progress line |
 | `Room.Chars.desc` | flavor text, including weapon/fight/mount details | Do not parse; structured fields win |
-| `Room.Chars.labels` | `["p"]` observed on a ridden pack horse | Ambiguous; do not use yet |
 
 ## Deferred candidates
 

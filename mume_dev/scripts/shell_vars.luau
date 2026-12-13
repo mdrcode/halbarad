@@ -97,10 +97,49 @@ local function flag(character, name)
     return false
 end
 
+local function group_identities()
+    local labels = {}
+    local names = {}
+    for _, character in pairs(group) do
+        if type(character.label) == "string" and character.label ~= "" then
+            labels[character.label] = true
+        end
+        if type(character.name) == "string"
+            and character.name ~= ""
+            and (room.id == nil or character.mapid == room.id)
+        then
+            names[character.name] = true
+        end
+    end
+    return labels, names
+end
+
+local function has_labels(character)
+    return type(character.labels) == "table" and next(character.labels) ~= nil
+end
+
+local function is_group_member(character, labels, names)
+    if type(character.labels) == "table" then
+        for _, label in ipairs(character.labels) do
+            if labels[label] then
+                return true
+            end
+        end
+    end
+    return type(character.name) == "string" and names[character.name] == true
+end
+
 local function sorted_chars(exclude_group)
+    local labels, names = nil, nil
+    if exclude_group then
+        labels, names = group_identities()
+    end
     local list = {}
     for id, character in pairs(chars) do
-        if not exclude_group or group[id] == nil then
+        if labels == nil
+            or not has_labels(character)
+            or not is_group_member(character, labels, names)
+        then
             table.insert(list, { id = tonumber(id) or 0, character = character })
         end
     end
@@ -115,7 +154,7 @@ local function fighting_name(value)
         return nil
     end
     local key = tostring(value)
-    local character = chars[key] or group[key]
+    local character = chars[key]
     if character ~= nil and type(character.name) == "string" and character.name ~= "" then
         return character.name
     end
@@ -151,13 +190,17 @@ local function room_char_label(character)
     if #marks > 0 then
         label = label .. " " .. table.concat(marks, " ")
     end
-    local order = 3
+    local order = 5
     if flag(character, "opponent") then
         order = 0
     elseif character.fighting == "you" then
         order = 1
-    elseif character.fighting ~= nil then
+    elseif character.type == "enemy" then
         order = 2
+    elseif character.fighting ~= nil then
+        order = 3
+    elseif character.type == "ally" then
+        order = 4
     end
     return { label = label, order = order }
 end

@@ -68,7 +68,7 @@ built-in values.
 
 - `mume_app_title` — terminal title with threat, character, MUD, and vitals.
 - `mume_char_status` — mood, position, and active conditions.
-- `mume_room_chars` — current room occupants excluding group members, with target/fighting-target/hidden markers; repeated exact labels fold as `Nx`.
+- `mume_room_chars` — current room occupants; group members are hidden only when their entry has at least one `labels` value. Labels match `Group.label`; unlabelled group entries fall back to exact name plus matching `mapid`. Target/fighting-target/hidden markers and exact-label `Nx` folding apply.
 
 `target.luau` publishes `mume_target_status` as `t: <name>` or an empty string.
 
