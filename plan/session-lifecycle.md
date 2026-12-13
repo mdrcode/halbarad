@@ -82,6 +82,38 @@ Details:
 - No filesystem watcher, auto-reload, dependency reload, or package manager in
   v1.
 
+Generation model:
+
+- A script is one `.luau` file; package and module management are deferred.
+- Every `/load` or `/reload` creates a new script generation.
+- `/reload` compiles and executes the new generation before removing the old
+  one. There is no event dispatch while loading, so old and new registrations do
+  not interleave.
+- Successful load/reload/unload changes emit lifecycle notices.
+  `script_banner` adds an optional load/reload banner; a failed reload keeps the
+  old banner.
+- Failures are logged and surfaced as shell notices: `/load` leaves no partial
+  registrations, `/reload` keeps the old script, `/unload` removes nothing.
+
+Scope boundaries:
+
+- Reload is transactional for registrations, not for arbitrary Lua globals,
+  closures, or external side effects.
+- Deferred: filesystem watcher, auto-reload, reload-all, dependency/package
+  reload, per-script environments, stable user-facing names, and `/script`
+  package namespace.
+
+Verification owned by the scripting lifecycle plan:
+
+- load twice -> error
+- reload/unload unloaded path -> error
+- unload removes triggers, aliases, timers, and GMCP callbacks
+- reload replaces registrations without duplicate firing
+- reload compile/runtime failure leaves the old script active
+- reload resets timers from the old generation
+- `/scripts` reports canonical paths and counts
+- reconnect preserves loaded records; restart starts empty
+
 See [scripting lifecycle](scripting-lifecycle.md) for the full generation and
 failure model.
 
