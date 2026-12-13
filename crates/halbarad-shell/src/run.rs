@@ -35,6 +35,7 @@ pub struct TerminalShell<C, E> {
     endpoint: String,
     config: ShellConfig,
     notices: VecDeque<String>,
+    preserve_screen: bool,
     marker: PhantomData<(C, E)>,
 }
 
@@ -48,6 +49,7 @@ impl<C, E> TerminalShell<C, E> {
             endpoint: endpoint.into(),
             config,
             notices: VecDeque::new(),
+            preserve_screen: false,
             marker: PhantomData,
         }
     }
@@ -55,6 +57,11 @@ impl<C, E> TerminalShell<C, E> {
     /// Queue a notice to render at the next shell start.
     pub fn enqueue_notice(&mut self, notice: impl Into<String>) {
         self.notices.push_back(notice.into());
+    }
+
+    /// Keep the current visible screen when this shell starts.
+    pub fn preserve_visible_screen(&mut self) {
+        self.preserve_screen = true;
     }
 }
 
@@ -77,7 +84,7 @@ where
         let config = self.config.clone();
 
         let result = runtime.block_on(async {
-            let mut state = ShellState::new(&endpoint, config)?;
+            let mut state = ShellState::new(&endpoint, config, self.preserve_screen)?;
             let banner = state.banner_text();
             state.push_text(&banner)?;
             while let Some(notice) = self.notices.pop_front() {

@@ -309,6 +309,11 @@ fn push_fill(line: &mut String, fill: char, cells: usize, style: &str) {
     if cells == 0 {
         return;
     }
+    let fill = if display_width(&fill.to_string()) == 1 {
+        fill
+    } else {
+        ' '
+    };
     if !style.is_empty() {
         line.push_str(style);
     }
@@ -389,6 +394,21 @@ mod tests {
         );
         assert_eq!(view.lines.last().map(String::len), Some(40));
         assert_eq!(view.cursor, LiveCursor { row: 2, col: 5 });
+    }
+
+    #[test]
+    fn wide_fill_falls_back_to_single_cell_space() {
+        let line = render_content_row(
+            5,
+            &ContentRow {
+                fill: "界".to_owned(),
+                base_style: String::new(),
+                ..ContentRow::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(display_width(&line), 5);
+        assert_eq!(line, "     ");
     }
 
     #[test]

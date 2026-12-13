@@ -756,9 +756,7 @@ fn json_to_lua(lua: &Lua, value: &JsonValue, depth: usize) -> mlua::Result<Value
     match value {
         JsonValue::Null => Ok(Value::Nil),
         JsonValue::Bool(value) => Ok(Value::Boolean(*value)),
-        JsonValue::Number(number) => Ok(number
-            .as_f64()
-            .map_or(Value::Nil, |number| Value::Number(number))),
+        JsonValue::Number(number) => Ok(number.as_f64().map_or(Value::Nil, Value::Number)),
         JsonValue::String(value) => Ok(Value::String(lua.create_string(value)?)),
         JsonValue::Array(values) => {
             let table = lua.create_table()?;

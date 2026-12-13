@@ -72,15 +72,29 @@ impl<T: Terminal> PinnedRenderer<T> {
         let size = terminal.size()?;
         terminal.write_all(b"\x1b[r\x1b[2J\x1b[H")?;
         terminal.flush()?;
+        Ok(Self::from_parts(terminal, size, 0))
+    }
 
-        Ok(Self {
+    /// Create a pinned renderer without clearing the visible screen.
+    ///
+    /// Existing visible rows are treated as history, so new output scrolls
+    /// them into native scrollback instead of overwriting them.
+    pub fn new_preserving_screen(mut terminal: T) -> Result<Self, PinnedError<T::Error>> {
+        let size = terminal.size()?;
+        terminal.write_all(b"\x1b[r")?;
+        terminal.flush()?;
+        Ok(Self::from_parts(terminal, size, size.rows))
+    }
+
+    fn from_parts(terminal: T, size: Size, history_end: u16) -> Self {
+        Self {
             terminal,
             size,
-            history_end: 0,
+            history_end,
             live: Vec::new(),
             dock_rows: 0,
             dock_cursor: None,
-        })
+        }
     }
 
     pub fn size(&self) -> Size {
@@ -477,6 +491,19 @@ mod tests {
         assert_eq!(
             renderer.terminal.take(),
             frame("\x1b[10;1H\x1b[0J\x1b[2;1Htwo\x1b[10;1H\x1b[0Jdock")
+        );
+    }
+
+    #[test]
+    fn preserving_constructor_does_not_clear_the_screen() {
+        let mut renderer =
+            PinnedRenderer::new_preserving_screen(MockTerminal::new(20, 10)).unwrap();
+        assert_eq!(renderer.terminal.take(), "\x1b[r");
+
+        renderer.push_history(&["one".to_owned()]).unwrap();
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[10;1H\r\n\x1b[10;1Hone")
         );
     }
 

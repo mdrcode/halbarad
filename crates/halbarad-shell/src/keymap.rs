@@ -177,14 +177,18 @@ impl Keymap {
     /// Apply `[shell.keys]` entries over the default bindings.
     pub(crate) fn from_value(value: &toml::Value) -> Result<Self, String> {
         let mut keymap = Self::default();
-        let Some(keys) = value
-            .get("shell")
-            .and_then(toml::Value::as_table)
-            .and_then(|shell| shell.get("keys"))
-            .and_then(toml::Value::as_table)
-        else {
+        let Some(shell_value) = value.get("shell") else {
             return Ok(keymap);
         };
+        let shell = shell_value
+            .as_table()
+            .ok_or_else(|| "shell must be a table".to_owned())?;
+        let Some(keys_value) = shell.get("keys") else {
+            return Ok(keymap);
+        };
+        let keys = keys_value
+            .as_table()
+            .ok_or_else(|| "shell.keys must be a table".to_owned())?;
 
         let mut custom = Vec::new();
         for (spec, action) in keys {

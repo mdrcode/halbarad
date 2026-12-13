@@ -155,9 +155,10 @@ mod tests {
     use super::*;
 
     fn state(focus: FocusState) -> NotificationState {
-        let mut state = NotificationState::default();
-        state.focus = focus;
-        state
+        NotificationState {
+            focus,
+            ..NotificationState::default()
+        }
     }
 
     #[test]

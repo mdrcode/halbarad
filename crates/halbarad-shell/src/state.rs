@@ -30,12 +30,16 @@ pub(super) struct ShellState {
 }
 
 impl ShellState {
-    pub(super) fn new(endpoint: &str, config: ShellConfig) -> Result<Self, Box<dyn Error>> {
+    pub(super) fn new(
+        endpoint: &str,
+        config: ShellConfig,
+        preserve_screen: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         let shell_vars = ShellVars::new(&config);
         let mut state = Self {
             endpoint: endpoint.to_owned(),
             input: InputState::new(),
-            display: DisplayState::new(endpoint, &config)?,
+            display: DisplayState::new(endpoint, &config, preserve_screen)?,
             pending_input: Vec::new(),
             pending_gmcp: Vec::new(),
             notification: NotificationState::default(),

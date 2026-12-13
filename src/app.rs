@@ -18,7 +18,7 @@ use crate::help;
 
 enum AppConnection {
     InMemory(InMemoryConnection),
-    Telnet(TelnetConnection),
+    Telnet(Box<TelnetConnection>),
     Disconnected,
 }
 
@@ -151,7 +151,7 @@ fn connect_app(
     }
     runtime.block_on(connection.connect(endpoint))?;
     Ok((
-        AppConnection::Telnet(connection),
+        AppConnection::Telnet(Box::new(connection)),
         scripted(SessionEngine::new())?,
     ))
 }
@@ -245,11 +245,16 @@ fn run_supervisor(
         false,
         &mut pending_notices,
     );
+    let mut first_shell = true;
     let run_result: Result<(), Box<dyn Error>> = loop {
         let mut shell = TerminalShell::<AppConnection, AppEngine>::with_config(
             endpoint.clone(),
             config.shell.clone(),
         );
+        if !first_shell {
+            shell.preserve_visible_screen();
+        }
+        first_shell = false;
         for notice in pending_notices.drain(..) {
             shell.enqueue_notice(notice);
         }
@@ -367,7 +372,7 @@ pub(crate) fn run(
                 runtime,
                 endpoint,
                 scripted(SessionEngine::new())?,
-                AppConnection::Telnet(connection),
+                AppConnection::Telnet(Box::new(connection)),
                 SupervisorConfig {
                     shell: shell_config,
                     scripts,

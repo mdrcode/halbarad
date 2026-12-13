@@ -1,7 +1,7 @@
 # Scripting Semantics: Ecosystem Research
 
-**Status:** research; v1 defaults accepted in `plan/scripting-design-v1.md`  
-**Last updated:** 2026-12-11  
+**Status:** research; v1 defaults accepted in `plan/scripting-design-v1.md`
+**Last updated:** 2026-12-11
 **Related:** `plan/scripting-design-v1.md`, `plan/scripting-ecosystem-compat.md`
 
 ## Question

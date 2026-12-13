@@ -103,6 +103,25 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-011 | AI transport and stream integration | deferred | P2 | B-007 | `StreamBuffer` exists; no model transport yet. |
 | B-012 | Terminal compatibility matrix | done | P1 | B-002 | Matrix/runbook in `runbook/compatibility-matrix.md`; termlens, kitty, tmux, iTerm2, Terminal.app pass; Ghostty probe/launch failed; Alacritty/ConPTY pending; WezTerm out of scope. |
 
+## Merge readiness: feat/scripting-v1
+
+Stable IDs for the branch review. Do not renumber.
+
+| ID | Severity | Status | Issue |
+|---|---|---|---|
+| MR-01 | P1 | next | Preserve `gmcp.register` / `gmcp.unregister` across `GmcpReady`; add them to `GMCP_RESERVED_KEYS` and reject reserved module names. `crates/halbarad-script/src/host.rs`. |
+| MR-02 | P1 | next | Replay script-owned GMCP registrations after negotiation, or queue outbound GMCP until GMCP is enabled. Overlaps B-067. `crates/halbarad-connection/src/adapter.rs`, `src/app.rs`. |
+| MR-03 | P1 | next | Preserve loaded scripts across `/connect`; do not replace the engine for a reconnect, or reload config scripts and restore `script_root`. `src/app.rs`. |
+| MR-04 | P1 | next | Keep the engine tick clock monotonic across shell recreation so script timers and GMCP keepalive do not stall after `/config` or `/connect`. `crates/halbarad-shell/src/run.rs`, `src/app.rs`. |
+| MR-05 | P2 | queued | Forward config-script load-time `send()` actions instead of dropping `ShellAction::SubmitInput`. `src/app.rs`. |
+| MR-06 | P2 | done | Preserve the visible screen across `/config` and `/connect` shell recreation. `PinnedRenderer::new_preserving_screen`; existing visible rows are treated as history. |
+| MR-07 | P2 | done | Reject multi-cell/wide `fill` values in config and fall back to a space in the renderer for programmatic rows. |
+| MR-08 | P3 | done | Reject malformed `[shell]`, `[shell.bindings]`, and `[shell.keys]` types instead of silently falling back to defaults. |
+| MR-09 | P3 | done | Clippy is clean with `-D warnings`; plan trailing whitespace removed. |
+| MR-10 | P1 | next | Fresh native terminal smoke pass after the dock/config rewrite: Kitty, iTerm2, Terminal.app, tmux, and ConPTY where available. |
+
+Before the next release, resolve **MR-01–MR-04** and run **MR-10**. The other MR items are follow-ups.
+
 ## Near-term order
 
 1. B-077 Linux D-Bus notification fallback.

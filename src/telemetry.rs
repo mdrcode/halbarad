@@ -40,7 +40,7 @@ pub(super) fn init() -> Result<Option<WorkerGuard>> {
     // and future `halbarad_*` crates without a growing whitelist.
     let filter = match environment.rust_log {
         Some(value) if !value.to_string_lossy().trim().is_empty() => {
-            EnvFilter::try_new(value.to_string_lossy().into_owned()).context("parse RUST_LOG")?
+            EnvFilter::try_new(value.to_string_lossy()).context("parse RUST_LOG")?
         }
         _ => EnvFilter::new("halbarad=debug"),
     };

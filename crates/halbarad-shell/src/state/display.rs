@@ -30,9 +30,18 @@ pub(crate) struct DisplayState {
 }
 
 impl DisplayState {
-    pub(crate) fn new(endpoint: &str, config: &ShellConfig) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(
+        endpoint: &str,
+        config: &ShellConfig,
+        preserve_screen: bool,
+    ) -> Result<Self, Box<dyn Error>> {
+        let renderer = if preserve_screen {
+            PinnedRenderer::new_preserving_screen(CrosstermTerminal::new())?
+        } else {
+            PinnedRenderer::new(CrosstermTerminal::new())?
+        };
         Ok(Self {
-            renderer: PinnedRenderer::new(CrosstermTerminal::new())?,
+            renderer,
             help: HelpPane::new(config.help.clone()),
             stream: StreamBuffer::new(),
             status: format!("connected: {endpoint}"),

@@ -4,7 +4,7 @@
 in MUME-GMCP-01 and formatting was removed in B-069.
 **Last updated:** 2026-12-12
 **Related:** `plan/backlog.md` B-029/B-069/B-073/B-074, `plan/seams.md`,
-`plan/shell-variables.md`  
+`plan/shell-variables.md`
 **Direction:** MUD-specific live dock data now comes from Lua-published shell
 variables. The engine only frames raw GMCP and owns Core lifecycle, keepalive,
 MSSP, and MSDP; gameplay semantics live in Lua. The shell renders bindings only.

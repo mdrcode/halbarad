@@ -1,5 +1,6 @@
 //! Shell prompt, status, banner, and layout configuration.
 
+use halbarad_input::display_width;
 use halbarad_renderer::{ContentRow, DockLayout, DockOrder, DockSlot};
 
 use crate::keymap::Keymap;
@@ -18,37 +19,31 @@ pub(crate) const CONNECT_COMMAND: &str = "/connect";
 pub(crate) const DISCONNECT_COMMAND: &str = "/disconnect";
 
 /// Templates that bind shell variables to non-dock surfaces.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShellBindings {
     pub title: String,
-}
-
-impl Default for ShellBindings {
-    fn default() -> Self {
-        Self {
-            title: String::new(),
-        }
-    }
 }
 
 impl ShellBindings {
     /// Extract bindings from an already-parsed config document.
     pub fn from_value(value: &toml::Value) -> Result<Self, String> {
-        let table = value
-            .get("shell")
-            .and_then(toml::Value::as_table)
-            .and_then(|shell| shell.get("bindings"))
-            .and_then(toml::Value::as_table);
-        let Some(table) = table else {
+        let Some(shell_value) = value.get("shell") else {
             return Ok(Self::default());
         };
-        Ok(Self {
-            title: table
-                .get("title")
-                .and_then(toml::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-        })
+        let shell = shell_value
+            .as_table()
+            .ok_or_else(|| "shell must be a table".to_owned())?;
+        let Some(bindings_value) = shell.get("bindings") else {
+            return Ok(Self::default());
+        };
+        let table = bindings_value
+            .as_table()
+            .ok_or_else(|| "shell.bindings must be a table".to_owned())?;
+        let title = match table.get("title") {
+            Some(value) => string_field(value, "shell.bindings.title")?.to_owned(),
+            None => String::new(),
+        };
+        Ok(Self { title })
     }
 }
 
@@ -142,9 +137,12 @@ impl ShellConfig {
     /// Apply a `[shell]` table over the default configuration.
     pub fn from_value(value: &toml::Value) -> Result<Self, String> {
         let mut config = Self::default();
-        let Some(shell) = value.get("shell").and_then(toml::Value::as_table) else {
+        let Some(shell_value) = value.get("shell") else {
             return Ok(config);
         };
+        let shell = shell_value
+            .as_table()
+            .ok_or_else(|| "shell must be a table".to_owned())?;
 
         if let Some(value) = shell.get("compound_delimiter") {
             let delimiter = string_field(value, "shell.compound_delimiter")?;
@@ -262,7 +260,17 @@ fn content_row(value: &toml::Value, mut row: ContentRow, name: &str) -> Result<C
         .as_table()
         .ok_or_else(|| format!("{name} must be a table"))?;
     if let Some(value) = table.get("fill") {
-        row.fill = string_field(value, &format!("{name}.fill"))?.to_owned();
+        let fill = string_field(value, &format!("{name}.fill"))?;
+        if !fill.is_empty() {
+            let mut chars = fill.chars();
+            let character = chars.next().expect("non-empty fill");
+            if chars.next().is_some() || display_width(&character.to_string()) != 1 {
+                return Err(format!(
+                    "{name}.fill must be empty or one single-cell character"
+                ));
+            }
+        }
+        row.fill = fill.to_owned();
     }
     if let Some(value) = table.get("base_style") {
         row.base_style = string_field(value, &format!("{name}.base_style"))?.to_owned();
@@ -434,6 +442,44 @@ mod tests {
     fn missing_bindings_section_is_empty() {
         let bindings = parse_bindings("[future]\nenabled = true");
         assert_eq!(bindings, ShellBindings::default());
+    }
+
+    #[test]
+    fn rejects_malformed_shell_sections() {
+        for (text, expected) in [
+            ("shell = \"nope\"", "shell must be a table"),
+            (
+                "[shell]\nbindings = \"nope\"",
+                "shell.bindings must be a table",
+            ),
+            ("[shell]\nkeys = \"nope\"", "shell.keys must be a table"),
+            (
+                "[shell.bindings]\ntitle = 1",
+                "shell.bindings.title must be a string",
+            ),
+        ] {
+            let value: toml::Value = toml::from_str(text).unwrap();
+            assert_eq!(
+                ShellConfig::from_value(&value),
+                Err(expected.to_owned()),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_dock_fill() {
+        for fill in ["界", "ab"] {
+            let value: toml::Value =
+                toml::from_str(&format!("[shell.dock.content1]\nfill = \"{fill}\"\n")).unwrap();
+            assert_eq!(
+                ShellConfig::from_value(&value),
+                Err(
+                    "shell.dock.content1.fill must be empty or one single-cell character"
+                        .to_owned()
+                )
+            );
+        }
     }
 
     #[test]
