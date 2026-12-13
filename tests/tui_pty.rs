@@ -279,9 +279,9 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
                         socket.write_all(&[255, 250, 201]).unwrap();
                         socket.write_all(group).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
-                        let room_chars = b"Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"}]";
+                        let mume_room_chars = b"Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"}]";
                         socket.write_all(&[255, 250, 201]).unwrap();
-                        socket.write_all(room_chars).unwrap();
+                        socket.write_all(mume_room_chars).unwrap();
                         socket.write_all(&[255, 240]).unwrap();
                         let vitals = b"Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}";
                         socket.write_all(&[255, 250, 201]).unwrap();
@@ -316,9 +316,9 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         r#"
             [shell.bindings]
             title = "${mume_app_title}"
-            status1_left = "${char_status}"
+            status1_left = "${mume_char_status}"
             status1_right = "${app_status}"
-            status2_right = "${room_chars}"
+            status2_right = "${mume_room_chars}"
         "#,
     )
     .unwrap();
@@ -963,9 +963,9 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
         r#"
             [shell.bindings]
             title = "T:${mume_app_title}:${endpoint}"
-            status1_left = "VAR:${char_status}"
+            status1_left = "VAR:${mume_char_status}"
             status1_right = "${app_status}"
-            status2_right = "${room_chars}"
+            status2_right = "${mume_room_chars}"
         "#,
     )
     .unwrap();
@@ -973,8 +973,8 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     std::fs::write(
         &script,
         r#"
-            char_status = "poisoned"
-            room_chars = "an orc"
+            mume_char_status = "poisoned"
+            mume_room_chars = "an orc"
             mume_app_title = "Bound"
         "#,
     )
@@ -1085,9 +1085,9 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
         r#"
             [shell.bindings]
             title = "T:${mume_app_title}:${endpoint}"
-            status1_left = "VAR:${char_status}"
+            status1_left = "VAR:${mume_char_status}"
             status1_right = "${app_status}"
-            status2_right = "${room_chars}"
+            status2_right = "${mume_room_chars}"
         "#,
     )
     .unwrap();
@@ -1095,8 +1095,8 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
     std::fs::write(
         &script,
         r#"
-            char_status = "poisoned"
-            room_chars = "an orc"
+            mume_char_status = "poisoned"
+            mume_room_chars = "an orc"
             mume_app_title = "Flag"
         "#,
     )
@@ -1130,8 +1130,8 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     std::fs::write(
         &script,
         r#"
-            char_status = "auto"
-            room_chars = "auto room"
+            mume_char_status = "auto"
+            mume_room_chars = "auto room"
             mume_app_title = "Auto"
             echo("auto script loaded")
         "#,
@@ -1145,8 +1145,8 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
 
             [shell.bindings]
             title = "T:${mume_app_title}"
-            status1_left = "VAR:${char_status}"
-            status2_right = "${room_chars}"
+            status1_left = "VAR:${mume_char_status}"
+            status2_right = "${mume_room_chars}"
         "#,
     )
     .unwrap();
@@ -1167,8 +1167,8 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     std::fs::write(
         &script,
         r#"
-            char_status = "reloaded"
-            room_chars = "reloaded room"
+            mume_char_status = "reloaded"
+            mume_room_chars = "reloaded room"
             mume_app_title = "Reloaded"
             echo("auto script reloaded")
         "#,

@@ -17,12 +17,12 @@ rendering, template expansion, and a lazy global snapshot only.
 ```text
 GMCP / MUD facts
   -> Lua provider script
-  -> Lua globals             char_status, room_chars, target
-  -> user shell bindings      status1_left = "${char_status}"
+  -> Lua globals             mume_char_status, mume_room_chars, target
+  -> user shell bindings      status1_left = "${mume_char_status}"
   -> shell surfaces           dock, title, prompt, banner, ...
 ```
 
-A script should not need to know whether `char_status` appears in the dock,
+A script should not need to know whether `mume_char_status` appears in the dock,
 title, or somewhere else.
 
 ## Implementation status
@@ -39,8 +39,10 @@ title, or somewhere else.
   sanitization are implemented.
 - Tick polling updates only referenced names and marks the shell dirty on change.
 - `mume_dev/scripts/shell_vars.luau` is the MUME GMCP provider; it assigns
-  `mume_app_title`, `char_status`, and `room_chars` from `Char`, `Room`, `Room.Chars`,
+  `mume_app_title`, `mume_char_status`, and `mume_room_chars` from `Char`, `Room`, `Room.Chars`,
   and `Group` traffic.
+- `mume_dev/scripts/target.luau` publishes `mume_target_status` as `t: <name>` or
+  an empty string.
 - Typed GMCP dock formatting was removed. Empty bindings hide their surface;
   the shell no longer formats GMCP state.
 - TUI smoke coverage loads config and the provider, then observes GMCP-driven
@@ -64,8 +66,8 @@ not the name of the data layer.
 Lua globals are the source of truth:
 
 ```lua
-char_status = concat_non_empty(wounded, poisoned, slept)
-room_chars = room_text
+mume_char_status = concat_non_empty(wounded, poisoned, slept)
+mume_room_chars = room_text
 target = "smuggler"
 ```
 
@@ -80,8 +82,8 @@ Rules:
 - Unload/reload does not clear globals. Stale values are accepted by design.
 - Reload is not transactional for globals.
 - Multiple scripts assigning the same global: last write wins.
-- Provider scripts should namespace names once packages exist, e.g.
-  `mume_char_status`. Flat names remain valid.
+- The MUME provider namespaces its globals, e.g. `mume_char_status` and
+  `mume_room_chars`. Flat names remain valid for other scripts.
 
 ## Shell bindings
 
@@ -92,10 +94,10 @@ Initial surface set:
 ```toml
 [shell.bindings]
 title = "${mume_app_title}"
-status1_left = "${char_status}"
+status1_left = "${mume_char_status}"
 status1_right = "${app_status}"
 status2_left = ""
-status2_right = "${room_chars}"
+status2_right = "${mume_room_chars}"
 ```
 
 `mume_dev/mume.toml` enables these bindings and auto-loads the provider:

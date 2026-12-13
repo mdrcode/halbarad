@@ -100,14 +100,14 @@ mod tests {
 
                 [shell.bindings]
                 title = "${title}"
-                status1_left = "${char_status}"
+                status1_left = "${mume_char_status}"
             "#,
         )
         .unwrap();
         assert_eq!(document.endpoint.as_deref(), Some("localhost:4242"));
         assert_eq!(document.scripts, [PathBuf::from("scripts/shell_vars.luau")]);
         assert_eq!(document.shell.bindings.title, "${title}");
-        assert_eq!(document.shell.bindings.status1_left, "${char_status}");
+        assert_eq!(document.shell.bindings.status1_left, "${mume_char_status}");
     }
 
     #[test]
@@ -180,14 +180,28 @@ mod tests {
                 .shell
                 .bindings
                 .status1_left
-                .contains("${char_status}")
+                .contains("${mume_target_status}")
+        );
+        assert!(
+            document
+                .shell
+                .bindings
+                .status1_right
+                .contains("${mume_char_status}")
+        );
+        assert!(
+            document
+                .shell
+                .bindings
+                .status2_left
+                .contains("${app_status}")
         );
         assert!(
             document
                 .shell
                 .bindings
                 .status2_right
-                .contains("${room_chars}")
+                .contains("${mume_room_chars}")
         );
     }
 

@@ -29,7 +29,7 @@ process working directory.
 | `haiku.luau` | Prints a random haiku. | `haiku` |
 | `tea.luau` | Starts a three-minute tea timer. | `tea` |
 | `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
-| `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `xx` examines; `sh` shoots |
+| `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `t0` clears; `xx` examines; `sh` shoots |
 | `shell_vars.luau` | MUME GMCP provider for dock bindings. | Loaded automatically by `mume_dev/mume.toml` |
 
 ## Shell bindings
@@ -53,8 +53,8 @@ Script paths are resolved relative to the config file. Re-running `/config`
 reloads the listed scripts; a failed reload keeps the previous generation.
 
 ```lua
-char_status = "poisoned"
-room_chars = "an orc"
+mume_char_status = "poisoned"
+mume_room_chars = "an orc"
 mume_app_title = "Halbarad"
 ```
 
@@ -67,8 +67,10 @@ built-in values.
 `Room.Chars`, and `Group`, maintains their state, and publishes:
 
 - `mume_app_title` — terminal title with threat, character, MUD, and vitals.
-- `char_status` — mood, position, and active conditions.
-- `room_chars` — current room occupants with target/fighting/hidden markers.
+- `mume_char_status` — mood, position, and active conditions.
+- `mume_room_chars` — current room occupants with target/fighting/hidden markers.
+
+`target.luau` publishes `mume_target_status` as `t: <name>` or an empty string.
 
 Notes:
 

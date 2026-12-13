@@ -2,7 +2,13 @@
 -- Global so the target survives /reload.
 target = target or nil
 
-echo("🎯 target.luau loaded. `t <name>` sets a target; `k`/`2` kills it; `xx` examines it; `sh` shoots it.")
+local function refresh_target_status()
+    mume_target_status = target and ("t: " .. target) or ""
+end
+
+refresh_target_status()
+
+echo("🎯 target.luau loaded. `t <name>` sets a target; `t0` clears it; `k`/`2` kills it; `xx` examines it; `sh` shoots it.")
 
 alias_literal("t", function(matches)
     local name = table.concat(matches, " ")
@@ -15,7 +21,14 @@ alias_literal("t", function(matches)
         return
     end
     target = name
+    refresh_target_status()
     echo("🎯 Target set: " .. target)
+end)
+
+alias_literal("t0", function()
+    target = nil
+    refresh_target_status()
+    echo("🎯 Target cleared.")
 end)
 
 local function send_command(verb, matches)

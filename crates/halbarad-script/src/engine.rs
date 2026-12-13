@@ -272,11 +272,11 @@ mod tests {
             "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}",
         ));
 
-        let names = ["char_status", "room_chars", "mume_app_title"].map(str::to_owned);
+        let names = ["mume_char_status", "mume_room_chars", "mume_app_title"].map(str::to_owned);
         let vars = engine.shell_vars(&names);
-        assert_eq!(vars["char_status"], "wimpy standing poison");
+        assert_eq!(vars["mume_char_status"], "wimpy standing poison");
         assert_eq!(
-            vars["room_chars"],
+            vars["mume_room_chars"],
             "room: \u{f04fe}snake \u{f0787}YOU, Guard H"
         );
         assert_eq!(
@@ -323,8 +323,14 @@ mod tests {
             "/../../mume_dev/scripts/target.luau"
         );
         engine.load_script(path).unwrap();
+        let names = ["mume_target_status".to_owned()];
+        assert_eq!(engine.shell_vars(&names)["mume_target_status"], "");
         let actions = engine.apply(EngineEvent::Input("t goblin".to_owned()));
         assert!(actions.contains(&ShellAction::Print("🎯 Target set: goblin".to_owned())));
+        assert_eq!(engine.shell_vars(&names)["mume_target_status"], "t: goblin");
+        let actions = engine.apply(EngineEvent::Input("t0".to_owned()));
+        assert!(actions.contains(&ShellAction::Print("🎯 Target cleared.".to_owned())));
+        assert_eq!(engine.shell_vars(&names)["mume_target_status"], "");
     }
 
     #[test]

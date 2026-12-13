@@ -164,7 +164,7 @@ local function refresh()
             table.insert(status, condition)
         end
     end
-    char_status = table.concat(status, " ")
+    mume_char_status = table.concat(status, " ")
 
     local room_labels = {}
     for _, entry in ipairs(sorted_chars()) do
@@ -183,7 +183,7 @@ local function refresh()
     for _, entry in ipairs(room_labels) do
         table.insert(labels, entry.label)
     end
-    room_chars = #labels > 0 and ("room: " .. table.concat(labels, ", ")) or ""
+    mume_room_chars = #labels > 0 and ("room: " .. table.concat(labels, ", ")) or ""
 
     local attackers = {}
     for _, entry in ipairs(sorted_chars()) do

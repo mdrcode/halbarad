@@ -19,10 +19,10 @@ surface details below are kept as the provider's behavioral specification.
 | GMCP source | Dock surface | Current behavior |
 |---|---|---|
 | `Char.Name` | Provider global | Feeds `mume_app_title`; the shell no longer formats it directly |
-| `Char.Vitals` | Provider globals | Feeds `mume_app_title` and `char_status`; the shell no longer formats it directly |
+| `Char.Vitals` | Provider globals | Feeds `mume_app_title` and `mume_char_status`; the shell no longer formats it directly |
 | `Group` self conditions | Provider global | `poison`, `snared`, `bashed`, `blind`, `slept`, `wound`, `hungry`, `thirsty`; `waiting` omitted |
 | `Room.Info` | Provider state | `num`, `name`, `area`/`zone`, `terrain`/`environment`, `exits`, `coord`, and `details` are decoded and available to Lua |
-| `Room.Chars` | Provider global | Feeds `room_chars` with compact markers, folding, and combat ordering |
+| `Room.Chars` | Provider global | Feeds `mume_room_chars` with compact markers, folding, and combat ordering |
 | `Comm.Channel` | Engine/shell seam only | All advertised channels are enabled; `Comm.Channel.Text` is parsed and delivered to the shell, which deliberately discards it for now |
 | `WONT GMCP` | All GMCP surfaces | Resets the `GmcpState` aggregate; the provider clears its globals on the next event |
 | `/gmcp <module> on\|off` | Dynamic support lifecycle | Sends `Core.Supports.Add`/`Remove`, clears disabled module state, and ignores traffic for disabled modules |
@@ -60,7 +60,7 @@ engine then:
 - Groups sort: target → fighting you → fighting others → remaining by id.
 - Within a category, groups retain first-seen id order.
 - The row is right-aligned and clipped to terminal width.
-- The provider's `room_chars` string follows these rules; an empty binding hides
+- The provider's `mume_room_chars` string follows these rules; an empty binding hides
   the content but the row reservation remains.
 
 Implemented in commit `01acbd6`; Room.Chars state landed in `b1bd01f` and
