@@ -30,12 +30,13 @@ pub(super) fn apply_engine_action(
         EngineAction::StreamChunk(chunk) => present(ui, ShellAction::StreamChunk(chunk))?,
         EngineAction::EndStream => present(ui, ShellAction::EndStream)?,
         EngineAction::Notify { title, body } => present(ui, ShellAction::Notify { title, body })?,
-        EngineAction::Notice(text) => ui.notice(Notice::info(text)),
-        EngineAction::Warning(text) => ui.notice(Notice::warning(text)),
-        EngineAction::Error(text) => ui.notice(Notice::error(text)),
-        EngineAction::Usage(command) => {
-            ui.notice(Notice::warning(format!("usage: {}", command.usage())))
-        }
+        EngineAction::Notice(text) => present(ui, ShellAction::Notice(Notice::info(text)))?,
+        EngineAction::Warning(text) => present(ui, ShellAction::Notice(Notice::warning(text)))?,
+        EngineAction::Error(text) => present(ui, ShellAction::Notice(Notice::error(text)))?,
+        EngineAction::Usage(command) => present(
+            ui,
+            ShellAction::Notice(Notice::warning(format!("usage: {}", command.usage()))),
+        )?,
         EngineAction::Status(status) => present(ui, ShellAction::Status(status))?,
         EngineAction::SubmitInput(text) => outbound.inputs.push(text),
         EngineAction::SubmitSecret => return Ok(ActionOutcome::SubmitSecret),

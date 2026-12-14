@@ -1,5 +1,7 @@
 use halbarad_connection::{ServerLine, ServerPrompt, StatusEvent};
 
+use crate::notice::Notice;
+
 /// Presentation effects consumed by the shell.
 ///
 /// Transport intents and quit decisions belong to the app and never reach the
@@ -22,5 +24,7 @@ pub enum ShellAction {
         title: Option<String>,
         body: String,
     },
+    /// Queue a player-facing notice for the next transcript flush.
+    Notice(Notice),
     Status(StatusEvent),
 }

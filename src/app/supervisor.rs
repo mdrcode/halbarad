@@ -6,8 +6,8 @@ use std::time::Instant;
 use halbarad::config::ConfigDocument;
 use halbarad::demo::InMemoryConnection;
 use halbarad::{
-    Command, MudConnection, MudEngine, Notice, ProtocolEmitter, SessionEngine, ShellConfig,
-    TelnetConnection, TerminalShell,
+    Command, MudConnection, MudEngine, Notice, ProtocolEmitter, SessionEngine, ShellAction,
+    ShellConfig, TelnetConnection, TerminalShell,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 
@@ -101,12 +101,11 @@ fn run_supervisor(
         first_shell = false;
         let notices = std::mem::take(&mut pending_notices);
         let outcome = {
-            let mut ui = TerminalShell::open(
-                &shell_endpoint,
-                config.shell.clone(),
-                preserve_screen,
-                notices,
-            )?;
+            let mut ui =
+                TerminalShell::open(&shell_endpoint, config.shell.clone(), preserve_screen)?;
+            for notice in notices {
+                ui.apply_action(ShellAction::Notice(notice))?;
+            }
             let result = runtime.block_on(run_session(
                 &mut ui,
                 &mut engine,

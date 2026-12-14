@@ -11,7 +11,6 @@ use super::actions::ShellAction;
 
 use super::config::ShellConfig;
 use super::keymap::KeyContext;
-use super::notice::Notice;
 use super::prompt_echo::PromptEchoPolicy;
 use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
@@ -29,16 +28,12 @@ impl TerminalShell {
         endpoint: &str,
         config: ShellConfig,
         preserve_screen: bool,
-        notices: impl IntoIterator<Item = Notice>,
     ) -> Result<Self, Box<dyn Error>> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let guard = TerminalGuard::enter()?;
         let mut state = ShellState::new(endpoint, config, preserve_screen)?;
         let banner = state.banner_text();
         state.push_text(&banner)?;
-        for notice in notices {
-            state.enqueue_notice(notice);
-        }
         Ok(Self {
             state,
             inputs: EventStream::new(),
@@ -56,10 +51,6 @@ impl TerminalShell {
 
     pub fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
         self.state.set_prompt_echo(policy);
-    }
-
-    pub fn notice(&mut self, notice: Notice) {
-        self.state.enqueue_notice(notice);
     }
 
     pub fn render(&mut self) -> Result<(usize, TerminalSize), Box<dyn Error>> {

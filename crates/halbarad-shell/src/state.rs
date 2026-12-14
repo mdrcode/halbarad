@@ -105,6 +105,7 @@ impl ShellState {
                 }
             }
             ShellAction::Status(status) => self.display.status = format_status(status),
+            ShellAction::Notice(notice) => self.enqueue_notice(notice),
             ShellAction::Notify { title, body } => {
                 match self
                     .notification
