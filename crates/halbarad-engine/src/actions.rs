@@ -1,7 +1,5 @@
 use halbarad_connection::{ServerLine, ServerPrompt};
 
-use crate::events::PromptEchoPolicy;
-
 /// Typed engine status. The shell owns the user-facing wording.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusEvent {
@@ -16,7 +14,6 @@ pub enum StatusEvent {
     MsspMalformed,
     Telnet { option: String, bytes: usize },
     Charset(String),
-    PromptEcho(PromptEchoPolicy),
     PasswordInput,
     Transport(String),
     Text(String),
@@ -31,7 +28,6 @@ pub enum ShellAction {
     ClearPrompt,
     /// Whether the server is ready for more input.
     Readiness(bool),
-    SetPromptEcho(PromptEchoPolicy),
     Secret(bool),
     /// Hide the composer and send input one keystroke at a time.
     CharacterMode(bool),

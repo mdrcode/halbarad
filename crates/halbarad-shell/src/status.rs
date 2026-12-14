@@ -13,7 +13,6 @@ pub(super) fn format_status(event: StatusEvent) -> String {
         StatusEvent::MsspMalformed => "mssp: malformed".to_owned(),
         StatusEvent::Telnet { option, bytes } => format!("telnet {option}: {bytes} bytes"),
         StatusEvent::Charset(encoding) => format!("charset: {encoding}"),
-        StatusEvent::PromptEcho(policy) => format!("prompt echo: {policy}"),
         StatusEvent::PasswordInput => "password input (masked)".to_owned(),
         StatusEvent::Transport(text) | StatusEvent::Text(text) => text,
     }

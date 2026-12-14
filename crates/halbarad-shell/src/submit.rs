@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use halbarad_engine::PromptEchoPolicy;
+use crate::prompt_echo::PromptEchoPolicy;
 
 use super::prompt::LivePrompt;
 use super::state::ShellState;

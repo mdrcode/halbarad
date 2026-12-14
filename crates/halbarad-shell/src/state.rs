@@ -7,7 +7,9 @@ use std::error::Error;
 
 use halbarad_renderer::DockView;
 
-use halbarad_engine::{PromptEchoPolicy, ShellAction};
+use halbarad_engine::ShellAction;
+
+use crate::prompt_echo::PromptEchoPolicy;
 
 use super::chrome::is_blank_line;
 use super::config::ShellConfig;
@@ -71,7 +73,6 @@ impl ShellState {
                     self.display.busy_ticks = 0;
                 }
             }
-            ShellAction::SetPromptEcho(policy) => self.input.prompt_echo = policy,
             ShellAction::Secret(enabled) => {
                 if self.input.secret == enabled {
                     return Ok(true);
@@ -130,6 +131,11 @@ impl ShellState {
             ShellAction::Quit => return Ok(false),
         }
         Ok(true)
+    }
+
+    pub(super) fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
+        self.input.prompt_echo = policy;
+        self.display.status = format!("prompt echo: {policy}");
     }
 
     pub(super) fn apply_input_action(&mut self, action: InputAction) -> InputOutcome {

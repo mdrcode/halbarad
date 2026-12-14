@@ -15,7 +15,7 @@ pub use halbarad_connection::{
     TerminalSize,
 };
 pub use halbarad_engine::{
-    EchoMode, EngineEvent, MudEngine, PromptEchoPolicy, SessionEngine, ShellAction, StatusEvent,
+    EchoMode, EngineEvent, MudEngine, SessionEngine, ShellAction, StatusEvent,
 };
 pub use halbarad_script::ScriptedEngine;
-pub use halbarad_shell::{ShellConfig, ShellInput, TerminalShell};
+pub use halbarad_shell::{PromptEchoPolicy, ShellConfig, ShellInput, TerminalShell};

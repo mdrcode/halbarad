@@ -1,9 +1,9 @@
 //! Editable input state and input-only behavior.
 
-use halbarad_engine::PromptEchoPolicy;
 use halbarad_input::{Completion, Composer, InputHistory};
 
 use crate::prompt::PromptTracker;
+use crate::prompt_echo::PromptEchoPolicy;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputOutcome {

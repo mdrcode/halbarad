@@ -8,7 +8,7 @@ use halbarad_connection::telnet::extensions::{msdp, mssp};
 
 use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
-use crate::events::{EngineEvent, PromptEchoPolicy};
+use crate::events::EngineEvent;
 use gmcp_session::GmcpSession;
 pub use prompt_policy::EchoMode;
 use prompt_policy::PromptPolicy;
@@ -183,18 +183,6 @@ impl SessionEngine {
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
         if let Some((command, args)) = Command::parse_for(CommandOwner::Engine, line) {
             match command {
-                Command::PromptEcho => {
-                    return match PromptEchoPolicy::parse(args) {
-                        Some(policy) => vec![
-                            ShellAction::SetPromptEcho(policy),
-                            ShellAction::Status(StatusEvent::PromptEcho(policy)),
-                        ],
-                        None => vec![ShellAction::Status(StatusEvent::Text(format!(
-                            "usage: {}",
-                            Command::PromptEcho.usage()
-                        )))],
-                    };
-                }
                 Command::Gmcp => return self.gmcp_command(args),
                 Command::Password if args.is_empty() => return self.policy.password_input(),
                 Command::Quit if args.is_empty() => return vec![ShellAction::Quit],
@@ -356,24 +344,6 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Chunk("partial".to_owned())),
             [ShellAction::StreamChunk("partial".to_owned())]
-        );
-    }
-
-    #[test]
-    fn routes_prompt_echo_policy() {
-        let mut engine = SessionEngine::new();
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/prompt-echo separate".to_owned())),
-            [
-                ShellAction::SetPromptEcho(PromptEchoPolicy::Separate),
-                ShellAction::Status(StatusEvent::PromptEcho(PromptEchoPolicy::Separate))
-            ]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/prompt-echo nope".to_owned())),
-            [ShellAction::Status(StatusEvent::Text(
-                "usage: /prompt-echo inline|separate|off".to_owned()
-            ))]
         );
     }
 

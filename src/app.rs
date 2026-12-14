@@ -11,9 +11,9 @@ use crossterm::event::Event;
 use halbarad::config::ConfigDocument;
 use halbarad::demo::InMemoryConnection;
 use halbarad::{
-    Command, CommandOwner, ConnectionEvent, EngineEvent, MudConnection, MudEngine, ProtocolEmitter,
-    ScriptedEngine, SessionEngine, ShellAction, ShellConfig, ShellInput, StatusEvent,
-    TelnetConnection, TerminalShell,
+    Command, CommandOwner, ConnectionEvent, EngineEvent, MudConnection, MudEngine,
+    PromptEchoPolicy, ProtocolEmitter, ScriptedEngine, SessionEngine, ShellAction, ShellConfig,
+    ShellInput, StatusEvent, TelnetConnection, TerminalShell,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use tokio::time::{MissedTickBehavior, interval};
@@ -286,9 +286,20 @@ fn handle_submit(
                     }
                     continue;
                 }
+                Command::PromptEcho => {
+                    match PromptEchoPolicy::parse(args) {
+                        Some(policy) => ui.set_prompt_echo(policy),
+                        None => {
+                            let usage = format!("usage: {}", Command::PromptEcho.usage());
+                            if !ui.apply_action(ShellAction::Status(StatusEvent::Text(usage)))? {
+                                return Ok(Some(ShellOutcome::Quit));
+                            }
+                        }
+                    }
+                    continue;
+                }
                 Command::Gmcp
                 | Command::Password
-                | Command::PromptEcho
                 | Command::Quit
                 | Command::Load
                 | Command::Reload

@@ -1,42 +1,5 @@
 use halbarad_connection::ConnectionEvent;
 
-/// How submitted prompts are echoed into history.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PromptEchoPolicy {
-    /// Join the prompt and submitted input on one line.
-    #[default]
-    Inline,
-    /// Echo the prompt, then the local `> input` line.
-    Separate,
-    /// Omit the prompt echo and only show local input.
-    Off,
-}
-
-impl PromptEchoPolicy {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Inline => "inline",
-            Self::Separate => "separate",
-            Self::Off => "off",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "inline" => Some(Self::Inline),
-            "separate" => Some(Self::Separate),
-            "off" => Some(Self::Off),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for PromptEchoPolicy {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
 /// Events fed to the synchronous engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineEvent {

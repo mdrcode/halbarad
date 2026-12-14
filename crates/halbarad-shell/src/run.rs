@@ -10,6 +10,7 @@ use halbarad_renderer::TerminalGuard;
 
 use super::config::ShellConfig;
 use super::keymap::KeyContext;
+use super::prompt_echo::PromptEchoPolicy;
 use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
 use super::submit::{ShellInput, submit};
@@ -49,6 +50,10 @@ impl TerminalShell {
 
     pub fn apply_action(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
         self.state.apply(action)
+    }
+
+    pub fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
+        self.state.set_prompt_echo(policy);
     }
 
     pub fn render(&mut self) -> Result<(usize, TerminalSize), Box<dyn Error>> {

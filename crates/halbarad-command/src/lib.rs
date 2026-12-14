@@ -48,7 +48,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         command: Command::PromptEcho,
-        owner: CommandOwner::Engine,
+        owner: CommandOwner::App,
         name: "/prompt-echo",
         args: "inline|separate|off",
         description: "prompt echo policy",
@@ -165,6 +165,10 @@ mod tests {
         assert_eq!(
             Command::parse_for(CommandOwner::App, "/disconnect"),
             Some((Command::Disconnect, ""))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/prompt-echo separate"),
+            Some((Command::PromptEcho, "separate"))
         );
         assert_eq!(
             Command::parse_for(CommandOwner::Script, "/load scripts/foo bar.luau"),
