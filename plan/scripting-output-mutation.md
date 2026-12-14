@@ -10,8 +10,9 @@
 
 - Trigger matching sees plain visible text; SGR and other escapes are excluded.
 - `StyledLine` parses ANSI at the script boundary into grapheme cells. Mutated
-  lines are re-rendered from those cells, so non-SGR escapes and control bytes
-  are dropped on mutated lines. Unchanged lines keep their original text.
+  lines are serialized back to ANSI from those cells, so non-SGR escapes and
+  control bytes are dropped on mutated lines. Unchanged lines keep their
+  original text.
 - `out:style` applies to the whole line. `out:style_match` applies to the first
   literal or regex match; glob triggers return `false`.
 - Prompt mutation methods warn and return `false`; prompt mutations are

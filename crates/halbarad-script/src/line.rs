@@ -90,7 +90,7 @@ impl StyledLine {
         self.cells.iter().map(|cell| cell.text.as_str()).collect()
     }
 
-    pub(crate) fn render(&self) -> String {
+    pub(crate) fn to_ansi(&self) -> String {
         let mut output = String::new();
         let mut active_style = String::new();
 
@@ -165,7 +165,7 @@ impl LineMutation {
             return LineOutcome::Gag;
         }
         if let Some(rewrite) = &self.rewrite {
-            return LineOutcome::Replace(StyledLine::parse_ansi(rewrite, false).render());
+            return LineOutcome::Replace(StyledLine::parse_ansi(rewrite, false).to_ansi());
         }
         if self.styles.is_empty() && self.appends.is_empty() {
             return LineOutcome::Unchanged;
@@ -177,7 +177,7 @@ impl LineMutation {
         for suffix in &self.appends {
             line.append(suffix);
         }
-        LineOutcome::Replace(line.render())
+        LineOutcome::Replace(line.to_ansi())
     }
 }
 
