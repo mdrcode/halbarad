@@ -18,4 +18,6 @@ pub use halbarad_engine::{
     EchoMode, EngineEvent, MudEngine, SessionEngine, ShellAction, StatusEvent,
 };
 pub use halbarad_script::ScriptedEngine;
-pub use halbarad_shell::{PromptEchoPolicy, ShellConfig, ShellInput, TerminalShell};
+pub use halbarad_shell::{
+    Notice, NoticeLevel, PromptEchoPolicy, ShellConfig, ShellInput, TerminalShell,
+};

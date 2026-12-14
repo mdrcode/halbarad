@@ -3,7 +3,9 @@ use std::io;
 use std::sync::Arc;
 
 use halbarad::demo::InMemoryConnection;
-use halbarad::{ConnectionEvent, MudConnection, ProtocolEmitter, TelnetConnection, TerminalSize};
+use halbarad::{
+    ConnectionEvent, MudConnection, Notice, ProtocolEmitter, TelnetConnection, TerminalSize,
+};
 
 pub(super) enum AppConnection {
     InMemory(InMemoryConnection),
@@ -139,15 +141,15 @@ pub(super) fn switch_transport(
     new_endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
     gmcp_packages: Option<&[String]>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Notice>, Notice> {
     let dial_endpoint = normalize_endpoint(new_endpoint);
     match connect_transport(runtime, &dial_endpoint, emitter, gmcp_packages) {
         Ok(new_connection) => {
             let close_error = runtime.block_on(connection.close()).err();
             *connection = new_connection;
-            Ok(close_error.map(|error| format!("disconnect failed: {error}")))
+            Ok(close_error.map(|error| Notice::error(format!("disconnect failed: {error}"))))
         }
-        Err(error) => Err(format!("connect failed: {error}")),
+        Err(error) => Err(Notice::error(format!("connect failed: {error}"))),
     }
 }
 

@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::path::PathBuf;
 
-use halbarad::{MudConnection, ScriptedEngine, ShellAction, StatusEvent};
+use halbarad::{MudConnection, Notice, ScriptedEngine, ShellAction, StatusEvent};
 
 use super::AppEngine;
 use super::connection::AppConnection;
@@ -12,7 +12,7 @@ pub(super) fn load_config_scripts(
     connection: &mut AppConnection,
     scripts: &[PathBuf],
     reload_existing: bool,
-    notices: &mut Vec<String>,
+    notices: &mut Vec<Notice>,
 ) {
     for script in scripts {
         let result = if reload_existing && engine.is_script_loaded(script) {
@@ -26,15 +26,18 @@ pub(super) fn load_config_scripts(
                     match action {
                         ShellAction::SendGmcp(message) => {
                             if let Err(error) = runtime.block_on(connection.send_gmcp(&message)) {
-                                notices.push(format!("script gmcp failed: {error}"));
+                                notices
+                                    .push(Notice::warning(format!("script gmcp failed: {error}")));
                             }
                         }
                         ShellAction::Print(text) | ShellAction::Status(StatusEvent::Text(text)) => {
-                            notices.push(text);
+                            notices.push(Notice::info(text));
                         }
                         ShellAction::SubmitInput(text) => {
                             tracing::warn!(%text, "config script send ignored during load");
-                            notices.push(format!("script send ignored during config load: {text}"));
+                            notices.push(Notice::warning(format!(
+                                "script send ignored during config load: {text}"
+                            )));
                         }
                         // Startup notifications are intentionally dropped; `notify` is runtime-only.
                         ShellAction::Notify { .. } => {}
@@ -42,7 +45,7 @@ pub(super) fn load_config_scripts(
                     }
                 }
             }
-            Err(error) => notices.push(format!("script failed: {error}")),
+            Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
         }
     }
 }
@@ -80,6 +83,8 @@ mod tests {
             &mut notices,
         );
 
-        assert!(notices.contains(&"script send ignored during config load: look".to_owned()));
+        assert!(notices.contains(&Notice::warning(
+            "script send ignored during config load: look"
+        )));
     }
 }

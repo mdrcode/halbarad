@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
 use halbarad::{
-    ConnectionEvent, EngineEvent, MudConnection, MudEngine, ShellAction, ShellInput, StatusEvent,
+    ConnectionEvent, EngineEvent, MudConnection, MudEngine, Notice, ShellAction, ShellInput,
     TerminalShell,
 };
 use tokio::time::{MissedTickBehavior, interval};
@@ -129,15 +129,8 @@ pub(super) async fn run_session(
                                 }
                             }
                         }
-                        if running
-                            && send_secret
-                            && !ui.apply_action(ShellAction::Status(StatusEvent::Text(
-                                "password sent".to_owned(),
-                            )))?
-                        {
-                            running = false;
-                        }
                         if running && send_secret {
+                            ui.notice(Notice::info("password sent"));
                             connection.send_secret(password.as_str()).await?;
                             secret_input = true;
                         }

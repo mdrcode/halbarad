@@ -28,7 +28,7 @@ impl TerminalShell {
         endpoint: &str,
         config: ShellConfig,
         preserve_screen: bool,
-        notices: impl IntoIterator<Item = String>,
+        notices: impl IntoIterator<Item = Notice>,
     ) -> Result<Self, Box<dyn Error>> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let guard = TerminalGuard::enter()?;
@@ -36,7 +36,7 @@ impl TerminalShell {
         let banner = state.banner_text();
         state.push_text(&banner)?;
         for notice in notices {
-            state.push_text(&notice)?;
+            state.enqueue_notice(notice);
         }
         Ok(Self {
             state,

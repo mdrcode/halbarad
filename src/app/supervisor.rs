@@ -6,7 +6,7 @@ use std::time::Instant;
 use halbarad::config::ConfigDocument;
 use halbarad::demo::InMemoryConnection;
 use halbarad::{
-    Command, MudConnection, MudEngine, ProtocolEmitter, SessionEngine, ShellConfig,
+    Command, MudConnection, MudEngine, Notice, ProtocolEmitter, SessionEngine, ShellConfig,
     TelnetConnection, TerminalShell,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
@@ -41,7 +41,7 @@ fn run_supervisor(
 
     let mut pending_notices = Vec::new();
     if let Some(path) = &config.config_path {
-        pending_notices.push(format!("Loaded: {}", path.display()));
+        pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
     }
     load_config_scripts(
         runtime,
@@ -82,10 +82,10 @@ fn run_supervisor(
             ShellOutcome::ReloadConfig(requested) => {
                 let path = requested.or_else(|| config.config_path.clone());
                 let Some(path) = path else {
-                    pending_notices.push(format!(
+                    pending_notices.push(Notice::warning(format!(
                         "no config loaded; usage: {}",
                         Command::Config.usage()
-                    ));
+                    )));
                     continue;
                 };
                 match ConfigDocument::from_file(&path) {
@@ -96,7 +96,7 @@ fn run_supervisor(
                         config.script_root = path.parent().map(|parent| parent.to_path_buf());
                         config.gmcp_packages = document.gmcp_packages;
                         engine.set_script_root(config.script_root.clone());
-                        pending_notices.push(format!("Reloaded: {}", path.display()));
+                        pending_notices.push(Notice::info(format!("Reloaded: {}", path.display())));
                         config.config_path = Some(path);
 
                         // A connected session keeps its transport. A disconnected
@@ -145,7 +145,8 @@ fn run_supervisor(
                                         }
                                     }
                                     Err(error) => {
-                                        pending_notices.push(format!("engine failed: {error}"));
+                                        pending_notices
+                                            .push(Notice::error(format!("engine failed: {error}")));
                                     }
                                 }
                             }
@@ -160,12 +161,14 @@ fn run_supervisor(
                             &mut pending_notices,
                         );
                     }
-                    Err(error) => pending_notices.push(format!("config failed: {error}")),
+                    Err(error) => {
+                        pending_notices.push(Notice::error(format!("config failed: {error}")))
+                    }
                 }
             }
             ShellOutcome::Connect(new_endpoint) => {
                 if connection.is_connected() && new_endpoint == endpoint {
-                    pending_notices.push(format!("already connected to {endpoint}"));
+                    pending_notices.push(Notice::info(format!("already connected to {endpoint}")));
                 } else if new_endpoint == endpoint {
                     match switch_transport(
                         runtime,
@@ -207,14 +210,14 @@ fn run_supervisor(
                             }
                         }
                         Err(error) => {
-                            pending_notices.push(format!("engine failed: {error}"));
+                            pending_notices.push(Notice::error(format!("engine failed: {error}")));
                         }
                     }
                 }
             }
             ShellOutcome::Disconnect => {
                 if let Err(error) = runtime.block_on(connection.close()) {
-                    pending_notices.push(format!("disconnect failed: {error}"));
+                    pending_notices.push(Notice::error(format!("disconnect failed: {error}")));
                 }
                 connection = AppConnection::Disconnected;
                 engine.reset_connection();

@@ -2,8 +2,7 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use halbarad::{
-    Command, CommandOwner, EngineEvent, MudEngine, PromptEchoPolicy, ShellAction, StatusEvent,
-    TerminalShell,
+    Command, CommandOwner, EngineEvent, MudEngine, Notice, PromptEchoPolicy, TerminalShell,
 };
 
 use super::AppEngine;
@@ -29,22 +28,18 @@ pub(super) fn handle_submit(
                 }
                 Command::Connect => {
                     if args.is_empty() {
-                        let message = if connection.is_connected() {
-                            format!("already connected to {endpoint}")
+                        if connection.is_connected() {
+                            ui.notice(Notice::info(format!("already connected to {endpoint}")));
                         } else {
-                            format!("usage: {}", Command::Connect.usage())
-                        };
-                        if !ui.apply_action(ShellAction::Print(message))? {
-                            return Ok(Some(ShellOutcome::Quit));
+                            ui.notice(Notice::warning(format!(
+                                "usage: {}",
+                                Command::Connect.usage()
+                            )));
                         }
                         continue;
                     }
                     if connection.is_connected() && args == endpoint {
-                        if !ui.apply_action(ShellAction::Print(format!(
-                            "already connected to {args}"
-                        )))? {
-                            return Ok(Some(ShellOutcome::Quit));
-                        }
+                        ui.notice(Notice::info(format!("already connected to {args}")));
                         continue;
                     }
                     return Ok(Some(ShellOutcome::Connect(args.to_owned())));
@@ -53,20 +48,20 @@ pub(super) fn handle_submit(
                     if args.is_empty() {
                         return Ok(Some(ShellOutcome::Disconnect));
                     }
-                    let usage = format!("usage: {}", Command::Disconnect.usage());
-                    if !ui.apply_action(ShellAction::Status(StatusEvent::Text(usage)))? {
-                        return Ok(Some(ShellOutcome::Quit));
-                    }
+                    ui.notice(Notice::warning(format!(
+                        "usage: {}",
+                        Command::Disconnect.usage()
+                    )));
                     continue;
                 }
                 Command::PromptEcho => {
                     match PromptEchoPolicy::parse(args) {
                         Some(policy) => ui.set_prompt_echo(policy),
                         None => {
-                            let usage = format!("usage: {}", Command::PromptEcho.usage());
-                            if !ui.apply_action(ShellAction::Status(StatusEvent::Text(usage)))? {
-                                return Ok(Some(ShellOutcome::Quit));
-                            }
+                            ui.notice(Notice::warning(format!(
+                                "usage: {}",
+                                Command::PromptEcho.usage()
+                            )));
                         }
                     }
                     continue;
