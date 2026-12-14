@@ -136,6 +136,12 @@ where
             }
         }
     }
+    // Local-only input never reached the server, so its prompt is still live.
+    if !state.has_pending_input()
+        && let Some(prompt) = prompt
+    {
+        state.restore_prompt(prompt);
+    }
     Ok(SubmitOutcome::None)
 }
 
@@ -238,5 +244,59 @@ mod tests {
             echo_plan(PromptEchoPolicy::Inline, None, "look", "> "),
             (None, "> look".to_owned())
         );
+    }
+
+    struct TestEngine;
+
+    impl MudEngine for TestEngine {
+        type Event = EngineEvent;
+        type Action = ShellAction;
+
+        fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
+            match event {
+                EngineEvent::Input(line) if line == "look" => {
+                    vec![ShellAction::SubmitInput(line)]
+                }
+                EngineEvent::Input(_) => vec![ShellAction::Print("local".to_owned())],
+                _ => Vec::new(),
+            }
+        }
+    }
+
+    fn prompt_state() -> ShellState {
+        let mut state =
+            ShellState::new("test:1", crate::ShellConfig::default(), false, true).unwrap();
+        state
+            .input
+            .prompt
+            .receive(halbarad_connection::ServerPrompt {
+                text: "HP: 100>".to_owned(),
+                generation: 1,
+            });
+        state
+    }
+
+    #[test]
+    fn local_only_input_restores_the_prompt() {
+        let mut state = prompt_state();
+        state.input.composer.set_text("kills");
+
+        let outcome = submit(&mut state, &mut TestEngine).unwrap();
+
+        assert!(matches!(outcome, SubmitOutcome::None));
+        assert_eq!(state.input.prompt.text(), Some("HP: 100>"));
+        assert!(!state.has_pending_input());
+    }
+
+    #[test]
+    fn server_input_does_not_restore_the_prompt() {
+        let mut state = prompt_state();
+        state.input.composer.set_text("look");
+
+        let outcome = submit(&mut state, &mut TestEngine).unwrap();
+
+        assert!(matches!(outcome, SubmitOutcome::None));
+        assert_eq!(state.input.prompt.text(), None);
+        assert!(state.has_pending_input());
     }
 }

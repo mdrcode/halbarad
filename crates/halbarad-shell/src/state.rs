@@ -278,6 +278,10 @@ impl ShellState {
         self.pending_input.push(text);
     }
 
+    pub(super) fn has_pending_input(&self) -> bool {
+        !self.pending_input.is_empty()
+    }
+
     pub(super) fn take_input(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending_input)
     }
@@ -326,6 +330,10 @@ impl ShellState {
 
     pub(super) fn take_echo_prompt(&mut self) -> Option<LivePrompt> {
         self.input.prompt.take()
+    }
+
+    pub(super) fn restore_prompt(&mut self, prompt: LivePrompt) {
+        self.input.prompt.restore(prompt);
     }
 
     pub(super) fn echo_prompt(&mut self, prompt: &LivePrompt) -> Result<(), Box<dyn Error>> {

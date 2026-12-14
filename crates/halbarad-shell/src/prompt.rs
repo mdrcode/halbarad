@@ -33,6 +33,10 @@ impl PromptTracker {
         self.committed == Some(generation)
     }
 
+    pub(super) fn restore(&mut self, prompt: LivePrompt) {
+        self.live = Some(prompt);
+    }
+
     pub(super) fn clear(&mut self) {
         self.live = None;
     }
@@ -67,5 +71,20 @@ mod tests {
 
         tracker.receive(prompt(5));
         assert_eq!(tracker.text(), Some("HP: 100>"));
+    }
+
+    #[test]
+    fn restore_puts_the_taken_prompt_back() {
+        let mut tracker = PromptTracker::default();
+        tracker.receive(ServerPrompt {
+            text: "HP: 100>".to_owned(),
+            generation: 4,
+        });
+
+        let prompt = tracker.take().unwrap();
+        tracker.restore(prompt);
+
+        assert_eq!(tracker.text(), Some("HP: 100>"));
+        assert_eq!(tracker.take().unwrap().generation, 4);
     }
 }

@@ -11,6 +11,10 @@
   `out:append`, `out:style`, and `out:style_match`. Prompt mutations are
   rejected.
 
+### Fixed
+
+- Local-only commands and aliases no longer clear the live server prompt.
+
 ### Changed
 
 - Bare `/config` reloads the current config, and runtime config reloads now
