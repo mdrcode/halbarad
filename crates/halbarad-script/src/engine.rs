@@ -751,6 +751,7 @@ mod tests {
         assert!(actions.contains(&ShellAction::Print(" 1. A spirit [100 xp]".to_owned())));
         assert!(actions.contains(&ShellAction::Print(" 2. A spirit [100 xp]".to_owned())));
         assert!(actions.contains(&ShellAction::Print(" 3. *an Elf* (k) [1.0k xp]".to_owned())));
+        assert!(actions.contains(&ShellAction::Print(String::new())));
 
         engine.apply(gmcp("Char.Vitals {\"xp\":6400}"));
         engine.apply(line(share));
@@ -762,6 +763,7 @@ mod tests {
         engine.apply(gmcp("Char.Name {\"name\":\"Other\"}"));
         let actions = engine.apply(EngineEvent::Input("kills".to_owned()));
         assert!(actions.contains(&ShellAction::Print("No kills recorded.".to_owned())));
+        assert!(actions.contains(&ShellAction::Print(String::new())));
 
         engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
         engine.apply(line(share));

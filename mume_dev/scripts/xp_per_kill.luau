@@ -203,6 +203,7 @@ alias_literal("kills", function(matches)
 
     if #state.recent_kills == 0 then
         echo("No kills recorded.")
+        echo("")
         return
     end
 
@@ -213,6 +214,7 @@ alias_literal("kills", function(matches)
         local xp = entry.xp ~= nil and format_points(entry.xp) or "?"
         echo(string.format("%2d. %s [%s xp]", index, entry.name, xp))
     end
+    echo("")
 end)
 
 trigger_literal("", function(_, line, out)

@@ -41,6 +41,11 @@ process working directory.
 | `herbs.luau` | Appends the herb short name to its room description. | `look` at a herb |
 | `xp_per_kill.luau` | Appends XP to kill lines and records recent kills. | `kills`, `kills 20` |
 
+## Output convention
+
+End meaningful command output with a blank line (`echo("")`) so later
+transcript text does not butt directly against it.
+
 GMCP registration is lifecycle-gated: call `gmcp.register` inside
 `gmcp.on_ready`. Calling it at load time is an error. `gmcp.on_ready` runs
 immediately when GMCP is already ready, so loading a script mid-session still

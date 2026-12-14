@@ -11,7 +11,7 @@ packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Chann
 # scripts list loads targeting, GMCP, combat, herb labels, and kill XP.
 [shell.dock]
 order = ["content1", "input", "content2", "content3", "content4"]
-blank_before = true
+blank_before = false
 
 [shell.dock.content1]
 fill = ""
