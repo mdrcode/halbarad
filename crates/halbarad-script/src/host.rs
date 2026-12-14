@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use halbarad_connection::telnet::gmcp as gmcp_protocol;
-use mlua::{Function, Lua, LuaOptions, StdLib, Table, UserData, UserDataMethods, Value, VmState};
+use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use serde_json::Value as JsonValue;
 
-use crate::line::{LineMutation, StyleSpan};
+use crate::line::LineMutation;
+use crate::mutation_api::LineMutationHandle;
 use crate::rule::{MatchRule, Matcher};
 use crate::{ScriptAction, ScriptEvent};
 
@@ -84,151 +85,6 @@ pub(crate) struct ScriptSummary {
     pub(crate) timers: usize,
     pub(crate) gmcp: usize,
     pub(crate) gmcp_ready: usize,
-}
-
-struct LineMutationHandle {
-    mutation: Rc<RefCell<LineMutation>>,
-    is_prompt: bool,
-    match_span: Option<Range<usize>>,
-}
-
-impl UserData for LineMutationHandle {
-    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("is_prompt", |_, this, ()| Ok(this.is_prompt));
-
-        methods.add_method("gag", |_, this, ()| {
-            if this.is_prompt {
-                tracing::warn!("line mutation ignored on prompt");
-                return Ok(false);
-            }
-            this.mutation.borrow_mut().gag = true;
-            Ok(true)
-        });
-
-        methods.add_method("replace", |_, this, text: String| {
-            if this.is_prompt {
-                tracing::warn!("line mutation ignored on prompt");
-                return Ok(false);
-            }
-            this.mutation.borrow_mut().rewrite = Some(text);
-            Ok(true)
-        });
-
-        methods.add_method("append", |_, this, text: String| {
-            if this.is_prompt {
-                tracing::warn!("line mutation ignored on prompt");
-                return Ok(false);
-            }
-            this.mutation.borrow_mut().appends.push(text);
-            Ok(true)
-        });
-
-        methods.add_method("style", |_, this, style: Table| {
-            if this.is_prompt {
-                tracing::warn!("line mutation ignored on prompt");
-                return Ok(false);
-            }
-            let sgr = style_to_sgr(&style)?;
-            this.mutation
-                .borrow_mut()
-                .styles
-                .push(StyleSpan { range: None, sgr });
-            Ok(true)
-        });
-
-        methods.add_method("style_match", |_, this, style: Table| {
-            if this.is_prompt {
-                tracing::warn!("line mutation ignored on prompt");
-                return Ok(false);
-            }
-            let Some(range) = this.match_span.clone() else {
-                return Ok(false);
-            };
-            let sgr = style_to_sgr(&style)?;
-            this.mutation.borrow_mut().styles.push(StyleSpan {
-                range: Some(range),
-                sgr,
-            });
-            Ok(true)
-        });
-    }
-}
-
-fn style_to_sgr(style: &Table) -> mlua::Result<String> {
-    let mut sgr = String::new();
-
-    if let Some(fg) = style.get::<Option<String>>("fg")? {
-        sgr.push_str(&color_sgr(&fg, false)?);
-    }
-    if let Some(bg) = style.get::<Option<String>>("bg")? {
-        sgr.push_str(&color_sgr(&bg, true)?);
-    }
-    for (name, code) in [
-        ("bold", "1"),
-        ("dim", "2"),
-        ("italic", "3"),
-        ("underline", "4"),
-        ("reverse", "7"),
-    ] {
-        if style.get::<Option<bool>>(name)?.unwrap_or(false) {
-            sgr.push_str("\x1b[");
-            sgr.push_str(code);
-            sgr.push('m');
-        }
-    }
-
-    if sgr.is_empty() {
-        return Err(mlua::Error::runtime("style table has no attributes"));
-    }
-    Ok(sgr)
-}
-
-fn color_sgr(value: &str, background: bool) -> mlua::Result<String> {
-    let value = value.trim();
-    if value.eq_ignore_ascii_case("default") {
-        return Ok(if background { "\x1b[49m" } else { "\x1b[39m" }.to_owned());
-    }
-
-    if let Some(hex) = value.strip_prefix('#') {
-        if hex.len() != 6 || !hex.is_ascii() {
-            return Err(mlua::Error::runtime(format!("invalid color: {value}")));
-        }
-        let red = u8::from_str_radix(&hex[0..2], 16)
-            .map_err(|_| mlua::Error::runtime(format!("invalid color: {value}")))?;
-        let green = u8::from_str_radix(&hex[2..4], 16)
-            .map_err(|_| mlua::Error::runtime(format!("invalid color: {value}")))?;
-        let blue = u8::from_str_radix(&hex[4..6], 16)
-            .map_err(|_| mlua::Error::runtime(format!("invalid color: {value}")))?;
-        let layer = if background { 48 } else { 38 };
-        return Ok(format!("\x1b[{layer};2;{red};{green};{blue}m"));
-    }
-
-    let code = match value.to_ascii_lowercase().as_str() {
-        "black" => 0,
-        "red" => 1,
-        "green" => 2,
-        "yellow" => 3,
-        "blue" => 4,
-        "magenta" => 5,
-        "cyan" => 6,
-        "white" => 7,
-        "bright black" | "bright-black" => 8,
-        "bright red" | "bright-red" => 9,
-        "bright green" | "bright-green" => 10,
-        "bright yellow" | "bright-yellow" => 11,
-        "bright blue" | "bright-blue" => 12,
-        "bright magenta" | "bright-magenta" => 13,
-        "bright cyan" | "bright-cyan" => 14,
-        "bright white" | "bright-white" => 15,
-        _ => return Err(mlua::Error::runtime(format!("invalid color: {value}"))),
-    };
-    let base = if background { 40 } else { 30 };
-    let code = if code >= 8 {
-        base + 60 + (code - 8)
-    } else {
-        base + code
-    };
-    Ok(format!("\x1b[{code}m"))
 }
 
 struct TimeoutGuard {
@@ -877,11 +733,11 @@ impl ScriptHost {
                 tracing::error!(rule = id, source = %source, %error, "set capture");
             }
         }
-        let out = match self.lua.create_userdata(LineMutationHandle {
-            mutation: Rc::clone(mutation),
+        let out = match self.lua.create_userdata(LineMutationHandle::new(
+            Rc::clone(mutation),
             is_prompt,
             match_span,
-        }) {
+        )) {
             Ok(out) => out,
             Err(error) => {
                 self.leave_script(previous);

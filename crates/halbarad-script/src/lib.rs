@@ -8,6 +8,7 @@ mod command;
 mod engine;
 mod host;
 mod line;
+mod mutation_api;
 mod rule;
 
 pub use engine::ScriptedEngine;
