@@ -4,6 +4,7 @@ use halbarad_connection::ConnectionEvent;
 use halbarad_engine::{EngineEvent, MudEngine, ShellAction, StatusEvent};
 
 use crate::command::ScriptCommand;
+use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent, ScriptHost};
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
@@ -131,6 +132,26 @@ where
             }
         }
 
+        if let EngineEvent::Connection(ConnectionEvent::Line(text)) = &event {
+            let styled = StyledLine::parse_ansi(text, false);
+            let (script_actions, mutation) = self.host.on_line(&styled.plain_text(), false);
+            let mutated = mutation.apply(styled);
+            let mut actions = self.engine.apply(event);
+            apply_print_mutation(&mut actions, mutated);
+            actions.extend(script_actions.into_iter().map(map_action));
+            return actions;
+        }
+
+        if let EngineEvent::Connection(ConnectionEvent::ServerLine(line)) = &event {
+            let styled = StyledLine::parse_ansi(&line.text, false);
+            let (script_actions, mutation) = self.host.on_line(&styled.plain_text(), false);
+            let mutated = mutation.apply(styled);
+            let mut actions = self.engine.apply(event);
+            apply_server_line_mutation(&mut actions, mutated);
+            actions.extend(script_actions.into_iter().map(map_action));
+            return actions;
+        }
+
         let script_event = self.script_event(&event);
         let script_actions = script_event
             .as_ref()
@@ -140,6 +161,48 @@ where
         let mut actions = self.engine.apply(event);
         actions.extend(script_actions.into_iter().map(map_action));
         actions
+    }
+}
+
+fn apply_print_mutation(actions: &mut Vec<ShellAction>, mutated: LineOutcome) {
+    if mutated == LineOutcome::Unchanged {
+        return;
+    }
+    let Some(index) = actions
+        .iter()
+        .position(|action| matches!(action, ShellAction::Print(_)))
+    else {
+        return;
+    };
+    match mutated {
+        LineOutcome::Replace(text) => actions[index] = ShellAction::Print(text),
+        LineOutcome::Gag => {
+            actions.remove(index);
+        }
+        LineOutcome::Unchanged => {}
+    }
+}
+
+fn apply_server_line_mutation(actions: &mut Vec<ShellAction>, mutated: LineOutcome) {
+    if mutated == LineOutcome::Unchanged {
+        return;
+    }
+    let Some(index) = actions
+        .iter()
+        .position(|action| matches!(action, ShellAction::ServerLine(_)))
+    else {
+        return;
+    };
+    match mutated {
+        LineOutcome::Replace(text) => {
+            if let ShellAction::ServerLine(line) = &mut actions[index] {
+                line.text = text;
+            }
+        }
+        LineOutcome::Gag => {
+            actions.remove(index);
+        }
+        LineOutcome::Unchanged => {}
     }
 }
 
@@ -1038,5 +1101,115 @@ mod tests {
         }));
 
         assert!(actions.contains(&ShellAction::Print("gmcp".to_owned())));
+    }
+
+    #[test]
+    fn trigger_can_rewrite_a_server_line() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "rewrite.luau",
+                r#"trigger_literal("hello", function(_, _, out) out:replace("goodbye") end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "hello".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::Print("goodbye".to_owned())));
+        assert!(!actions.contains(&ShellAction::Print("hello".to_owned())));
+    }
+
+    #[test]
+    fn trigger_can_gag_a_server_line() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "gag.luau",
+                r#"trigger_literal("hidden", function(_, _, out) out:gag() end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "hidden".to_owned(),
+        )));
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, ShellAction::Print(_)))
+        );
+    }
+
+    #[test]
+    fn trigger_can_append_and_style_a_server_line() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "decorate.luau",
+                r##"
+                    trigger_literal("hello", function(_, _, out)
+                        out:style({ fg = "#ff0000" })
+                        out:append("!")
+                    end)
+                "##,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "hello".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::Print(
+            "\x1b[38;2;255;0;0mhello!\x1b[0m".to_owned()
+        )));
+    }
+
+    #[test]
+    fn trigger_can_style_the_matched_span() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "highlight.luau",
+                r#"trigger_literal("two", function(_, _, out) out:style_match({ bold = true }) end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "one two".to_owned(),
+        )));
+        assert!(actions.contains(&ShellAction::Print("one \x1b[1mtwo\x1b[0m".to_owned())));
+    }
+
+    #[test]
+    fn prompt_mutations_are_rejected() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "prompt.luau",
+                r#"
+                    trigger_literal("prompt", function(_, _, out)
+                        if out:is_prompt() and not out:gag() then
+                            echo("prompt mutation rejected")
+                        end
+                    end)
+                "#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerPrompt(
+            halbarad_connection::ServerPrompt {
+                text: "prompt".to_owned(),
+                generation: 1,
+            },
+        )));
+        assert!(actions.contains(&ShellAction::Print("prompt mutation rejected".to_owned())));
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            ShellAction::ServerPrompt(prompt) if prompt.text == "prompt"
+        )));
     }
 }

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use globset::{Glob, GlobMatcher};
 use regex::Regex;
 
@@ -35,17 +37,28 @@ impl Matcher {
     }
 
     pub(crate) fn captures(&self, text: &str) -> Option<Vec<String>> {
+        self.captures_and_span(text).map(|(captures, _)| captures)
+    }
+
+    pub(crate) fn captures_and_span(
+        &self,
+        text: &str,
+    ) -> Option<(Vec<String>, Option<Range<usize>>)> {
         match self {
-            Self::Literal(pattern) => text.contains(pattern).then(Vec::new),
-            Self::Glob(pattern) => pattern.is_match(text).then(Vec::new),
+            Self::Literal(pattern) => text
+                .find(pattern)
+                .map(|start| (Vec::new(), Some(start..start + pattern.len()))),
+            Self::Glob(pattern) => pattern.is_match(text).then(|| (Vec::new(), None)),
             Self::Regex(pattern) => pattern.captures(text).map(|captures| {
-                captures
+                let span = captures.get(0).map(|value| value.range());
+                let captures = captures
                     .iter()
                     .skip(1)
                     .map(|capture| {
                         capture.map_or_else(String::new, |value| value.as_str().to_owned())
                     })
-                    .collect()
+                    .collect();
+                (captures, span)
             }),
         }
     }

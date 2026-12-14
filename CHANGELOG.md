@@ -7,6 +7,9 @@
 ### Added
 
 - Config loads now print `Loaded: <path>` at startup and on `/config`.
+- Luau triggers can mutate server output with `out:gag`, `out:replace`,
+  `out:append`, `out:style`, and `out:style_match`. Prompt mutations are
+  rejected.
 
 ### Changed
 

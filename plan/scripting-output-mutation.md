@@ -1,10 +1,23 @@
 # Scripting: Output Mutation
 
-**Status:** design
+**Status:** implemented (v1); limits pending
 **Last updated:** 2026-12-13
 **Related:** `scripting-design-v1.md`, `scripting-semantics-research.md`,
 `session-lifecycle.md`, `../crates/halbarad-script`, `../crates/halbarad-shell`
 **Backlog:** B-063
+
+## Implementation notes (v1)
+
+- Trigger matching sees plain visible text; SGR and other escapes are excluded.
+- `StyledLine` parses ANSI at the script boundary into grapheme cells. Mutated
+  lines are re-rendered from those cells, so non-SGR escapes and control bytes
+  are dropped on mutated lines. Unchanged lines keep their original text.
+- `out:style` applies to the whole line. `out:style_match` applies to the first
+  literal or regex match; glob triggers return `false`.
+- Prompt mutation methods warn and return `false`; prompt mutations are
+  discarded.
+- Mutated text flows through the existing `Print` / `ServerLine` actions. The
+  transcript log records post-mutation text; diagnostics record the raw line.
 
 ## Goal
 
@@ -248,28 +261,27 @@ PTY tests:
 
 ## Implementation slices
 
-1. Add `StyledLine` / `StyledText` / `LineMutation` types at the script/shell
-   boundary; keep current behavior.
-2. Add the third callback argument and prompt flag; mutation methods become
+1. [x] Add `StyledLine` / `StyledText` / `LineMutation` types at the
+   script/shell boundary; keep current behavior.
+2. [x] Add the third callback argument and prompt flag; mutation methods become
    no-ops until materialization exists.
-3. Materialize gag and rewrite; verify log and diagnostics behavior.
-4. Add append and style spans; verify style/suffix ordering.
-5. Add prompt mutation rejection and PTY coverage.
-6. Add limits: maximum replacement length, suffix count, total suffix length,
-   and style-span count.
+3. [x] Materialize gag and rewrite; verify log and diagnostics behavior.
+4. [x] Add append and style spans; verify style/suffix ordering.
+5. [x] Add prompt mutation rejection and PTY coverage.
+6. [ ] Add limits: maximum replacement length, suffix count, total suffix
+   length, and style-span count.
 
 The trigger matching loop does not need to change: it already matches all
 triggers against the original line and runs them in registration order.
 
-## Open questions
+## Resolved questions
 
-- Should trigger matching see plain visible text or the current raw text
-  including SGR? The line model separates text and style; audit existing
-  triggers before changing the matching view.
-- Should `out:style` default to the whole line or the matched span? This plan
-  exposes both explicitly.
-- How should style runs be normalized from existing ANSI: parse at the
-  connection boundary or preserve ANSI and overlay at render time?
-- Should mutation metadata be recorded in diagnostics as a separate trace event?
-- What limits are appropriate for replacement length, suffix count, and style
-  span count?
+- Trigger matching uses plain visible text. The line model separates text and
+  style; existing trigger tests already match plain text.
+- `out:style` applies to the whole line; `out:style_match` applies to the
+  matched span.
+- Style runs are parsed from ANSI at the script boundary into cells. This is
+  intentionally v1; revisit when the shell has a native style layer.
+- Mutation metadata is not a separate diagnostics event in v1.
+- Limits remain open. Add replacement length, suffix count, total suffix
+  length, and style-span caps before treating scripts as untrusted input.

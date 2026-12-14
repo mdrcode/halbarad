@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use halbarad_connection::telnet::gmcp as gmcp_protocol;
-use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
+use mlua::{Function, Lua, LuaOptions, StdLib, Table, UserData, UserDataMethods, Value, VmState};
 use serde_json::Value as JsonValue;
 
+use crate::line::{LineMutation, StyleSpan};
 use crate::rule::{MatchRule, Matcher};
 use crate::{ScriptAction, ScriptEvent};
 
@@ -82,6 +84,151 @@ pub(crate) struct ScriptSummary {
     pub(crate) timers: usize,
     pub(crate) gmcp: usize,
     pub(crate) gmcp_ready: usize,
+}
+
+struct LineMutationHandle {
+    mutation: Rc<RefCell<LineMutation>>,
+    is_prompt: bool,
+    match_span: Option<Range<usize>>,
+}
+
+impl UserData for LineMutationHandle {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("is_prompt", |_, this, ()| Ok(this.is_prompt));
+
+        methods.add_method("gag", |_, this, ()| {
+            if this.is_prompt {
+                tracing::warn!("line mutation ignored on prompt");
+                return Ok(false);
+            }
+            this.mutation.borrow_mut().gag = true;
+            Ok(true)
+        });
+
+        methods.add_method("replace", |_, this, text: String| {
+            if this.is_prompt {
+                tracing::warn!("line mutation ignored on prompt");
+                return Ok(false);
+            }
+            this.mutation.borrow_mut().rewrite = Some(text);
+            Ok(true)
+        });
+
+        methods.add_method("append", |_, this, text: String| {
+            if this.is_prompt {
+                tracing::warn!("line mutation ignored on prompt");
+                return Ok(false);
+            }
+            this.mutation.borrow_mut().appends.push(text);
+            Ok(true)
+        });
+
+        methods.add_method("style", |_, this, style: Table| {
+            if this.is_prompt {
+                tracing::warn!("line mutation ignored on prompt");
+                return Ok(false);
+            }
+            let sgr = style_to_sgr(&style)?;
+            this.mutation
+                .borrow_mut()
+                .styles
+                .push(StyleSpan { range: None, sgr });
+            Ok(true)
+        });
+
+        methods.add_method("style_match", |_, this, style: Table| {
+            if this.is_prompt {
+                tracing::warn!("line mutation ignored on prompt");
+                return Ok(false);
+            }
+            let Some(range) = this.match_span.clone() else {
+                return Ok(false);
+            };
+            let sgr = style_to_sgr(&style)?;
+            this.mutation.borrow_mut().styles.push(StyleSpan {
+                range: Some(range),
+                sgr,
+            });
+            Ok(true)
+        });
+    }
+}
+
+fn style_to_sgr(style: &Table) -> mlua::Result<String> {
+    let mut sgr = String::new();
+
+    if let Some(fg) = style.get::<Option<String>>("fg")? {
+        sgr.push_str(&color_sgr(&fg, false)?);
+    }
+    if let Some(bg) = style.get::<Option<String>>("bg")? {
+        sgr.push_str(&color_sgr(&bg, true)?);
+    }
+    for (name, code) in [
+        ("bold", "1"),
+        ("dim", "2"),
+        ("italic", "3"),
+        ("underline", "4"),
+        ("reverse", "7"),
+    ] {
+        if style.get::<Option<bool>>(name)?.unwrap_or(false) {
+            sgr.push_str("\x1b[");
+            sgr.push_str(code);
+            sgr.push('m');
+        }
+    }
+
+    if sgr.is_empty() {
+        return Err(mlua::Error::runtime("style table has no attributes"));
+    }
+    Ok(sgr)
+}
+
+fn color_sgr(value: &str, background: bool) -> mlua::Result<String> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("default") {
+        return Ok(if background { "\x1b[49m" } else { "\x1b[39m" }.to_owned());
+    }
+
+    if let Some(hex) = value.strip_prefix('#') {
+        if hex.len() != 6 || !hex.is_ascii() {
+            return Err(mlua::Error::runtime(format!("invalid color: {value}")));
+        }
+        let red = u8::from_str_radix(&hex[0..2], 16)
+            .map_err(|_| mlua::Error::runtime(format!("invalid color: {value}")))?;
+        let green = u8::from_str_radix(&hex[2..4], 16)
+            .map_err(|_| mlua::Error::runtime(format!("invalid color: {value}")))?;
+        let blue = u8::from_str_radix(&hex[4..6], 16)
+            .map_err(|_| mlua::Error::runtime(format!("invalid color: {value}")))?;
+        let layer = if background { 48 } else { 38 };
+        return Ok(format!("\x1b[{layer};2;{red};{green};{blue}m"));
+    }
+
+    let code = match value.to_ascii_lowercase().as_str() {
+        "black" => 0,
+        "red" => 1,
+        "green" => 2,
+        "yellow" => 3,
+        "blue" => 4,
+        "magenta" => 5,
+        "cyan" => 6,
+        "white" => 7,
+        "bright black" | "bright-black" => 8,
+        "bright red" | "bright-red" => 9,
+        "bright green" | "bright-green" => 10,
+        "bright yellow" | "bright-yellow" => 11,
+        "bright blue" | "bright-blue" => 12,
+        "bright magenta" | "bright-magenta" => 13,
+        "bright cyan" | "bright-cyan" => 14,
+        "bright white" | "bright-white" => 15,
+        _ => return Err(mlua::Error::runtime(format!("invalid color: {value}"))),
+    };
+    let base = if background { 40 } else { 30 };
+    let code = if code >= 8 {
+        base + 60 + (code - 8)
+    } else {
+        base + code
+    };
+    Ok(format!("\x1b[{code}m"))
 }
 
 struct TimeoutGuard {
@@ -359,11 +506,24 @@ impl ScriptHost {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
+    /// Run one line through the host and return its actions and mutation.
+    pub(crate) fn on_line(
+        &mut self,
+        text: &str,
+        is_prompt: bool,
+    ) -> (Vec<ScriptAction>, LineMutation) {
+        self.state.borrow_mut().actions.clear();
+        let mutation = self.run_triggers(text, is_prompt);
+        let actions = std::mem::take(&mut self.state.borrow_mut().actions);
+        (actions, mutation)
+    }
+
     /// Run one event through the host and drain its actions.
     pub(crate) fn on_event(&mut self, event: &ScriptEvent) -> Vec<ScriptAction> {
         self.state.borrow_mut().actions.clear();
         match event {
-            ScriptEvent::Line(text) | ScriptEvent::Prompt(text) => self.run_triggers(text),
+            ScriptEvent::Line(text) => return self.on_line(text, false).0,
+            ScriptEvent::Prompt(text) => return self.on_line(text, true).0,
             ScriptEvent::Gmcp { module, payload } => self.on_gmcp(module, payload),
             ScriptEvent::GmcpReady => {
                 self.clear_gmcp();
@@ -396,7 +556,18 @@ impl ScriptHost {
             })
         };
         let (id, script_generation, source, callback, captures) = matched?;
-        self.call_callback(id, script_generation, &source, &callback, &captures, line);
+        let mutation = Rc::new(RefCell::new(LineMutation::default()));
+        self.call_callback(
+            id,
+            script_generation,
+            &source,
+            &callback,
+            &captures,
+            line,
+            &mutation,
+            false,
+            None,
+        );
         Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
 
@@ -422,7 +593,7 @@ impl ScriptHost {
         }
 
         self.run_gmcp_callbacks(module, value, payload);
-        self.run_triggers(module);
+        let _ = self.run_triggers(module, false);
     }
 
     fn decode_gmcp(&self, module: &str, payload: &str) -> Option<Value> {
@@ -641,30 +812,44 @@ impl ScriptHost {
         state.current_script_generation = previous.1;
     }
 
-    fn run_triggers(&mut self, line: &str) {
+    fn run_triggers(&mut self, line: &str, is_prompt: bool) -> LineMutation {
+        let mutation = Rc::new(RefCell::new(LineMutation::default()));
         let trigger_matches = {
             let state = self.state.borrow();
             state
                 .triggers
                 .iter()
                 .filter_map(|rule| {
-                    let captures = rule.matcher.captures(line)?;
+                    let (captures, span) = rule.matcher.captures_and_span(line)?;
                     Some((
                         rule.id,
                         rule.script_generation,
                         rule.source.clone(),
                         rule.callback.clone(),
                         captures,
+                        span,
                     ))
                 })
                 .collect::<Vec<_>>()
         };
 
-        for (id, script_generation, source, callback, captures) in trigger_matches {
-            self.call_callback(id, script_generation, &source, &callback, &captures, line);
+        for (id, script_generation, source, callback, captures, span) in trigger_matches {
+            self.call_callback(
+                id,
+                script_generation,
+                &source,
+                &callback,
+                &captures,
+                line,
+                &mutation,
+                is_prompt,
+                span,
+            );
         }
+        mutation.borrow().clone()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn call_callback(
         &self,
         id: u64,
@@ -673,6 +858,9 @@ impl ScriptHost {
         callback: &Function,
         captures: &[String],
         line: &str,
+        mutation: &Rc<RefCell<LineMutation>>,
+        is_prompt: bool,
+        match_span: Option<Range<usize>>,
     ) {
         let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
         let previous = self.enter_script(script_generation, source);
@@ -689,7 +877,19 @@ impl ScriptHost {
                 tracing::error!(rule = id, source = %source, %error, "set capture");
             }
         }
-        let result = callback.call::<()>((table, line.to_owned()));
+        let out = match self.lua.create_userdata(LineMutationHandle {
+            mutation: Rc::clone(mutation),
+            is_prompt,
+            match_span,
+        }) {
+            Ok(out) => out,
+            Err(error) => {
+                self.leave_script(previous);
+                tracing::error!(rule = id, source = %source, %error, "create line mutation");
+                return;
+            }
+        };
+        let result = callback.call::<()>((table, line.to_owned(), out));
         self.leave_script(previous);
         if let Err(error) = result {
             tracing::error!(

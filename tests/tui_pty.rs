@@ -85,6 +85,53 @@ fn trigger_send_reaches_connection() -> termlens::Result<()> {
 }
 
 #[test]
+fn triggers_mutate_server_output() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mutate.luau");
+    std::fs::write(
+        &path,
+        r#"
+            trigger_literal("echo: visible", function(_, _, out)
+                out:append(" [tag]")
+            end)
+            trigger_literal("echo: hidden", function(_, _, out)
+                out:gag()
+            end)
+            trigger_literal("echo: replace", function(_, _, out)
+                out:replace("replaced")
+            end)
+        "#,
+    )
+    .unwrap();
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+
+    terminal.send_str("visible")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: visible [tag]"))?;
+
+    terminal.send_str("hidden")?;
+    terminal.send(Key::Enter)?;
+    terminal.send_str("stream 1")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("stream 00000"))?;
+    assert!(!terminal.screen().full_text().contains("echo: hidden"));
+
+    terminal.send_str("replace")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("replaced"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn alt_backspace_deletes_a_word() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

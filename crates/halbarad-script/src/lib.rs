@@ -7,6 +7,7 @@
 mod command;
 mod engine;
 mod host;
+mod line;
 mod rule;
 
 pub use engine::ScriptedEngine;
