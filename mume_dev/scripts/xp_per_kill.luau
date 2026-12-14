@@ -13,6 +13,7 @@
 -- Level-ups, achievements, completed tasks, and death also consume the
 -- current XP delta so unrelated XP does not leak onto the next kill. The
 -- checkpoint survives reconnects and resets only when the character changes.
+-- `kills [count]` lists the most recent kills; count defaults to 10.
 
 local SHARE_MOB = "You receive your share of experience."
 local SHARE_PLAYER = "You feel more experienced."
@@ -20,6 +21,8 @@ local LEVEL = "You gain a level!"
 local ACHIEVEMENT = "You achieved something new!"
 local TASK = "With the task complete, you feel more"
 local DIED = "You are dead! Sorry..."
+local MAX_KILLS = 100
+local DEFAULT_KILLS = 10
 
 local current_xp = nil
 local last_xp = nil
@@ -27,6 +30,7 @@ local pending_kill = false
 local lines_since_share = 0
 local prev_line = ""
 local char_name = nil
+local recent_kills = {}
 
 local function reset()
     current_xp = nil
@@ -34,17 +38,31 @@ local function reset()
     pending_kill = false
     lines_since_share = 0
     prev_line = ""
+    recent_kills = {}
 end
 
 local function starts_with(text, prefix)
     return text:sub(1, #prefix) == prefix
 end
 
-local function is_kill(line)
-    return line:find(" is dead! R.I.P.", 1, true) ~= nil
-        or line:find(" disappears into nothing.", 1, true) ~= nil
-        or line:find(" has drawn his last breath! R.I.P.", 1, true) ~= nil
-        or line:find(" has drawn her last breath! R.I.P.", 1, true) ~= nil
+local function kill_name(line)
+    local marker = line:find(" is dead! R.I.P.", 1, true)
+    if marker ~= nil then
+        return line:sub(1, marker - 1)
+    end
+    marker = line:find(" disappears into nothing.", 1, true)
+    if marker ~= nil then
+        return line:sub(1, marker - 1)
+    end
+    marker = line:find(" has drawn his last breath! R.I.P.", 1, true)
+    if marker ~= nil then
+        return line:sub(1, marker - 1)
+    end
+    marker = line:find(" has drawn her last breath! R.I.P.", 1, true)
+    if marker ~= nil then
+        return line:sub(1, marker - 1)
+    end
+    return nil
 end
 
 local function checkpoint()
@@ -68,10 +86,15 @@ local function format_points(points)
     return string.format("%.0f", points / 1000) .. "k"
 end
 
-local function append_xp(out)
+local function append_xp(out, victim)
     local gained = checkpoint()
-    local text = (gained ~= nil and gained > 0) and format_points(gained) or "?"
+    local xp = (gained ~= nil and gained > 0) and gained or nil
+    local text = xp ~= nil and format_points(xp) or "?"
     out:append(" [" .. text .. " xp]")
+    table.insert(recent_kills, 1, { name = victim, xp = xp })
+    if #recent_kills > MAX_KILLS then
+        table.remove(recent_kills)
+    end
 end
 
 local function process_line(line, out)
@@ -89,10 +112,13 @@ local function process_line(line, out)
         lines_since_share = lines_since_share + 1
         if lines_since_share > 5 then
             pending_kill = false
-        elseif is_kill(line) then
-            pending_kill = false
-            append_xp(out)
-            return
+        else
+            local victim = kill_name(line)
+            if victim ~= nil then
+                pending_kill = false
+                append_xp(out, victim)
+                return
+            end
         end
     end
 
@@ -146,6 +172,36 @@ if gmcp and gmcp.on_ready then
     end)
 end
 
+alias_literal("kills", function(matches)
+    if #matches > 1 then
+        echo("usage: kills [count]")
+        return
+    end
+
+    local count = DEFAULT_KILLS
+    if matches[1] ~= nil then
+        local requested = tonumber(matches[1])
+        if requested == nil or requested < 1 or requested % 1 ~= 0 then
+            echo("usage: kills [count]")
+            return
+        end
+        count = requested
+    end
+
+    if #recent_kills == 0 then
+        echo("No kills recorded.")
+        return
+    end
+
+    count = math.min(count, #recent_kills)
+    echo("Recent kills:")
+    for index = 1, count do
+        local entry = recent_kills[index]
+        local xp = entry.xp ~= nil and format_points(entry.xp) or "?"
+        echo(string.format("%2d. %s [%s xp]", index, entry.name, xp))
+    end
+end)
+
 trigger_literal("", function(_, line, out)
     if out:is_prompt() then
         return
@@ -153,4 +209,4 @@ trigger_literal("", function(_, line, out)
     process_line(line, out)
 end)
 
-script_banner("xp per kill")
+script_banner("kills [count]; xp per kill")

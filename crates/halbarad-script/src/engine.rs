@@ -743,7 +743,16 @@ mod tests {
             "A spirit is dead! R.I.P. [100 xp]"
         );
 
+        let actions = engine.apply(EngineEvent::Input("kills 3".to_owned()));
+        assert!(actions.contains(&ShellAction::Print("Recent kills:".to_owned())));
+        assert!(actions.contains(&ShellAction::Print(" 1. A spirit [100 xp]".to_owned())));
+        assert!(actions.contains(&ShellAction::Print(" 2. A spirit [100 xp]".to_owned())));
+        assert!(actions.contains(&ShellAction::Print(" 3. *an Elf* (k) [1.0k xp]".to_owned())));
+
         engine.apply(gmcp("Char.Name {\"name\":\"Other\"}"));
+        let actions = engine.apply(EngineEvent::Input("kills".to_owned()));
+        assert!(actions.contains(&ShellAction::Print("No kills recorded.".to_owned())));
+
         engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
         engine.apply(line(share));
         assert_eq!(

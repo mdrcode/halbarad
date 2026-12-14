@@ -39,7 +39,7 @@ process working directory.
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
 | `combat.luau` | Notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
 | `herbs.luau` | Appends the herb short name to its room description. | `look` at a herb |
-| `xp_per_kill.luau` | Appends the XP gained to the kill line. | Kill a mob |
+| `xp_per_kill.luau` | Appends XP to kill lines and records recent kills. | `kills`, `kills 20` |
 
 GMCP registration is lifecycle-gated: call `gmcp.register` inside
 `gmcp.on_ready`. Calling it at load time is an error. `gmcp.on_ready` runs
