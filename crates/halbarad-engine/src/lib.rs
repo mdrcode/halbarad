@@ -14,7 +14,7 @@ pub mod events;
 pub mod session;
 pub mod traits;
 
-pub use actions::{ShellAction, StatusEvent};
+pub use actions::EngineAction;
 pub use events::EngineEvent;
 pub use session::{EchoMode, SessionEngine};
 pub use traits::MudEngine;

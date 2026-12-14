@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::TelnetOption;
-use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
+use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 use halbarad_script::ScriptedEngine;
 use tempfile::TempDir;
 
@@ -27,9 +27,9 @@ struct NullEngine;
 
 impl MudEngine for NullEngine {
     type Event = EngineEvent;
-    type Action = ShellAction;
+    type Action = EngineAction;
 
-    fn apply(&mut self, _event: EngineEvent) -> Vec<ShellAction> {
+    fn apply(&mut self, _event: EngineEvent) -> Vec<EngineAction> {
         Vec::new()
     }
 }
@@ -42,7 +42,7 @@ fn load(source: &str) -> (ScriptedEngine<NullEngine>, TempDir) {
     let mut engine = ScriptedEngine::new(NullEngine).unwrap();
     let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
     assert!(
-        matches!(actions.as_slice(), [ShellAction::Status(_)]),
+        matches!(actions.as_slice(), [EngineAction::Status(_)]),
         "script failed to load: {actions:?}"
     );
     (engine, dir)

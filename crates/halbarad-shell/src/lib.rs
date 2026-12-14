@@ -1,3 +1,4 @@
+mod actions;
 mod chrome;
 mod config;
 mod keymap;
@@ -12,6 +13,7 @@ mod status;
 mod stream;
 mod submit;
 
+pub use actions::ShellAction;
 pub use config::{InputRow, NotificationConfig, NotificationWhen, ShellBindings, ShellConfig};
 pub use keymap::Keymap;
 pub use notice::{Notice, NoticeLevel};

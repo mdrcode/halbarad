@@ -107,7 +107,7 @@ halbarad session replay --latest --ansi
   - `json` emits JSONL, one object per event.
 - `simulate` runs the current `SessionEngine` over recorded server events.
   - `state` prints a state snapshot per event and a final state.
-  - `actions` prints `ShellAction`s per event.
+  - `actions` prints `EngineAction`s per event.
   - `json` emits JSONL with actions and structured state.
   - It does not simulate user input, local commands, or ticks.
 - `--client` includes client-origin events in replay; server events are the

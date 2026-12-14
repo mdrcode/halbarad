@@ -7,8 +7,7 @@ use std::error::Error;
 
 use halbarad_renderer::DockView;
 
-use halbarad_engine::ShellAction;
-
+use crate::actions::ShellAction;
 use crate::notice::{Notice, NoticeQueue};
 use crate::prompt_echo::PromptEchoPolicy;
 
@@ -28,7 +27,6 @@ pub(super) struct ShellState {
     pub(super) input: InputState,
     pub(super) display: DisplayState,
     pub(super) pending_input: Vec<String>,
-    pub(super) pending_gmcp: Vec<String>,
     pending_prompt: Option<LivePrompt>,
     notification: NotificationState,
     notices: NoticeQueue,
@@ -47,7 +45,6 @@ impl ShellState {
             input: InputState::new(),
             display: DisplayState::new(endpoint, &config, preserve_screen)?,
             pending_input: Vec::new(),
-            pending_gmcp: Vec::new(),
             pending_prompt: None,
             notification: NotificationState::default(),
             notices: NoticeQueue::new(),
@@ -58,7 +55,7 @@ impl ShellState {
         Ok(state)
     }
 
-    pub(super) fn apply(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
+    pub(super) fn apply(&mut self, action: ShellAction) -> Result<(), Box<dyn Error>> {
         tracing::trace!(?action, "shell action");
         match action {
             ShellAction::Print(text) => self.push_text(&text)?,
@@ -78,7 +75,7 @@ impl ShellState {
             }
             ShellAction::Secret(enabled) => {
                 if self.input.secret == enabled {
-                    return Ok(true);
+                    return Ok(());
                 }
                 self.input.secret = enabled;
                 self.input.completion = None;
@@ -109,8 +106,6 @@ impl ShellState {
                     self.push_history_lines(remaining)?;
                 }
             }
-            // GMCP is exposed to Lua; the shell only renders bindings.
-            ShellAction::MudName(_) => {}
             ShellAction::Status(status) => self.display.status = format_status(status),
             ShellAction::Notify { title, body } => {
                 match self
@@ -128,12 +123,8 @@ impl ShellState {
                     }
                 }
             }
-            ShellAction::SendGmcp(message) => self.pending_gmcp.push(message),
-            ShellAction::SubmitInput(text) => self.pending_input.push(text),
-            ShellAction::SubmitSecret => {}
-            ShellAction::Quit => return Ok(false),
         }
-        Ok(true)
+        Ok(())
     }
 
     pub(super) fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
@@ -371,10 +362,11 @@ impl ShellState {
         self.input.prompt.restore(prompt);
     }
 
-    pub(super) fn finish_submit(&mut self) {
+    pub(super) fn finish_submit(&mut self, input_submitted: bool) {
         let prompt = self.pending_prompt.take();
         // Local-only input never reached the server, so its prompt is still live.
-        if !self.has_pending_input()
+        if !input_submitted
+            && !self.has_pending_input()
             && let Some(prompt) = prompt
         {
             self.restore_prompt(prompt);
@@ -390,10 +382,6 @@ impl ShellState {
             self.push_text(&prompt.text)?;
         }
         Ok(())
-    }
-
-    pub(super) fn take_gmcp(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.pending_gmcp)
     }
 
     pub(super) fn refresh_title(&mut self) -> Result<(), Box<dyn Error>> {

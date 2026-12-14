@@ -156,7 +156,7 @@ mod tests {
         assert!(matches!(input, ShellInput::Submit(_)));
         assert_eq!(state.input.prompt.text(), None);
 
-        state.finish_submit();
+        state.finish_submit(false);
         assert_eq!(state.input.prompt.text(), Some("HP: 100>"));
         assert!(!state.has_pending_input());
     }
@@ -168,8 +168,7 @@ mod tests {
 
         let input = submit(&mut state).unwrap();
         assert!(matches!(input, ShellInput::Submit(_)));
-        state.queue_input("look".to_owned());
-        state.finish_submit();
+        state.finish_submit(true);
         assert_eq!(state.input.prompt.text(), None);
     }
 }

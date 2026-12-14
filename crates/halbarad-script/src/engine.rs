@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent, ScriptHost};
 use halbarad_command::{Command, CommandOwner};
-use halbarad_connection::ConnectionEvent;
-use halbarad_engine::{EngineEvent, MudEngine, ShellAction, StatusEvent};
+use halbarad_connection::{ConnectionEvent, StatusEvent};
+use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
 pub struct ScriptedEngine<E> {
@@ -15,7 +15,7 @@ pub struct ScriptedEngine<E> {
 
 impl<E> ScriptedEngine<E> {
     /// Load a config-provided script if it is not already loaded.
-    pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<ShellAction>, String> {
+    pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<EngineAction>, String> {
         let path = path.as_ref();
         match self.host.load_if_needed(path) {
             Ok(true) => {
@@ -39,7 +39,7 @@ impl<E> ScriptedEngine<E> {
     }
 
     /// Reload a loaded config-provided script.
-    pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<ShellAction>, String> {
+    pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<EngineAction>, String> {
         let path = path.as_ref();
         match self.host.reload(path) {
             Ok(banner) => {
@@ -107,10 +107,10 @@ impl<E> ScriptedEngine<E> {
 
 impl<E> MudEngine for ScriptedEngine<E>
 where
-    E: MudEngine<Event = EngineEvent, Action = ShellAction>,
+    E: MudEngine<Event = EngineEvent, Action = EngineAction>,
 {
     type Event = EngineEvent;
-    type Action = ShellAction;
+    type Action = EngineAction;
 
     fn shell_vars(&self, names: &[String]) -> std::collections::BTreeMap<String, String> {
         self.host.shell_vars(names)
@@ -163,18 +163,18 @@ where
     }
 }
 
-fn apply_print_mutation(actions: &mut Vec<ShellAction>, mutated: LineOutcome) {
+fn apply_print_mutation(actions: &mut Vec<EngineAction>, mutated: LineOutcome) {
     if mutated == LineOutcome::Unchanged {
         return;
     }
     let Some(index) = actions
         .iter()
-        .position(|action| matches!(action, ShellAction::Print(_)))
+        .position(|action| matches!(action, EngineAction::Print(_)))
     else {
         return;
     };
     match mutated {
-        LineOutcome::Replace(text) => actions[index] = ShellAction::Print(text),
+        LineOutcome::Replace(text) => actions[index] = EngineAction::Print(text),
         LineOutcome::Gag => {
             actions.remove(index);
         }
@@ -182,19 +182,19 @@ fn apply_print_mutation(actions: &mut Vec<ShellAction>, mutated: LineOutcome) {
     }
 }
 
-fn apply_server_line_mutation(actions: &mut Vec<ShellAction>, mutated: LineOutcome) {
+fn apply_server_line_mutation(actions: &mut Vec<EngineAction>, mutated: LineOutcome) {
     if mutated == LineOutcome::Unchanged {
         return;
     }
     let Some(index) = actions
         .iter()
-        .position(|action| matches!(action, ShellAction::ServerLine(_)))
+        .position(|action| matches!(action, EngineAction::ServerLine(_)))
     else {
         return;
     };
     match mutated {
         LineOutcome::Replace(text) => {
-            if let ShellAction::ServerLine(line) = &mut actions[index] {
+            if let EngineAction::ServerLine(line) = &mut actions[index] {
                 line.text = text;
             }
         }
@@ -206,7 +206,7 @@ fn apply_server_line_mutation(actions: &mut Vec<ShellAction>, mutated: LineOutco
 }
 
 impl<E> ScriptedEngine<E> {
-    fn script_command(&mut self, line: &str) -> Option<Vec<ShellAction>> {
+    fn script_command(&mut self, line: &str) -> Option<Vec<EngineAction>> {
         let (command, path) = Command::parse_for(CommandOwner::Script, line)?;
         Some(match command {
             Command::Load => self.load_command(path),
@@ -216,7 +216,7 @@ impl<E> ScriptedEngine<E> {
                 if path.is_empty() {
                     self.scripts_command()
                 } else {
-                    vec![ShellAction::Status(StatusEvent::Text(
+                    vec![EngineAction::Status(StatusEvent::Text(
                         Command::Scripts.usage(),
                     ))]
                 }
@@ -225,9 +225,9 @@ impl<E> ScriptedEngine<E> {
         })
     }
 
-    fn load_command(&mut self, path: &str) -> Vec<ShellAction> {
+    fn load_command(&mut self, path: &str) -> Vec<EngineAction> {
         if path.is_empty() {
-            return vec![ShellAction::Status(StatusEvent::Text(
+            return vec![EngineAction::Status(StatusEvent::Text(
                 Command::Load.usage(),
             ))];
         }
@@ -239,16 +239,16 @@ impl<E> ScriptedEngine<E> {
             }
             Err(error) => {
                 tracing::error!(path = %path, %error, "script load failed");
-                vec![ShellAction::Status(StatusEvent::Text(format!(
+                vec![EngineAction::Status(StatusEvent::Text(format!(
                     "load failed: {error:#}"
                 )))]
             }
         }
     }
 
-    fn reload_command(&mut self, path: &str) -> Vec<ShellAction> {
+    fn reload_command(&mut self, path: &str) -> Vec<EngineAction> {
         if path.is_empty() {
-            return vec![ShellAction::Status(StatusEvent::Text(
+            return vec![EngineAction::Status(StatusEvent::Text(
                 Command::Reload.usage(),
             ))];
         }
@@ -260,16 +260,16 @@ impl<E> ScriptedEngine<E> {
             }
             Err(error) => {
                 tracing::error!(path = %path, %error, "script reload failed");
-                vec![ShellAction::Status(StatusEvent::Text(format!(
+                vec![EngineAction::Status(StatusEvent::Text(format!(
                     "reload failed: {error:#}"
                 )))]
             }
         }
     }
 
-    fn unload_command(&mut self, path: &str) -> Vec<ShellAction> {
+    fn unload_command(&mut self, path: &str) -> Vec<EngineAction> {
         if path.is_empty() {
-            return vec![ShellAction::Status(StatusEvent::Text(
+            return vec![EngineAction::Status(StatusEvent::Text(
                 Command::Unload.usage(),
             ))];
         }
@@ -277,22 +277,22 @@ impl<E> ScriptedEngine<E> {
             Ok(()) => vec![lifecycle_notice("Unloaded", path, None)],
             Err(error) => {
                 tracing::error!(path = %path, %error, "script unload failed");
-                vec![ShellAction::Status(StatusEvent::Text(format!(
+                vec![EngineAction::Status(StatusEvent::Text(format!(
                     "unload failed: {error:#}"
                 )))]
             }
         }
     }
 
-    fn scripts_command(&self) -> Vec<ShellAction> {
+    fn scripts_command(&self) -> Vec<EngineAction> {
         let scripts = self.host.scripts();
         if scripts.is_empty() {
-            return vec![ShellAction::Print("no scripts loaded".to_owned())];
+            return vec![EngineAction::Print("no scripts loaded".to_owned())];
         }
         scripts
             .into_iter()
             .map(|script| {
-                ShellAction::Print(format!(
+                EngineAction::Print(format!(
                     "{}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
                     script.path.display(),
                     script.triggers,
@@ -305,7 +305,7 @@ impl<E> ScriptedEngine<E> {
             .collect()
     }
 
-    fn take_script_actions(&mut self) -> Vec<ShellAction> {
+    fn take_script_actions(&mut self) -> Vec<EngineAction> {
         self.host
             .take_actions()
             .into_iter()
@@ -327,22 +327,22 @@ impl<E> ScriptedEngine<E> {
     }
 }
 
-fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> ShellAction {
+fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineAction {
     let mut text = format!("{verb}: {path}");
     if let Some(banner) = banner.filter(|banner| !banner.is_empty()) {
         text.push_str(" [");
         text.push_str(banner);
         text.push(']');
     }
-    ShellAction::Print(text)
+    EngineAction::Print(text)
 }
 
-fn map_action(action: ScriptAction) -> ShellAction {
+fn map_action(action: ScriptAction) -> EngineAction {
     match action {
-        ScriptAction::Print(text) => ShellAction::Print(text),
-        ScriptAction::SendInput(text) => ShellAction::SubmitInput(text),
-        ScriptAction::SendGmcp(text) => ShellAction::SendGmcp(text),
-        ScriptAction::Notify { title, body } => ShellAction::Notify { title, body },
+        ScriptAction::Print(text) => EngineAction::Print(text),
+        ScriptAction::SendInput(text) => EngineAction::SubmitInput(text),
+        ScriptAction::SendGmcp(text) => EngineAction::SendGmcp(text),
+        ScriptAction::Notify { title, body } => EngineAction::Notify { title, body },
     }
 }
 
@@ -590,10 +590,10 @@ mod tests {
             payload: br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#.to_vec(),
         });
         let actions = engine.apply(list.clone());
-        assert!(actions.contains(&ShellAction::SendGmcp(
+        assert!(actions.contains(&EngineAction::SendGmcp(
             "Comm.Channel.Enable \"tells\"".to_owned()
         )));
-        assert!(actions.contains(&ShellAction::SendGmcp(
+        assert!(actions.contains(&EngineAction::SendGmcp(
             "Comm.Channel.Enable \"songs\"".to_owned()
         )));
         assert!(engine.apply(list).is_empty());
@@ -610,13 +610,13 @@ mod tests {
         let names = ["mume_target_status".to_owned()];
         assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
         let actions = engine.apply(EngineEvent::Input("t goblin".to_owned()));
-        assert!(actions.contains(&ShellAction::Print("🎯 Target set: goblin".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("🎯 Target set: goblin".to_owned())));
         assert_eq!(
             engine.shell_vars(&names)["mume_target_status"],
             "target: goblin"
         );
         let actions = engine.apply(EngineEvent::Input("t0".to_owned()));
-        assert!(actions.contains(&ShellAction::Print("🎯 Target cleared.".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("🎯 Target cleared.".to_owned())));
         assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
     }
 
@@ -633,7 +633,7 @@ mod tests {
             },
         )));
         assert!(
-            actions.contains(&ShellAction::ServerLine(halbarad_connection::ServerLine {
+            actions.contains(&EngineAction::ServerLine(halbarad_connection::ServerLine {
                 text: format!("{line} [athelas]"),
                 generation: 1,
             }))
@@ -647,7 +647,7 @@ mod tests {
             },
         )));
         assert!(
-            actions.contains(&ShellAction::ServerLine(halbarad_connection::ServerLine {
+            actions.contains(&EngineAction::ServerLine(halbarad_connection::ServerLine {
                 text: format!("{line} [hithlain]"),
                 generation: 1,
             }))
@@ -679,7 +679,7 @@ mod tests {
             actions
                 .into_iter()
                 .find_map(|action| match action {
-                    ShellAction::ServerLine(line) => Some(line.text),
+                    EngineAction::ServerLine(line) => Some(line.text),
                     _ => None,
                 })
                 .unwrap_or_default()
@@ -774,11 +774,13 @@ mod tests {
             .reload_script(script_path("xp_per_kill.luau"))
             .unwrap();
         let actions = engine.apply(EngineEvent::Input("kills 3".to_owned()));
-        assert!(actions.contains(&ShellAction::Print("Recent kills:".to_owned())));
-        assert!(actions.contains(&ShellAction::Print(" 1. A spirit [100 xp]".to_owned())));
-        assert!(actions.contains(&ShellAction::Print(" 2. A spirit [100 xp]".to_owned())));
-        assert!(actions.contains(&ShellAction::Print(" 3. *an Elf* (k) [1.0k xp]".to_owned())));
-        assert!(actions.contains(&ShellAction::Print(String::new())));
+        assert!(actions.contains(&EngineAction::Print("Recent kills:".to_owned())));
+        assert!(actions.contains(&EngineAction::Print(" 1. A spirit [100 xp]".to_owned())));
+        assert!(actions.contains(&EngineAction::Print(" 2. A spirit [100 xp]".to_owned())));
+        assert!(actions.contains(&EngineAction::Print(
+            " 3. *an Elf* (k) [1.0k xp]".to_owned()
+        )));
+        assert!(actions.contains(&EngineAction::Print(String::new())));
 
         engine.apply(gmcp("Char.Vitals {\"xp\":6400}"));
         engine.apply(line(share));
@@ -789,8 +791,8 @@ mod tests {
 
         engine.apply(gmcp("Char.Name {\"name\":\"Other\"}"));
         let actions = engine.apply(EngineEvent::Input("kills".to_owned()));
-        assert!(actions.contains(&ShellAction::Print("No kills recorded.".to_owned())));
-        assert!(actions.contains(&ShellAction::Print(String::new())));
+        assert!(actions.contains(&EngineAction::Print("No kills recorded.".to_owned())));
+        assert!(actions.contains(&EngineAction::Print(String::new())));
 
         engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
         engine.apply(line(share));
@@ -821,9 +823,9 @@ mod tests {
             "hello".to_owned(),
         )));
 
-        assert!(actions.contains(&ShellAction::Print("script".to_owned())));
-        assert!(actions.contains(&ShellAction::SubmitInput("look".to_owned())));
-        assert!(actions.contains(&ShellAction::Notify {
+        assert!(actions.contains(&EngineAction::Print("script".to_owned())));
+        assert!(actions.contains(&EngineAction::SubmitInput("look".to_owned())));
+        assert!(actions.contains(&EngineAction::Notify {
             title: Some("title".to_owned()),
             body: "body".to_owned(),
         }));
@@ -843,13 +845,13 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Print(text)] if text.starts_with("Loaded: ")
+            [EngineAction::Print(text)] if text.starts_with("Loaded: ")
         ));
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
         )));
-        assert!(actions.contains(&ShellAction::Print("loaded".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("loaded".to_owned())));
     }
 
     #[test]
@@ -873,23 +875,23 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Print(text)] if text.starts_with("Reloaded: ")
+            [EngineAction::Print(text)] if text.starts_with("Reloaded: ")
         ));
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
         )));
-        assert!(actions.contains(&ShellAction::Print("new".to_owned())));
-        assert!(!actions.contains(&ShellAction::Print("old".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("new".to_owned())));
+        assert!(!actions.contains(&EngineAction::Print("old".to_owned())));
 
         let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Print(text)] if text.starts_with("Unloaded: ")
+            [EngineAction::Print(text)] if text.starts_with("Unloaded: ")
         ));
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
         )));
-        assert!(!actions.contains(&ShellAction::Print("new".to_owned())));
+        assert!(!actions.contains(&EngineAction::Print("new".to_owned())));
     }
 
     #[test]
@@ -906,7 +908,7 @@ mod tests {
         let actions = engine.load_script(&path).unwrap();
         assert_eq!(
             actions,
-            [ShellAction::Print(format!(
+            [EngineAction::Print(format!(
                 "Loaded: {} [second]",
                 path.display()
             ))]
@@ -916,7 +918,7 @@ mod tests {
         let actions = engine.reload_script(&path).unwrap();
         assert_eq!(
             actions,
-            [ShellAction::Print(format!(
+            [EngineAction::Print(format!(
                 "Reloaded: {} [third]",
                 path.display()
             ))]
@@ -926,7 +928,7 @@ mod tests {
         let actions = engine.reload_script(&path).unwrap();
         assert_eq!(
             actions,
-            [ShellAction::Print(format!("Reloaded: {}", path.display()))]
+            [EngineAction::Print(format!("Reloaded: {}", path.display()))]
         );
     }
 
@@ -940,7 +942,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Status(StatusEvent::Text(text))]
+            [EngineAction::Status(StatusEvent::Text(text))]
                 if text.starts_with("load failed:") && text.contains("single line")
         ));
     }
@@ -962,7 +964,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input("/scripts".to_owned()));
         assert_eq!(
             actions,
-            [ShellAction::Print("no scripts loaded".to_owned())]
+            [EngineAction::Print("no scripts loaded".to_owned())]
         );
 
         engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
@@ -970,7 +972,7 @@ mod tests {
         let listing = actions
             .iter()
             .filter_map(|action| match action {
-                ShellAction::Print(text) => Some(text.as_str()),
+                EngineAction::Print(text) => Some(text.as_str()),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -990,12 +992,12 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("reload failed:")
+            [EngineAction::Status(StatusEvent::Text(text))] if text.starts_with("reload failed:")
         ));
         let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("unload failed:")
+            [EngineAction::Status(StatusEvent::Text(text))] if text.starts_with("unload failed:")
         ));
     }
 
@@ -1020,20 +1022,20 @@ mod tests {
         assert!(
             engine
                 .apply(line())
-                .contains(&ShellAction::Print("1".to_owned()))
+                .contains(&EngineAction::Print("1".to_owned()))
         );
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
         assert!(
             engine
                 .apply(line())
-                .contains(&ShellAction::Print("2".to_owned()))
+                .contains(&EngineAction::Print("2".to_owned()))
         );
 
         let mut fresh = ScriptedEngine::new(SessionEngine::new()).unwrap();
         let actions = fresh.apply(line());
-        assert!(!actions.contains(&ShellAction::Print("1".to_owned())));
-        assert!(!actions.contains(&ShellAction::Print("2".to_owned())));
+        assert!(!actions.contains(&EngineAction::Print("1".to_owned())));
+        assert!(!actions.contains(&EngineAction::Print("2".to_owned())));
     }
 
     #[test]
@@ -1064,7 +1066,7 @@ mod tests {
         assert!(
             !actions
                 .iter()
-                .any(|action| matches!(action, ShellAction::Print(text) if text == "leak"))
+                .any(|action| matches!(action, EngineAction::Print(text) if text == "leak"))
         );
     }
 
@@ -1080,12 +1082,12 @@ mod tests {
 
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
-        assert!(!actions.contains(&ShellAction::SendGmcp(
+        assert!(!actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Add [\"Room 1\"]".to_owned()
         )));
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
-        assert!(actions.contains(&ShellAction::SendGmcp(
+        assert!(actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Add [\"Room 1\"]".to_owned()
         )));
     }
@@ -1108,7 +1110,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", bad.display())));
         assert!(matches!(
             actions.as_slice(),
-            [ShellAction::Status(StatusEvent::Text(text))] if text.starts_with("load failed:")
+            [EngineAction::Status(StatusEvent::Text(text))] if text.starts_with("load failed:")
         ));
 
         assert!(
@@ -1116,7 +1118,7 @@ mod tests {
                 .apply(EngineEvent::Connection(ConnectionEvent::Line(
                     "good".to_owned()
                 )))
-                .contains(&ShellAction::Print("ok".to_owned()))
+                .contains(&EngineAction::Print("ok".to_owned()))
         );
     }
 
@@ -1132,7 +1134,7 @@ mod tests {
             .unwrap();
 
         let actions = engine.apply(EngineEvent::Input("look".to_owned()));
-        assert_eq!(actions, [ShellAction::Print("alias".to_owned())]);
+        assert_eq!(actions, [EngineAction::Print("alias".to_owned())]);
     }
 
     #[test]
@@ -1152,8 +1154,8 @@ mod tests {
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "go".to_owned(),
         )));
-        assert!(actions.contains(&ShellAction::SubmitInput("look".to_owned())));
-        assert!(!actions.contains(&ShellAction::Print("alias".to_owned())));
+        assert!(actions.contains(&EngineAction::SubmitInput("look".to_owned())));
+        assert!(!actions.contains(&EngineAction::Print("alias".to_owned())));
     }
 
     #[test]
@@ -1165,7 +1167,7 @@ mod tests {
             .unwrap();
 
         let actions = engine.apply(EngineEvent::Tick(10));
-        assert!(actions.contains(&ShellAction::Print("timer".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("timer".to_owned())));
     }
 
     #[test]
@@ -1182,7 +1184,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "gmcp".to_owned(),
         )));
-        assert!(actions.contains(&ShellAction::SendGmcp("Char.Vitals {}".to_owned())));
+        assert!(actions.contains(&EngineAction::SendGmcp("Char.Vitals {}".to_owned())));
     }
 
     #[test]
@@ -1197,7 +1199,7 @@ mod tests {
             .unwrap();
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
-        assert!(actions.contains(&ShellAction::Print("ready".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("ready".to_owned())));
     }
 
     #[test]
@@ -1215,7 +1217,7 @@ mod tests {
             option: halbarad_connection::telnet::TelnetOption::Gmcp,
             payload: b"Char.Vitals {\"hp\":10}".to_vec(),
         }));
-        assert!(actions.contains(&ShellAction::Print("10".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("10".to_owned())));
     }
 
     #[test]
@@ -1235,7 +1237,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "go".to_owned(),
         )));
-        assert!(actions.contains(&ShellAction::Print("kept".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("kept".to_owned())));
     }
 
     #[test]
@@ -1257,14 +1259,14 @@ mod tests {
         let actions = engine.apply(gmcp(
             "Char.Vitals {\"position\":\"fighting\",\"opponent\":\"orc\"}",
         ));
-        assert!(actions.contains(&ShellAction::Notify {
+        assert!(actions.contains(&EngineAction::Notify {
             title: Some("Combat".to_owned()),
             body: "Combat started: orc".to_owned(),
         }));
         assert!(
             !actions
                 .iter()
-                .any(|action| matches!(action, ShellAction::Print(_)))
+                .any(|action| matches!(action, EngineAction::Print(_)))
         );
 
         let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"fighting\"}"));
@@ -1276,14 +1278,14 @@ mod tests {
         let actions = engine.apply(gmcp(
             "Char.Vitals {\"position\":\"fighting\",\"opponent\":\"warg\"}",
         ));
-        assert!(actions.contains(&ShellAction::Notify {
+        assert!(actions.contains(&EngineAction::Notify {
             title: Some("Combat".to_owned()),
             body: "Combat started: warg".to_owned(),
         }));
         assert!(
             !actions
                 .iter()
-                .any(|action| matches!(action, ShellAction::Print(_)))
+                .any(|action| matches!(action, EngineAction::Print(_)))
         );
     }
 
@@ -1307,7 +1309,7 @@ mod tests {
             payload: b"Char.Vitals {\"hp\":10}".to_vec(),
         }));
 
-        assert!(actions.contains(&ShellAction::Print("gmcp".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("gmcp".to_owned())));
     }
 
     #[test]
@@ -1324,8 +1326,8 @@ mod tests {
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
         )));
-        assert!(actions.contains(&ShellAction::Print("goodbye".to_owned())));
-        assert!(!actions.contains(&ShellAction::Print("hello".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("goodbye".to_owned())));
+        assert!(!actions.contains(&EngineAction::Print("hello".to_owned())));
     }
 
     #[test]
@@ -1345,7 +1347,7 @@ mod tests {
         assert!(
             !actions
                 .iter()
-                .any(|action| matches!(action, ShellAction::Print(_)))
+                .any(|action| matches!(action, EngineAction::Print(_)))
         );
     }
 
@@ -1368,7 +1370,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
         )));
-        assert!(actions.contains(&ShellAction::Print(
+        assert!(actions.contains(&EngineAction::Print(
             "\x1b[38;2;255;0;0mhello!\x1b[0m".to_owned()
         )));
     }
@@ -1387,7 +1389,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "one two".to_owned(),
         )));
-        assert!(actions.contains(&ShellAction::Print("one \x1b[1mtwo\x1b[0m".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("one \x1b[1mtwo\x1b[0m".to_owned())));
     }
 
     #[test]
@@ -1413,10 +1415,10 @@ mod tests {
                 generation: 1,
             },
         )));
-        assert!(actions.contains(&ShellAction::Print("prompt mutation rejected".to_owned())));
+        assert!(actions.contains(&EngineAction::Print("prompt mutation rejected".to_owned())));
         assert!(actions.iter().any(|action| matches!(
             action,
-            ShellAction::ServerPrompt(prompt) if prompt.text == "prompt"
+            EngineAction::ServerPrompt(prompt) if prompt.text == "prompt"
         )));
     }
 }

@@ -5,8 +5,9 @@ use std::io::{self, Write};
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::StreamExt;
 use halbarad_connection::TerminalSize;
-use halbarad_engine::ShellAction;
 use halbarad_renderer::TerminalGuard;
+
+use super::actions::ShellAction;
 
 use super::config::ShellConfig;
 use super::keymap::KeyContext;
@@ -49,7 +50,7 @@ impl TerminalShell {
         self.inputs.next().await
     }
 
-    pub fn apply_action(&mut self, action: ShellAction) -> Result<bool, Box<dyn Error>> {
+    pub fn apply_action(&mut self, action: ShellAction) -> Result<(), Box<dyn Error>> {
         self.state.apply(action)
     }
 
@@ -92,10 +93,6 @@ impl TerminalShell {
 
     pub fn take_input(&mut self) -> Vec<String> {
         self.state.take_input()
-    }
-
-    pub fn take_gmcp(&mut self) -> Vec<String> {
-        self.state.take_gmcp()
     }
 
     pub fn handle_input(&mut self, event: Event) -> Result<ShellInput, Box<dyn Error>> {
@@ -155,8 +152,8 @@ impl TerminalShell {
         Ok(ShellInput::None)
     }
 
-    pub fn finish_submit(&mut self) {
-        self.state.finish_submit();
+    pub fn finish_submit(&mut self, input_submitted: bool) {
+        self.state.finish_submit(input_submitted);
     }
 
     pub fn finish(&mut self) -> Result<(), Box<dyn Error>> {

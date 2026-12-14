@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::path::PathBuf;
 
-use halbarad::{MudConnection, Notice, ScriptedEngine, ShellAction, StatusEvent};
+use halbarad::{EngineAction, MudConnection, Notice, ScriptedEngine, StatusEvent};
 
 use super::AppEngine;
 use super::connection::AppConnection;
@@ -24,23 +24,24 @@ pub(super) fn load_config_scripts(
             Ok(actions) => {
                 for action in actions {
                     match action {
-                        ShellAction::SendGmcp(message) => {
+                        EngineAction::SendGmcp(message) => {
                             if let Err(error) = runtime.block_on(connection.send_gmcp(&message)) {
                                 notices
                                     .push(Notice::warning(format!("script gmcp failed: {error}")));
                             }
                         }
-                        ShellAction::Print(text) | ShellAction::Status(StatusEvent::Text(text)) => {
+                        EngineAction::Print(text)
+                        | EngineAction::Status(StatusEvent::Text(text)) => {
                             notices.push(Notice::info(text));
                         }
-                        ShellAction::SubmitInput(text) => {
+                        EngineAction::SubmitInput(text) => {
                             tracing::warn!(%text, "config script send ignored during load");
                             notices.push(Notice::warning(format!(
                                 "script send ignored during config load: {text}"
                             )));
                         }
                         // Startup notifications are intentionally dropped; `notify` is runtime-only.
-                        ShellAction::Notify { .. } => {}
+                        EngineAction::Notify { .. } => {}
                         _ => {}
                     }
                 }

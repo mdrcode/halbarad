@@ -1,27 +1,12 @@
-use halbarad_connection::{ServerLine, ServerPrompt};
+use halbarad_connection::{ServerLine, ServerPrompt, StatusEvent};
 
-/// Typed engine status. The shell owns the user-facing wording.
+/// Actions the engine produces.
+///
+/// The app translates these into shell presentation effects, outbound
+/// transport operations, or lifecycle outcomes. The shell does not depend on
+/// this vocabulary.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StatusEvent {
-    ServerClosing,
-    EchoMasked,
-    EchoCharacter,
-    EchoClient,
-    Gmcp(String),
-    Msdp { variables: usize },
-    MsdpMalformed,
-    Mssp { variables: usize },
-    MsspMalformed,
-    Telnet { option: String, bytes: usize },
-    Charset(String),
-    PasswordInput,
-    Transport(String),
-    Text(String),
-}
-
-/// Actions the shell understands from an engine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ShellAction {
+pub enum EngineAction {
     Print(String),
     ServerPrompt(ServerPrompt),
     ServerLine(ServerLine),
@@ -35,7 +20,7 @@ pub enum ShellAction {
     EndStream,
     /// Send the supplied normal input line.
     SubmitInput(String),
-    /// Send the shell's current secret input.
+    /// Send the current secret input.
     SubmitSecret,
     /// Send a GMCP package message.
     SendGmcp(String),
@@ -44,8 +29,6 @@ pub enum ShellAction {
         title: Option<String>,
         body: String,
     },
-    /// The MUD's own name from MSSP `NAME`.
-    MudName(String),
     Status(StatusEvent),
     Quit,
 }

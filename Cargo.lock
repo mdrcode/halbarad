@@ -896,7 +896,6 @@ dependencies = [
  "crossterm",
  "futures-util",
  "halbarad-connection",
- "halbarad-engine",
  "halbarad-input",
  "halbarad-renderer",
  "tokio",

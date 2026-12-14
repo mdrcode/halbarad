@@ -1,6 +1,8 @@
 //! Readiness, echo, secret-input, and character-mode policy.
 
-use crate::actions::{ShellAction, StatusEvent};
+use halbarad_connection::StatusEvent;
+
+use crate::actions::EngineAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EchoMode {
@@ -42,58 +44,58 @@ impl PromptPolicy {
         }
     }
 
-    pub(super) fn prompt(&mut self, text: &str) -> Vec<ShellAction> {
+    pub(super) fn prompt(&mut self, text: &str) -> Vec<EngineAction> {
         let mut actions = Vec::new();
         if is_secret_prompt(text) {
             if !self.secret {
                 self.secret = true;
                 self.secret_from_prompt = true;
-                actions.push(ShellAction::Secret(true));
+                actions.push(EngineAction::Secret(true));
             }
             if self.character_mode {
                 self.character_mode = false;
-                actions.push(ShellAction::CharacterMode(false));
+                actions.push(EngineAction::CharacterMode(false));
             }
         } else if self.secret {
             self.secret = false;
             self.secret_from_prompt = false;
-            actions.push(ShellAction::Secret(false));
+            actions.push(EngineAction::Secret(false));
         }
         actions
     }
 
-    pub(super) fn ready_event(&mut self) -> Vec<ShellAction> {
+    pub(super) fn ready_event(&mut self) -> Vec<EngineAction> {
         self.ready = true;
-        vec![ShellAction::Readiness(true)]
+        vec![EngineAction::Readiness(true)]
     }
 
-    pub(super) fn echo_event(&mut self, enabled: bool, sga: bool) -> Vec<ShellAction> {
+    pub(super) fn echo_event(&mut self, enabled: bool, sga: bool) -> Vec<EngineAction> {
         self.echo = Some(EchoMode { enabled, sga });
         if enabled && !sga {
             self.secret = true;
             self.secret_from_prompt = false;
             self.character_mode = false;
             vec![
-                ShellAction::Secret(true),
-                ShellAction::CharacterMode(false),
-                ShellAction::Status(StatusEvent::EchoMasked),
+                EngineAction::Secret(true),
+                EngineAction::CharacterMode(false),
+                EngineAction::Status(StatusEvent::EchoMasked),
             ]
         } else if enabled {
             if self.secret && self.secret_from_prompt {
                 self.character_mode = false;
                 vec![
-                    ShellAction::Secret(true),
-                    ShellAction::CharacterMode(false),
-                    ShellAction::Status(StatusEvent::EchoMasked),
+                    EngineAction::Secret(true),
+                    EngineAction::CharacterMode(false),
+                    EngineAction::Status(StatusEvent::EchoMasked),
                 ]
             } else {
                 self.secret = false;
                 self.secret_from_prompt = false;
                 self.character_mode = true;
                 vec![
-                    ShellAction::Secret(false),
-                    ShellAction::CharacterMode(true),
-                    ShellAction::Status(StatusEvent::EchoCharacter),
+                    EngineAction::Secret(false),
+                    EngineAction::CharacterMode(true),
+                    EngineAction::Status(StatusEvent::EchoCharacter),
                 ]
             }
         } else {
@@ -101,34 +103,34 @@ impl PromptPolicy {
             self.secret_from_prompt = false;
             self.character_mode = false;
             vec![
-                ShellAction::Secret(false),
-                ShellAction::CharacterMode(false),
-                ShellAction::Status(StatusEvent::EchoClient),
+                EngineAction::Secret(false),
+                EngineAction::CharacterMode(false),
+                EngineAction::Status(StatusEvent::EchoClient),
             ]
         }
     }
 
-    pub(super) fn secret_input(&mut self) -> Vec<ShellAction> {
+    pub(super) fn secret_input(&mut self) -> Vec<EngineAction> {
         self.secret = false;
         self.secret_from_prompt = false;
         self.ready = false;
-        vec![ShellAction::Readiness(false), ShellAction::SubmitSecret]
+        vec![EngineAction::Readiness(false), EngineAction::SubmitSecret]
     }
 
-    pub(super) fn password_input(&mut self) -> Vec<ShellAction> {
-        let mut actions = vec![ShellAction::ClearPrompt];
+    pub(super) fn password_input(&mut self) -> Vec<EngineAction> {
+        let mut actions = vec![EngineAction::ClearPrompt];
         if !self.secret {
             self.secret = true;
             self.secret_from_prompt = true;
-            actions.push(ShellAction::Secret(true));
+            actions.push(EngineAction::Secret(true));
         }
-        actions.push(ShellAction::Status(StatusEvent::PasswordInput));
+        actions.push(EngineAction::Status(StatusEvent::PasswordInput));
         actions
     }
 
-    pub(super) fn submit(&mut self) -> Vec<ShellAction> {
+    pub(super) fn submit(&mut self) -> Vec<EngineAction> {
         self.ready = false;
-        vec![ShellAction::Readiness(false)]
+        vec![EngineAction::Readiness(false)]
     }
 }
 

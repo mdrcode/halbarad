@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
 use halbarad::{
-    ConnectionEvent, EngineEvent, MudConnection, MudEngine, Notice, ShellAction, ShellInput,
+    ConnectionEvent, EngineAction, EngineEvent, MudConnection, MudEngine, Notice, ShellInput,
     TerminalShell,
 };
 use tokio::time::{MissedTickBehavior, interval};
@@ -12,6 +12,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::AppEngine;
 use super::ShellOutcome;
+use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::commands::handle_submit;
 use super::connection::AppConnection;
 use crate::latency::LatencyProbe;
@@ -30,6 +31,7 @@ pub(super) async fn run_session(
     started: Instant,
 ) -> Result<ShellOutcome, Box<dyn Error>> {
     let mut probe = LatencyProbe::default();
+    let mut outbound = Outbound::default();
     let mut dirty = true;
     let mut running = true;
     let mut outcome = ShellOutcome::Quit;
@@ -59,7 +61,10 @@ pub(super) async fn run_session(
             SessionWake::Connection(Some(event)) => {
                 probe.begin_server_event(&event);
                 for action in engine.apply(EngineEvent::Connection(event)) {
-                    if !ui.apply_action(action)? {
+                    if matches!(
+                        apply_engine_action(ui, action, &mut outbound)?,
+                        ActionOutcome::Quit
+                    ) {
                         running = false;
                         break;
                     }
@@ -69,24 +74,27 @@ pub(super) async fn run_session(
                     probe.cancel_server_event();
                 }
                 if running {
-                    flush_input(ui, connection).await?;
+                    flush_input(ui, &mut outbound, connection).await?;
                 }
-                flush_gmcp(ui, connection).await?;
+                flush_gmcp(&mut outbound, connection).await?;
             }
             SessionWake::Connection(None) => running = false,
             SessionWake::Tick => {
                 let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 for action in engine.apply(EngineEvent::Tick(elapsed_ms)) {
-                    if !ui.apply_action(action)? {
+                    if matches!(
+                        apply_engine_action(ui, action, &mut outbound)?,
+                        ActionOutcome::Quit
+                    ) {
                         running = false;
                         break;
                     }
                     dirty = true;
                 }
                 if running {
-                    flush_input(ui, connection).await?;
+                    flush_input(ui, &mut outbound, connection).await?;
                 }
-                flush_gmcp(ui, connection).await?;
+                flush_gmcp(&mut outbound, connection).await?;
                 if !running {
                     break;
                 }
@@ -119,10 +127,13 @@ pub(super) async fn run_session(
                         let mut send_secret = false;
                         for action in engine.apply(EngineEvent::SecretInput) {
                             match action {
-                                ShellAction::SubmitSecret => send_secret = true,
-                                ShellAction::SubmitInput(_) => {}
+                                EngineAction::SubmitSecret => send_secret = true,
+                                EngineAction::SubmitInput(_) => {}
                                 other => {
-                                    if !ui.apply_action(other)? {
+                                    if matches!(
+                                        apply_engine_action(ui, other, &mut outbound)?,
+                                        ActionOutcome::Quit
+                                    ) {
                                         running = false;
                                         break;
                                     }
@@ -137,13 +148,23 @@ pub(super) async fn run_session(
                     }
                     ShellInput::Submit(commands) => {
                         probe.begin_submit();
-                        match handle_submit(ui, engine, connection, endpoint, commands)? {
+                        match handle_submit(
+                            ui,
+                            engine,
+                            connection,
+                            endpoint,
+                            commands,
+                            &mut outbound,
+                        )? {
                             Some(next_outcome) => {
                                 probe.cancel_submit();
                                 outcome = next_outcome;
                                 running = false;
                             }
-                            None => ui.finish_submit(),
+                            None => {
+                                let input_submitted = !outbound.inputs.is_empty();
+                                ui.finish_submit(input_submitted);
+                            }
                         }
                     }
                 }
@@ -152,13 +173,13 @@ pub(super) async fn run_session(
                     probe.cancel_submit();
                     break;
                 }
-                let line_count = flush_input(ui, connection).await?;
+                let line_count = flush_input(ui, &mut outbound, connection).await?;
                 if secret_input || line_count > 0 {
                     probe.finish_submit(line_count, secret_input);
                 } else {
                     probe.cancel_submit();
                 }
-                flush_gmcp(ui, connection).await?;
+                flush_gmcp(&mut outbound, connection).await?;
             }
             SessionWake::Input(Some(Err(error))) => return Err(error.into()),
             SessionWake::Input(None) => running = false,
@@ -170,9 +191,11 @@ pub(super) async fn run_session(
 
 async fn flush_input(
     ui: &mut TerminalShell,
+    outbound: &mut Outbound,
     connection: &mut AppConnection,
 ) -> Result<usize, Box<dyn Error>> {
-    let lines = ui.take_input();
+    let mut lines = ui.take_input();
+    lines.append(&mut outbound.inputs);
     let count = lines.len();
     for mut line in lines {
         let result = connection.send_line(&line).await;
@@ -183,10 +206,10 @@ async fn flush_input(
 }
 
 async fn flush_gmcp(
-    ui: &mut TerminalShell,
+    outbound: &mut Outbound,
     connection: &mut AppConnection,
 ) -> Result<(), Box<dyn Error>> {
-    for message in ui.take_gmcp() {
+    for message in std::mem::take(&mut outbound.gmcp) {
         connection.send_gmcp(&message).await?;
     }
     Ok(())

@@ -1,4 +1,4 @@
-use halbarad_engine::StatusEvent;
+use halbarad_connection::StatusEvent;
 
 pub(super) fn format_status(event: StatusEvent) -> String {
     match event {

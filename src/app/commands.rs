@@ -7,6 +7,7 @@ use halbarad::{
 
 use super::AppEngine;
 use super::ShellOutcome;
+use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::connection::AppConnection;
 
 pub(super) fn handle_submit(
@@ -15,6 +16,7 @@ pub(super) fn handle_submit(
     connection: &AppConnection,
     endpoint: &str,
     commands: Vec<String>,
+    outbound: &mut Outbound,
 ) -> Result<Option<ShellOutcome>, Box<dyn Error>> {
     for line in commands {
         if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
@@ -76,7 +78,10 @@ pub(super) fn handle_submit(
             }
         }
         for action in engine.apply(EngineEvent::Input(line)) {
-            if !ui.apply_action(action)? {
+            if matches!(
+                apply_engine_action(ui, action, outbound)?,
+                ActionOutcome::Quit
+            ) {
                 return Ok(Some(ShellOutcome::Quit));
             }
         }

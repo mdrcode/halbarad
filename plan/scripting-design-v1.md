@@ -74,9 +74,9 @@ flowchart LR
   Wire[Telnet / connection] -->|all decoded server events| Host[ScriptHost: Luau]
   Host -->|same event| Engine[SessionEngine]
   Engine -->|engine actions| Host
-  Host -->|filtered / augmented ShellActions| Shell[Shell / renderer]
-  Host -->|send input / GMCP| Shell
-  Shell --> Wire
+  Host -->|filtered / augmented EngineActions| App[App translation]
+  App --> Shell[Shell / renderer]
+  App -->|send input / GMCP| Wire
   Timer[Scheduler] --> Host
 ```
 
@@ -94,7 +94,7 @@ The host has two primary message types:
 the host does not own the engine; the wrapper drives both. That avoids a
 reference cycle and keeps the existing `MudEngine` event/action port.
 
-v1 specializes the wrapper to `EngineEvent`/`ShellAction`:
+v1 specializes the wrapper to `EngineEvent`/`EngineAction`:
 
 ```rust
 pub struct ScriptedEngine<E> {
@@ -104,12 +104,12 @@ pub struct ScriptedEngine<E> {
 
 impl<E> MudEngine for ScriptedEngine<E>
 where
-    E: MudEngine<Event = EngineEvent, Action = ShellAction>,
+    E: MudEngine<Event = EngineEvent, Action = EngineAction>,
 {
     type Event = EngineEvent;
-    type Action = ShellAction;
+    type Action = EngineAction;
 
-    fn apply(&mut self, event: EngineEvent) -> Vec<ShellAction> {
+    fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {
         // event -> host -> engine -> actions -> route
         // ...
     }
@@ -147,10 +147,10 @@ For each event, `ScriptedEngine` runs:
 commands. Script-origin input is not locally echoed by default.
 
 **Action-routing invariant:** every action batch, from connection events,
-ticks, user input, or scripts, goes through one outbound dispatcher.
-`ShellAction::SubmitInput` and `SendGmcp` are connection effects, not
-display-state effects. The shell queues `SubmitInput` from every path and
-flushes it after the event.
+ticks, user input, or scripts, goes through one app dispatcher.
+`EngineAction::SubmitInput` and `SendGmcp` are connection effects, not
+display-state effects. The app queues them from every path and flushes them
+after the event; `ShellAction` carries presentation effects only.
 
 ## Lifetimes and ownership
 

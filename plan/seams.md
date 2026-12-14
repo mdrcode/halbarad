@@ -223,17 +223,19 @@ Implemented:
   `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`. The app
   places the live server prompt in `content1.left` and completion in
   `content1.right`.
-- The shell is generic over `MudConnection`/`MudEngine`, with `ShellAction` as
-  the engine-action vocabulary. Outbound actions are connection effects:
-  `ShellAction::SubmitInput` and `SendGmcp` must be routed from every engine
-  action batch, not only the user-submit path. `ShellState::apply` should stay
-  display/input state only. This is required before scripting can inject input.
+- `halbarad-shell` consumes presentation-only `ShellAction`s and owns
+  `Notice`/`NoticeLevel`; it depends on `halbarad-connection` for shared
+  protocol/status vocabulary, not on `halbarad-engine`. `ShellState::apply`
+  stays display/input state only.
+- The app translates `EngineAction` to `ShellAction`, routes outbound
+  `EngineAction::SubmitInput`/`SendGmcp` to the connection, and owns quit and
+  reload outcomes. Every engine action batch goes through this one dispatcher.
 - `InMemoryConnection` lives in `src/demo.rs`; it is a fake server that
   recognizes `stream [count]` as ordinary input and emits line/chunk events.
   The shell does not own demo commands.
 - The root app supplies `ShellConfig` help/banner text; demo commands are not
   advertised in the shell.
-- `halbarad-engine` owns `SessionEngine`, `ShellAction`, engine events, and the
+- `halbarad-engine` owns `SessionEngine`, `EngineAction`, engine events, and the
   `MudEngine` port. `SessionEngine` is a Telnet session engine, not a
   transport-neutral gameplay engine: it consumes `ConnectionEvent` and Telnet
   vocabulary directly. It orchestrates readiness and input policy; prompt/secret

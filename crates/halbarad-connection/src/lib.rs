@@ -7,6 +7,7 @@
 pub mod adapter;
 pub mod events;
 pub mod protocol;
+pub mod status;
 pub mod traits;
 
 pub use adapter::TelnetConnection;
@@ -16,4 +17,5 @@ pub use protocol::{
     Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
     SessionStart,
 };
+pub use status::StatusEvent;
 pub use traits::{MudConnection, TerminalSize};

@@ -11,13 +11,11 @@ pub mod replay;
 pub use demo::InMemoryConnection;
 pub use halbarad_command::{COMMANDS, Command, CommandOwner, CommandSpec};
 pub use halbarad_connection::{
-    ConnectionEvent, MudConnection, ProtocolEmitter, ServerLine, ServerPrompt, TelnetConnection,
-    TerminalSize,
+    ConnectionEvent, MudConnection, ProtocolEmitter, ServerLine, ServerPrompt, StatusEvent,
+    TelnetConnection, TerminalSize,
 };
-pub use halbarad_engine::{
-    EchoMode, EngineEvent, MudEngine, SessionEngine, ShellAction, StatusEvent,
-};
+pub use halbarad_engine::{EchoMode, EngineAction, EngineEvent, MudEngine, SessionEngine};
 pub use halbarad_script::ScriptedEngine;
 pub use halbarad_shell::{
-    Notice, NoticeLevel, PromptEchoPolicy, ShellConfig, ShellInput, TerminalShell,
+    Notice, NoticeLevel, PromptEchoPolicy, ShellAction, ShellConfig, ShellInput, TerminalShell,
 };

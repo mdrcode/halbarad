@@ -2,12 +2,12 @@ mod gmcp_session;
 mod prompt_policy;
 
 use halbarad_command::{Command, CommandOwner};
-use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::telnet::extensions::{msdp, mssp};
+use halbarad_connection::{ConnectionEvent, StatusEvent};
 
 use crate::MudEngine;
-use crate::actions::{ShellAction, StatusEvent};
+use crate::actions::EngineAction;
 use crate::events::EngineEvent;
 use gmcp_session::GmcpSession;
 pub use prompt_policy::EchoMode;
@@ -67,7 +67,7 @@ impl SessionEngine {
 
 impl MudEngine for SessionEngine {
     type Event = EngineEvent;
-    type Action = ShellAction;
+    type Action = EngineAction;
 
     fn reset_connection(&mut self) {
         SessionEngine::reset_connection(self);
@@ -90,37 +90,37 @@ impl MudEngine for SessionEngine {
 }
 
 impl SessionEngine {
-    fn apply_connection(&mut self, event: ConnectionEvent) -> Vec<ShellAction> {
+    fn apply_connection(&mut self, event: ConnectionEvent) -> Vec<EngineAction> {
         match event {
             ConnectionEvent::Line(line) => {
                 tracing::trace!(line = %line, "server line");
                 let secret = self.policy.note_line(&line);
                 let mut actions = vec![
-                    ShellAction::Readiness(false),
-                    ShellAction::ClearPrompt,
-                    ShellAction::Print(line.clone()),
+                    EngineAction::Readiness(false),
+                    EngineAction::ClearPrompt,
+                    EngineAction::Print(line.clone()),
                 ];
                 if secret {
-                    actions.push(ShellAction::Secret(true));
+                    actions.push(EngineAction::Secret(true));
                 }
                 actions
             }
-            ConnectionEvent::Chunk(chunk) => vec![ShellAction::StreamChunk(chunk)],
+            ConnectionEvent::Chunk(chunk) => vec![EngineAction::StreamChunk(chunk)],
             ConnectionEvent::ServerLine(line) => {
                 tracing::trace!(line = %line.text, "server prompt line");
                 let secret = self.policy.note_line(&line.text);
                 let mut actions = vec![
-                    ShellAction::Readiness(false),
-                    ShellAction::ClearPrompt,
-                    ShellAction::ServerLine(line.clone()),
+                    EngineAction::Readiness(false),
+                    EngineAction::ClearPrompt,
+                    EngineAction::ServerLine(line.clone()),
                 ];
                 if secret {
-                    actions.push(ShellAction::Secret(true));
+                    actions.push(EngineAction::Secret(true));
                 }
                 actions
             }
             ConnectionEvent::ServerPrompt(prompt) => {
-                let mut actions = vec![ShellAction::ServerPrompt(prompt.clone())];
+                let mut actions = vec![EngineAction::ServerPrompt(prompt.clone())];
                 actions.extend(self.policy.prompt(&prompt.text));
                 actions
             }
@@ -142,30 +142,30 @@ impl SessionEngine {
                 if let Some(actions) = self.gmcp.handle_subnegotiation(option, &payload) {
                     return actions;
                 }
-                vec![ShellAction::Status(StatusEvent::Telnet {
+                vec![EngineAction::Status(StatusEvent::Telnet {
                     option: option.to_string(),
                     bytes: payload.len(),
                 })]
             }
             ConnectionEvent::Status(status) => {
-                vec![ShellAction::Status(StatusEvent::Transport(status))]
+                vec![EngineAction::Status(StatusEvent::Transport(status))]
             }
             ConnectionEvent::Charset(encoding) => {
-                vec![ShellAction::Status(StatusEvent::Charset(
+                vec![EngineAction::Status(StatusEvent::Charset(
                     encoding.to_string(),
                 ))]
             }
         }
     }
 
-    fn tick(&mut self, now: u64) -> Vec<ShellAction> {
+    fn tick(&mut self, now: u64) -> Vec<EngineAction> {
         self.gmcp.tick(now)
     }
 
-    fn gmcp_command(&mut self, args: &str) -> Vec<ShellAction> {
+    fn gmcp_command(&mut self, args: &str) -> Vec<EngineAction> {
         let mut parts = args.split_whitespace();
         let (Some(module), Some(state), None) = (parts.next(), parts.next(), parts.next()) else {
-            return vec![ShellAction::Status(StatusEvent::Text(format!(
+            return vec![EngineAction::Status(StatusEvent::Text(format!(
                 "usage: {}",
                 Command::Gmcp.usage()
             )))];
@@ -173,24 +173,24 @@ impl SessionEngine {
         match state {
             "on" => self.gmcp.set_module(module, true),
             "off" => self.gmcp.set_module(module, false),
-            _ => vec![ShellAction::Status(StatusEvent::Text(format!(
+            _ => vec![EngineAction::Status(StatusEvent::Text(format!(
                 "usage: {}",
                 Command::Gmcp.usage()
             )))],
         }
     }
 
-    fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
+    fn apply_input(&mut self, line: &str) -> Vec<EngineAction> {
         if let Some((command, args)) = Command::parse_for(CommandOwner::Engine, line) {
             match command {
                 Command::Gmcp => return self.gmcp_command(args),
                 Command::Password if args.is_empty() => return self.policy.password_input(),
-                Command::Quit if args.is_empty() => return vec![ShellAction::Quit],
+                Command::Quit if args.is_empty() => return vec![EngineAction::Quit],
                 _ => {}
             }
         }
         let mut actions = self.policy.submit();
-        actions.push(ShellAction::SubmitInput(line.to_owned()));
+        actions.push(EngineAction::SubmitInput(line.to_owned()));
         actions
     }
 }
@@ -215,24 +215,24 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
             [
-                ShellAction::ServerPrompt(prompt("Account password:")),
-                ShellAction::Secret(true)
+                EngineAction::ServerPrompt(prompt("Account password:")),
+                EngineAction::Secret(true)
             ]
         );
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
-            [ShellAction::ServerPrompt(prompt("Account password:"))]
+            [EngineAction::ServerPrompt(prompt("Account password:"))]
         );
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account>"))),
             [
-                ShellAction::ServerPrompt(prompt("Account>")),
-                ShellAction::Secret(false)
+                EngineAction::ServerPrompt(prompt("Account>")),
+                EngineAction::Secret(false)
             ]
         );
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account>"))),
-            [ShellAction::ServerPrompt(prompt("Account>"))]
+            [EngineAction::ServerPrompt(prompt("Account>"))]
         );
     }
 
@@ -242,13 +242,13 @@ mod tests {
         engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Password:")));
         assert_eq!(
             engine.apply(EngineEvent::SecretInput),
-            [ShellAction::Readiness(false), ShellAction::SubmitSecret]
+            [EngineAction::Readiness(false), EngineAction::SubmitSecret]
         );
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Password:"))),
             [
-                ShellAction::ServerPrompt(prompt("Password:")),
-                ShellAction::Secret(true)
+                EngineAction::ServerPrompt(prompt("Password:")),
+                EngineAction::Secret(true)
             ]
         );
     }
@@ -259,8 +259,8 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
             [
-                ShellAction::ServerPrompt(prompt("Account password:")),
-                ShellAction::Secret(true)
+                EngineAction::ServerPrompt(prompt("Account password:")),
+                EngineAction::Secret(true)
             ]
         );
         assert_eq!(
@@ -269,9 +269,9 @@ mod tests {
                 sga: true,
             }),
             [
-                ShellAction::Secret(true),
-                ShellAction::CharacterMode(false),
-                ShellAction::Status(StatusEvent::EchoMasked)
+                EngineAction::Secret(true),
+                EngineAction::CharacterMode(false),
+                EngineAction::Status(StatusEvent::EchoMasked)
             ]
         );
 
@@ -283,9 +283,9 @@ mod tests {
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
             [
-                ShellAction::ServerPrompt(prompt("Account password:")),
-                ShellAction::Secret(true),
-                ShellAction::CharacterMode(false)
+                EngineAction::ServerPrompt(prompt("Account password:")),
+                EngineAction::Secret(true),
+                EngineAction::CharacterMode(false)
             ]
         );
     }
@@ -296,15 +296,15 @@ mod tests {
         assert!(!engine.is_ready());
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Ready),
-            [ShellAction::Readiness(true)]
+            [EngineAction::Readiness(true)]
         );
         assert!(engine.is_ready());
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Line("hello".to_owned())),
             [
-                ShellAction::Readiness(false),
-                ShellAction::ClearPrompt,
-                ShellAction::Print("hello".to_owned())
+                EngineAction::Readiness(false),
+                EngineAction::ClearPrompt,
+                EngineAction::Print("hello".to_owned())
             ]
         );
         assert!(!engine.is_ready());
@@ -343,7 +343,7 @@ mod tests {
         let mut engine = SessionEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Chunk("partial".to_owned())),
-            [ShellAction::StreamChunk("partial".to_owned())]
+            [EngineAction::StreamChunk("partial".to_owned())]
         );
     }
 
@@ -353,8 +353,8 @@ mod tests {
         assert_eq!(
             engine.apply(EngineEvent::Input("/password extra".to_owned())),
             [
-                ShellAction::Readiness(false),
-                ShellAction::SubmitInput("/password extra".to_owned())
+                EngineAction::Readiness(false),
+                EngineAction::SubmitInput("/password extra".to_owned())
             ]
         );
     }
@@ -368,9 +368,9 @@ mod tests {
                 sga: false,
             }),
             [
-                ShellAction::Secret(true),
-                ShellAction::CharacterMode(false),
-                ShellAction::Status(StatusEvent::EchoMasked)
+                EngineAction::Secret(true),
+                EngineAction::CharacterMode(false),
+                EngineAction::Status(StatusEvent::EchoMasked)
             ]
         );
         assert_eq!(
@@ -386,9 +386,9 @@ mod tests {
                 sga: false,
             }),
             [
-                ShellAction::Secret(false),
-                ShellAction::CharacterMode(false),
-                ShellAction::Status(StatusEvent::EchoClient)
+                EngineAction::Secret(false),
+                EngineAction::CharacterMode(false),
+                EngineAction::Status(StatusEvent::EchoClient)
             ]
         );
         assert_eq!(
@@ -397,9 +397,9 @@ mod tests {
                 sga: true,
             }),
             [
-                ShellAction::Secret(false),
-                ShellAction::CharacterMode(true),
-                ShellAction::Status(StatusEvent::EchoCharacter)
+                EngineAction::Secret(false),
+                EngineAction::CharacterMode(true),
+                EngineAction::Status(StatusEvent::EchoCharacter)
             ]
         );
     }
@@ -420,10 +420,10 @@ mod tests {
     fn toggles_gmcp_module_support() {
         let mut engine = SessionEngine::new();
         let actions = engine.apply(EngineEvent::Input("/gmcp Room.Chars off".to_owned()));
-        assert!(actions.contains(&ShellAction::SendGmcp(
+        assert!(actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Remove [\"Room.Chars\"]".to_owned()
         )));
-        assert!(actions.contains(&ShellAction::Status(StatusEvent::Text(
+        assert!(actions.contains(&EngineAction::Status(StatusEvent::Text(
             "gmcp Room.Chars: off".to_owned()
         ))));
 
@@ -435,14 +435,14 @@ mod tests {
         assert_eq!(engine.gmcp_package(), Some("Room.Chars.Set"));
 
         let actions = engine.apply(EngineEvent::Input("/gmcp Room.Chars on".to_owned()));
-        assert!(actions.contains(&ShellAction::SendGmcp(
+        assert!(actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Add [\"Room.Chars 1\"]".to_owned()
         )));
 
         let actions = engine.apply(EngineEvent::Input("/gmcp Core off".to_owned()));
         assert_eq!(
             actions,
-            [ShellAction::Status(StatusEvent::Text(
+            [EngineAction::Status(StatusEvent::Text(
                 "gmcp: Core cannot be disabled".to_owned()
             ))]
         );
@@ -457,8 +457,8 @@ mod tests {
                 payload: b"Core.Goodbye \"Goodbye, adventurer\"".to_vec(),
             }),
             [
-                ShellAction::Print("Goodbye, adventurer".to_owned()),
-                ShellAction::Status(StatusEvent::ServerClosing)
+                EngineAction::Print("Goodbye, adventurer".to_owned()),
+                EngineAction::Status(StatusEvent::ServerClosing)
             ]
         );
         assert_eq!(engine.gmcp_package(), Some("Core.Goodbye"));
@@ -469,7 +469,7 @@ mod tests {
         let mut engine = SessionEngine::new();
         assert_eq!(
             engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady)),
-            [ShellAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
+            [EngineAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
         );
         assert!(engine.apply(EngineEvent::Tick(0)).is_empty());
         assert!(
@@ -479,11 +479,11 @@ mod tests {
         );
         assert_eq!(
             engine.apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS)),
-            [ShellAction::SendGmcp("Core.KeepAlive".to_owned())]
+            [EngineAction::SendGmcp("Core.KeepAlive".to_owned())]
         );
         assert_eq!(
             engine.apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS * 2)),
-            [ShellAction::SendGmcp("Core.KeepAlive".to_owned())]
+            [EngineAction::SendGmcp("Core.KeepAlive".to_owned())]
         );
     }
 
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(engine.gmcp_package(), Some("Room.Info"));
         assert_eq!(
             engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled)),
-            [ShellAction::Status(StatusEvent::Gmcp(
+            [EngineAction::Status(StatusEvent::Gmcp(
                 "disabled".to_owned()
             ))]
         );
@@ -515,7 +515,7 @@ mod tests {
         let mut engine = SessionEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Charset(CharacterEncoding::Latin1)),
-            [ShellAction::Status(StatusEvent::Charset(
+            [EngineAction::Status(StatusEvent::Charset(
                 CharacterEncoding::Latin1.to_string()
             ))]
         );
@@ -529,7 +529,7 @@ mod tests {
                 option: TelnetOption::Other(99),
                 payload: vec![1, 2, 3],
             }),
-            [ShellAction::Status(StatusEvent::Telnet {
+            [EngineAction::Status(StatusEvent::Telnet {
                 option: "OPTION(99)".to_owned(),
                 bytes: 3
             })]
@@ -543,7 +543,7 @@ mod tests {
             engine.apply_connection(ConnectionEvent::Status(
                 "MCCP2 compression enabled".to_owned()
             )),
-            [ShellAction::Status(StatusEvent::Transport(
+            [EngineAction::Status(StatusEvent::Transport(
                 "MCCP2 compression enabled".to_owned()
             ))]
         );
@@ -555,25 +555,25 @@ mod tests {
         assert_eq!(
             engine.apply(EngineEvent::Input("/password".to_owned())),
             [
-                ShellAction::ClearPrompt,
-                ShellAction::Secret(true),
-                ShellAction::Status(StatusEvent::PasswordInput)
+                EngineAction::ClearPrompt,
+                EngineAction::Secret(true),
+                EngineAction::Status(StatusEvent::PasswordInput)
             ]
         );
         assert_eq!(
             engine.apply(EngineEvent::Input("/quit".to_owned())),
-            [ShellAction::Quit]
+            [EngineAction::Quit]
         );
         assert_eq!(
             engine.apply(EngineEvent::Input("hello".to_owned())),
             [
-                ShellAction::Readiness(false),
-                ShellAction::SubmitInput("hello".to_owned())
+                EngineAction::Readiness(false),
+                EngineAction::SubmitInput("hello".to_owned())
             ]
         );
         assert_eq!(
             engine.apply(EngineEvent::SecretInput),
-            [ShellAction::Readiness(false), ShellAction::SubmitSecret]
+            [EngineAction::Readiness(false), EngineAction::SubmitSecret]
         );
     }
 
@@ -597,10 +597,7 @@ mod tests {
                 option: TelnetOption::Mssp,
                 payload: mssp_payload.to_vec(),
             }),
-            [
-                ShellAction::MudName("MUME".to_owned()),
-                ShellAction::Status(StatusEvent::Mssp { variables: 1 })
-            ]
+            [EngineAction::Status(StatusEvent::Mssp { variables: 1 })]
         );
         assert_eq!(
             engine.mssp().and_then(|mssp| mssp.get("NAME")),
@@ -625,7 +622,7 @@ mod tests {
                 option: TelnetOption::Msdp,
                 payload: msdp_payload.to_vec(),
             }),
-            [ShellAction::Status(StatusEvent::Msdp { variables: 1 })]
+            [EngineAction::Status(StatusEvent::Msdp { variables: 1 })]
         );
         assert_eq!(
             engine.msdp().and_then(|msdp| msdp.get("HEALTH")),

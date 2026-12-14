@@ -1,5 +1,6 @@
 //! Application supervisor: owns the transport, engine, and shell lifecycle.
 
+mod actions;
 mod commands;
 mod connection;
 mod scripts;

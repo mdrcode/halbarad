@@ -9,7 +9,6 @@ publish = false
 crossterm = { workspace = true, features = ["events", "bracketed-paste", "event-stream"] }
 futures-util = "0.3"
 halbarad-connection = { path = "../halbarad-connection" }
-halbarad-engine = { path = "../halbarad-engine" }
 halbarad-input = { path = "../halbarad-input" }
 halbarad-renderer = { path = "../halbarad-renderer" }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
