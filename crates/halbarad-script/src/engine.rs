@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent, ScriptHost};
 use halbarad_command::{Command, CommandOwner};
-use halbarad_connection::{ConnectionEvent, StatusEvent};
+use halbarad_connection::ConnectionEvent;
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
@@ -216,9 +216,7 @@ impl<E> ScriptedEngine<E> {
                 if path.is_empty() {
                     self.scripts_command()
                 } else {
-                    vec![EngineAction::Status(StatusEvent::Text(
-                        Command::Scripts.usage(),
-                    ))]
+                    vec![EngineAction::Usage(Command::Scripts)]
                 }
             }
             _ => return None,
@@ -227,9 +225,7 @@ impl<E> ScriptedEngine<E> {
 
     fn load_command(&mut self, path: &str) -> Vec<EngineAction> {
         if path.is_empty() {
-            return vec![EngineAction::Status(StatusEvent::Text(
-                Command::Load.usage(),
-            ))];
+            return vec![EngineAction::Usage(Command::Load)];
         }
         match self.host.load(path) {
             Ok(banner) => {
@@ -239,18 +235,14 @@ impl<E> ScriptedEngine<E> {
             }
             Err(error) => {
                 tracing::error!(path = %path, %error, "script load failed");
-                vec![EngineAction::Status(StatusEvent::Text(format!(
-                    "load failed: {error:#}"
-                )))]
+                vec![EngineAction::Error(format!("load failed: {error:#}"))]
             }
         }
     }
 
     fn reload_command(&mut self, path: &str) -> Vec<EngineAction> {
         if path.is_empty() {
-            return vec![EngineAction::Status(StatusEvent::Text(
-                Command::Reload.usage(),
-            ))];
+            return vec![EngineAction::Usage(Command::Reload)];
         }
         match self.host.reload(path) {
             Ok(banner) => {
@@ -260,26 +252,20 @@ impl<E> ScriptedEngine<E> {
             }
             Err(error) => {
                 tracing::error!(path = %path, %error, "script reload failed");
-                vec![EngineAction::Status(StatusEvent::Text(format!(
-                    "reload failed: {error:#}"
-                )))]
+                vec![EngineAction::Error(format!("reload failed: {error:#}"))]
             }
         }
     }
 
     fn unload_command(&mut self, path: &str) -> Vec<EngineAction> {
         if path.is_empty() {
-            return vec![EngineAction::Status(StatusEvent::Text(
-                Command::Unload.usage(),
-            ))];
+            return vec![EngineAction::Usage(Command::Unload)];
         }
         match self.host.unload(path) {
             Ok(()) => vec![lifecycle_notice("Unloaded", path, None)],
             Err(error) => {
                 tracing::error!(path = %path, %error, "script unload failed");
-                vec![EngineAction::Status(StatusEvent::Text(format!(
-                    "unload failed: {error:#}"
-                )))]
+                vec![EngineAction::Error(format!("unload failed: {error:#}"))]
             }
         }
     }
@@ -287,12 +273,12 @@ impl<E> ScriptedEngine<E> {
     fn scripts_command(&self) -> Vec<EngineAction> {
         let scripts = self.host.scripts();
         if scripts.is_empty() {
-            return vec![EngineAction::Print("no scripts loaded".to_owned())];
+            return vec![EngineAction::Notice("no scripts loaded".to_owned())];
         }
         scripts
             .into_iter()
             .map(|script| {
-                EngineAction::Print(format!(
+                EngineAction::Notice(format!(
                     "{}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
                     script.path.display(),
                     script.triggers,
@@ -334,7 +320,7 @@ fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineActio
         text.push_str(banner);
         text.push(']');
     }
-    EngineAction::Print(text)
+    EngineAction::Notice(text)
 }
 
 fn map_action(action: ScriptAction) -> EngineAction {
@@ -343,6 +329,7 @@ fn map_action(action: ScriptAction) -> EngineAction {
         ScriptAction::SendInput(text) => EngineAction::SubmitInput(text),
         ScriptAction::SendGmcp(text) => EngineAction::SendGmcp(text),
         ScriptAction::Notify { title, body } => EngineAction::Notify { title, body },
+        ScriptAction::Error(text) => EngineAction::Error(text),
     }
 }
 
@@ -845,7 +832,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Print(text)] if text.starts_with("Loaded: ")
+            [EngineAction::Notice(text)] if text.starts_with("Loaded: ")
         ));
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
@@ -875,7 +862,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Print(text)] if text.starts_with("Reloaded: ")
+            [EngineAction::Notice(text)] if text.starts_with("Reloaded: ")
         ));
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
@@ -886,7 +873,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Print(text)] if text.starts_with("Unloaded: ")
+            [EngineAction::Notice(text)] if text.starts_with("Unloaded: ")
         ));
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
             "hello".to_owned(),
@@ -908,7 +895,7 @@ mod tests {
         let actions = engine.load_script(&path).unwrap();
         assert_eq!(
             actions,
-            [EngineAction::Print(format!(
+            [EngineAction::Notice(format!(
                 "Loaded: {} [second]",
                 path.display()
             ))]
@@ -918,7 +905,7 @@ mod tests {
         let actions = engine.reload_script(&path).unwrap();
         assert_eq!(
             actions,
-            [EngineAction::Print(format!(
+            [EngineAction::Notice(format!(
                 "Reloaded: {} [third]",
                 path.display()
             ))]
@@ -928,7 +915,10 @@ mod tests {
         let actions = engine.reload_script(&path).unwrap();
         assert_eq!(
             actions,
-            [EngineAction::Print(format!("Reloaded: {}", path.display()))]
+            [EngineAction::Notice(format!(
+                "Reloaded: {}",
+                path.display()
+            ))]
         );
     }
 
@@ -942,7 +932,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Status(StatusEvent::Text(text))]
+            [EngineAction::Error(text)]
                 if text.starts_with("load failed:") && text.contains("single line")
         ));
     }
@@ -964,7 +954,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input("/scripts".to_owned()));
         assert_eq!(
             actions,
-            [EngineAction::Print("no scripts loaded".to_owned())]
+            [EngineAction::Notice("no scripts loaded".to_owned())]
         );
 
         engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
@@ -972,7 +962,7 @@ mod tests {
         let listing = actions
             .iter()
             .filter_map(|action| match action {
-                EngineAction::Print(text) => Some(text.as_str()),
+                EngineAction::Notice(text) => Some(text.as_str()),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -992,12 +982,12 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Status(StatusEvent::Text(text))] if text.starts_with("reload failed:")
+            [EngineAction::Error(text)] if text.starts_with("reload failed:")
         ));
         let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Status(StatusEvent::Text(text))] if text.starts_with("unload failed:")
+            [EngineAction::Error(text)] if text.starts_with("unload failed:")
         ));
     }
 
@@ -1110,7 +1100,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", bad.display())));
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Status(StatusEvent::Text(text))] if text.starts_with("load failed:")
+            [EngineAction::Error(text)] if text.starts_with("load failed:")
         ));
 
         assert!(

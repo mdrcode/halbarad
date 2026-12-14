@@ -20,5 +20,4 @@ pub enum StatusEvent {
     Charset(String),
     PasswordInput,
     Transport(String),
-    Text(String),
 }

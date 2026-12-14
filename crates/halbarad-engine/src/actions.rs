@@ -1,3 +1,4 @@
+use halbarad_command::Command;
 use halbarad_connection::{ServerLine, ServerPrompt, StatusEvent};
 
 /// Actions the engine produces.
@@ -29,6 +30,14 @@ pub enum EngineAction {
         title: Option<String>,
         body: String,
     },
+    /// Informational player-facing notice.
+    Notice(String),
+    /// Nonfatal warning notice.
+    Warning(String),
+    /// Nonfatal error notice.
+    Error(String),
+    /// Invalid command usage; the app formats the warning.
+    Usage(Command),
     Status(StatusEvent),
     Quit,
 }

@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::path::PathBuf;
 
-use halbarad::{EngineAction, MudConnection, Notice, ScriptedEngine, StatusEvent};
+use halbarad::{EngineAction, MudConnection, Notice, ScriptedEngine};
 
 use super::AppEngine;
 use super::connection::AppConnection;
@@ -30,9 +30,13 @@ pub(super) fn load_config_scripts(
                                     .push(Notice::warning(format!("script gmcp failed: {error}")));
                             }
                         }
-                        EngineAction::Print(text)
-                        | EngineAction::Status(StatusEvent::Text(text)) => {
+                        EngineAction::Print(text) | EngineAction::Notice(text) => {
                             notices.push(Notice::info(text));
+                        }
+                        EngineAction::Warning(text) => notices.push(Notice::warning(text)),
+                        EngineAction::Error(text) => notices.push(Notice::error(text)),
+                        EngineAction::Usage(command) => {
+                            notices.push(Notice::warning(format!("usage: {}", command.usage())));
                         }
                         EngineAction::SubmitInput(text) => {
                             tracing::warn!(%text, "config script send ignored during load");

@@ -29,9 +29,9 @@ impl GmcpSession {
 
     pub(super) fn set_module(&mut self, name: &str, enabled: bool) -> Vec<EngineAction> {
         if name.eq_ignore_ascii_case("Core") && !enabled {
-            return vec![EngineAction::Status(StatusEvent::Text(
+            return vec![EngineAction::Warning(
                 "gmcp: Core cannot be disabled".to_owned(),
-            ))];
+            )];
         }
         let mut actions = Vec::new();
         if enabled {
@@ -41,10 +41,10 @@ impl GmcpSession {
         } else {
             actions.push(EngineAction::SendGmcp(gmcp::core::supports_remove(&[name])));
         }
-        actions.push(EngineAction::Status(StatusEvent::Text(format!(
+        actions.push(EngineAction::Notice(format!(
             "gmcp {name}: {}",
             if enabled { "on" } else { "off" }
-        ))));
+        )));
         actions
     }
 

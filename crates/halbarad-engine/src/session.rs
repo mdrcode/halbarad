@@ -165,18 +165,12 @@ impl SessionEngine {
     fn gmcp_command(&mut self, args: &str) -> Vec<EngineAction> {
         let mut parts = args.split_whitespace();
         let (Some(module), Some(state), None) = (parts.next(), parts.next(), parts.next()) else {
-            return vec![EngineAction::Status(StatusEvent::Text(format!(
-                "usage: {}",
-                Command::Gmcp.usage()
-            )))];
+            return vec![EngineAction::Usage(Command::Gmcp)];
         };
         match state {
             "on" => self.gmcp.set_module(module, true),
             "off" => self.gmcp.set_module(module, false),
-            _ => vec![EngineAction::Status(StatusEvent::Text(format!(
-                "usage: {}",
-                Command::Gmcp.usage()
-            )))],
+            _ => vec![EngineAction::Usage(Command::Gmcp)],
         }
     }
 
@@ -423,9 +417,7 @@ mod tests {
         assert!(actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Remove [\"Room.Chars\"]".to_owned()
         )));
-        assert!(actions.contains(&EngineAction::Status(StatusEvent::Text(
-            "gmcp Room.Chars: off".to_owned()
-        ))));
+        assert!(actions.contains(&EngineAction::Notice("gmcp Room.Chars: off".to_owned())));
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
             option: TelnetOption::Gmcp,
@@ -442,9 +434,9 @@ mod tests {
         let actions = engine.apply(EngineEvent::Input("/gmcp Core off".to_owned()));
         assert_eq!(
             actions,
-            [EngineAction::Status(StatusEvent::Text(
+            [EngineAction::Warning(
                 "gmcp: Core cannot be disabled".to_owned()
-            ))]
+            )]
         );
     }
 

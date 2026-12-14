@@ -31,4 +31,5 @@ pub(crate) enum ScriptAction {
     SendInput(String),
     SendGmcp(String),
     Notify { title: Option<String>, body: String },
+    Error(String),
 }

@@ -226,7 +226,8 @@ Implemented:
 - `halbarad-shell` consumes presentation-only `ShellAction`s and owns
   `Notice`/`NoticeLevel`; it depends on `halbarad-connection` for shared
   protocol/status vocabulary, not on `halbarad-engine`. `ShellState::apply`
-  stays display/input state only.
+  stays display/input state only. Engine/script semantic notice actions are
+  translated by the app into shell notices.
 - The app translates `EngineAction` to `ShellAction`, routes outbound
   `EngineAction::SubmitInput`/`SendGmcp` to the connection, and owns quit and
   reload outcomes. Every engine action batch goes through this one dispatcher.

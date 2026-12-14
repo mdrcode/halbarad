@@ -14,7 +14,7 @@ pub(super) fn format_status(event: StatusEvent) -> String {
         StatusEvent::Telnet { option, bytes } => format!("telnet {option}: {bytes} bytes"),
         StatusEvent::Charset(encoding) => format!("charset: {encoding}"),
         StatusEvent::PasswordInput => "password input (masked)".to_owned(),
-        StatusEvent::Transport(text) | StatusEvent::Text(text) => text,
+        StatusEvent::Transport(text) => text,
     }
 }
 
@@ -42,10 +42,6 @@ mod tests {
         assert_eq!(
             format_status(StatusEvent::Transport("MCCP2 enabled".to_owned())),
             "MCCP2 enabled"
-        );
-        assert_eq!(
-            format_status(StatusEvent::Text("status text".to_owned())),
-            "status text"
         );
     }
 }

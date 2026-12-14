@@ -530,6 +530,13 @@ impl ScriptHost {
                     %error,
                     "gmcp callback failed"
                 );
+                self.state
+                    .borrow_mut()
+                    .actions
+                    .push(ScriptAction::Error(format!(
+                        "gmcp callback failed: {}: {error}",
+                        callback.source
+                    )));
             }
         }
     }
@@ -550,6 +557,13 @@ impl ScriptHost {
                     %error,
                     "gmcp ready callback failed"
                 );
+                self.state
+                    .borrow_mut()
+                    .actions
+                    .push(ScriptAction::Error(format!(
+                        "gmcp ready callback failed: {}: {error}",
+                        callback.source
+                    )));
             }
         }
     }
@@ -754,6 +768,12 @@ impl ScriptHost {
                 %error,
                 "script callback failed"
             );
+            self.state
+                .borrow_mut()
+                .actions
+                .push(ScriptAction::Error(format!(
+                    "script callback failed: {source}: {error}"
+                )));
         }
     }
 
@@ -817,6 +837,13 @@ impl ScriptHost {
                     %error,
                     "timer callback failed"
                 );
+                self.state
+                    .borrow_mut()
+                    .actions
+                    .push(ScriptAction::Error(format!(
+                        "timer callback failed: {}: {error}",
+                        timer.source
+                    )));
             }
         }
     }
@@ -929,6 +956,9 @@ fn install_gmcp_api(
                             %error,
                             "gmcp ready callback failed"
                         );
+                        state.borrow_mut().actions.push(ScriptAction::Error(format!(
+                            "gmcp ready callback failed: {source}: {error}"
+                        )));
                     }
                 }
 
@@ -1234,7 +1264,13 @@ mod tests {
         )
         .unwrap();
 
-        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+        let actions = host.on_event(&ScriptEvent::Tick(0));
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text)
+                if text.starts_with("timer callback failed: timers.luau:")
+        ));
     }
 
     #[test]
@@ -1251,7 +1287,13 @@ mod tests {
         )
         .unwrap();
 
-        assert!(host.on_event(&line("go")).is_empty());
+        let actions = host.on_event(&line("go"));
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text)
+                if text.starts_with("script callback failed: recursion.luau:")
+        ));
     }
 
     #[test]
@@ -1513,10 +1555,14 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(
-            host.on_event(&gmcp("M", "{}")),
-            [ScriptAction::Print("after".to_owned())]
-        );
+        let actions = host.on_event(&gmcp("M", "{}"));
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text)
+                if text.starts_with("gmcp callback failed: gmcp.luau:")
+        ));
+        assert_eq!(actions[1], ScriptAction::Print("after".to_owned()));
     }
 
     #[test]
@@ -1773,10 +1819,14 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(
-            host.on_event(&line("hello")),
-            [ScriptAction::Print("after".to_owned())]
-        );
+        let actions = host.on_event(&line("hello"));
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text)
+                if text.starts_with("script callback failed: test.luau:")
+        ));
+        assert_eq!(actions[1], ScriptAction::Print("after".to_owned()));
     }
 
     #[test]
@@ -2064,10 +2114,14 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(
-            host.on_event(&line("go")),
-            [ScriptAction::Print("after".to_owned())]
-        );
+        let actions = host.on_event(&line("go"));
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text)
+                if text.starts_with("script callback failed: loop.luau:")
+        ));
+        assert_eq!(actions[1], ScriptAction::Print("after".to_owned()));
     }
 
     #[test]
@@ -2079,7 +2133,13 @@ mod tests {
         )
         .unwrap();
 
-        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+        let actions = host.on_event(&ScriptEvent::Tick(0));
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text)
+                if text.starts_with("timer callback failed: timer.luau:")
+        ));
     }
 
     #[test]
