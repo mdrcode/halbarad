@@ -6,13 +6,15 @@
 
 ### Added
 
-- Config loads now print `Loaded: <path>` at startup and on `/config`.
+- Config loads now print `Loaded: <path>` at startup.
 - Luau triggers can mutate server output with `out:gag`, `out:replace`,
   `out:append`, `out:style`, and `out:style_match`. Prompt mutations are
   rejected.
 
 ### Changed
 
+- Bare `/config` reloads the current config, and runtime config reloads now
+  print `Reloaded: <path>`.
 - Combat-start detection now only sends a notification; it no longer echoes
   `Combat started` into the transcript or scrollback.
 - `/connect` without an endpoint now reports the current connection in the

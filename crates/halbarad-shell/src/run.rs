@@ -25,7 +25,7 @@ use super::submit::{SubmitOutcome, submit};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellOutcome {
     Quit,
-    ReloadConfig(PathBuf),
+    ReloadConfig(Option<PathBuf>),
     Connect(String),
     Disconnect,
 }

@@ -1173,6 +1173,9 @@ fn config_failure_notice_is_rendered() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("/config")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("no config loaded"))?;
     terminal.send_str(&format!("/config {}", missing.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("config failed:"))?;
@@ -1303,9 +1306,10 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         "#,
     )
     .unwrap();
-    terminal.send_str(&format!("/config {}", config.display()))?;
+    let reloaded_notice = format!("Reloaded: {}", config.display());
+    terminal.send_str("/config")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.full_text().matches(&config_notice).count() >= 2)?;
+    terminal.wait_until(|screen| screen.contains(&reloaded_notice))?;
     terminal.wait_until(|screen| screen.contains("Reloaded: vars.luau [reloaded]"))?;
     terminal.wait_until(|screen| screen.contains("auto script reloaded"))?;
     terminal.wait_until(|screen| screen.contains("VAR:reloaded"))?;

@@ -13,7 +13,7 @@ pub(super) enum SubmitOutcome {
     None,
     Quit,
     Secret(String),
-    ReloadConfig(PathBuf),
+    ReloadConfig(Option<PathBuf>),
     Connect(String),
     Disconnect,
 }
@@ -94,13 +94,9 @@ where
     for command in split_compound_input(&line, state.compound_delimiter()) {
         if let Some(path) = command_arg(&command, CONFIG_COMMAND) {
             if path.is_empty() {
-                let usage = format!("usage: {CONFIG_COMMAND} <path>");
-                if !state.apply(ShellAction::Status(StatusEvent::Text(usage)))? {
-                    return Ok(SubmitOutcome::Quit);
-                }
-                continue;
+                return Ok(SubmitOutcome::ReloadConfig(None));
             }
-            return Ok(SubmitOutcome::ReloadConfig(PathBuf::from(path)));
+            return Ok(SubmitOutcome::ReloadConfig(Some(PathBuf::from(path))));
         }
         if let Some(endpoint) = command_arg(&command, CONNECT_COMMAND) {
             if endpoint.is_empty() {

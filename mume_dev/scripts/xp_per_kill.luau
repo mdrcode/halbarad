@@ -14,6 +14,8 @@
 -- current XP delta so unrelated XP does not leak onto the next kill. The
 -- checkpoint survives reconnects and resets only when the character changes.
 -- `kills [count]` lists the most recent kills; count defaults to 10.
+-- Durable state lives in `mume_xp_per_kill` so it also survives /reload and
+-- /config; only the transient kill-sequence parser state resets.
 
 local SHARE_MOB = "You receive your share of experience."
 local SHARE_PLAYER = "You feel more experienced."
@@ -23,22 +25,33 @@ local TASK = "With the task complete, you feel more"
 local DIED = "You are dead! Sorry..."
 local MAX_KILLS = 100
 local DEFAULT_KILLS = 10
+local STATE_VERSION = 1
 
-local current_xp = nil
-local last_xp = nil
+-- Durable state survives /reload and /config. Transient parser state does not.
+local state = mume_xp_per_kill
+if type(state) ~= "table" or state.version ~= STATE_VERSION then
+    state = {
+        version = STATE_VERSION,
+        char_name = nil,
+        current_xp = nil,
+        last_xp = nil,
+        recent_kills = {},
+    }
+    mume_xp_per_kill = state
+end
+state.recent_kills = type(state.recent_kills) == "table" and state.recent_kills or {}
+
 local pending_kill = false
 local lines_since_share = 0
 local prev_line = ""
-local char_name = nil
-local recent_kills = {}
 
 local function reset()
-    current_xp = nil
-    last_xp = nil
+    state.current_xp = nil
+    state.last_xp = nil
+    state.recent_kills = {}
     pending_kill = false
     lines_since_share = 0
     prev_line = ""
-    recent_kills = {}
 end
 
 local function starts_with(text, prefix)
@@ -66,11 +79,11 @@ local function kill_name(line)
 end
 
 local function checkpoint()
-    if current_xp == nil or last_xp == nil then
+    if state.current_xp == nil or state.last_xp == nil then
         return nil
     end
-    local gained = current_xp - last_xp
-    last_xp = current_xp
+    local gained = state.current_xp - state.last_xp
+    state.last_xp = state.current_xp
     return gained
 end
 
@@ -91,9 +104,9 @@ local function append_xp(out, victim)
     local xp = (gained ~= nil and gained > 0) and gained or nil
     local text = xp ~= nil and format_points(xp) or "?"
     out:append(" [" .. text .. " xp]")
-    table.insert(recent_kills, 1, { name = victim, xp = xp })
-    if #recent_kills > MAX_KILLS then
-        table.remove(recent_kills)
+    table.insert(state.recent_kills, 1, { name = victim, xp = xp })
+    if #state.recent_kills > MAX_KILLS then
+        table.remove(state.recent_kills)
     end
 end
 
@@ -146,9 +159,9 @@ if gmcp and gmcp.receive then
         if type(data) ~= "table" or type(data.xp) ~= "number" then
             return
         end
-        current_xp = data.xp
-        if last_xp == nil then
-            last_xp = data.xp
+        state.current_xp = data.xp
+        if state.last_xp == nil then
+            state.last_xp = data.xp
         end
     end)
 
@@ -156,10 +169,10 @@ if gmcp and gmcp.receive then
         if type(data) ~= "table" or type(data.name) ~= "string" then
             return
         end
-        if char_name == nil then
-            char_name = data.name
-        elseif data.name ~= char_name then
-            char_name = data.name
+        if state.char_name == nil then
+            state.char_name = data.name
+        elseif data.name ~= state.char_name then
+            state.char_name = data.name
             reset()
         end
     end)
@@ -188,15 +201,15 @@ alias_literal("kills", function(matches)
         count = requested
     end
 
-    if #recent_kills == 0 then
+    if #state.recent_kills == 0 then
         echo("No kills recorded.")
         return
     end
 
-    count = math.min(count, #recent_kills)
+    count = math.min(count, #state.recent_kills)
     echo("Recent kills:")
     for index = 1, count do
-        local entry = recent_kills[index]
+        local entry = state.recent_kills[index]
         local xp = entry.xp ~= nil and format_points(entry.xp) or "?"
         echo(string.format("%2d. %s [%s xp]", index, entry.name, xp))
     end

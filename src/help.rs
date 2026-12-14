@@ -37,7 +37,7 @@ fn help_lines() -> Vec<String> {
         "/password       masked secret input",
         "/prompt-echo    inline|separate|off",
         "/quit           quit",
-        "/config         load shell config from TOML",
+        "/config         reload current config or load from TOML",
         "/connect        connect to an endpoint",
         "/disconnect     close the current connection",
         "/load           <path>    load a Luau script",

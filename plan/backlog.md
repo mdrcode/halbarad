@@ -1,7 +1,7 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-13
+**Last updated:** 2026-12-14
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
 `plan/archive/gmcp-dock.md`, `plan/input-completion.md`, `plan/diagnostics.md`
@@ -91,6 +91,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-079 | Shell: notification protocol override and detection | queued | P2 | B-076 | Add `[shell.notifications] protocol = "auto" | "osc9" | "osc777" | "osc99"` for env misdetection under SSH/tmux. Decide whether `auto` keeps env heuristics or adds active OSC 99 support querying (`OSC 99 ; i=...:p=?` followed by DA1). Consider Kitty `o=unfocused` terminal-side gating for `background` only; `always` must remain unaffected. |
 | B-080 | Shell: notification rate limiting | queued | P2 | B-076 | Add per-script or global notification rate limiting/deduplication so a noisy script cannot spam desktop toasts. Preserve one-shot `notify` semantics and silent policy skips. |
 | B-081 | Scripting: reconcile MUD-specific Luau fixtures in Rust tests | queued | P2 | — | Rust tests in `halbarad-script` load `mume_dev/scripts/*.luau` (`target`, `room_chars`, `shell_vars`, `combat`, `herbs`, `xp_per_kill`) and assert MUME-specific behavior; `src/config.rs` also asserts the MUME profile script list. Decide whether these are generic scripting-API contract tests, product-content smoke tests, or should move to a dedicated integration/fixture suite. Define fixture ownership, update policy, and how much of `mume_dev` is test data versus shipped sample content. Prefer generic host/engine fixtures for API behavior and isolate MUD-specific assertions so script changes do not silently couple crate unit tests to game content. |
+| B-082 | Scripting: inspect and clear Lua globals | queued | P2 | — | `/unload` intentionally leaves Lua globals behind, so durable script state can outlive its registrations. Add commands to inspect globals and clear a named global or the whole global namespace. Define output limits, value formatting, secret handling, confirmation for bulk clear, and whether clearing is script-scoped or VM-wide. Useful for debugging `mume_xp_per_kill`-style state and cleaning up after experiments. |
 | B-006 | MXP/MSP/ZMP/LINEMODE layers | deferred | P2 | B-005 | Extension-specific parsing/rendering; keep raw pass-through until then. |
 | B-022 | RFC 2066 CHARSET negotiation | done | P1 | B-001 | UTF-8 preferred; ISO-8859-1/US-ASCII fallback; CHARSET request/accept/reject and connection-boundary conversion. |
 | B-023 | Grapheme-aware display and editing | done | P1 | — | Grapheme clusters drive text width, wrapping, cursor movement, selection, masking, and prompt cells; width uses whole-cluster measurement. Emoji clusters, ZWJ sequences, variation selectors, skin tones, and flags covered by unit and PTY tests. |
