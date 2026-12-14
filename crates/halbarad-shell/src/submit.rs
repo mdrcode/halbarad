@@ -9,6 +9,8 @@ use super::state::ShellState;
 pub enum ShellInput {
     None,
     Submit(Vec<String>),
+    /// Send a raw outbound line without command or engine dispatch.
+    SendLine(String),
     SecretInput(String),
     SendBytes(Vec<u8>),
     Quit,
@@ -40,8 +42,7 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
         if let Some(prompt) = &prompt {
             state.echo_prompt(prompt)?;
         }
-        state.queue_input(String::new());
-        return Ok(ShellInput::None);
+        return Ok(ShellInput::SendLine(String::new()));
     }
 
     state.input.history.record(&line);
@@ -158,7 +159,15 @@ mod tests {
 
         state.finish_submit(false);
         assert_eq!(state.input.prompt.text(), Some("HP: 100>"));
-        assert!(!state.has_pending_input());
+    }
+
+    #[test]
+    fn empty_submit_sends_a_raw_line_without_engine_dispatch() {
+        let mut state = prompt_state();
+
+        let input = submit(&mut state).unwrap();
+        assert!(matches!(input, ShellInput::SendLine(line) if line.is_empty()));
+        assert_eq!(state.input.prompt.text(), None);
     }
 
     #[test]

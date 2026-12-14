@@ -74,7 +74,7 @@ pub(super) async fn run_session(
                     probe.cancel_server_event();
                 }
                 if running {
-                    flush_input(ui, &mut outbound, connection).await?;
+                    flush_input(&mut outbound, connection).await?;
                 }
                 flush_gmcp(&mut outbound, connection).await?;
             }
@@ -92,7 +92,7 @@ pub(super) async fn run_session(
                     dirty = true;
                 }
                 if running {
-                    flush_input(ui, &mut outbound, connection).await?;
+                    flush_input(&mut outbound, connection).await?;
                 }
                 flush_gmcp(&mut outbound, connection).await?;
                 if !running {
@@ -121,6 +121,7 @@ pub(super) async fn run_session(
                     ShellInput::SendBytes(bytes) => {
                         connection.send_bytes(&bytes).await?;
                     }
+                    ShellInput::SendLine(line) => outbound.inputs.push(line),
                     ShellInput::SecretInput(password) => {
                         let password = Zeroizing::new(password);
                         probe.begin_submit();
@@ -173,7 +174,7 @@ pub(super) async fn run_session(
                     probe.cancel_submit();
                     break;
                 }
-                let line_count = flush_input(ui, &mut outbound, connection).await?;
+                let line_count = flush_input(&mut outbound, connection).await?;
                 if secret_input || line_count > 0 {
                     probe.finish_submit(line_count, secret_input);
                 } else {
@@ -190,12 +191,10 @@ pub(super) async fn run_session(
 }
 
 async fn flush_input(
-    ui: &mut TerminalShell,
     outbound: &mut Outbound,
     connection: &mut AppConnection,
 ) -> Result<usize, Box<dyn Error>> {
-    let mut lines = ui.take_input();
-    lines.append(&mut outbound.inputs);
+    let lines = std::mem::take(&mut outbound.inputs);
     let count = lines.len();
     for mut line in lines {
         let result = connection.send_line(&line).await;

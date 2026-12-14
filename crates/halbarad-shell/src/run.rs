@@ -91,10 +91,6 @@ impl TerminalShell {
         self.state.tick_busy()
     }
 
-    pub fn take_input(&mut self) -> Vec<String> {
-        self.state.take_input()
-    }
-
     pub fn handle_input(&mut self, event: Event) -> Result<ShellInput, Box<dyn Error>> {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => {

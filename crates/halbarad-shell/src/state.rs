@@ -26,7 +26,6 @@ pub(super) struct ShellState {
     config: ShellConfig,
     pub(super) input: InputState,
     pub(super) display: DisplayState,
-    pub(super) pending_input: Vec<String>,
     pending_prompt: Option<LivePrompt>,
     notification: NotificationState,
     notices: NoticeQueue,
@@ -44,7 +43,6 @@ impl ShellState {
             endpoint: endpoint.to_owned(),
             input: InputState::new(),
             display: DisplayState::new(endpoint, &config, preserve_screen)?,
-            pending_input: Vec::new(),
             pending_prompt: None,
             notification: NotificationState::default(),
             notices: NoticeQueue::new(),
@@ -294,18 +292,6 @@ impl ShellState {
             .collect()
     }
 
-    pub(super) fn queue_input(&mut self, text: String) {
-        self.pending_input.push(text);
-    }
-
-    pub(super) fn has_pending_input(&self) -> bool {
-        !self.pending_input.is_empty()
-    }
-
-    pub(super) fn take_input(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.pending_input)
-    }
-
     pub(super) fn tick_busy(&mut self) -> bool {
         self.display.tick_busy(&self.config.input.busy_leader)
     }
@@ -365,10 +351,7 @@ impl ShellState {
     pub(super) fn finish_submit(&mut self, input_submitted: bool) {
         let prompt = self.pending_prompt.take();
         // Local-only input never reached the server, so its prompt is still live.
-        if !input_submitted
-            && !self.has_pending_input()
-            && let Some(prompt) = prompt
-        {
+        if !input_submitted && let Some(prompt) = prompt {
             self.restore_prompt(prompt);
         }
     }

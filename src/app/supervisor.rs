@@ -26,6 +26,48 @@ struct SupervisorConfig {
     config_path: Option<PathBuf>,
 }
 
+#[allow(clippy::too_many_arguments)]
+fn switch_endpoint(
+    runtime: &tokio::runtime::Runtime,
+    engine: &mut AppEngine,
+    connection: &mut AppConnection,
+    endpoint: &mut String,
+    shell_endpoint: &mut String,
+    epoch: &mut Instant,
+    new_endpoint: &str,
+    emitter: Option<&Arc<dyn ProtocolEmitter>>,
+    gmcp_packages: Option<&[String]>,
+    script_root: Option<&PathBuf>,
+) -> Option<Notice> {
+    if new_endpoint == endpoint.as_str() {
+        return match switch_transport(runtime, connection, new_endpoint, emitter, gmcp_packages) {
+            Ok(notice) => {
+                engine.reset_connection();
+                *shell_endpoint = new_endpoint.to_owned();
+                notice
+            }
+            Err(notice) => Some(notice),
+        };
+    }
+
+    match scripted(SessionEngine::new()) {
+        Ok(mut new_engine) => {
+            new_engine.set_script_root(script_root.cloned());
+            match switch_transport(runtime, connection, new_endpoint, emitter, gmcp_packages) {
+                Ok(notice) => {
+                    *engine = new_engine;
+                    *endpoint = new_endpoint.to_owned();
+                    *shell_endpoint = new_endpoint.to_owned();
+                    *epoch = Instant::now();
+                    notice
+                }
+                Err(notice) => Some(notice),
+            }
+        }
+        Err(error) => Some(Notice::error(format!("engine failed: {error}"))),
+    }
+}
+
 fn run_supervisor(
     runtime: &tokio::runtime::Runtime,
     mut endpoint: String,
@@ -103,53 +145,20 @@ fn run_supervisor(
                         // session may reconnect from the config document.
                         if !connection.is_connected()
                             && let Some(new_endpoint) = document.endpoint
+                            && let Some(notice) = switch_endpoint(
+                                runtime,
+                                &mut engine,
+                                &mut connection,
+                                &mut endpoint,
+                                &mut shell_endpoint,
+                                &mut epoch,
+                                &new_endpoint,
+                                emitter.as_ref(),
+                                config.gmcp_packages.as_deref(),
+                                config.script_root.as_ref(),
+                            )
                         {
-                            if new_endpoint == endpoint {
-                                match switch_transport(
-                                    runtime,
-                                    &mut connection,
-                                    &new_endpoint,
-                                    emitter.as_ref(),
-                                    config.gmcp_packages.as_deref(),
-                                ) {
-                                    Ok(notice) => {
-                                        if let Some(notice) = notice {
-                                            pending_notices.push(notice);
-                                        }
-                                        engine.reset_connection();
-                                        shell_endpoint = new_endpoint;
-                                    }
-                                    Err(notice) => pending_notices.push(notice),
-                                }
-                            } else {
-                                match scripted(SessionEngine::new()) {
-                                    Ok(mut new_engine) => {
-                                        new_engine.set_script_root(config.script_root.clone());
-                                        match switch_transport(
-                                            runtime,
-                                            &mut connection,
-                                            &new_endpoint,
-                                            emitter.as_ref(),
-                                            config.gmcp_packages.as_deref(),
-                                        ) {
-                                            Ok(notice) => {
-                                                if let Some(notice) = notice {
-                                                    pending_notices.push(notice);
-                                                }
-                                                engine = new_engine;
-                                                endpoint = new_endpoint.clone();
-                                                shell_endpoint = new_endpoint;
-                                                epoch = Instant::now();
-                                            }
-                                            Err(notice) => pending_notices.push(notice),
-                                        }
-                                    }
-                                    Err(error) => {
-                                        pending_notices
-                                            .push(Notice::error(format!("engine failed: {error}")));
-                                    }
-                                }
-                            }
+                            pending_notices.push(notice);
                         }
 
                         load_config_scripts(
@@ -169,50 +178,19 @@ fn run_supervisor(
             ShellOutcome::Connect(new_endpoint) => {
                 if connection.is_connected() && new_endpoint == endpoint {
                     pending_notices.push(Notice::info(format!("already connected to {endpoint}")));
-                } else if new_endpoint == endpoint {
-                    match switch_transport(
-                        runtime,
-                        &mut connection,
-                        &new_endpoint,
-                        emitter.as_ref(),
-                        config.gmcp_packages.as_deref(),
-                    ) {
-                        Ok(notice) => {
-                            if let Some(notice) = notice {
-                                pending_notices.push(notice);
-                            }
-                            engine.reset_connection();
-                            shell_endpoint = new_endpoint;
-                        }
-                        Err(notice) => pending_notices.push(notice),
-                    }
-                } else {
-                    match scripted(SessionEngine::new()) {
-                        Ok(mut new_engine) => {
-                            new_engine.set_script_root(config.script_root.clone());
-                            match switch_transport(
-                                runtime,
-                                &mut connection,
-                                &new_endpoint,
-                                emitter.as_ref(),
-                                config.gmcp_packages.as_deref(),
-                            ) {
-                                Ok(notice) => {
-                                    if let Some(notice) = notice {
-                                        pending_notices.push(notice);
-                                    }
-                                    engine = new_engine;
-                                    endpoint = new_endpoint.clone();
-                                    shell_endpoint = new_endpoint;
-                                    epoch = Instant::now();
-                                }
-                                Err(notice) => pending_notices.push(notice),
-                            }
-                        }
-                        Err(error) => {
-                            pending_notices.push(Notice::error(format!("engine failed: {error}")));
-                        }
-                    }
+                } else if let Some(notice) = switch_endpoint(
+                    runtime,
+                    &mut engine,
+                    &mut connection,
+                    &mut endpoint,
+                    &mut shell_endpoint,
+                    &mut epoch,
+                    &new_endpoint,
+                    emitter.as_ref(),
+                    config.gmcp_packages.as_deref(),
+                    config.script_root.as_ref(),
+                ) {
+                    pending_notices.push(notice);
                 }
             }
             ShellOutcome::Disconnect => {
