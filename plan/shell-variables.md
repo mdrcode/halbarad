@@ -38,19 +38,19 @@ title, or somewhere else.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
   sanitization are implemented.
 - Tick polling updates only referenced names and marks the shell dirty on change; the app supplies the snapshot and the shell owns sanitization and change detection.
-- `mume_dev/scripts/room_chars.luau` owns `Room.Info`, `Room.Chars`, and
+- `mume/scripts/room_chars.luau` owns `Room.Info`, `Room.Chars`, and
   `Group` state and publishes `mume_room_chars`. Room chars are excluded only
   when they have at least one label and are identified as group members.
   Unlabelled group entries fall back to exact name plus matching `mapid`.
   `fighting` targets are resolved to names.
-- `mume_dev/scripts/shell_vars.luau` owns `Char.Name`, `Char.Vitals`, and
+- `mume/scripts/shell_vars.luau` owns `Char.Name`, `Char.Vitals`, and
   `Comm.Channel`, and publishes `mume_app_title`, `mume_char_status`, and
   `mume_char_critical`. It requires `room_chars.luau` to be loaded first.
 - `mume_char_critical` is a space-separated condition list: `snared`, `bashed`,
   `blind`, `slept`, `wound`, `poison`, `hunger`, `thirst`. Health and position
   are handled separately. Empty means no urgent condition. The MUME profile
   renders it in `content1.right` ahead of `${completion}`.
-- `mume_dev/scripts/target.luau` publishes `mume_target_status` as
+- `mume/scripts/target.luau` publishes `mume_target_status` as
   `target: <name>`, or `target:` when empty.
 - Typed GMCP dock formatting was removed. Empty bindings expand to empty;
   content rows hide only when `hide_if_empty` is true and their fill and slots
@@ -133,7 +133,7 @@ title = "${mume_app_title}"
 
 `base_style` is an ANSI SGR prefix applied to the whole content row. Individual
 slots carry their own ANSI and must cancel the base style when they need to.
-`mume_dev/mume.toml` enables these templates and auto-loads the full MUME profile:
+`mume/mume.toml` enables these templates and auto-loads the full MUME profile:
 
 ```toml
 scripts = [
@@ -149,17 +149,17 @@ scripts = [
 when = "background"
 ```
 
-See `mume_dev/mume.toml` for the complete starter config (`blank_before`, row
+See `mume/mume.toml` for the complete starter config (`blank_before`, row
 `fill`, `secret_leader`/`busy_leader`, keys, bindings, and notifications).
 
 ```text
-cargo run -- --config mume_dev/mume.toml
+cargo run -- --config mume/mume.toml
 ```
 
 Or at runtime:
 
 ```text
-/config mume_dev/mume.toml
+/config mume/mume.toml
 ```
 
 Script paths are relative to the config file. `/config` reloads listed scripts;
@@ -172,7 +172,7 @@ keeps the active shell config; a successful load replaces known config and
 resets absent known sections to defaults. The new shell recomputes referenced
 names, clears the snapshot, and the next tick pulls values. See
 [session lifecycle](session-lifecycle.md) for `/connect`, `/disconnect`, and
-endpoint/reconnect rules. `mume_dev/mume.toml` is a starter file.
+endpoint/reconnect rules. `mume/mume.toml` is a starter file.
 
 Additional surfaces can use the existing content-row slots or add a new row in
 the renderer/config layer. Provider scripts do not need to know which slot a
@@ -300,8 +300,8 @@ Complete:
 
 1. Added the binding parser and tick invalidation.
 2. Added shell bindings and `${name}` expansion.
-3. Added the MUME provider scripts (`mume_dev/scripts/room_chars.luau` and
-   `mume_dev/scripts/shell_vars.luau`) and config-driven `scripts = [...]`
+3. Added the MUME provider scripts (`mume/scripts/room_chars.luau` and
+   `mume/scripts/shell_vars.luau`) and config-driven `scripts = [...]`
    loading.
 4. Switched the dock surfaces to bindings.
 5. Removed Rust dock formatting:

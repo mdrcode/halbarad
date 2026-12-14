@@ -98,10 +98,10 @@ Example:
 
 ```text
 /scripts
-/Users/mdr/code/halbarad/mume_dev/scripts/combat.luau  triggers=0 aliases=0 timers=0 gmcp=1 gmcp_ready=1
+/Users/mdr/code/halbarad/mume/scripts/combat.luau  triggers=0 aliases=0 timers=0 gmcp=1 gmcp_ready=1
 
-/reload mume_dev/scripts/combat.luau
-/unload mume_dev/scripts/combat.luau
+/reload mume/scripts/combat.luau
+/unload mume/scripts/combat.luau
 ```
 
 Script identity is the canonical path. `/load` stays explicit; it does not
@@ -112,9 +112,9 @@ config file.
 Successful lifecycle changes emit notices:
 
 ```text
-Loaded: mume_dev/scripts/combat.luau [combat transition detector]
-Reloaded: mume_dev/scripts/combat.luau [combat transition detector]
-Unloaded: mume_dev/scripts/combat.luau
+Loaded: mume/scripts/combat.luau [combat transition detector]
+Reloaded: mume/scripts/combat.luau [combat transition detector]
+Unloaded: mume/scripts/combat.luau
 ```
 
 `script_banner` sets the optional bracketed text. It is trimmed, must be a

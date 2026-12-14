@@ -340,7 +340,7 @@ mod tests {
 
     fn script_path(name: &str) -> String {
         format!(
-            "{}/../../mume_dev/scripts/{name}",
+            "{}/../../mume/scripts/{name}",
             env!("CARGO_MANIFEST_DIR")
         )
     }
@@ -591,7 +591,7 @@ mod tests {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../mume_dev/scripts/target.luau"
+            "/../../mume/scripts/target.luau"
         );
         engine.load_script(path).unwrap();
         let names = ["mume_target_status".to_owned()];

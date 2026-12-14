@@ -1,4 +1,4 @@
-# Load with: cargo run -- --config mume_dev/mume.toml
+# Load with: cargo run -- --config mume/mume.toml
 # Connect automatically when no endpoint is passed on the command line.
 endpoint = "localhost:4242"
 # Script paths are relative to this file and load automatically.

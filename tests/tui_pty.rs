@@ -374,9 +374,9 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
     )
     .unwrap();
     let room_chars =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume_dev/scripts/room_chars.luau");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume/scripts/room_chars.luau");
     let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume_dev/scripts/shell_vars.luau");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume/scripts/shell_vars.luau");
     let endpoint = address.to_string();
     let mut terminal = builder()
         .size(80, 24)

@@ -1,20 +1,20 @@
 # Sample scripts
 
-`mume_dev/mume.toml` auto-loads all six sample scripts with the MUME profile:
+`mume/mume.toml` auto-loads all six sample scripts with the MUME profile:
 
 ```text
-cargo run -- --config mume_dev/mume.toml
+cargo run -- --config mume/mume.toml
 ```
 
 Load them manually from the repo root:
 
 ```text
-/load mume_dev/scripts/target.luau
-/load mume_dev/scripts/room_chars.luau
-/load mume_dev/scripts/shell_vars.luau
-/load mume_dev/scripts/combat.luau
-/load mume_dev/scripts/herbs.luau
-/load mume_dev/scripts/xp_per_kill.luau
+/load mume/scripts/target.luau
+/load mume/scripts/room_chars.luau
+/load mume/scripts/shell_vars.luau
+/load mume/scripts/combat.luau
+/load mume/scripts/herbs.luau
+/load mume/scripts/xp_per_kill.luau
 ```
 
 Most files are standalone; load any subset. `shell_vars.luau` requires
@@ -52,16 +52,16 @@ ordered `content1` through `content4` rows and the `input` row. Each content row
 has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
 `base_style` is an ANSI SGR prefix applied to the whole row; individual slots
 carry their own ANSI and must cancel the base style when they need to.
-`mume_dev/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
+`mume/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
 
 ```text
-cargo run -- --config mume_dev/mume.toml
+cargo run -- --config mume/mume.toml
 ```
 
 Or at runtime:
 
 ```text
-/config mume_dev/mume.toml
+/config mume/mume.toml
 ```
 
 Script paths are resolved relative to the config file. Re-running `/config`
@@ -123,6 +123,6 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Config-loaded scripts cannot `send` at load time; the action is ignored with a
   notice. Send from a trigger, timer, or other runtime callback.
-- `mume_dev/mume.toml` auto-loads all six sample scripts; loading one manually
-  first and then running `/config mume_dev/mume.toml` reloads it rather than
+- `mume/mume.toml` auto-loads all six sample scripts; loading one manually
+  first and then running `/config mume/mume.toml` reloads it rather than
   creating a duplicate.

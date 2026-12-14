@@ -163,17 +163,17 @@ mod tests {
     #[test]
     fn mume_profile_parses_with_packages_and_relative_scripts() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let document = ConfigDocument::from_file(root.join("mume_dev/mume.toml")).unwrap();
+        let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
         assert_eq!(document.gmcp_packages.as_ref().map(Vec::len), Some(6));
         assert_eq!(
             document.scripts,
             [
-                root.join("mume_dev/scripts/target.luau"),
-                root.join("mume_dev/scripts/room_chars.luau"),
-                root.join("mume_dev/scripts/shell_vars.luau"),
-                root.join("mume_dev/scripts/combat.luau"),
-                root.join("mume_dev/scripts/herbs.luau"),
-                root.join("mume_dev/scripts/xp_per_kill.luau"),
+                root.join("mume/scripts/target.luau"),
+                root.join("mume/scripts/room_chars.luau"),
+                root.join("mume/scripts/shell_vars.luau"),
+                root.join("mume/scripts/combat.luau"),
+                root.join("mume/scripts/herbs.luau"),
+                root.join("mume/scripts/xp_per_kill.luau"),
             ]
         );
         assert_eq!(
