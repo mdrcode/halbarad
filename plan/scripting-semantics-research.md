@@ -125,7 +125,8 @@ Bias to the simplest deterministic behavior:
 6. **State:** reconnect keeps the same VM and live state. `/load` only adds new scripts; a duplicate canonical path is an error. There is no replacement or reload. Process restart starts fresh. No `store` or disk persistence in v1.
 7. **GMCP:** decoded `gmcp` object, raw payload access, and module callbacks. Generic `json.decode`/`json.encode` for non-GMCP data remains a follow-up.
 8. **Output mutation:** not in v1. Triggers return display actions but cannot
-   rewrite, style, or gag the triggering line. This is the next design area.
+   rewrite, style, or gag the triggering line. See
+   [output mutation](scripting-output-mutation.md) for the next design.
 
 These defaults deliberately drop Mudlet/MUSHclient/TinTin++ features that have no common semantics. They can be added later without changing the event/action composition.
 
