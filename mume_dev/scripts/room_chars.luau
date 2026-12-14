@@ -54,9 +54,22 @@ local api = {
 }
 mume_room_chars_api = api
 
-local chars = {}
-local group = {}
-local room_id = nil
+local STATE_VERSION = 1
+local state = mume_room_chars_state
+if type(state) ~= "table" or state.version ~= STATE_VERSION then
+    state = {
+        version = STATE_VERSION,
+        chars = {},
+        group = {},
+        room_id = nil,
+    }
+    mume_room_chars_state = state
+end
+state.chars = type(state.chars) == "table" and state.chars or {}
+state.group = type(state.group) == "table" and state.group or {}
+
+local chars = state.chars
+local group = state.group
 
 local function clear_map(map)
     for key in pairs(map) do
@@ -122,8 +135,8 @@ local function group_identities()
         end
         if type(character.name) == "string"
             and character.name ~= ""
-            and room_id ~= nil
-            and character.mapid == room_id
+            and state.room_id ~= nil
+            and character.mapid == state.room_id
         then
             names[character.name] = true
         end
@@ -311,7 +324,7 @@ end
 if gmcp and gmcp.receive then
     gmcp.receive("Room.Info", function(data)
         if type(data) == "table" then
-            room_id = data.id
+            state.room_id = data.id
         end
         refresh_room_chars()
     end)

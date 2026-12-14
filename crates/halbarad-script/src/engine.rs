@@ -554,6 +554,33 @@ mod tests {
     }
 
     #[test]
+    fn mume_room_chars_state_survives_reload() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        load_shell_vars(&mut engine);
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+        engine.apply(gmcp(
+            "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true}]",
+        ));
+        let names = ["mume_char_critical".to_owned()];
+        assert_eq!(engine.shell_vars(&names)["mume_char_critical"], "poison");
+
+        engine
+            .reload_script(script_path("room_chars.luau"))
+            .unwrap();
+        engine
+            .reload_script(script_path("shell_vars.luau"))
+            .unwrap();
+        assert_eq!(engine.shell_vars(&names)["mume_char_critical"], "poison");
+    }
+
+    #[test]
     fn mume_shell_vars_provider_enables_channels_once() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         load_shell_vars(&mut engine);
