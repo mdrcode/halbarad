@@ -662,6 +662,7 @@ mod tests {
         };
         let share = "You receive your share of experience.";
 
+        engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
         engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
         engine.apply(line(share));
         assert_eq!(
@@ -701,11 +702,13 @@ mod tests {
 
         engine.apply(gmcp("Char.Vitals {\"xp\":5000}"));
         engine.apply(gmcp("Core.Goodbye"));
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
         engine.apply(gmcp("Char.Vitals {\"xp\":5100}"));
         engine.apply(line(share));
         assert_eq!(
             killed(&mut engine, "A spirit"),
-            "A spirit is dead! R.I.P. [? xp]"
+            "A spirit is dead! R.I.P. [2.1k xp]"
         );
 
         engine.apply(gmcp("Char.Vitals {\"xp\":6100}"));
@@ -738,6 +741,14 @@ mod tests {
         assert_eq!(
             killed(&mut engine, "A spirit"),
             "A spirit is dead! R.I.P. [100 xp]"
+        );
+
+        engine.apply(gmcp("Char.Name {\"name\":\"Other\"}"));
+        engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
+        engine.apply(line(share));
+        assert_eq!(
+            killed(&mut engine, "A spirit"),
+            "A spirit is dead! R.I.P. [? xp]"
         );
     }
 

@@ -11,7 +11,8 @@
 --   https://github.com/MUME/MMapper/tree/master/src/adventure
 --
 -- Level-ups, achievements, completed tasks, and death also consume the
--- current XP delta so unrelated XP does not leak onto the next kill.
+-- current XP delta so unrelated XP does not leak onto the next kill. The
+-- checkpoint survives reconnects and resets only when the character changes.
 
 local SHARE_MOB = "You receive your share of experience."
 local SHARE_PLAYER = "You feel more experienced."
@@ -129,18 +130,17 @@ if gmcp and gmcp.receive then
         if type(data) ~= "table" or type(data.name) ~= "string" then
             return
         end
-        if data.name ~= char_name then
+        if char_name == nil then
+            char_name = data.name
+        elseif data.name ~= char_name then
             char_name = data.name
             reset()
         end
     end)
-
-    gmcp.receive("Core.Goodbye", reset)
 end
 
 if gmcp and gmcp.on_ready then
     gmcp.on_ready(function()
-        reset()
         gmcp.register("Char.Vitals")
         gmcp.register("Char.Name")
     end)
