@@ -1,13 +1,11 @@
 //! Stateful MUD session engine and its event/action vocabulary.
 //!
 //! This crate owns Telnet session policy: readiness, ECHO/SGA state, password
-//! prompts, extension state, and local engine commands. It is not a
-//! transport-neutral gameplay engine: `SessionEngine` consumes
-//! `halbarad_connection::ConnectionEvent` and Telnet vocabulary directly.
+//! prompts, extension state, and local engine commands. `SessionEngine`
+//! consumes `halbarad_connection::ConnectionEvent` and Telnet vocabulary
+//! directly.
 //!
-//! `MudEngine` is a synchronous event/action port, not a transport abstraction.
-//! A second transport is the trigger for protocol-neutral event types or a
-//! shared vocabulary crate, not a reason to abstract preemptively.
+//! `MudEngine` is a synchronous event/action port with no I/O or async code.
 
 pub mod actions;
 pub mod events;

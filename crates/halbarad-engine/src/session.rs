@@ -16,11 +16,10 @@ use prompt_policy::PromptPolicy;
 /// Stateful Telnet session engine.
 ///
 /// This orchestrates readiness, prompt/secret policy, and GMCP lifecycle. It
-/// deliberately consumes `ConnectionEvent`, `ServerPrompt`, `ServerLine`,
-/// `TelnetOption`, and `CharacterEncoding`; it is not transport-neutral.
-/// Prompt/secret policy lives in `prompt_policy`, GMCP lifecycle in
-/// `gmcp_session`, and local commands use the shared command registry. Game
-/// semantics belong in Lua scripts.
+/// consumes `ConnectionEvent`, `ServerPrompt`, `ServerLine`, `TelnetOption`,
+/// and `CharacterEncoding`. Prompt/secret policy lives in `prompt_policy`, GMCP
+/// lifecycle in `gmcp_session`, and local commands use the shared command
+/// registry. Game semantics belong in Lua scripts.
 #[derive(Debug, Default)]
 pub struct SessionEngine {
     policy: PromptPolicy,

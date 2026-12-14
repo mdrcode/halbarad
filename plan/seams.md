@@ -237,14 +237,11 @@ Implemented:
 - The root app supplies `ShellConfig` help/banner text; demo commands are not
   advertised in the shell.
 - `halbarad-engine` owns `SessionEngine`, `EngineAction`, engine events, and the
-  `MudEngine` port. `SessionEngine` is a Telnet session engine, not a
-  transport-neutral gameplay engine: it consumes `ConnectionEvent` and Telnet
+  `MudEngine` port. `SessionEngine` consumes `ConnectionEvent` and Telnet
   vocabulary directly. It orchestrates readiness and input policy; prompt/secret
   policy lives in `session/prompt_policy.rs`, GMCP state/lifecycle in
   `session/gmcp_session.rs`, and local commands in `commands.rs`. It sends GMCP
-  `Core.KeepAlive` every 60s. Room/chat/game semantics remain future work. A
-  second transport is the trigger for protocol-neutral events or a shared
-  vocabulary crate.
+  `Core.KeepAlive` every 60s. Room/chat/game semantics remain future work.
 - `halbarad-telnet` owns the synchronous Telnet protocol core: fragmented IAC
   parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers, MCCP2/3, CHARSET,
   prompt assembly, and raw extension delivery. It has no socket or async

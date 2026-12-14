@@ -116,8 +116,6 @@ where
 }
 ```
 
-A transport-neutral event vocabulary is future work, not a v1 requirement.
-
 Proposed crate: `halbarad-script`. Its public API is `ScriptedEngine`; the host,
 event, and action types stay internal. Script command dispatch metadata stays
 internal; the app owns in-app help and completion names in `src/help.rs`.
