@@ -519,9 +519,12 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
 
     terminal.send_str("hunter2")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("password sent"))?;
+    terminal.wait_until(|screen| {
+        screen.contains("password sent") && !screen.contains("password input (masked)")
+    })?;
 
     let text = terminal.screen().full_text();
+    assert!(text.contains("secret input ended"));
     assert!(!text.contains("hunter2"));
     assert!(!text.contains("LEAK"));
 

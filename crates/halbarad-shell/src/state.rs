@@ -71,20 +71,22 @@ impl ShellState {
                     self.display.busy_ticks = 0;
                 }
             }
-            ShellAction::Secret(enabled) => {
-                if self.input.secret == enabled {
+            ShellAction::Secret(true) => {
+                if self.input.secret {
                     return Ok(());
                 }
-                self.input.secret = enabled;
+                self.input.secret = true;
                 self.input.completion = None;
                 self.input.history.reset_navigation();
                 self.input.clear_preview_suppression();
-                self.input.composer.set_sensitive(enabled);
-                self.display.status = if enabled {
-                    "password input (masked)".to_owned()
-                } else {
-                    "secret input ended".to_owned()
-                };
+                self.input.composer.set_sensitive(true);
+                self.display.status = "password input (masked)".to_owned();
+            }
+            ShellAction::Secret(false) => {
+                if !self.input.secret {
+                    return Ok(());
+                }
+                self.end_secret_input();
             }
             ShellAction::CharacterMode(enabled) => {
                 self.input.character_mode = enabled;
@@ -124,6 +126,15 @@ impl ShellState {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn end_secret_input(&mut self) {
+        self.input.secret = false;
+        self.input.completion = None;
+        self.input.history.reset_navigation();
+        self.input.clear_preview_suppression();
+        self.input.composer.set_sensitive(false);
+        self.display.status = "secret input ended".to_owned();
     }
 
     pub(super) fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {

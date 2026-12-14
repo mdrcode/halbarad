@@ -25,8 +25,7 @@ pub(super) fn submit(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error
 
 fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
     let password = state.input.composer.take();
-    state.input.composer.set_sensitive(false);
-    state.input.secret = false;
+    state.end_secret_input();
 
     if let Some(prompt) = state.take_echo_prompt() {
         state.echo_prompt(&prompt)?;
