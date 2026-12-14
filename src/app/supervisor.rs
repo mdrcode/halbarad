@@ -77,7 +77,8 @@ fn run_supervisor(
     emitter: Option<Arc<dyn ProtocolEmitter>>,
 ) -> Result<(), Box<dyn Error>> {
     connection.set_protocol_emitter(emitter.clone());
-    runtime.block_on(connection.connect(&endpoint))?;
+    let dial_endpoint = normalize_endpoint(&endpoint);
+    runtime.block_on(connection.connect(&dial_endpoint))?;
     help::apply(&mut config.shell);
     engine.set_script_root(config.script_root.clone());
 
@@ -235,7 +236,6 @@ pub(crate) fn run(
             None,
         ),
         Some(endpoint) => {
-            let endpoint = normalize_endpoint(&endpoint);
             let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
                 Ok(diagnostics) => Some(diagnostics),
                 Err(error) => {

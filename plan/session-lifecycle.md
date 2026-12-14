@@ -24,10 +24,11 @@ MUD instance; scripts are code units loaded into that instance.
 
 ## Endpoint identity
 
-Endpoint identity is **exact string equality**. There is no normalization:
-`mume.org:4242`, `telnet://mume.org:4242`, and `127.0.0.1:4242` are different
-endpoints. A user reconnecting to the same MUD under a different name gets a
-new engine; that is intentional and documented.
+Endpoint identity is **exact string equality**. There is no normalization for
+identity: `mume.org:4242`, `telnet://mume.org:4242`, and `127.0.0.1:4242` are
+different endpoints. The dialer strips a `telnet://` prefix and surrounding
+whitespace only at the connection boundary. A user reconnecting to the same MUD
+under a different name gets a new engine; that is intentional and documented.
 
 ## Connection / engine / script-host lifecycle
 
