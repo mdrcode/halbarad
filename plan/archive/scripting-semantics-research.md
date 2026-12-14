@@ -1,8 +1,13 @@
 # Scripting Semantics: Ecosystem Research
 
-**Status:** research; v1 defaults accepted in `plan/scripting-design-v1.md`
-**Last updated:** 2026-12-13
-**Related:** `plan/scripting-design-v1.md`, `plan/scripting-ecosystem-compat.md`
+> **Archived research record.** The accepted v1 defaults live in
+> [scripting design v1](../scripting-design-v1.md) and
+> [output mutation](../scripting-output-mutation.md); this document preserves
+> the ecosystem comparison and sources that informed them.
+
+**Status:** archived research; v1 decisions implemented
+**Last updated:** 2026-12-14
+**Related:** `plan/scripting-design-v1.md`, `plan/archive/scripting-ecosystem-compat.md`
 
 ## Question
 
@@ -106,12 +111,13 @@ line or a line already changed by an earlier trigger.
 
 **Current Halbarad boundary**
 
-v1 has `ScriptEvent::Line(String)` / `Prompt(String)` and a small action enum
-(`Print`, `SendInput`, `SendGmcp`, `Notify`). There is no line identity or
-mutation action, so a trigger cannot currently modify server output. A design
-will need either a line object passed to callbacks or explicit line-mutation
-actions, plus a decision on whether mutations are display-only or feed later
-triggers.
+The v1 boundary is implemented in [scripting design v1](../scripting-design-v1.md):
+`ScriptEvent` includes decoded server lines/prompts, ticks, and GMCP
+data/ready events; `ScriptAction` includes `Print`, `SendInput`, `SendGmcp`,
+`Notify`, and `Error`; triggers can mutate the triggering line through the
+third `out` callback argument. See
+[output mutation](../scripting-output-mutation.md) for the line-local mutation
+rules and limits.
 
 ## V1 defaults
 
@@ -119,14 +125,18 @@ Bias to the simplest deterministic behavior:
 
 1. **Rule order:** registration order across all loaded scripts. No priority, sequence, group tree, or chains.
 2. **Triggers:** all enabled single-line literal/glob/regex rules run against the original line. No multiline, filters, `keep_evaluating`, or re-match.
-3. **Aliases:** first matching alias wins; one pass. No recursive alias expansion. Scripts send final lines with `SendInput`; alias-expanded script input is deferred.
+3. **Aliases:** first matching alias wins; one pass. Alias callbacks emit final lines with `send`/`SendInput`; there is no built-in command expansion layer.
 4. **Captures:** 1-based `matches` table; the whole line is a separate argument. Named captures are deferred.
 5. **Reentrancy:** callbacks only queue actions. Actions are applied after the current event; no nested engine apply. Script `echo`/`Print` is display-only and does not feed triggers. Triggers registered during a line start on the next line.
-6. **State:** reconnect keeps the same VM and live state. `/load` only adds new scripts; a duplicate canonical path is an error. There is no replacement or reload. Process restart starts fresh. No `store` or disk persistence in v1.
+6. **State:** reconnect keeps the same VM and live state. `/load` adds scripts;
+   `/reload` replaces registrations; `/unload` removes them; `/load` rejects a
+   duplicate canonical path. Config `scripts = [...]` loads/reloads through
+   `/config`. Globals persist across unload/reload; process restart starts fresh;
+   no `store` or disk persistence in v1.
 7. **GMCP:** decoded `gmcp` object, raw payload access, and module callbacks. Generic `json.decode`/`json.encode` for non-GMCP data remains a follow-up.
 8. **Output mutation:** implemented v1. Triggers can gag, rewrite, append, and
    style the triggering line through the third `out` callback argument; prompt
-   mutations are rejected. See [output mutation](scripting-output-mutation.md).
+   mutations are rejected. See [output mutation](../scripting-output-mutation.md).
 
 These defaults deliberately drop Mudlet/MUSHclient/TinTin++ features that have no common semantics. They can be added later without changing the event/action composition.
 

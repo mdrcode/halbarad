@@ -1,12 +1,17 @@
 # Scripting: Ecosystem Landscape and Porting Strategy
 
-**Status:** research draft; Luau-only, Rust-regex-only v1 proposed; script UI,
-porting, package management, and portability tests deferred
-**Last updated:** 2026-12-11
+> **Archived research.** This is a pre-decision client landscape and post-v1
+> porting strategy. Current v1 behavior is defined by
+> [scripting design v1](../scripting-design-v1.md) and
+> [output mutation](../scripting-output-mutation.md); references below to “v1”
+> reflect the draft at the time of writing.
+
+**Status:** archived research draft; v1 decisions implemented
+**Last updated:** 2026-12-14
 **Priority:** P0 language performance and power; P1 mechanical/AI-assisted
 portability
 **Related:** `plan/archive/scripting-tech-stack.md`, `plan/seams.md`,
-`plan/backlog.md` B-007/B-038, `crates/halbarad-engine`,
+`plan/backlog.md` B-058/B-059/B-060/B-064, `crates/halbarad-engine`,
 `crates/halbarad-shell`, `crates/halbarad-renderer`
 
 ## Purpose

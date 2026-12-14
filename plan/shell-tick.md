@@ -1,13 +1,13 @@
 # Shell Tick
 
 **Status:** accepted for v1; revisit only if measurements justify it
-**Last updated:** 2026-12-12
+**Last updated:** 2026-12-14
 **Related:** `plan/shell-variables.md`, `plan/session-lifecycle.md`,
 `plan/backlog.md` B-070
 
 ## Decision
 
-The shell drives the engine on a fixed **25 ms** tick:
+The app event loop drives the engine and shell on a fixed **25 ms** tick:
 
 ```rust
 interval(Duration::from_millis(25))
@@ -25,6 +25,8 @@ acceptable for v1.
 - shell-variable polling
 
 It does **not** imply a render. The shell renders only when `dirty` is set.
+The ticker lives in `src/app/event_loop.rs`; `halbarad-shell` has no engine
+dependency after B-083.
 
 ## Why 25 ms
 

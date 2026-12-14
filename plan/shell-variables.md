@@ -1,7 +1,7 @@
 # Shell Variables
 
 **Status:** core complete; Lua provider, bindings, and dock content rows landed
-**Last updated:** 2026-12-12
+**Last updated:** 2026-12-14
 **Related:** `plan/archive/gmcp-dock.md`, `plan/session-lifecycle.md`,
 `plan/backlog.md` B-069
 
@@ -31,8 +31,8 @@ title, or somewhere else.
   control outcomes. The app supervisor owns the connection, engine, and shell
   lifecycle, so `/config` can replace shell config without killing the session.
   Today `endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.dock]`,
-  `[shell.keys]`, and `[shell.bindings]` are understood. `[shell.dock]` owns
-  `content1` through `content4` and the `input` row.
+  `[shell.keys]`, `[shell.bindings]`, and `[shell.notifications]` are understood.
+  `[shell.dock]` owns `content1` through `content4` and the `input` row.
 - Config `scripts = [...]` paths load on startup and reload on `/config`,
   resolved relative to the config file. Failed reloads keep the old script.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
@@ -52,8 +52,9 @@ title, or somewhere else.
   renders it in `content1.right` ahead of `${completion}`.
 - `mume_dev/scripts/target.luau` publishes `mume_target_status` as
   `target: <name>`, or `target:` when empty.
-- Typed GMCP dock formatting was removed. Empty bindings hide their surface;
-  the shell no longer formats GMCP state.
+- Typed GMCP dock formatting was removed. Empty bindings expand to empty;
+  content rows hide only when `hide_if_empty` is true and their fill and slots
+  are empty. The shell no longer formats GMCP state.
 - TUI smoke coverage loads config and the provider, then observes GMCP-driven
   globals in the dock and title.
 
@@ -132,11 +133,24 @@ title = "${mume_app_title}"
 
 `base_style` is an ANSI SGR prefix applied to the whole content row. Individual
 slots carry their own ANSI and must cancel the base style when they need to.
-`mume_dev/mume.toml` enables these templates and auto-loads the provider:
+`mume_dev/mume.toml` enables these templates and auto-loads the full MUME profile:
 
 ```toml
-scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau"]
+scripts = [
+  "scripts/target.luau",
+  "scripts/room_chars.luau",
+  "scripts/shell_vars.luau",
+  "scripts/combat.luau",
+  "scripts/herbs.luau",
+  "scripts/xp_per_kill.luau",
+]
+
+[shell.notifications]
+when = "background"
 ```
+
+See `mume_dev/mume.toml` for the complete starter config (`blank_before`, row
+`fill`, `secret_leader`/`busy_leader`, keys, bindings, and notifications).
 
 ```text
 cargo run -- --config mume_dev/mume.toml
@@ -151,26 +165,14 @@ Or at runtime:
 Script paths are relative to the config file. `/config` reloads listed scripts;
 a failed reload keeps the previous generation.
 
-Shell config loads at runtime:
-
-```text
-/config mume_dev/mume.toml
-```
-
-The whole TOML document is parsed; unknown sections and keys are ignored. Today
-`endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.dock]`, `[shell.keys]`, and
-`[shell.bindings]` are understood. `/config` asks the app to reload; the app
-parses the document and re-creates the shell with the new configuration, leaving
-the connection and engine alive. A connected session ignores
-the document's `endpoint`; after `/disconnect`, a config endpoint reconnects.
-Same-endpoint reconnect keeps the engine; a different endpoint gets a new engine
-and no scripts. `/connect` never loads scripts. See
-[session lifecycle](session-lifecycle.md). `/connect <endpoint>` and
-`/disconnect` are also shell outcomes handled by the app. A failed parse keeps
-the active shell config and recreates the shell with it. A successful load
-replaces known config; absent known sections reset to their defaults. The new
-shell recomputes referenced names, clears the snapshot, and the next tick pulls
-values. `mume_dev/mume.toml` is a starter file.
+The whole TOML document is parsed at runtime; unknown sections and keys are
+ignored. `/config` asks the app to parse the document and re-create the shell
+while keeping the connection and engine alive when connected. A failed parse
+keeps the active shell config; a successful load replaces known config and
+resets absent known sections to defaults. The new shell recomputes referenced
+names, clears the snapshot, and the next tick pulls values. See
+[session lifecycle](session-lifecycle.md) for `/connect`, `/disconnect`, and
+endpoint/reconnect rules. `mume_dev/mume.toml` is a starter file.
 
 Additional surfaces can use the existing content-row slots or add a new row in
 the renderer/config layer. Provider scripts do not need to know which slot a
@@ -265,16 +267,12 @@ If no shell template references variables, no Lua call and no comparison occur.
 
 ## Refresh cadence
 
-Shell variables are tick-driven, like script timers. See
-[shell tick](shell-tick.md) for the 25 ms decision:
-
-- Shell variables refresh at most once per shell tick (25 ms nominal).
-- There is no sub-tick variable refresh guarantee.
-- Timer callbacks run before the variable snapshot on that tick, so a timer's
-  global changes are visible in the same tick.
-- A global changed by a server-event callback is visible on the next tick,
-  unless some other action marks the shell dirty sooner.
-- If no shell template references variables, no Lua access occurs.
+Shell variables refresh on the 25 ms shell tick; see
+[shell tick](shell-tick.md). Timer callbacks run before the variable snapshot
+on that tick, so timer global changes are visible in the same tick. A global
+changed by a server-event callback is visible on the next tick unless another
+action marks the shell dirty sooner. If no shell template references variables,
+no Lua access occurs.
 
 ## Surfaces
 
@@ -350,14 +348,12 @@ That is intentional.
 
 ## Open issues
 
-- Variable naming/namespacing for packages.
-- Keep the config schema documented as `[shell]`, `[shell.dock]`,
-  `[shell.keys]`, `[shell.bindings]`, and `[gmcp]` grow.
+- Variable naming/namespacing for packages (B-058).
 - Whether provider scripts can ship default bindings that users override.
-- Whether a MUD profile is auto-loaded or manually loaded.
-- Polling cost if a profile references many globals.
-- Auto-loading a MUD profile (config selection) instead of requiring a manual
-  `--config` or `/config`. Provider scripts already auto-load from config.
+- Polling cost if a profile references many globals; revisit trigger is in
+  [shell tick](shell-tick.md).
+- Profile selection remains explicit via `--config` or `/config`; profile
+  auto-loading is not scheduled.
 
 ## Deferred
 

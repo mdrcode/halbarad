@@ -2,7 +2,8 @@
 
 **Status:** B-044 and B-047 implemented; logical protocol journal and headless
 replay
-**Related:** `plan/backlog.md` B-044/B-045/B-047/B-055, `plan/diagnostics-performance.md`, `plan/seams.md`
+**Last updated:** 2026-12-14
+**Related:** `plan/backlog.md` B-044/B-045/B-047/B-055/B-056/B-057, `plan/diagnostics-performance.md`, `plan/seams.md`
 **Crate:** `crates/halbarad-diagnostics`
 **Environment:** `crates/halbarad-environment` (`HalbaradDirectories`, `HalbaradEnvironment`)
 
@@ -125,7 +126,9 @@ from `halbarad-diagnostics`. `ReplaySource` projects stored events into
 See [Session CLI](../runbook/session-cli.md) for command examples and format
 details.
 
-## Draft schema
+## Schema
+
+Implemented in `crates/halbarad-diagnostics/src/migration.rs`.
 
 ```text
 sessions                              -- client connection lifetime; shared by all datasets
@@ -189,6 +192,8 @@ only serializes their metadata. The encoded bytes remain the payload.
 - `HALBARAD_STATE_DIR=<path>` overrides the state directory for both the
   database and log; `HALBARAD_STATE_DIR=0` disables state storage.
 - `HALBARAD_DIAGNOSTICS=0` disables diagnostics.
+- `HALBARAD_RETENTION_DAYS` and `HALBARAD_RETENTION_SESSIONS` override the
+  default retention age and session count.
 - Default database lives in the platform state directory, falling back to the
   data directory.
 
@@ -223,9 +228,9 @@ RetentionConfig {
   demo/in-memory.
 - **Secrets:** elide protocol secret input by default.
 - **Backpressure:** cap the queue at 100k events. On overflow, disable
-  journaling for the session and log. Lifecycle `End` and `Shutdown` commands
-  bypass the disabled flag; shutdown closes any still-open sessions with an
-  error reason.
+  journaling for the diagnostics handle (all sessions on that handle) and log.
+  Lifecycle `End` and `Shutdown` commands bypass the disabled flag; shutdown
+  closes any still-open sessions with an error reason.
 - **First slice:** storage, logical journaling, retention, and SeaORM reads.
 - **Event shape:** one `protocol_logical` table; `protocol_raw` is a separate
   future table.
@@ -294,10 +299,11 @@ RetentionConfig {
 1. Crate, config, no-op service, SeaORM setup, migrations, in-memory SQLite tests. Done.
 2. Logical journaling in the connection adapter plus session lifecycle. Done.
 3. SeaORM read access. Done.
-4. Semantic/app event journal (B-056) and optional frame journal (B-057).
-5. Postgres backend.
-6. Headless logical replay (B-047) implemented; recorded TUI playback (B-055)
-   and `ProtocolRawJournal` / exact wire replay (B-045) remain.
+4. Headless logical replay (B-047) implemented.
+5. Semantic/app event journal (B-056) and optional frame journal (B-057) deferred.
+6. Recorded TUI playback (B-055) and `ProtocolRawJournal` / exact wire replay
+   (B-045) remain deferred.
+7. Postgres backend is unscoped future intent; no backlog item exists yet.
 
 ## Open questions
 

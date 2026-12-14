@@ -53,7 +53,7 @@ Total: roughly **N lines**, mostly new/changed code.
 #### Explicitly untouched
 
 - `crate-or-path/**` — why it stays untouched.
-- `schema/migrations` — no schema change.
+- `migrations` — no schema change.
 - `public API` — no signature change.
 
 #### New or changed interfaces
@@ -106,7 +106,10 @@ pub trait ExamplePort {
 One short paragraph: what this change does, what it does not do, and why the
 blast radius is acceptable.
 
-## Worked example: B-047 headless logical replay
+## Worked example: B-047 headless logical replay (initial scope)
+
+This example is retained as a historical planning artifact; B-047 later added
+the `simulate` engine state/actions mode.
 
 ### Scope
 
@@ -121,7 +124,7 @@ wire replay, no schema changes.
 | `crates/halbarad-diagnostics/src/read.rs` | Read-only session store and queries | +180 |
 | `crates/halbarad-diagnostics/src/lib.rs` | Export read API | +6 |
 | `src/replay.rs` | CLI, transcript projection, event formatting | +300 |
-| `src/main.rs` | `replay` subcommand dispatch | +12 / −2 |
+| `src/main.rs` | `halbarad session` subcommand dispatch | +12 / −2 |
 | `Cargo.toml` | Root `serde_json` dependency | +1 |
 | `tests/replay.rs` | CLI and transcript coverage | +180 |
 | `plan/diagnostics.md` | Replay semantics and examples | +40 |

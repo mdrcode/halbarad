@@ -4,7 +4,11 @@
 **Last updated:** 2026-12-14
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
-`plan/archive/gmcp-dock.md`, `plan/input-completion.md`, `plan/diagnostics.md`
+`plan/archive/gmcp-dock.md`, `plan/input-completion.md`, `plan/diagnostics.md`,
+`plan/session-lifecycle.md`, `plan/scripting-design-v1.md`,
+`plan/scripting-output-mutation.md`, `plan/shell-variables.md`,
+`plan/shell-tick.md`, `plan/terminal-notifications.md`,
+`plan/ai-model-thinking.md`
 
 This is the consolidated work list. Design documents remain authoritative for
 architecture and rationale; this file owns priority, status, and dependencies.
@@ -73,19 +77,19 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-060 | Scripting: matcher prefilters and multi-pattern optimization | deferred | P2 | v1 matcher | Fast-follow only if benchmarks justify it: literal/first-byte index, `aho-corasick`, `memchr`, and `regex-automata` multi-pattern matching. v1 starts with plain Rust `regex`. |
 | B-061 | Scripting: GMCP JSON decode | done | P2 | v1 scripting | Decoded GMCP object plus raw payload access, module callbacks, and register/unregister. Generic `json.decode`/`json.encode` for non-GMCP data remains a separate follow-up. |
 | B-062 | Scripting: Lua-free alias fast path | deferred | P2 | v1 scripting | Premise does not exist in v1: aliases always invoke Lua callbacks, and script-origin alias expansion is explicitly excluded. Revisit only if fixed-text alias expansions are added; then benchmark a fast path preserving registration order, first-match semantics, captures, and Lua-backed aliases. |
-| B-063 | Scripting: output suppression and replacement | done | P2 | v1 scripting | Implemented from [output mutation](scripting-output-mutation.md): original-line matching; all triggers run; major gag (absorbing) and rewrite (last-wins); minor appends and style spans; prompt mutations rejected; user-facing log is post-mutation, diagnostics remains raw. Limits remain a follow-up. |
+| B-063 | Scripting: output suppression and replacement | done | P2 | v1 scripting | Implemented from [output mutation](scripting-output-mutation.md): original-line matching; all triggers run; major gag (absorbing) and rewrite (last-wins); minor appends and style spans; prompt mutations rejected; user-facing log is post-mutation, diagnostics remains raw. Mutation limits remain unscheduled. |
 | B-064 | Scripting: observability | deferred | P2 | v1 scripting | Per-script timing, trigger match counters, and REPL/eval command. Deferred out of v1; stack traces with source locations and non-fatal script errors remain in v1. |
 | B-065 | Scripting: load/reload/unload lifecycle | done | P2 | v1 scripting | Script records keyed by canonical path and generation; `/reload`, `/unload`, and `/scripts`; failed reload leaves the old script active. See [session and script lifecycle](session-lifecycle.md). |
 | B-066 | Scripting: unload/reload deleted scripts | queued | P2 | v1 scripting | Resolve loaded scripts by their stored canonical path without requiring the file to still exist, so `/unload` works after deletion or move. Reload still requires readable source. |
 | B-067 | Scripting: GMCP support ownership | queued | P2 | v1 scripting | Track GMCP modules registered by each script generation and emit `Core.Supports.Remove` on unload or successful reload. |
 | B-068 | Scripting: `on_unload` hook | queued | P2 | v1 scripting | Optional per-script cleanup callback before registrations are removed. Define error handling and whether it runs on reload. |
-| B-069 | Shell: variables and bindings | done | P2 | B-065 | Core complete: Lua globals read on demand, runtime `/config <path>` document, `${name}` expansion, tick refresh, MUME GMCP provider, and typed dock formatting removed. Shell surfaces are config templates only; no `shell.set`/ownership map by design. Profile auto-load remains B-072. See [shell variables](shell-variables.md). |
+| B-069 | Shell: variables and bindings | done | P2 | B-065 | Core complete: Lua globals read on demand, runtime `/config <path>` document, `${name}` expansion, tick refresh, MUME GMCP provider, and typed dock formatting removed. Shell surfaces are config templates only; no `shell.set`/ownership map by design. Profile selection remains explicit via `--config` or `/config`. See [shell variables](shell-variables.md). |
 | B-070 | Shell: tick cadence and deadline scheduler | deferred | P2 | B-069 | Revisit the fixed 25 ms shell tick only if measurements justify it. Future option: next-deadline scheduling for script timers, busy frames, GMCP keepalive, and variable polling. See [shell tick](shell-tick.md). |
 | B-072 | Shell: config-driven script loading | done | P2 | B-069 | Config `scripts = [...]` loads provider scripts on startup and reloads them on `/config`, resolved relative to the config file. Failed loads/reloads become shell notices; a failed reload keeps the old script. Profile/config selection still uses `--config` or `/config`. |
 | B-073 | GMCP: remove typed MUME state | done | P0 | B-069 | Removed typed MUME GMCP state, parsers, accessors, and shell actions. The engine keeps raw GMCP framing, Core handshake/keepalive/Goodbye, MSSP, and MSDP; Lua owns gameplay semantics. |
 | B-074 | GMCP: configurable initial packages | done | P0 | B-073 | `[gmcp] packages` controls the initial `Core.Supports.Set`; the generic default is `Core`, `Char`, `Room`. `mume_dev/mume.toml` lists MUME extensions. |
 | B-075 | Shell: config schema | done | P1 | B-069 | `[shell]`, `[shell.dock]`, and `[shell.keys]` configure appearance, content rows, input leaders, dock order, and key bindings. `[shell.bindings]` is limited to non-dock surfaces such as the title. In-app help and completion names are centralized in `src/app/help.rs`, not config. |
-| B-076 | Shell: terminal notifications | done | P2 | B-065 | macOS v1 implemented: runtime-only Luau `notify` action, DECSET 1004 focus tracking, OSC 9 fallback, Kitty OSC 99, Ghostty OSC 777, and `[shell.notifications] when = "background" / "always" / "never"` defaulting to background. Linux and Windows Terminal are tracked but not v1-critical. See [terminal notifications](terminal-notifications.md). |
+| B-076 | Shell: terminal notifications | done | P2 | B-065 | OSC notification v1 implemented: runtime-only Luau `notify` action, DECSET 1004 focus tracking, environment-based OSC 9/99/777 selection, and `[shell.notifications] when = "background" / "always" / "never"` defaulting to background. Linux D-Bus fallback and protocol override are tracked separately (B-077/B-079). See [terminal notifications](terminal-notifications.md). |
 | B-077 | Shell: Linux D-Bus notification fallback | queued | P2 | B-076 | Fast follow after B-076. Linux is capability-based: VTE-family terminals, Alacritty, and xterm have no OSC toast path; add `org.freedesktop.Notifications` when a session bus is available. Keep shell-side focus gating and the same `notify` script API. See [terminal notifications](terminal-notifications.md). |
 | B-078 | Shell: player-facing notice/warning channel | done | P2 | — | Shell owns `Notice`/`NoticeLevel` and a bounded transcript notice queue. App notices, engine GMCP messages, script lifecycle/listings/usage/failures, and Lua callback failures now route through it; fatal shell/render errors remain on terminal-restore + stderr. |
 | B-079 | Shell: notification protocol override and detection | queued | P2 | B-076 | Add `[shell.notifications] protocol = "auto" | "osc9" | "osc777" | "osc99"` for env misdetection under SSH/tmux. Decide whether `auto` keeps env heuristics or adds active OSC 99 support querying (`OSC 99 ; i=...:p=?` followed by DA1). Consider Kitty `o=unfocused` terminal-side gating for `background` only; `always` must remain unaffected. |
@@ -104,29 +108,19 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-009 | OSC 8 hyperlinks | done | P2 | — | Links pass through wrapping and history; Markdown styling split to B-020. |
 | B-020 | Markdown styling | deferred | P2 | B-009 | Tracked; semantic spans and markdown rendering are not implemented. |
 | B-010 | Production tabbed/HUD help and overlays | deferred | P2 | B-003 | Generic scrolling help exists; large views need alternate-screen overlays. |
-| B-011 | AI transport and stream integration | deferred | P2 | B-007 | `StreamBuffer` exists; no model transport yet. |
+| B-011 | AI transport and stream integration | deferred | P2 | — | No AI implementation on main; see [AI model thinking](ai-model-thinking.md). Needs AI design, a real streaming source, and an app-owned logical transcript/context API. The shell `StreamBuffer` is presentation-only and unrelated. |
 | B-012 | Terminal compatibility matrix | done | P1 | B-002 | Matrix/runbook in `runbook/compatibility-matrix.md`; 2026-12-13 native pass: termlens, tmux 3.8a, kitty 0.51.1, iTerm2 3.7.9, Terminal.app 2.14, and Ghostty 1.4.0 pass. Alacritty, termless, GNU screen, and ConPTY remain unverified/unavailable; WezTerm out of scope. |
 
 ## Merge readiness: feat/scripting-v1
 
-Stable IDs for the branch review. Do not renumber.
+All MR items are complete; the historical review and stable MR IDs are
+archived in [merge readiness](archive/merge-readiness-scripting-v1.md).
 
-| ID | Severity | Status | Issue |
-|---|---|---|---|
-| MR-01 | P1 | done | Preserve `gmcp.register` / `gmcp.unregister` across `GmcpReady`; reserved module names are rejected. `crates/halbarad-script/src/host.rs`. |
-| MR-02 | P1 | done | GMCP registration is ready-gated: call `gmcp.register` inside `gmcp.on_ready`; pre-ready calls error; `on_ready` runs immediately when already ready. No replay queue. |
-| MR-03 | P1 | done | Same-endpoint reconnect keeps the engine and scripts; a different endpoint gets a new empty VM. `/connect` never loads scripts; `/config` owns script loading. See [session lifecycle](session-lifecycle.md). |
-| MR-04 | P1 | done | Engine tick clock is monotonic across shell recreation; script timers and GMCP keepalive survive `/config` and `/connect`. |
-| MR-05 | P2 | done | Config-script load-time `send()` is ignored with a visible notice; `/load` runtime `send` still forwards. `src/app/scripts.rs`. |
-| MR-06 | P2 | done | Preserve the visible screen across `/config` and `/connect` shell recreation. `PinnedRenderer::new_preserving_screen`; existing visible rows are treated as history. |
-| MR-07 | P2 | done | Reject multi-cell/wide `fill` values in config and fall back to a space in the renderer for programmatic rows. |
-| MR-08 | P3 | done | Reject malformed `[shell]`, `[shell.bindings]`, and `[shell.keys]` types instead of silently falling back to defaults. |
-| MR-09 | P3 | done | Clippy is clean with `-D warnings`; plan trailing whitespace removed. |
-| MR-10 | P1 | done | Fresh native terminal smoke pass after the dock/config rewrite: Kitty, iTerm2, Terminal.app, tmux, and ConPTY where available. 2026-12-13 pass; ConPTY unavailable (no Windows host). See `runbook/compatibility-matrix.md`. |
+## Near-term focus order
 
-All MR items are done as of 2026-12-13. Future work is tracked in the backlog and design docs.
-
-## Near-term order
+This is a selective focus list, not a complete queue; all open items remain in
+the table above. Dependencies shown as `v1 scripting` or `v1 matcher` refer to
+the completed v1 scripting milestone/shared matcher rather than backlog IDs.
 
 1. B-077 Linux D-Bus notification fallback.
 2. B-048 app storage inventory and platform paths.

@@ -1,9 +1,10 @@
 # Terminal Notifications
 
-**Status:** implemented; macOS v1
-**Last updated:** 2026-12-13
-**Related:** `plan/backlog.md` B-076, `plan/shell-variables.md`,
-`plan/scripting-design-v1.md`
+**Status:** implemented OSC v1 (macOS/Linux terminal emulators); Linux D-Bus and
+protocol override/rate limiting tracked in backlog
+**Last updated:** 2026-12-14
+**Related:** `plan/backlog.md` B-076/B-077/B-079/B-080,
+`plan/shell-variables.md`, `plan/scripting-design-v1.md`
 
 ## Goal
 
@@ -142,7 +143,7 @@ Linux is split more sharply than macOS:
 
 The shell can keep the same policy: call `notify`, gate on focus, then choose
 OSC or D-Bus based on terminal capability. The D-Bus path is tracked as B-077
-and is a fast follow after the macOS v1 slice.
+and is a fast follow after the OSC v1 implementation.
 
 ### Matrix checks
 
@@ -210,8 +211,8 @@ as a parser/compatibility concern until the richer behavior is justified.
 
 ### Implementation shape
 
-- New module: `crates/halbarad-shell/src/notification.rs`.
-  Use the noun; `notify` remains the Luau function name.
+- Module: `crates/halbarad-shell/src/notification.rs` (`notify` remains the
+  Luau function name).
 - The module owns focus state, notification policy, protocol selection,
   sanitization, and OSC construction.
 - `NotificationConfig` lives in `config.rs` and exposes:
@@ -223,8 +224,8 @@ as a parser/compatibility concern until the richer behavior is justified.
   escape hatch when focus reporting is unavailable or unwanted.
 - `ShellState` owns the notification state and calls the renderer directly; no
   separate display bridge module is needed.
-- Renderer changes stay small: `PinnedRenderer::write_osc` and focus
-  enable/disable in `TerminalGuard`.
+- Renderer provides `PinnedRenderer::write_osc` and focus enable/disable in
+  `TerminalGuard`.
 
 ### Script API
 
@@ -235,8 +236,9 @@ notify("You have been poisoned")
 notify("MUME", "You have been poisoned")
 ```
 
-The second argument is optional. `notify` is runtime-only: calls made while a
-script is loading are dropped. There is no startup notification queue.
+The second argument is optional. Config-script load-time `notify` actions are
+dropped during startup config loading; runtime `/load`/`/reload` load-time
+`notify` actions currently forward. There is no startup notification queue.
 
 Do **not** expose focus to Luau for v1. `notify` is gated by the shell, so a
 script cannot accidentally notify while focused. Exposing `has_focus()` would
@@ -256,7 +258,7 @@ Classify outcomes:
 | Outcome | User-visible? | Action |
 |---|---|---|
 | `Skipped(Never)` | No | `tracing::debug!` only |
-| `Skipped(Focused)` | No | `tracing::trace!` only |
+| `Skipped(Focused)` | No | `tracing::debug!` only |
 | `Skipped(UnknownFocus)` | No | `tracing::debug!` only |
 | Unsupported terminal | No | Not detected; fallback OSC may be ignored |
 | `Failed(Write)` | No in-app fallback | `tracing::warn!` + propagate shell error |
@@ -270,11 +272,12 @@ Rules:
   a terminal write failure. It uses the same output stream, may fail, and can
   interleave with a partial OSC or mask the original error.
 - `Failed(Write)` is treated as a terminal failure: return it from
-  `ShellState::apply`. `run_on` exits, `TerminalGuard` restores the terminal, and
-  the app prints the fatal error to stderr. Unsupported terminals do not produce
-  write errors, so a write error indicates an I/O failure and may leave a partial
-  OSC sequence. The next render might still succeed, but the shell cannot safely
-  assume the output stream is in a clean state.
+  `ShellState::apply`. The app event loop returns `Err`, `TerminalShell` finish /
+  `TerminalGuard` restores the terminal, and the fatal error propagates to
+  stderr. Unsupported terminals do not produce write errors, so a write error
+  indicates an I/O failure and may leave a partial OSC sequence. The next render
+  might still succeed, but the shell cannot safely assume the output stream is in
+  a clean state.
 - `notify` never returns a delivery error to Luau; it only emits an action.
 - `when = "never"`, focused, and unknown-focus skips are expected policy, not
   errors. There is no `Skipped(Unsupported)` outcome.
@@ -353,24 +356,18 @@ Caveats:
 
 ### Protocol selection
 
-v1:
-
-- Emit **OSC 9** with the body, only when focus is lost.
-- If a title is supplied, combine it with the body or use it as the OSC 9
-  message. OSC 9 has no title/body split.
-
-Later, with terminal detection:
+Implemented v1 selection uses environment heuristics:
 
 | Detection | Protocol |
 |---|---|
 | `KITTY_WINDOW_ID` set, or `TERM` contains `kitty` | OSC 99 |
 | `TERM` contains `ghostty`, or `TERM_PROGRAM=ghostty` | OSC 777 |
-| `WT_SESSION` set | OSC 777 (Windows Terminal Preview 1.26+, opt-in) |
 | otherwise | OSC 9 |
 
-Detection is best-effort. It can fail under SSH, nested multiplexers, or
-spoofed environments; OSC 9 is the safe fallback. A config override should be
-available if detection is wrong.
+`WT_SESSION` detection is not implemented. Detection is best-effort and can fail
+under SSH, nested multiplexers, or spoofed environments; OSC 9 is the safe
+fallback. Focus gating stays app-side; Kitty `o=unfocused` is not sent. A config
+override is tracked as B-079.
 
 ### Sanitization
 
@@ -389,15 +386,17 @@ available if detection is wrong.
 
 ## Verification
 
-Verified:
+Checked-in tests:
 
 - Unit tests cover OSC 9/777/99 construction, sanitization, focus policy
   (`Focused`/`Backgrounded`/`Unknown`), and `ScriptAction::Notify` mapping.
 - `PinnedRenderer::write_osc` is unit-tested for exact bytes and a single flush.
-- PTY smoke captured the emitted OSC 9 bytes and exited cleanly.
-- One real macOS toast was confirmed. The exact terminal/protocol of that run
-  was not recorded; the current shell is Kitty (`KITTY_WINDOW_ID` set), so OSC 99
-  is the likely path.
+
+Manual/ad-hoc verification (not checked in):
+
+- A PTY smoke captured emitted OSC bytes and exited cleanly.
+- One real macOS toast was confirmed; the exact terminal/protocol was not
+  recorded.
 
 Unverified:
 
@@ -406,7 +405,7 @@ Unverified:
 - Controlled Kitty/Ghostty runs with real `FocusGained`/`FocusLost` gating.
 - tmux/screen passthrough and `focus-events on`.
 - macOS notification permission-denied behavior.
-- Linux (B-077).
+- Linux D-Bus fallback (B-077).
 
 ### Tighter v1 risks
 
@@ -430,21 +429,16 @@ Unverified:
 - macOS notification permission is outside the app’s control. A denied
   permission looks like a successful write with no visible notification.
 
-## Open questions
+## Open follow-ups
 
-- Detection: environment heuristics (`KITTY_WINDOW_ID`, `TERM`, `TERM_PROGRAM`,
-  `WT_SESSION`) vs active OSC 99 support querying? Tracked as B-079.
-- Linux D-Bus: `zbus` dependency vs spawning `notify-send`; timeout and
-  no-daemon behavior.
-- Payload policy: truncate vs reject overlong text; whether to use OSC 99
-  base64 for arbitrary UTF-8; default title and app name.
-- Notification IDs and lifecycle: v1 one-shot only, or use Kitty IDs for
-  update/close/click reports?
-- tmux/screen: passthrough wrapping in v1, or explicitly unsupported until a
-  later item?
-- Windows Terminal: opportunistic `WT_SESSION` -> OSC 777, or skip until focus
-  reporting/audience is clearer?
-- Click behavior: do we need click-to-focus/report in v1, or only display?
+- B-077: Linux D-Bus `org.freedesktop.Notifications` fallback (`zbus` vs
+  spawning `notify-send`, timeout/no-daemon behavior).
+- B-079: protocol override config and detection (`WT_SESSION`, active OSC 99
+  querying, Kitty `o=unfocused`).
+- B-080: notification rate limiting/deduplication.
+- tmux/screen passthrough, notification lifecycle/click reports, and Windows
+  Terminal focus integration remain unscheduled; v1 is display-only one-shot
+  notifications.
 
 ## Sources
 

@@ -1,7 +1,9 @@
 # Diagnostics Performance and Overhead
 
-**Status:** implemented; benchmarks active
-**Related:** `plan/diagnostics.md`, backlog B-049–B-053
+**Status:** historical baseline; active benchmark results live in
+[`runbook/perf-testing.md`](../runbook/perf-testing.md)
+**Last updated:** 2026-12-14
+**Related:** `plan/diagnostics.md`, `runbook/perf-testing.md`, backlog B-049–B-053
 
 ## Summary
 
@@ -60,9 +62,10 @@ HALBARAD_PERF_SAMPLES=30000 \
   -- --ignored --nocapture
 ```
 
-This separate test reports `pty_keypress_to_render_load_diagnostics_on` and
-`pty_keypress_to_render_load_diagnostics_off`; it is not a `halbarad::latency`
-trace metric.
+This separate test reports
+`pty_keypress_to_render_load_diagnostics_on_<rate>hz` and
+`pty_keypress_to_render_load_diagnostics_off_<rate>hz`; it is not a
+`halbarad::latency` trace metric.
 
 ## Writer throughput
 
@@ -119,9 +122,12 @@ watch.
 ## Remaining watch items
 
 - Keypress tail under sustained server flood.
-- Periodic retention; completed-session prune currently runs once, 30 seconds after startup.
+- Periodic retention is intentionally not implemented; completed-session prune
+  runs once, 30 seconds after startup (`plan/diagnostics.md`).
 - Worker exits after draining when the last handle is dropped; explicit
   `shutdown` still closes open sessions and waits for the queue.
+- The benchmark tables above are historical baselines; use
+  `runbook/perf-testing.md` for current measurements.
 
 ## Backlog mapping
 

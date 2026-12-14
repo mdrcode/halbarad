@@ -1,7 +1,8 @@
 # Input Completion
 
-**Status:** implemented policy  
-**Related:** `plan/backlog.md` B-036, `plan/seams.md`  
+**Status:** implemented policy
+**Last updated:** 2026-12-14
+**Related:** `plan/backlog.md` B-036, `plan/seams.md`
 **Code:** `crates/halbarad-input/src/completion.rs`,
 `crates/halbarad-shell/src/state/input.rs`,
 `crates/halbarad-shell/src/state.rs`,
@@ -46,8 +47,8 @@ Rules:
 
 Priority:
 
-1. Completion active: cycle candidates.
-2. Composer empty: recall previous history entry.
+1. Composer empty: recall previous history entry.
+2. Completion active: cycle candidates.
 3. History navigation active: continue history.
 4. Otherwise: start completion.
 

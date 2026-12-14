@@ -1,14 +1,14 @@
 # Seams
 
-**Status:** design accepted; pinned dock, ANSI SGR, multiline composer/selection,
-editing/history/paste/undo, grapheme-aware display/editing, input completion, GMCP liveness/name chrome, character-at-a-time mode, stream buffering,
-scrollable help, resize redraw, generic Telnet shell implemented
-**Last updated:** 2026-12-12
-**Implementation:** `crates/halbarad-shell`, `crates/halbarad-engine`,
+**Status:** design accepted; main-screen shell boundaries implemented
+**Last updated:** 2026-12-14
+**Implementation:** `src/app`, `crates/halbarad-shell`, `crates/halbarad-engine`,
 `crates/halbarad-renderer`, `crates/halbarad-input`, `crates/halbarad-telnet`,
 `crates/halbarad-connection`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
-`plan/archive/the-spine.md`
+`plan/archive/the-spine.md`, `plan/session-lifecycle.md`,
+`plan/shell-variables.md`, `plan/shell-tick.md`, `plan/input-completion.md`,
+`plan/terminal-notifications.md`
 
 ## Verdict
 
@@ -161,194 +161,71 @@ The two are related, not identical.
 - A plus temporary alternate-screen layers for large help/search.
 - Likely final shape.
 
-## Input and renderer boundaries
+## Current boundaries
 
-`crates/halbarad-input` owns editable input state and text metrics without
-depending on the app, engine, connection, or renderer.
-
-Implemented:
-
-- `Composer` state with Unicode-safe cursor movement, backspace/delete,
-  home/end (Home/End and Ctrl-A/Ctrl-E), word movement/deletion,
-  delete-to-start/end, clear, and take. It supports logical multiline text,
-  line-based up/down, and shift-arrow selection with replacement. Rendering
-  wraps each line, preserves the input leader only on the first row, and returns
-  a cursor relative to the wrapped rows.
-- `InputHistory` with Up/Down and Ctrl-P/Ctrl-N recall, Tab recall for an empty
-  draft, draft preservation, and reset-on-record.
-- Readline-compatible word editing: Ctrl-W and Alt/Ctrl-Backspace delete left,
-  Alt-D and Alt/Ctrl-Delete delete right, and Ctrl/Alt-B/F move by word. Ctrl-Z/Y
-  remain undo/redo rather than readline suspend/yank.
-- Input completion: case-insensitive local-command and history-word candidates,
-  common-prefix extension, Tab cycling, four-grapheme auto-preview, and Esc
-  restoring the original token. History navigation resets on edits. Candidates
-  render right-aligned in the top chrome without adding a dock row; the selected
-  candidate is underlined. Secret and character modes do not complete. See
-  `plan/input-completion.md`.
-- Grapheme-aware editing and display: cursor movement, deletion, selection,
-  masking, width, truncation, and wrapping operate on extended grapheme
-  clusters; prompt cells store emoji sequences as one cell.
-- Bracketed-paste insertion that preserves line breaks, normalizes carriage
-  returns, converts tabs to spaces, and drops other control characters.
-- Bounded composer undo/redo with cursor and selection restoration.
-- ANSI SGR-aware width, truncation, and wrapping. SGR sequences are zero-width
-  and are not split; non-SGR control/escape sequences are stripped. Styled lines
-  are reset at their end so color cannot bleed across lines.
-
-`crates/halbarad-renderer` provides rendering primitives behind the concrete
-shell. It depends on `halbarad-input` for composer views, cursor geometry, and
-text metrics, but not on the app, engine, or connection adapters.
-
-Implemented:
-
-- `Terminal` trait: size, write bytes, flush.
-- `CrosstermTerminal` backend using stdout.
-- Synchronized-output constants.
-- `PinnedRenderer`: fixed bottom dock, row-accounted history, full-screen
-  scrolling into native scrollback, dock growth/shrink, explicit resize redraw,
-  and absolute cursor placement inside the dock.
-- History lines are wrapped into physical rows before accounting, so long
-  history lines cannot silently consume dock rows.
-- `HelpPane` with wrapping, open/close, viewport scrolling, and scroll clamping;
-  the compose path reserves rows for the composer and status before handing the
-  remaining height to help.
+- `halbarad-input` owns editable input state, history, completion,
+  grapheme-aware text operations, undo/redo, and ANSI SGR-aware width/wrapping.
+  It does not depend on renderer, shell, engine, connection, or app. See
+  [input completion](input-completion.md) for completion behavior.
+- `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`,
+  `CrosstermTerminal`, `PinnedRenderer` (fixed bottom dock, history accounting,
+  native scrollback, resize redraw), `HelpPane`, and
+  `DockContent`/`DockLayout`. Alternate-screen overlays are not implemented
+  (B-010).
 - `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking, keymap,
-  raw character-mode encoding, submission policy, `StreamBuffer`, the
-  render/input loop, and the tokio-driven connection loop. `ShellConfig`
-  injects dock content rows, input leaders, banner, and help templates; the app
-  supplies MUD/demo-specific content.
-- `halbarad-renderer::DockContent` composes stream, help, content rows,
-  composer, and input, including wrapping, reservation, and cursor placement.
-- `DockLayout` holds `content1` through `content4`; each `ContentRow` has
-  `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`. The app
-  places the live server prompt in `content1.left` and completion in
-  `content1.right`.
-- `halbarad-shell` consumes presentation-only `ShellAction`s and owns
-  `Notice`/`NoticeLevel`; it depends on `halbarad-connection` for shared
-  protocol/status vocabulary, not on `halbarad-engine`. `ShellState::apply`
-  stays display/input state only. Engine/script semantic notice actions are
-  translated by the app into shell notices.
-- The app translates `EngineAction` to `ShellAction`, routes outbound
-  `EngineAction::SubmitInput`/`SendGmcp` to the connection, and owns quit and
-  reload outcomes. Every engine action batch goes through this one dispatcher.
-- `InMemoryConnection` lives in `src/demo.rs`; it is a fake server that
-  recognizes `stream [count]` as ordinary input and emits line/chunk events.
-  The shell does not own demo commands.
-- The root app supplies `ShellConfig` help/banner text; demo commands are not
-  advertised in the shell.
-- `halbarad-engine` owns `SessionEngine`, `EngineAction`, engine events, and the
-  `MudEngine` port. `SessionEngine` consumes `ConnectionEvent` and Telnet
-  vocabulary directly. It orchestrates readiness and input policy; prompt/secret
-  policy lives in `session/prompt_policy.rs`, GMCP state/lifecycle in
-  `session/gmcp_session.rs`, and local commands in `commands.rs`. It sends GMCP
-  `Core.KeepAlive` every 60s. Room/chat/game semantics remain future work.
-- `halbarad-telnet` owns the synchronous Telnet protocol core: fragmented IAC
-  parsing, option state, NAWS/TTYPE, GMCP/MSDP/MSSP helpers, MCCP2/3, CHARSET,
-  prompt assembly, and raw extension delivery. It has no socket or async
-  dependency.
-- `halbarad-connection` owns `MudConnection` and the async `TelnetConnection`
-  adapter. It re-exports the protocol core as `telnet` for existing engine and
-  shell imports.
-- GMCP is state-only: Core handshake/liveness, typed `Char`, `Room`, `Room.Chars`,
-  `Group`, and `Comm.Channel` state, dynamic `Core.Supports.Add/Remove`, and a
-  `WONT GMCP` reset. The shell no longer formats GMCP; Lua providers bind
-  globals to surfaces. GMCP RTT ping is intentionally absent:
-  MUME replies on its game-loop tick, so the value measures application latency,
-  not network RTT. `Comm.Channel.Text` is parsed but deliberately not rendered;
-  room data is textual/status only, with no mapping. See `plan/archive/gmcp-dock.md` and
-  backlog B-026–B-041.
-- `ServerOutputBuffer` handles common MUD prompt replacement: bare CR clears the
-  prompt, CRLF completes the line, backspace edits, ANSI erase clears, and SGR
-  sequences survive. A cell grid supports ANSI cursor movement/overwrite,
-  erase-in-line/display, wide characters, and fragmented sequences. Each prompt
-  generation is tagged on live prompts and completed lines.
-- Root `TelnetConnection` adapts the protocol to async TCP and is the default
-  non-memory endpoint.
-- `ConnectionEvent` is typed: `Line`, live `ServerPrompt`, generation-tagged
-  `ServerLine`, `Charset`, `Ready` from IAC GA, and `Subnegotiation`. GA flushes the partial
-  prompt into the live dock above the composer. On submit the live prompt is
-  committed by generation; sending a line clears the local prompt so server text
-  appended to the old prompt starts a fresh generation. A later completion or
-  resend of the same generation is suppressed without string matching. The echo policy is
-  `/prompt-echo inline|separate|off`: inline joins prompt and input, separate
-  prints the prompt then `> input`, and off prints only `> input`. With no live
-  prompt, all policies use `> input`. Secret submissions echo the prompt alone
-  unless the policy is off. Ordinary status prompts stay live in the dock.
-  Subnegotiations reach the engine. CHARSET (RFC 2066) is negotiated at connect;
-  UTF-8 is preferred, with ISO-8859-1 and US-ASCII fallback, and incoming/outgoing
-  text is converted at the connection boundary.
-- Secure password input: password-shaped prompts or `/password` enter a masked
-  composer; Telnet `WILL ECHO` (without SGA) also enters masked mode, and
-  `WONT ECHO` restores echo. Submissions bypass transcript, history, undo, and
-  prompt history, use `send_secret`, and zeroize composer/line/encoded buffers.
-  Demo adapters are silent for secret sends.
-- Character-at-a-time ECHO+SGA mode: the composer is hidden and keys, arrows,
-  paste, and control characters are sent immediately through the connection.
-  Server echo remains terminal-owned.
-- Dock growth scrolls finished history off the top before drawing the new dock;
-  a dock that would fill the screen is rejected.
-- Startup resets the scroll region and clears only the visible screen.
-- Byte-level unit tests plus real PTY checks:
-  - fixed dock at the bottom under normal content
-  - dock growth with tall help and no lost history
-  - history appends with the dock present
-  - dock shrink and stale-row clearing
-  - interactive composer/help/submit with cursor placement
-  - multiline paste and submission
-  - character-at-a-time ECHO+SGA raw input
-  - resize growth/shrink and masked password input
+  character-mode encoding, submission policy, `StreamBuffer`, and presentation
+  actions (`ShellAction`, `Notice`). It does not depend on `halbarad-engine`;
+  the app translates engine actions into shell actions (B-083).
+- `src/app` owns composition and lifecycle: `run.rs` bootstrap, `supervisor.rs`
+  outer shell lifecycle, `event_loop.rs` inner input/tick/connection loop,
+  `actions.rs` translation, and `connection.rs` transport switching. The app
+  event loop drives `EngineEvent::Tick` and shell-variable polling.
+- `halbarad-engine` owns `SessionEngine`, readiness, ECHO/SGA, password/secret
+  policy, GMCP framing/Core lifecycle/MSDP/MSSP state, and local command policy.
+  Shared command metadata lives in `halbarad-command` (for example `/gmcp`,
+  `/password`, `/quit`); gameplay semantics live in Lua scripts (B-073).
+- `halbarad-telnet` owns the synchronous Telnet protocol core (IAC parsing,
+  options, NAWS/TTYPE, GMCP/MSDP/MSSP helpers, MCCP2/3, CHARSET, prompt assembly,
+  raw subnegotiation); `halbarad-connection` owns `MudConnection`,
+  `TelnetConnection`, and typed `ConnectionEvent`s (`Line`, `Chunk`,
+  `ServerPrompt`, `ServerLine`, `Charset`, `Ready`, `Echo`, `GmcpReady`,
+  `GmcpDisabled`, `Subnegotiation`, `Status`).
+- `src/demo.rs` provides the in-memory demo transport; the shell does not
+  advertise demo commands.
+- `ServerOutputBuffer` owns prompt replacement, cursor/cell grid handling,
+  grapheme width, and prompt generations; the shell applies `/prompt-echo
+  inline|separate|off` and commits live prompts by generation.
+- Secret/character modes, stream buffering, `Notice`/`StatusEvent` routing, and
+  shell-variable polling are covered by their feature plans and
+  [session lifecycle](session-lifecycle.md); this document owns the stable
+  layout and ownership boundaries above.
 
-Current limitations: resize redraws the dock at the new bottom and scrolls
-history when the dock grows; terminal-owned history reflow remains
-terminal-specific. Styling is ANSI SGR plus OSC 8 hyperlink
-pass-through; semantic spans and markdown styling are not implemented. The
-composer supports multiline editing and in-composer selection; clipboard copy
-remains terminal-native. Telnet covers core negotiation, NAWS, TTYPE, GA prompt
-flushing, CR/ANSI prompt replacement with
-cursor positioning, wide cells, ECHO/SGA state, MCCP2 server-to-client
-decompression, MCCP3 client-to-server compression, typed MSDP/MSSP, and raw
-extension events; CHARSET is negotiated (RFC 2066) and UTF-8/Latin-1/ASCII
-are decoded; MXP/MSP/ZMP and LINEMODE are not implemented. Secure
-input masks and zeroizes locally; a server that
-ignores ECHO negotiation can still echo secrets. Help is a generic scrolling
-line list. Verification is termlens PTY integration plus optional tmux/termless
-and manual native-terminal checks as documented in
-`runbook/headless-harness.md` and `runbook/compatibility-matrix.md`; native iTerm2,
-Terminal.app, tmux/screen, and ConPTY cells remain manual.
+## Current limitations
 
-Next implementation work lives in `plan/backlog.md`. Current open items:
+- Terminal-owned history reflow during resize remains terminal-specific; the
+  dock redraws at the new bottom and scrolls history as needed.
+- Styling is ANSI SGR plus OSC 8 hyperlink pass-through; Markdown styling is
+  deferred (B-020). Clipboard copy remains terminal-native.
+- Help is a generic scrolling line list; overlays/tabbed panels are deferred
+  (B-010).
+- Telnet extension support covers GMCP/MSDP/MSSP, MCCP2/3, CHARSET, and raw
+  pass-through; MXP/MSP/ZMP/LINEMODE are not implemented (B-006).
+- Secret input masks and zeroizes locally, but a server that ignores ECHO
+  negotiation can still echo secrets.
+- Compatibility is mostly manual; see `runbook/compatibility-matrix.md`.
 
-- B-006 extension layers.
-- Native compatibility runs tracked in `runbook/compatibility-matrix.md`.
+## Open follow-ups
 
-The full oh-my-pi-style `FramePlan`/commit-frontier/elastic-slots protocol is
-deferred until the simple spike proves where it breaks.
-
-## Required spike
-
-1. Main screen, raw mode, synchronized output, no alternate screen.
-2. Append-only history writer plus dynamic dock.
-3. Toggleable help pane that changes dock height.
-4. Streaming live tail that settles into scrollback.
-5. Resize behavior and cursor anchoring.
-6. Verify iTerm2, Terminal.app, tmux, and one multiplexer/Windows path if
-   available; check native selection/search/copy and scrollback integrity.
-7. Prove a tall help pane cannot lose finished rows.
-
-## Risks / open questions
-
-- Resize: no clean answer on main screen; choose `preserve`, `append`, or
-  `rebuild` after spike.
-- Cursor anchoring when the user scrolls the terminal; terminals do not report
-  scroll position consistently.
-- Synchronized output support is uneven; fallback must be flicker-tolerant.
-- Multiplexers/ConPTY may treat scroll regions and line operations differently.
-- Terminal-native history cannot be rewritten; app must accept terminal-owned
-  history after settle.
-- Dock growth must commit history first; otherwise rows disappear.
-- Main-screen mouse capture must be minimal so native selection remains intact.
-- The renderer is not a full TUI framework; do not grow it beyond the dock,
-  history, and overlay contract without evidence.
+- Future work is tracked in [backlog](backlog.md); renderer/overlay work is
+  B-010, extension layers B-006, and terminal compatibility in
+  `runbook/compatibility-matrix.md`.
+- Main-screen resize/history reflow and synchronized-output fallback remain
+  terminal-specific risks; keep the simple dock/history design unless evidence
+  shows it is insufficient.
+- The full `FramePlan`/commit-frontier/elastic-slots protocol remains deferred
+  until evidence shows the simple dock/history design is insufficient.
+- Keep the renderer scoped to dock/history/overlay contracts; do not grow it
+  into a general TUI framework without evidence.
 
 ## Sources
 

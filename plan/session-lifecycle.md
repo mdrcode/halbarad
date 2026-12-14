@@ -3,7 +3,7 @@
 **Status:** implemented; open follow-ups are B-066/B-067/B-068
 **Last updated:** 2026-12-14
 **Related:** `plan/scripting-design-v1.md`, `plan/shell-variables.md`,
-`plan/backlog.md` MR-03/MR-04/MR-10, B-065/B-066/B-067/B-068
+`plan/backlog.md` B-065/B-066/B-067/B-068
 
 ## Goal
 
@@ -275,8 +275,8 @@ Script lifecycle:
 
 ## Open issues
 
-- B-066: `/reload` and `/unload` canonicalize the path before lookup, so a
-  deleted or moved file cannot be reloaded/unloaded by its old path.
+- B-066: `/unload` should resolve a loaded script by its stored canonical path
+  so it works after deletion or move; `/reload` still requires readable source.
 - B-067: `gmcp.register` / `gmcp.unregister` are actions, not owned
   registrations; unloading a script does not automatically send
   `Core.Supports.Remove`.

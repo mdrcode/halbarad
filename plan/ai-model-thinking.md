@@ -1,10 +1,11 @@
 # AI Model Thinking — Iteration 1
 
-**Status:** proposal / open design
-**Last updated:** 2026-12-06
-**Related:** `plan/archive/architecture-iter1.md` (AQ-1, AQ-2, AQ-3, AQ-5, AQ-10)
-**Implementation archive:** v1 code is preserved on `rapid-exploration`; there
-is no AI implementation on the clean `main` branch yet.
+**Status:** proposal / open design; deferred for v0.1.0
+**Last updated:** 2026-12-14
+**Related:** `plan/archive/architecture-iter1.md` (AQ-1, AQ-2, AQ-5, AQ-10),
+`plan/backlog.md` B-011
+**Implementation archive:** AI code is preserved on `rapid-exploration`; there
+is no AI implementation on the clean `main` branch.
 
 This file holds model-role thinking. It is intentionally **not** another
 architecture AQ: the AQ list is for decisions blocking current work, not every
@@ -21,8 +22,9 @@ instances:
 | fast | room digest, suggested action, cheap annotation | first token < 1 s; complete < 5 s | local by default | room + small screen window | room entry, explicit cheap action |
 | big | full-session analysis, planning, deep lore/context work | seconds to ~60 s | remote by default, explicit opt-in | transcript + persistent memory + retrieval | explicit request or deliberate background job |
 
-Current mapping: the existing `fast` slot is **fast**; the existing `deep` slot
-is **big**. There is no predictor.
+In the archived v1 implementation on `rapid-exploration`, the `fast` slot mapped
+to **fast** and the `deep` slot mapped to **big**. There is no predictor, and no
+AI slots exist on `main`.
 
 ## Why this framing
 
@@ -69,9 +71,10 @@ privacy expectation.
 
 ## v0.1.0 position
 
-Do not implement any of this yet. Preserve the provider seam, keep `fast`/`deep`
-working, and do not add speculative tier configuration or dead code. The
-predictor needs a latency prototype before it earns architectural commitment.
+Do not implement any of this yet. There is no AI code or provider seam on `main`;
+preserve the future contract without adding speculative tier configuration or
+dead code. The predictor needs a latency prototype before it earns architectural
+commitment. See backlog B-011.
 
 ## Experiments before implementation
 

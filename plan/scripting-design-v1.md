@@ -1,12 +1,12 @@
 # Scripting Design v1
 
-**Status:** v1 design accepted; implementation started
-**Last updated:** 2026-12-11
-**Implementation:** `crates/halbarad-script` (initial slice)
-**Related:** `plan/scripting-ecosystem-compat.md`,
-`plan/archive/scripting-tech-stack.md`, `plan/scripting-semantics-research.md`,
+**Status:** v1 implemented; follow-ups tracked in `plan/backlog.md`
+**Last updated:** 2026-12-14
+**Implementation:** `crates/halbarad-script`; config script loading in `src/app/scripts.rs`
+**Related:** `plan/archive/scripting-ecosystem-compat.md`,
+`plan/archive/scripting-tech-stack.md`, `plan/archive/scripting-semantics-research.md`,
 `plan/session-lifecycle.md`, `plan/shell-tick.md`,
-`plan/seams.md`, `plan/backlog.md` B-058/B-059/B-060/B-061/B-064/B-065
+`plan/seams.md`, `plan/backlog.md` B-058–B-082
 
 ## Decision
 
@@ -21,10 +21,12 @@ Halbarad v1 scripting is:
 - **synchronous script callbacks** with tick-driven timers; no `mlua` `send`
   in v1
 - **Rust `regex` only** for rule matching
-- **no script-driven UI in v1**; scripts use transcript `echo` and engine-owned
-  GMCP/status
-- **manual script lifecycle** via `/load`, `/reload`, `/unload`, and `/scripts`;
-  no discovery or watcher
+- **no script-driven UI in v1**; scripts use transcript `echo`, desktop `notify`,
+  and engine-owned GMCP/status
+- **script lifecycle** via `/load`, `/reload`, `/unload`, and `/scripts`, plus
+  config `scripts = [...]` startup/`/config` loading; no discovery or watcher
+- **line-local output mutation**: triggers can gag, rewrite, append, and style
+  the triggering line; prompt mutations are rejected
 - **no PCRE2**, no LuaJIT, no PUC Lua
 - **no package management** in the initial scripting release
 - **no portability tests or PUC Lua oracle** in v1
@@ -45,7 +47,9 @@ post-v1 workstream.
 - host access to all server output and script-to-engine/engine-to-script actions
 - small, fixed host API
 - script errors and manual lifecycle
-- manual local script load/reload/unload lifecycle
+- manual local script load/reload/unload lifecycle plus config `scripts = [...]`
+- line-local output mutation (gag, rewrite, append, style spans)
+- runtime `notify` action
 - benchmark and sandbox tests
 
 ### v1 excludes
@@ -57,7 +61,7 @@ post-v1 workstream.
 - automatic filesystem watching or hot reload; manual lifecycle is implemented
   in `plan/session-lifecycle.md`
 - script-origin alias expansion or injection
-- output suppression/replacement and stable output identities
+- stable cross-line output identities beyond line-local mutation
 - portability tests, fixture verification, or PUC Lua differential tests
 - matcher prefilters, `aho-corasick`, `memchr` layer, or multi-pattern engine
 - Mudlet/MUSHclient/TinTin runtime emulation
@@ -85,9 +89,11 @@ The host has two primary message types:
 - **`ScriptEvent`**: the host receives server lines, prompts, decoded GMCP
   module data plus raw payload, GMCP ready/disabled, and ticks. Raw Telnet bytes
   and other connection lifecycle events are not exposed in v1.
-- **`ScriptAction`**: the host returns typed actions to the composition.
-  `SendInput` sends a final line and `SendGmcp` sends a package message. The
-  host never owns the connection or writes terminal internals.
+- **`ScriptAction`**: the host returns typed actions to the composition:
+  `Print`, `SendInput`, `SendGmcp`, `Notify`, and `Error`. `SendInput` sends a
+  final line, `SendGmcp` sends a package message, and `Notify` requests a
+  desktop notification. The host never owns the connection or writes terminal
+  internals.
 
 `ScriptedEngine<E>` is the composition type. It owns one `E` and one
 `ScriptHost`, and implements `MudEngine`. The engine does not own the host and
@@ -116,7 +122,7 @@ where
 }
 ```
 
-Proposed crate: `halbarad-script`. Its public API is `ScriptedEngine`; the host,
+Crate: `halbarad-script`. Its public API is `ScriptedEngine`; the host,
 event, and action types stay internal. Script command dispatch metadata stays
 internal; the app owns in-app help and completion names in `src/app/help.rs`.
 
@@ -127,7 +133,7 @@ internal; the app owns in-app help and completion names in `src/app/help.rs`.
   action routing.
 - `ScriptEvent`: server lines, prompts, decoded GMCP module data plus raw
   payload, GMCP ready/disabled, and ticks.
-- `ScriptAction`: print, send input, and send GMCP.
+- `ScriptAction`: print/echo, send input, send GMCP, notify, and error.
 
 Scripts emit actions; they do not mutate terminal or connection internals
 directly.
@@ -192,13 +198,16 @@ v1 host surface:
 
 - `send` (final outbound line)
 - `echo` / output
+- `notify` (runtime desktop notification)
 - `script_banner` (optional load-time one-line summary)
 - `send_gmcp`
-- `trigger` / `alias` / `timer` registration
+- `trigger_literal`, `trigger_glob`, `alias`, `alias_literal`, `alias_glob`
+- `after`, `every` (tick-driven timers)
 - `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.on_ready`,
   `gmcp.register`, `gmcp.unregister`
+- Lua globals assigned by scripts are readable as shell variables (B-069)
 
-v1 exposes only these calls. The API names are not final; the boundary is.
+The API names are implemented; the semantic boundary is stable.
 
 ## GMCP
 
@@ -229,8 +238,8 @@ end)
 ```
 
 `gmcp.register` and `gmcp.unregister` send `Core.Supports.Add` and
-`Core.Supports.Remove`. They are wire-level controls; the engine's typed GMCP
-views remain controlled by `/gmcp`.
+`Core.Supports.Remove`. They are wire-level controls; engine-side module
+enablement remains controlled by `/gmcp <module> on|off`.
 
 - `receive`, `on_ready`, `get_raw`, `register`, and `unregister` are reserved
   top-level keys; scripts should not replace the `gmcp` table itself.
@@ -282,11 +291,12 @@ runtime features.
 
 ## Aliases
 
-Proposed pipeline:
+Pipeline:
 
 ```text
 user input
   -> shell/composer compound split
+  -> script lifecycle commands (/load, /reload, /unload, /scripts)
   -> alias matching
   -> engine/local-command handling
   -> outbound
@@ -294,13 +304,12 @@ user input
 
 Compound splitting belongs to the shell/composer, not the script host.
 `SendInput` skips the pipeline. The first matching alias wins; there is one pass
-and no recursive alias expansion. Alias expansion may produce multiple outbound
-commands as multiple actions; it must not re-enter the shell splitter.
-
-Aliases need capture variables and command rewriting. Recursive alias expansion
-is not supported in v1. There is no separate macro layer; simple text
-substitutions use aliases. A future fast path may compile static aliases that
-emit only fixed text without invoking Luau (B-062).
+and no recursive alias expansion. An alias invokes a Lua callback with captures
+and the whole line; the callback emits final outbound lines through `send` /
+`SendInput`, and multiple sends become multiple actions. There is no built-in
+text expansion or macro layer. A future Lua-free fast path for fixed-text
+aliases is not applicable unless alias expansion semantics are introduced
+(B-062).
 
 ## V1 semantics
 
@@ -363,9 +372,10 @@ capability design, which is deferred with B-058 package management.
 
 ## Persistence and packaging
 
-- v1 loads scripts only through `/load <path>` and manages them with
-  `/reload`, `/unload`, and `/scripts`. There is no discovery,
-  watcher, startup directory, or package manager.
+- v1 loads scripts through `/load <path>` at runtime and config
+  `scripts = [...]` at startup/`/config`, and manages them with `/reload`,
+  `/unload`, and `/scripts`. There is no discovery, watcher, automatic
+  startup-directory scan, or package manager.
 - Package management is deferred: B-058.
 - B-058 owns the package manifest and capability model: `fs.read`, `fs.write`,
   `net`, `process`, `clipboard`, `secrets`, `gmcp.send`, default-deny
@@ -379,17 +389,19 @@ capability design, which is deferred with B-058 package management.
 ## Loading
 
 - `/load <path>` is a host-level local command. `ScriptedEngine` dispatches it
-  before alias expansion; it never reaches the server. `/reload`, `/unload`,
-  and `/scripts` use the same path. Register them in local command
-  help/completion.
-- The path is absolute or relative to the process working directory. There is
-  no startup directory or watcher.
+  before alias matching; it never reaches the server. `/reload`, `/unload`, and
+  `/scripts` use the same path. Register them in local command help/completion.
+- `/load` paths are absolute or relative to the process working directory.
+  Config `scripts = [...]` paths resolve relative to the config file and load on
+  startup or `/config`; `/config` reloads already-loaded entries.
 - The host compiles the file first. On failure it logs the error and leaves
   existing scripts untouched.
 - Loading the same canonical path twice is an error; use `/reload` to replace.
 - `/unload` removes the script's registrations. `/scripts` lists loaded scripts.
 - `/reload` compiles and executes the new generation before removing the old
   one; a failed reload leaves the old script active.
+- Config-script load-time `send` actions are ignored with a notice; runtime
+  `/load`/`/reload` actions forward normally.
 - A script may call `script_banner("...")` while loading. Successful lifecycle
   notices render as `Loaded: <path> [banner]`, `Reloaded: <path> [banner]`, or
   `Unloaded: <path>`. Banners are single-line, trimmed, and optional.
@@ -417,7 +429,7 @@ v1:
   starts on the next line.
 - GMCP is delivered as a decoded object, raw payload, and module callbacks.
 - `gmcp.register` / `gmcp.unregister` emit `Core.Supports.Add` / `Remove`,
-  including at load time.
+  including when `gmcp.on_ready` runs immediately during `/load`.
 - A Lua callback error is logged and the host continues.
 - `/load` compiles and registers a file; loading the same canonical path twice
   is an error.
@@ -451,12 +463,19 @@ Not v1:
 8. Add benchmarks and sandbox tests.
 9. Wire the shell/engine actions end to end.
 
-## Open decisions
+## Open follow-ups
 
-- Exact script API names and event payloads.
-- Whether scripts receive raw `ConnectionEvent` or a neutral `ServerEvent`.
-- Resource-limit numbers; limit violations are callback errors unless the VM is
-  unusable.
+Resolved for v1: API names and event payloads are implemented; scripts receive
+the neutral `ScriptEvent` view rather than raw `ConnectionEvent`; resource
+limits are implemented in `host.rs` (64 MiB memory, 100 ms callback, 1 s load,
+1024 timers, 256 callbacks per tick, 100 ms timer tick budget) and remain
+tunable; limit violations are callback errors unless the VM is unusable.
+
+Tracked in `plan/backlog.md`: B-058 package management/capabilities, B-059
+portability/PUC Lua, B-060 matcher prefilters, B-062 alias-expansion premise,
+B-064 scripting observability, B-066/B-067/B-068 lifecycle follow-ups, B-081
+fixture ownership, and B-082 Lua global inspection/clearing. Output-mutation
+limits remain unscheduled; see `plan/scripting-output-mutation.md`.
 
 ## Fast follow
 

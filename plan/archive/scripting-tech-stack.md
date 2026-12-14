@@ -4,7 +4,7 @@
 `plan/scripting-design-v1.md`; portability tests deferred
 **Last updated:** 2026-12-12
 **Priority:** P0 performance and power; P1 mechanical/AI-assisted portability
-**Related:** `plan/scripting-design-v1.md`, `plan/scripting-ecosystem-compat.md`,
+**Related:** `plan/scripting-design-v1.md`, `plan/archive/scripting-ecosystem-compat.md`,
 `plan/seams.md`, `plan/backlog.md` B-007/B-038
 
 ## Purpose
@@ -771,7 +771,7 @@ recommendation. The runtime decision should be recorded as an ADR.
 ## Decisions for you
 
 These are tech-stack-specific; the ecosystem and porting questions remain in
-`plan/scripting-ecosystem-compat.md`.
+`plan/archive/scripting-ecosystem-compat.md`.
 
 1. **Is `mlua` acceptable as the core Lua binding?**
    Default: yes, if the spike passes. Alternative: standalone `luau` crate or a

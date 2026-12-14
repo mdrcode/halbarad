@@ -1,8 +1,8 @@
 # Scripting: Output Mutation
 
-**Status:** implemented (v1); limits pending
-**Last updated:** 2026-12-13
-**Related:** `scripting-design-v1.md`, `scripting-semantics-research.md`,
+**Status:** implemented (v1); limits open (unscheduled)
+**Last updated:** 2026-12-14
+**Related:** `scripting-design-v1.md`, `archive/scripting-semantics-research.md`,
 `session-lifecycle.md`, `../crates/halbarad-script`, `../crates/halbarad-shell`
 **Backlog:** B-063
 
@@ -105,58 +105,47 @@ suffix with its own SGR overrides only the attributes it sets.
 
 ## Line model
 
-The mutation layer needs a self-contained line representation. It should hide
-whether ANSI is used internally and be replaceable later without changing the
-script API.
+The mutation layer keeps a self-contained line representation with ANSI SGR
+parsed into grapheme cells at the script boundary:
 
-```text
-StyledLine {
-    text: String,
-    runs: Vec<StyleRun>,
+```rust
+struct StyledLine {
+    cells: Vec<StyledCell>,
     is_prompt: bool,
 }
 
-StyleRun {
-    start: usize,   // visible-character boundary
-    end: usize,
-    style: Style,
-}
-
-Style {
-    fg: Option<Color>,
-    bg: Option<Color>,
-    bold: bool,
-    dim: bool,
-    italic: bool,
-    underline: bool,
-    reverse: bool,
-}
-
-StyledText {
+struct StyledCell {
     text: String,
-    runs: Vec<StyleRun>,
+    style: String, // ANSI SGR
 }
 
-LineMutation {
+struct LineMutation {
     gag: bool,
-    rewrite: Option<StyledText>,
-    appends: Vec<StyledText>,
-    styles: Vec<StyleRun>,
+    rewrite: Option<String>,
+    appends: Vec<String>,
+    styles: Vec<StyleSpan>,
+}
+
+struct StyleSpan {
+    range: Option<Range<usize>>,
+    sgr: String,
 }
 ```
 
 Notes:
 
-- `StyledLine` is the canonical display/mutation value. The connection or shell
-  boundary converts the current `ServerLine` text into it.
-- `StyledText` is used by rewrite and append. A plain string is valid; embedded
-  SGR may be accepted and normalized into runs.
-- Ranges are in visible-character boundaries, not raw ANSI bytes. The renderer
-  maps them to terminal cells and handles wide characters.
-- The existing `ServerOutputBuffer` already tracks per-cell style internally;
-  this plan does not require exposing its `Cell` type.
-- The public shape is intentionally small. If ANSI normalization or cell mapping
-  needs to change, the script API and mutation semantics stay the same.
+- `ScriptedEngine::apply` parses `ConnectionEvent::Line` and `ServerLine` text
+  into `StyledLine` before calling the host; the shell does not convert this
+  path.
+- Mutated lines are serialized back to ANSI from the cells, so non-SGR escapes
+  and control bytes are dropped on mutated lines. Unchanged lines keep their
+  original text.
+- Rewrites and appends are strings; embedded SGR is parsed into cells when
+  applied or appended.
+- Ranges are visible-character boundaries, not raw ANSI bytes. The renderer maps
+  cells to terminal width and handles wide characters.
+- The internal representation is intentionally small; script API and mutation
+  semantics stay stable if ANSI normalization or cell mapping changes.
 
 ## Script API
 
@@ -192,8 +181,7 @@ mutation model.
 
 - Prompt events set `is_prompt = true`.
 - Trigger matching still runs so scripts can send, notify, or observe prompts.
-- Mutation methods on a prompt return `false` and log a script error; no
-  mutation is applied.
+- Mutation methods on a prompt warn and return `false`; no mutation is applied.
 - Prompt readiness and prompt-generation state are driven by the original
   prompt, never by the display line.
 - V1 allows zero prompt mutations. Revisit only with a separate design.
@@ -237,40 +225,34 @@ mutation model.
 
 ## Testing
 
-Unit tests:
+Current coverage:
 
-- gag is absorbing across later rewrites;
-- rewrite is last-writer and suppresses minors;
-- appends accumulate in order;
-- style spans apply before appends;
-- suffix inherits tail style;
-- suffix embedded style overrides inherited attributes;
-- overlapping styles resolve last-writer per attribute;
-- prompt mutations are rejected;
-- rewrite with embedded style renders correctly;
-- log text matches materialized text;
-- diagnostics still records the original line.
+- `line.rs` unit tests cover gag/rewrite/append/tail style/style span
+  composition;
+- `engine.rs` tests cover rewrite, gag, append+style, `style_match`, and prompt
+  mutation rejection;
+- `tests/tui_pty.rs` covers trigger append, gag, and rewrite on the rendered
+  screen;
+- diagnostics remains at the raw protocol boundary by design; add an explicit
+  assertion if this path changes.
 
-PTY tests:
+Not yet covered:
 
-- trigger gag removes a line from the screen and scrollback;
-- trigger rewrite shows replacement text and style;
-- trigger append shows suffix with inherited style;
-- style_match highlights only the matched span;
-- prompt trigger cannot mutate the prompt;
-- diagnostics/journal remains original.
+- PTY coverage for `style_match`, prompt mutation rejection, and diagnostics
+  raw-line retention.
 
 ## Implementation slices
 
-1. [x] Add `StyledLine` / `StyledText` / `LineMutation` types at the
-   script/shell boundary; keep current behavior.
+1. [x] Add `StyledLine` cells / `LineMutation` / `StyleSpan` types at the
+   script boundary; keep current behavior.
 2. [x] Add the third callback argument and prompt flag; mutation methods become
    no-ops until materialization exists.
-3. [x] Materialize gag and rewrite; verify log and diagnostics behavior.
+3. [x] Materialize gag and rewrite; verify log behavior.
 4. [x] Add append and style spans; verify style/suffix ordering.
-5. [x] Add prompt mutation rejection and PTY coverage.
+5. [x] Add prompt mutation rejection.
 6. [ ] Add limits: maximum replacement length, suffix count, total suffix
    length, and style-span count.
+7. [ ] Add remaining PTY/diagnostics coverage listed above.
 
 The trigger matching loop does not need to change: it already matches all
 triggers against the original line and runs them in registration order.
@@ -284,5 +266,6 @@ triggers against the original line and runs them in registration order.
 - Style runs are parsed from ANSI at the script boundary into cells. This is
   intentionally v1; revisit when the shell has a native style layer.
 - Mutation metadata is not a separate diagnostics event in v1.
-- Limits remain open. Add replacement length, suffix count, total suffix
-  length, and style-span caps before treating scripts as untrusted input.
+- Limits remain open and are not yet assigned a backlog ID. Add replacement
+  length, suffix count, total suffix length, and style-span caps before treating
+  scripts as untrusted input.
