@@ -16,6 +16,7 @@ Load these from the repo root:
 /load mume_dev/scripts/shell_vars.luau
 /load mume_dev/scripts/combat.luau
 /load mume_dev/scripts/herbs.luau
+/load mume_dev/scripts/xp_per_kill.luau
 ```
 
 Most files are standalone; load any subset. `shell_vars.luau` requires
@@ -38,6 +39,7 @@ process working directory.
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
 | `combat.luau` | Notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
 | `herbs.luau` | Appends the herb short name to its room description. | `look` at a herb |
+| `xp_per_kill.luau` | Appends the XP gained to the kill line. | Kill a mob |
 
 GMCP registration is lifecycle-gated: call `gmcp.register` inside
 `gmcp.on_ready`. Calling it at load time is an error. `gmcp.on_ready` runs

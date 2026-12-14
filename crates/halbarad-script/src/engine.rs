@@ -628,6 +628,120 @@ mod tests {
     }
 
     #[test]
+    fn mume_xp_per_kill_script_attributes_xp() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine.load_script(script_path("xp_per_kill.luau")).unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+        let line = |text: &str| {
+            EngineEvent::Connection(ConnectionEvent::ServerLine(
+                halbarad_connection::ServerLine {
+                    text: text.to_owned(),
+                    generation: 1,
+                },
+            ))
+        };
+        let server_text = |engine: &mut ScriptedEngine<SessionEngine>, text: &str| {
+            let actions = engine.apply(line(text));
+            actions
+                .into_iter()
+                .find_map(|action| match action {
+                    ShellAction::ServerLine(line) => Some(line.text),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        };
+        let killed = |engine: &mut ScriptedEngine<SessionEngine>, victim: &str| {
+            server_text(engine, &format!("{victim} is dead! R.I.P."))
+        };
+        let share = "You receive your share of experience.";
+
+        engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
+        engine.apply(line(share));
+        assert_eq!(
+            killed(&mut engine, "A husky smuggler"),
+            "A husky smuggler is dead! R.I.P. [? xp]"
+        );
+
+        engine.apply(gmcp("Char.Vitals {\"xp\":1123}"));
+        engine.apply(line(share));
+        assert_eq!(
+            killed(&mut engine, "A husky smuggler"),
+            "A husky smuggler is dead! R.I.P. [123 xp]"
+        );
+
+        engine.apply(gmcp("Char.Vitals {\"xp\":2357}"));
+        engine.apply(line(share));
+        assert_eq!(
+            killed(&mut engine, "A wild bull (x)"),
+            "A wild bull (x) is dead! R.I.P. [1.2k xp]"
+        );
+
+        engine.apply(line(share));
+        assert_eq!(
+            killed(&mut engine, "A tree-snake"),
+            "A tree-snake is dead! R.I.P. [? xp]"
+        );
+
+        engine.apply(gmcp("Char.Vitals {\"xp\":2857}"));
+        engine.apply(line("You achieved something new!"));
+        engine.apply(line("You aided the hunter in the Tower Hills."));
+        engine.apply(gmcp("Char.Vitals {\"xp\":2957}"));
+        engine.apply(line(share));
+        assert_eq!(
+            killed(&mut engine, "A spirit"),
+            "A spirit is dead! R.I.P. [100 xp]"
+        );
+
+        engine.apply(gmcp("Char.Vitals {\"xp\":5000}"));
+        engine.apply(gmcp("Core.Goodbye"));
+        engine.apply(gmcp("Char.Vitals {\"xp\":5100}"));
+        engine.apply(line(share));
+        assert_eq!(
+            killed(&mut engine, "A spirit"),
+            "A spirit is dead! R.I.P. [? xp]"
+        );
+
+        engine.apply(gmcp("Char.Vitals {\"xp\":6100}"));
+        engine.apply(line("You feel more experienced."));
+        assert_eq!(
+            server_text(
+                &mut engine,
+                "*an Elf* (k) has drawn his last breath! R.I.P."
+            ),
+            "*an Elf* (k) has drawn his last breath! R.I.P. [1.0k xp]"
+        );
+
+        engine.apply(gmcp("Char.Vitals {\"xp\":6200}"));
+        engine.apply(line(share));
+        assert_eq!(
+            server_text(&mut engine, "A spirit disappears into nothing."),
+            "A spirit disappears into nothing. [100 xp]"
+        );
+
+        engine.apply(gmcp("Char.Vitals {\"xp\":6300}"));
+        engine.apply(line(share));
+        for _ in 0..6 {
+            engine.apply(EngineEvent::Connection(ConnectionEvent::ServerPrompt(
+                halbarad_connection::ServerPrompt {
+                    text: "prompt".to_owned(),
+                    generation: 1,
+                },
+            )));
+        }
+        assert_eq!(
+            killed(&mut engine, "A spirit"),
+            "A spirit is dead! R.I.P. [100 xp]"
+        );
+    }
+
+    #[test]
     fn script_actions_are_appended_to_engine_actions() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         engine

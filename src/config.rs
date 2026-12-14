@@ -173,6 +173,7 @@ mod tests {
                 root.join("mume_dev/scripts/shell_vars.luau"),
                 root.join("mume_dev/scripts/combat.luau"),
                 root.join("mume_dev/scripts/herbs.luau"),
+                root.join("mume_dev/scripts/xp_per_kill.luau"),
             ]
         );
         assert_eq!(
