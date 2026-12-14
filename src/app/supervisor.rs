@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use halbarad::config::ConfigDocument;
-use halbarad::{
-    Command, MudConnection, MudEngine, Notice, ProtocolEmitter, SessionEngine, TerminalShell,
-};
+use halbarad_command::Command;
+use halbarad_connection::{MudConnection, ProtocolEmitter};
+use halbarad_engine::{MudEngine, SessionEngine};
+use halbarad_shell::{Notice, TerminalShell};
 
 use super::connection::{AppConnection, normalize_endpoint, switch_transport};
 use super::engine::{AppEngine, scripted};

@@ -1,6 +1,7 @@
 use std::error::Error;
 
-use halbarad::{Command, Notice, ShellAction, TerminalShell};
+use halbarad_command::Command;
+use halbarad_shell::{Notice, ShellAction, TerminalShell};
 
 pub(super) fn apply_notice(ui: &mut TerminalShell, notice: Notice) -> Result<(), Box<dyn Error>> {
     ui.apply_action(ShellAction::Notice(notice))

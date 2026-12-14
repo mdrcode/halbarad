@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use halbarad::{EngineAction, MudConnection, Notice};
+use halbarad_connection::MudConnection;
+use halbarad_engine::EngineAction;
+use halbarad_shell::Notice;
 
 use super::connection::AppConnection;
 use super::engine::AppEngine;
@@ -57,8 +59,8 @@ pub(super) fn load_config_scripts(
 mod tests {
     use super::super::engine::scripted;
     use super::*;
-    use halbarad::SessionEngine;
     use halbarad::demo::InMemoryConnection;
+    use halbarad_engine::SessionEngine;
 
     #[test]
     fn config_script_send_is_notice_only() {

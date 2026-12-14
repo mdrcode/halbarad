@@ -3,10 +3,9 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
-use halbarad::{
-    ConnectionEvent, EngineAction, EngineEvent, MudConnection, MudEngine, Notice, ShellAction,
-    ShellInput, TerminalShell,
-};
+use halbarad_connection::{ConnectionEvent, MudConnection};
+use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
+use halbarad_shell::{Notice, ShellAction, ShellInput, TerminalShell};
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 

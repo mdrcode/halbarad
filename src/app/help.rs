@@ -1,10 +1,10 @@
 //! Single source for the in-app help pane and command completion names.
 
-use halbarad::{COMMANDS, CommandSpec};
+use halbarad_command::{COMMANDS, CommandSpec};
 use halbarad_shell::ShellConfig;
 
 /// Populate the shell help pane and completion candidates.
-pub(crate) fn apply(shell: &mut ShellConfig) {
+pub(super) fn apply(shell: &mut ShellConfig) {
     shell.help = help_lines();
     shell.completions = COMMANDS.iter().map(|spec| spec.name.to_owned()).collect();
 }

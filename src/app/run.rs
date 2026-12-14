@@ -3,8 +3,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use halbarad::demo::InMemoryConnection;
-use halbarad::{ProtocolEmitter, SessionEngine, ShellConfig, TelnetConnection};
+use halbarad_connection::{ProtocolEmitter, TelnetConnection};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
+use halbarad_engine::SessionEngine;
+use halbarad_shell::ShellConfig;
 
 use super::connection::AppConnection;
 use super::engine::scripted;

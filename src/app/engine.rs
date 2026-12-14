@@ -1,6 +1,7 @@
 use std::error::Error;
 
-use halbarad::{ScriptedEngine, SessionEngine};
+use halbarad_engine::SessionEngine;
+use halbarad_script::ScriptedEngine;
 
 pub(super) type AppEngine = ScriptedEngine<SessionEngine>;
 

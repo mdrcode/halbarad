@@ -3,9 +3,10 @@ use std::io;
 use std::sync::Arc;
 
 use halbarad::demo::InMemoryConnection;
-use halbarad::{
-    ConnectionEvent, MudConnection, Notice, ProtocolEmitter, TelnetConnection, TerminalSize,
+use halbarad_connection::{
+    ConnectionEvent, MudConnection, ProtocolEmitter, TelnetConnection, TerminalSize,
 };
+use halbarad_shell::Notice;
 
 pub(super) enum AppConnection {
     InMemory(InMemoryConnection),

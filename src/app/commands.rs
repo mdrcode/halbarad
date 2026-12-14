@@ -1,9 +1,9 @@
 use std::error::Error;
 use std::path::PathBuf;
 
-use halbarad::{
-    Command, CommandOwner, EngineEvent, MudEngine, Notice, PromptEchoPolicy, TerminalShell,
-};
+use halbarad_command::{Command, CommandOwner};
+use halbarad_engine::{EngineEvent, MudEngine};
+use halbarad_shell::{Notice, PromptEchoPolicy, TerminalShell};
 
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::connection::AppConnection;

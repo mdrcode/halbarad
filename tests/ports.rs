@@ -1,6 +1,7 @@
 use std::convert::Infallible;
 
-use halbarad::{MudConnection, MudEngine, TerminalSize};
+use halbarad_connection::{MudConnection, TerminalSize};
+use halbarad_engine::MudEngine;
 
 struct MockConnection;
 

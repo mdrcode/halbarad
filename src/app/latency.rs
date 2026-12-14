@@ -8,7 +8,7 @@ const TARGET: &str = "halbarad::latency";
 
 /// End-to-end latency samples emitted through `tracing`.
 #[derive(Debug, Default)]
-pub(crate) struct LatencyProbe {
+pub(super) struct LatencyProbe {
     submit_started: Option<Instant>,
     server_started: Option<Instant>,
     event_kind: Option<&'static str>,
@@ -16,17 +16,17 @@ pub(crate) struct LatencyProbe {
 }
 
 impl LatencyProbe {
-    pub(crate) fn begin_submit(&mut self) {
+    pub(super) fn begin_submit(&mut self) {
         if enabled() {
             self.submit_started = Some(Instant::now());
         }
     }
 
-    pub(crate) fn cancel_submit(&mut self) {
+    pub(super) fn cancel_submit(&mut self) {
         self.submit_started = None;
     }
 
-    pub(crate) fn finish_submit(&mut self, lines: usize, secret: bool) {
+    pub(super) fn finish_submit(&mut self, lines: usize, secret: bool) {
         if let Some(started) = self.submit_started.take() {
             tracing::trace!(
                 target: TARGET,
@@ -39,7 +39,7 @@ impl LatencyProbe {
         }
     }
 
-    pub(crate) fn begin_server_event(&mut self, event: &ConnectionEvent) {
+    pub(super) fn begin_server_event(&mut self, event: &ConnectionEvent) {
         let kind = match event {
             ConnectionEvent::Line(_) => "raw_line",
             ConnectionEvent::Chunk(_) => "chunk",
@@ -53,18 +53,18 @@ impl LatencyProbe {
         }
     }
 
-    pub(crate) fn cancel_server_event(&mut self) {
+    pub(super) fn cancel_server_event(&mut self) {
         self.server_started = None;
         self.event_kind = None;
     }
 
-    pub(crate) fn begin_frame(&mut self) {
+    pub(super) fn begin_frame(&mut self) {
         if enabled() {
             self.frame_started = Some(Instant::now());
         }
     }
 
-    pub(crate) fn finish_frame(&mut self, rows: usize) {
+    pub(super) fn finish_frame(&mut self, rows: usize) {
         if let Some(started) = self.frame_started.take() {
             tracing::trace!(
                 target: TARGET,

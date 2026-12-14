@@ -1,6 +1,7 @@
 use std::error::Error;
 
-use halbarad::{EngineAction, Notice, ShellAction, TerminalShell};
+use halbarad_engine::EngineAction;
+use halbarad_shell::{Notice, ShellAction, TerminalShell};
 
 use super::notice::{apply_notice, usage_notice};
 
