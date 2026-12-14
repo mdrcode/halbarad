@@ -1,10 +1,10 @@
-use std::error::Error;
 use std::path::PathBuf;
 
-use halbarad::{EngineAction, MudConnection, Notice, ScriptedEngine};
+use halbarad::{EngineAction, MudConnection, Notice};
 
-use super::AppEngine;
 use super::connection::AppConnection;
+use super::engine::AppEngine;
+use super::notice::usage_notice;
 
 pub(super) fn load_config_scripts(
     runtime: &tokio::runtime::Runtime,
@@ -35,9 +35,7 @@ pub(super) fn load_config_scripts(
                         }
                         EngineAction::Warning(text) => notices.push(Notice::warning(text)),
                         EngineAction::Error(text) => notices.push(Notice::error(text)),
-                        EngineAction::Usage(command) => {
-                            notices.push(Notice::warning(format!("usage: {}", command.usage())));
-                        }
+                        EngineAction::Usage(command) => notices.push(usage_notice(command)),
                         EngineAction::SubmitInput(text) => {
                             tracing::warn!(%text, "config script send ignored during load");
                             notices.push(Notice::warning(format!(
@@ -55,13 +53,9 @@ pub(super) fn load_config_scripts(
     }
 }
 
-pub(super) fn scripted<E>(engine: E) -> Result<ScriptedEngine<E>, Box<dyn Error>> {
-    ScriptedEngine::new(engine)
-        .map_err(|error| Box::new(std::io::Error::other(error.to_string())) as Box<dyn Error>)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::engine::scripted;
     use super::*;
     use halbarad::SessionEngine;
     use halbarad::demo::InMemoryConnection;

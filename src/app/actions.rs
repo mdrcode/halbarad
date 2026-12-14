@@ -2,6 +2,8 @@ use std::error::Error;
 
 use halbarad::{EngineAction, Notice, ShellAction, TerminalShell};
 
+use super::notice::{apply_notice, usage_notice};
+
 #[derive(Default)]
 pub(super) struct Outbound {
     pub(super) inputs: Vec<String>,
@@ -30,13 +32,10 @@ pub(super) fn apply_engine_action(
         EngineAction::StreamChunk(chunk) => present(ui, ShellAction::StreamChunk(chunk))?,
         EngineAction::EndStream => present(ui, ShellAction::EndStream)?,
         EngineAction::Notify { title, body } => present(ui, ShellAction::Notify { title, body })?,
-        EngineAction::Notice(text) => present(ui, ShellAction::Notice(Notice::info(text)))?,
-        EngineAction::Warning(text) => present(ui, ShellAction::Notice(Notice::warning(text)))?,
-        EngineAction::Error(text) => present(ui, ShellAction::Notice(Notice::error(text)))?,
-        EngineAction::Usage(command) => present(
-            ui,
-            ShellAction::Notice(Notice::warning(format!("usage: {}", command.usage()))),
-        )?,
+        EngineAction::Notice(text) => apply_notice(ui, Notice::info(text))?,
+        EngineAction::Warning(text) => apply_notice(ui, Notice::warning(text))?,
+        EngineAction::Error(text) => apply_notice(ui, Notice::error(text))?,
+        EngineAction::Usage(command) => apply_notice(ui, usage_notice(command))?,
         EngineAction::Status(status) => present(ui, ShellAction::Status(status))?,
         EngineAction::SubmitInput(text) => outbound.inputs.push(text),
         EngineAction::SubmitSecret => return Ok(ActionOutcome::SubmitSecret),

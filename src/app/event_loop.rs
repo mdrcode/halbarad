@@ -10,20 +10,20 @@ use halbarad::{
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::AppEngine;
-use super::ShellOutcome;
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::commands::handle_submit;
 use super::connection::AppConnection;
-use crate::latency::LatencyProbe;
+use super::engine::AppEngine;
+use super::latency::LatencyProbe;
+use super::outcome::ShellOutcome;
 
-enum SessionWake {
+enum Wake {
     Tick,
     Connection(Option<ConnectionEvent>),
     Input(Option<io::Result<Event>>),
 }
 
-pub(super) async fn run_session(
+pub(super) async fn run(
     ui: &mut TerminalShell,
     engine: &mut AppEngine,
     connection: &mut AppConnection,
@@ -52,23 +52,24 @@ pub(super) async fn run_session(
         }
 
         let wake = tokio::select! {
-            event = ui.next_input() => SessionWake::Input(event),
-            _ = ticker.tick() => SessionWake::Tick,
-            event = connection.next_event() => SessionWake::Connection(event),
+            event = ui.next_input() => Wake::Input(event),
+            _ = ticker.tick() => Wake::Tick,
+            event = connection.next_event() => Wake::Connection(event),
         };
 
         match wake {
-            SessionWake::Connection(Some(event)) => {
+            Wake::Connection(Some(event)) => {
                 probe.begin_server_event(&event);
-                for action in engine.apply(EngineEvent::Connection(event)) {
-                    if matches!(
-                        apply_engine_action(ui, action, &mut outbound)?,
-                        ActionOutcome::Quit
-                    ) {
-                        running = false;
-                        break;
-                    }
-                    dirty = true;
+                if matches!(
+                    apply_actions(
+                        ui,
+                        engine.apply(EngineEvent::Connection(event)),
+                        &mut outbound,
+                        &mut dirty,
+                    )?,
+                    ActionOutcome::Quit
+                ) {
+                    running = false;
                 }
                 if !dirty {
                     probe.cancel_server_event();
@@ -78,18 +79,19 @@ pub(super) async fn run_session(
                 }
                 flush_gmcp(&mut outbound, connection).await?;
             }
-            SessionWake::Connection(None) => running = false,
-            SessionWake::Tick => {
+            Wake::Connection(None) => running = false,
+            Wake::Tick => {
                 let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                for action in engine.apply(EngineEvent::Tick(elapsed_ms)) {
-                    if matches!(
-                        apply_engine_action(ui, action, &mut outbound)?,
-                        ActionOutcome::Quit
-                    ) {
-                        running = false;
-                        break;
-                    }
-                    dirty = true;
+                if matches!(
+                    apply_actions(
+                        ui,
+                        engine.apply(EngineEvent::Tick(elapsed_ms)),
+                        &mut outbound,
+                        &mut dirty,
+                    )?,
+                    ActionOutcome::Quit
+                ) {
+                    running = false;
                 }
                 if running {
                     flush_input(&mut outbound, connection).await?;
@@ -108,7 +110,7 @@ pub(super) async fn run_session(
                     dirty = true;
                 }
             }
-            SessionWake::Input(Some(Ok(event))) => {
+            Wake::Input(Some(Ok(event))) => {
                 let input = ui.handle_input(event)?;
                 dirty = true;
                 let mut secret_input = false;
@@ -182,12 +184,30 @@ pub(super) async fn run_session(
                 }
                 flush_gmcp(&mut outbound, connection).await?;
             }
-            SessionWake::Input(Some(Err(error))) => return Err(error.into()),
-            SessionWake::Input(None) => running = false,
+            Wake::Input(Some(Err(error))) => return Err(error.into()),
+            Wake::Input(None) => running = false,
         }
     }
 
     Ok(outcome)
+}
+
+fn apply_actions(
+    ui: &mut TerminalShell,
+    actions: impl IntoIterator<Item = EngineAction>,
+    outbound: &mut Outbound,
+    dirty: &mut bool,
+) -> Result<ActionOutcome, Box<dyn Error>> {
+    for action in actions {
+        if matches!(
+            apply_engine_action(ui, action, outbound)?,
+            ActionOutcome::Quit
+        ) {
+            return Ok(ActionOutcome::Quit);
+        }
+        *dirty = true;
+    }
+    Ok(ActionOutcome::Continue)
 }
 
 async fn flush_input(

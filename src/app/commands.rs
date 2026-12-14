@@ -2,14 +2,14 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use halbarad::{
-    Command, CommandOwner, EngineEvent, MudEngine, Notice, PromptEchoPolicy, ShellAction,
-    TerminalShell,
+    Command, CommandOwner, EngineEvent, MudEngine, Notice, PromptEchoPolicy, TerminalShell,
 };
 
-use super::AppEngine;
-use super::ShellOutcome;
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::connection::AppConnection;
+use super::engine::AppEngine;
+use super::notice::{apply_notice, usage_notice};
+use super::outcome::ShellOutcome;
 
 pub(super) fn handle_submit(
     ui: &mut TerminalShell,
@@ -32,21 +32,17 @@ pub(super) fn handle_submit(
                 Command::Connect => {
                     if args.is_empty() {
                         if connection.is_connected() {
-                            ui.apply_action(ShellAction::Notice(Notice::info(format!(
-                                "already connected to {endpoint}"
-                            ))))?;
+                            apply_notice(
+                                ui,
+                                Notice::info(format!("already connected to {endpoint}")),
+                            )?;
                         } else {
-                            ui.apply_action(ShellAction::Notice(Notice::warning(format!(
-                                "usage: {}",
-                                Command::Connect.usage()
-                            ))))?;
+                            apply_notice(ui, usage_notice(Command::Connect))?;
                         }
                         continue;
                     }
                     if connection.is_connected() && args == endpoint {
-                        ui.apply_action(ShellAction::Notice(Notice::info(format!(
-                            "already connected to {args}"
-                        ))))?;
+                        apply_notice(ui, Notice::info(format!("already connected to {args}")))?;
                         continue;
                     }
                     return Ok(Some(ShellOutcome::Connect(args.to_owned())));
@@ -55,21 +51,13 @@ pub(super) fn handle_submit(
                     if args.is_empty() {
                         return Ok(Some(ShellOutcome::Disconnect));
                     }
-                    ui.apply_action(ShellAction::Notice(Notice::warning(format!(
-                        "usage: {}",
-                        Command::Disconnect.usage()
-                    ))))?;
+                    apply_notice(ui, usage_notice(Command::Disconnect))?;
                     continue;
                 }
                 Command::PromptEcho => {
                     match PromptEchoPolicy::parse(args) {
                         Some(policy) => ui.set_prompt_echo(policy),
-                        None => {
-                            ui.apply_action(ShellAction::Notice(Notice::warning(format!(
-                                "usage: {}",
-                                Command::PromptEcho.usage()
-                            ))))?;
-                        }
+                        None => apply_notice(ui, usage_notice(Command::PromptEcho))?,
                     }
                     continue;
                 }

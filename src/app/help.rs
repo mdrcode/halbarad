@@ -93,4 +93,18 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn shell_config_does_not_advertise_demo_commands() {
+        let mut config = ShellConfig::default();
+        apply(&mut config);
+        assert!(!config.banner.contains("stream"));
+        assert!(!config.help.iter().any(|line| line.contains("stream")));
+        assert!(
+            !config
+                .completions
+                .iter()
+                .any(|command| command == "stream" || command == "/stream")
+        );
+    }
 }
