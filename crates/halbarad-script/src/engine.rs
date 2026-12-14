@@ -594,6 +594,40 @@ mod tests {
     }
 
     #[test]
+    fn mume_herbs_script_appends_short_names() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        engine.load_script(script_path("herbs.luau")).unwrap();
+
+        let line = "A small plant grows here, with long, pointed leaves and flowers at its top.";
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerLine(
+            halbarad_connection::ServerLine {
+                text: line.to_owned(),
+                generation: 1,
+            },
+        )));
+        assert!(
+            actions.contains(&ShellAction::ServerLine(halbarad_connection::ServerLine {
+                text: format!("{line} [athelas]"),
+                generation: 1,
+            }))
+        );
+
+        let line = "A sad-looking misty plant is lying on the ground, its stem broken off.";
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerLine(
+            halbarad_connection::ServerLine {
+                text: line.to_owned(),
+                generation: 1,
+            },
+        )));
+        assert!(
+            actions.contains(&ShellAction::ServerLine(halbarad_connection::ServerLine {
+                text: format!("{line} [hithlain]"),
+                generation: 1,
+            }))
+        );
+    }
+
+    #[test]
     fn script_actions_are_appended_to_engine_actions() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         engine
