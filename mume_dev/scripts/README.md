@@ -1,16 +1,14 @@
 # Sample scripts
 
-Load these from the repo root:
+`mume_dev/mume.toml` auto-loads all six sample scripts with the MUME profile:
 
 ```text
-/load mume_dev/scripts/hello.luau
-/load mume_dev/scripts/companion.luau
-/load mume_dev/scripts/loot.luau
-/load mume_dev/scripts/vitals.luau
-/load mume_dev/scripts/dice.luau
-/load mume_dev/scripts/haiku.luau
-/load mume_dev/scripts/tea.luau
-/load mume_dev/scripts/sparkle.luau
+cargo run -- --config mume_dev/mume.toml
+```
+
+Load them manually from the repo root:
+
+```text
 /load mume_dev/scripts/target.luau
 /load mume_dev/scripts/room_chars.luau
 /load mume_dev/scripts/shell_vars.luau
@@ -20,20 +18,13 @@ Load these from the repo root:
 ```
 
 Most files are standalone; load any subset. `shell_vars.luau` requires
-`room_chars.luau` to be loaded first. `/load` is load-only: no hot reload, and
-loading the same path twice is an error. Paths are relative to the client
-process working directory.
+`room_chars.luau` to be loaded first. `/load` rejects an already-loaded path;
+use `/reload <path>` to reload it and `/unload <path>` to remove its
+registrations. `/load` paths are relative to the client process working
+directory; config script paths are resolved relative to the config file.
 
 | Script | What it does | Try |
 | --- | --- | --- |
-| `hello.luau` | Greets you, welcomes rooms, gives a random hello. | `hi` |
-| `companion.luau` | Mochi the pocket critter reacts to loot and gets hungry. | `pet`, `feed` |
-| `loot.luau` | Keeps a small ledger of things you pick up. | `lootlog` |
-| `vitals.luau` | Draws a heart bar from GMCP `Char.Vitals`. | Needs a GMCP server |
-| `dice.luau` | Rolls dice locally. | `roll`, `roll 2d6` |
-| `haiku.luau` | Prints a random haiku. | `haiku` |
-| `tea.luau` | Starts a three-minute tea timer. | `tea` |
-| `sparkle.luau` | Sparkles at anything you name. | `sparkle`, `sparkle the cat` |
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `t0` clears; `xx` examines; `sh` shoots |
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
@@ -55,7 +46,8 @@ registers its modules.
 
 Lua globals can feed shell surfaces without changing Rust. The config file is a
 normal TOML document; unknown sections are ignored. Today `endpoint`, `scripts`,
-`[shell.dock]`, and `[shell.bindings]` are understood. `[shell.dock]` owns the
+`[gmcp]`, `[shell]`, `[shell.dock]`, `[shell.keys]`, `[shell.bindings]`, and
+`[shell.notifications]` are understood. `[shell.dock]` owns the
 ordered `content1` through `content4` rows and the `input` row. Each content row
 has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
 `base_style` is an ANSI SGR prefix applied to the whole row; individual slots
@@ -131,5 +123,6 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Config-loaded scripts cannot `send` at load time; the action is ignored with a
   notice. Send from a trigger, timer, or other runtime callback.
-- `companion.luau` and `loot.luau` both watch the same loot lines; load one if
-  you want a quieter transcript.
+- `mume_dev/mume.toml` auto-loads all six sample scripts; loading one manually
+  first and then running `/config mume_dev/mume.toml` reloads it rather than
+  creating a duplicate.

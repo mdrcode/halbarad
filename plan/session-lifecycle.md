@@ -1,7 +1,7 @@
 # Session and Script Lifecycle
 
-**Status:** implemented; MR-10 native terminal verification pending
-**Last updated:** 2026-12-13
+**Status:** implemented; open follow-ups are B-066/B-067/B-068
+**Last updated:** 2026-12-14
 **Related:** `plan/scripting-design-v1.md`, `plan/shell-variables.md`,
 `plan/backlog.md` MR-03/MR-04/MR-10, B-065/B-066/B-067/B-068
 
@@ -98,11 +98,10 @@ Example:
 
 ```text
 /scripts
-1. /Users/mdr/code/halbarad/mume_dev/scripts/tea.luau
-   triggers=0 aliases=1 timers=1 gmcp=0
+/Users/mdr/code/halbarad/mume_dev/scripts/combat.luau  triggers=0 aliases=0 timers=0 gmcp=1 gmcp_ready=1
 
-/reload mume_dev/scripts/tea.luau
-/unload mume_dev/scripts/tea.luau
+/reload mume_dev/scripts/combat.luau
+/unload mume_dev/scripts/combat.luau
 ```
 
 Script identity is the canonical path. `/load` stays explicit; it does not
@@ -113,9 +112,9 @@ config file.
 Successful lifecycle changes emit notices:
 
 ```text
-Loaded: mume_dev/scripts/tea.luau [Type `tea` to start a cup]
-Reloaded: mume_dev/scripts/tea.luau [Type `tea` to start a cup]
-Unloaded: mume_dev/scripts/tea.luau
+Loaded: mume_dev/scripts/combat.luau [combat transition detector]
+Reloaded: mume_dev/scripts/combat.luau [combat transition detector]
+Unloaded: mume_dev/scripts/combat.luau
 ```
 
 `script_banner` sets the optional bracketed text. It is trimmed, must be a
@@ -131,13 +130,12 @@ after the new one succeeds.
 struct ScriptRecord {
     path: PathBuf,
     script_generation: u64,
-    trigger_ids: Vec<u64>,
-    alias_ids: Vec<u64>,
-    timer_ids: Vec<u64>,
-    gmcp_callback_ids: Vec<u64>,
-    gmcp_ready_callback_ids: Vec<u64>,
+    banner: Option<String>,
 }
 ```
+
+Each registered trigger, alias, timer, GMCP callback, and GMCP ready callback
+carries its owning `script_generation`; the record does not keep ID lists.
 
 `ScriptHost` owns:
 
@@ -283,9 +281,6 @@ Script lifecycle:
   registrations; unloading a script does not automatically send
   `Core.Supports.Remove`.
 - B-068: there is no `on_unload` hook for script cleanup.
-- MR-03: same-endpoint reconnect must keep the engine; `/connect` must remain
-  transport-only.
-- MR-04: shell recreation must not rewind the engine tick clock.
 
 ## Accepted limitations
 
@@ -294,7 +289,8 @@ Script lifecycle:
 - Script identity is the canonical path; there are no stable names yet.
 - There is no filesystem watcher or automatic reload.
 - Removing a script from `config.scripts` does not unload it.
-- Endpoint aliases create a new engine; no normalization is performed.
+- Endpoint identity is raw string equality; only the dialer strips `telnet://` and
+  surrounding whitespace at connect time.
 - Cross-engine script state is not supported in v1.
 - Process restart is always a new engine and VM; no script state crosses.
 

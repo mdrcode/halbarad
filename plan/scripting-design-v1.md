@@ -118,7 +118,7 @@ where
 
 Proposed crate: `halbarad-script`. Its public API is `ScriptedEngine`; the host,
 event, and action types stay internal. Script command dispatch metadata stays
-internal; the app owns in-app help and completion names in `src/help.rs`.
+internal; the app owns in-app help and completion names in `src/app/help.rs`.
 
 - `ScriptHost`: owns one Luau VM per MUD/engine instance in v1; owns all
   triggers, aliases, and timers; tracks loaded canonical paths. Per-package
