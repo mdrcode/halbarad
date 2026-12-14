@@ -783,6 +783,7 @@ name = "halbarad"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "crossterm",
  "halbarad-connection",
  "halbarad-diagnostics",
  "halbarad-engine",
@@ -800,6 +801,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]

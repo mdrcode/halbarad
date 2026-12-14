@@ -9,7 +9,7 @@ use super::config::{CONFIG_COMMAND, CONNECT_COMMAND, DISCONNECT_COMMAND};
 use super::prompt::LivePrompt;
 use super::state::ShellState;
 
-pub(super) enum SubmitOutcome {
+pub enum SubmitOutcome {
     None,
     Quit,
     Secret(String),

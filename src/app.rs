@@ -5,17 +5,22 @@ use std::error::Error;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use crossterm::event::Event;
 use halbarad::config::ConfigDocument;
 use halbarad::demo::InMemoryConnection;
 use halbarad::{
-    ConnectionEvent, MudConnection, MudEngine, ProtocolEmitter, ScriptedEngine, SessionEngine,
-    ShellAction, ShellConfig, ShellOutcome, StatusEvent, TelnetConnection, TerminalShell,
+    ConnectionEvent, EngineEvent, MudConnection, MudEngine, ProtocolEmitter, ScriptedEngine,
+    SessionEngine, ShellAction, ShellConfig, ShellInput, StatusEvent, SubmitOutcome,
+    TelnetConnection, TerminalShell,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
+use tokio::time::{MissedTickBehavior, interval};
+use zeroize::Zeroize;
 
 use crate::help;
+use crate::latency::LatencyProbe;
 
 enum AppConnection {
     InMemory(InMemoryConnection),
@@ -29,6 +34,19 @@ struct SupervisorConfig {
     script_root: Option<PathBuf>,
     gmcp_packages: Option<Vec<String>>,
     config_path: Option<PathBuf>,
+}
+
+enum ShellOutcome {
+    Quit,
+    ReloadConfig(Option<PathBuf>),
+    Connect(String),
+    Disconnect,
+}
+
+enum SessionWake {
+    Tick,
+    Connection(Option<ConnectionEvent>),
+    Input(Option<io::Result<Event>>),
 }
 
 impl AppConnection {
@@ -219,6 +237,170 @@ fn scripted<E>(engine: E) -> Result<ScriptedEngine<E>, Box<dyn Error>> {
         .map_err(|error| Box::new(std::io::Error::other(error.to_string())) as Box<dyn Error>)
 }
 
+async fn run_session(
+    ui: &mut TerminalShell,
+    engine: &mut AppEngine,
+    connection: &mut AppConnection,
+    started: Instant,
+) -> Result<ShellOutcome, Box<dyn Error>> {
+    let mut probe = LatencyProbe::default();
+    let mut dirty = true;
+    let mut running = true;
+    let mut outcome = ShellOutcome::Quit;
+    let mut reported_size = None;
+    let mut ticker = interval(Duration::from_millis(25));
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+    while running {
+        if dirty {
+            probe.begin_frame();
+            let (rows, content_size) = ui.render()?;
+            if reported_size != Some(content_size) {
+                connection.resize(content_size).await?;
+                reported_size = Some(content_size);
+            }
+            probe.finish_frame(rows);
+            dirty = false;
+        }
+
+        let wake = tokio::select! {
+            event = ui.next_input() => SessionWake::Input(event),
+            _ = ticker.tick() => SessionWake::Tick,
+            event = connection.next_event() => SessionWake::Connection(event),
+        };
+
+        match wake {
+            SessionWake::Connection(Some(event)) => {
+                probe.begin_server_event(&event);
+                for action in engine.apply(EngineEvent::Connection(event)) {
+                    if !ui.apply_action(action)? {
+                        running = false;
+                        break;
+                    }
+                    dirty = true;
+                }
+                if !dirty {
+                    probe.cancel_server_event();
+                }
+                if running {
+                    flush_input(ui, connection).await?;
+                }
+                flush_gmcp(ui, connection).await?;
+            }
+            SessionWake::Connection(None) => running = false,
+            SessionWake::Tick => {
+                let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                for action in engine.apply(EngineEvent::Tick(elapsed_ms)) {
+                    if !ui.apply_action(action)? {
+                        running = false;
+                        break;
+                    }
+                    dirty = true;
+                }
+                if running {
+                    flush_input(ui, connection).await?;
+                }
+                flush_gmcp(ui, connection).await?;
+                if !running {
+                    break;
+                }
+                if ui.poll_shell_vars(engine) {
+                    dirty = true;
+                }
+                if ui.tick_busy() {
+                    dirty = true;
+                }
+            }
+            SessionWake::Input(Some(Ok(event))) => {
+                let mut submitted_secret = None;
+                let input = ui.handle_input(event, engine)?;
+                dirty = true;
+                match input {
+                    ShellInput::None => {}
+                    ShellInput::Quit => {
+                        probe.cancel_submit();
+                        running = false;
+                    }
+                    ShellInput::SendBytes(bytes) => {
+                        connection.send_bytes(&bytes).await?;
+                    }
+                    ShellInput::Submit(submit_outcome) => {
+                        probe.begin_submit();
+                        match submit_outcome {
+                            SubmitOutcome::None => probe.cancel_submit(),
+                            SubmitOutcome::Quit => {
+                                probe.cancel_submit();
+                                running = false;
+                            }
+                            SubmitOutcome::Secret(secret) => submitted_secret = Some(secret),
+                            SubmitOutcome::ReloadConfig(path) => {
+                                probe.cancel_submit();
+                                outcome = ShellOutcome::ReloadConfig(path);
+                                running = false;
+                            }
+                            SubmitOutcome::Connect(endpoint) => {
+                                probe.cancel_submit();
+                                outcome = ShellOutcome::Connect(endpoint);
+                                running = false;
+                            }
+                            SubmitOutcome::Disconnect => {
+                                probe.cancel_submit();
+                                outcome = ShellOutcome::Disconnect;
+                                running = false;
+                            }
+                        }
+                    }
+                }
+
+                if !running {
+                    break;
+                }
+                let secret_input = submitted_secret.is_some();
+                if let Some(mut secret) = submitted_secret {
+                    let result = connection.send_secret(&secret).await;
+                    secret.zeroize();
+                    result?;
+                }
+                let line_count = flush_input(ui, connection).await?;
+                if secret_input || line_count > 0 {
+                    probe.finish_submit(line_count, secret_input);
+                } else {
+                    probe.cancel_submit();
+                }
+                flush_gmcp(ui, connection).await?;
+            }
+            SessionWake::Input(Some(Err(error))) => return Err(error.into()),
+            SessionWake::Input(None) => running = false,
+        }
+    }
+
+    Ok(outcome)
+}
+
+async fn flush_input(
+    ui: &mut TerminalShell,
+    connection: &mut AppConnection,
+) -> Result<usize, Box<dyn Error>> {
+    let lines = ui.take_input();
+    let count = lines.len();
+    for mut line in lines {
+        let result = connection.send_line(&line).await;
+        line.zeroize();
+        result?;
+    }
+    Ok(count)
+}
+
+async fn flush_gmcp(
+    ui: &mut TerminalShell,
+    connection: &mut AppConnection,
+) -> Result<(), Box<dyn Error>> {
+    for message in ui.take_gmcp() {
+        connection.send_gmcp(&message).await?;
+    }
+    Ok(())
+}
+
 fn run_supervisor(
     runtime: &tokio::runtime::Runtime,
     mut endpoint: String,
@@ -248,22 +430,27 @@ fn run_supervisor(
     let mut epoch = Instant::now();
     let mut first_shell = true;
     let run_result: Result<(), Box<dyn Error>> = loop {
-        let mut shell = TerminalShell::<AppConnection, AppEngine>::with_config(
-            shell_endpoint.clone(),
-            config.shell.clone(),
-        );
-        if !first_shell {
-            shell.preserve_visible_screen();
-        }
-        shell.set_epoch(epoch);
-        shell.set_connected(connection.is_connected());
+        let preserve_screen = !first_shell;
         first_shell = false;
-        for notice in pending_notices.drain(..) {
-            shell.enqueue_notice(notice);
-        }
-        match shell.run_on(runtime, &mut engine, &mut connection) {
-            Ok(ShellOutcome::Quit) => break Ok(()),
-            Ok(ShellOutcome::ReloadConfig(requested)) => {
+        let notices = std::mem::take(&mut pending_notices);
+        let outcome = {
+            let mut ui = TerminalShell::open(
+                &shell_endpoint,
+                config.shell.clone(),
+                preserve_screen,
+                connection.is_connected(),
+                notices,
+            )?;
+            let result =
+                runtime.block_on(run_session(&mut ui, &mut engine, &mut connection, epoch));
+            let finish = ui.finish();
+            let outcome = result?;
+            finish?;
+            outcome
+        };
+        match outcome {
+            ShellOutcome::Quit => break Ok(()),
+            ShellOutcome::ReloadConfig(requested) => {
                 let path = requested.or_else(|| config.config_path.clone());
                 let Some(path) = path else {
                     pending_notices.push("no config loaded; usage: /config <path>".to_owned());
@@ -344,7 +531,7 @@ fn run_supervisor(
                     Err(error) => pending_notices.push(format!("config failed: {error}")),
                 }
             }
-            Ok(ShellOutcome::Connect(new_endpoint)) => {
+            ShellOutcome::Connect(new_endpoint) => {
                 if connection.is_connected() && new_endpoint == endpoint {
                     pending_notices.push(format!("already connected to {endpoint}"));
                 } else if new_endpoint == endpoint {
@@ -393,7 +580,7 @@ fn run_supervisor(
                     }
                 }
             }
-            Ok(ShellOutcome::Disconnect) => {
+            ShellOutcome::Disconnect => {
                 if let Err(error) = runtime.block_on(connection.close()) {
                     pending_notices.push(format!("disconnect failed: {error}"));
                 }
@@ -401,7 +588,6 @@ fn run_supervisor(
                 engine.reset_connection();
                 shell_endpoint = "disconnected".to_owned();
             }
-            Err(error) => break Err(error),
         }
     };
 

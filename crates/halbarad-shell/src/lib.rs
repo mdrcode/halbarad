@@ -1,7 +1,6 @@
 mod chrome;
 mod config;
 mod keymap;
-mod latency;
 mod notification;
 mod prompt;
 mod raw_input;
@@ -13,4 +12,5 @@ mod submit;
 
 pub use config::{InputRow, NotificationConfig, NotificationWhen, ShellBindings, ShellConfig};
 pub use keymap::Keymap;
-pub use run::{ShellOutcome, TerminalShell};
+pub use run::{ShellInput, TerminalShell};
+pub use submit::SubmitOutcome;
