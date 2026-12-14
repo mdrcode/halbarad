@@ -9,15 +9,6 @@ use crate::keymap::Keymap;
 pub(crate) const BUILTIN_VARIABLES: [&str; 5] =
     ["endpoint", "app_status", "mode", "prompt", "completion"];
 
-/// Local command that loads shell config at runtime.
-pub(crate) const CONFIG_COMMAND: &str = "/config";
-
-/// Local command that asks the app to connect.
-pub(crate) const CONNECT_COMMAND: &str = "/connect";
-
-/// Local command that asks the app to disconnect.
-pub(crate) const DISCONNECT_COMMAND: &str = "/disconnect";
-
 /// Templates that bind shell variables to non-dock surfaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShellBindings {

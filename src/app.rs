@@ -11,13 +11,13 @@ use crossterm::event::Event;
 use halbarad::config::ConfigDocument;
 use halbarad::demo::InMemoryConnection;
 use halbarad::{
-    ConnectionEvent, EngineEvent, MudConnection, MudEngine, ProtocolEmitter, ScriptedEngine,
-    SessionEngine, ShellAction, ShellConfig, ShellInput, StatusEvent, SubmitOutcome,
+    Command, CommandOwner, ConnectionEvent, EngineEvent, MudConnection, MudEngine, ProtocolEmitter,
+    ScriptedEngine, SessionEngine, ShellAction, ShellConfig, ShellInput, StatusEvent,
     TelnetConnection, TerminalShell,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use tokio::time::{MissedTickBehavior, interval};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::help;
 use crate::latency::LatencyProbe;
@@ -237,10 +237,79 @@ fn scripted<E>(engine: E) -> Result<ScriptedEngine<E>, Box<dyn Error>> {
         .map_err(|error| Box::new(std::io::Error::other(error.to_string())) as Box<dyn Error>)
 }
 
+fn handle_submit(
+    ui: &mut TerminalShell,
+    engine: &mut AppEngine,
+    connection: &AppConnection,
+    endpoint: &str,
+    commands: Vec<String>,
+) -> Result<Option<ShellOutcome>, Box<dyn Error>> {
+    for line in commands {
+        if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
+            match command {
+                Command::Config => {
+                    return Ok(Some(ShellOutcome::ReloadConfig(if args.is_empty() {
+                        None
+                    } else {
+                        Some(PathBuf::from(args))
+                    })));
+                }
+                Command::Connect => {
+                    if args.is_empty() {
+                        let message = if connection.is_connected() {
+                            format!("already connected to {endpoint}")
+                        } else {
+                            format!("usage: {}", Command::Connect.usage())
+                        };
+                        if !ui.apply_action(ShellAction::Print(message))? {
+                            return Ok(Some(ShellOutcome::Quit));
+                        }
+                        continue;
+                    }
+                    if connection.is_connected() && args == endpoint {
+                        if !ui.apply_action(ShellAction::Print(format!(
+                            "already connected to {args}"
+                        )))? {
+                            return Ok(Some(ShellOutcome::Quit));
+                        }
+                        continue;
+                    }
+                    return Ok(Some(ShellOutcome::Connect(args.to_owned())));
+                }
+                Command::Disconnect => {
+                    if args.is_empty() {
+                        return Ok(Some(ShellOutcome::Disconnect));
+                    }
+                    let usage = format!("usage: {}", Command::Disconnect.usage());
+                    if !ui.apply_action(ShellAction::Status(StatusEvent::Text(usage)))? {
+                        return Ok(Some(ShellOutcome::Quit));
+                    }
+                    continue;
+                }
+                Command::Gmcp
+                | Command::Password
+                | Command::PromptEcho
+                | Command::Quit
+                | Command::Load
+                | Command::Reload
+                | Command::Unload
+                | Command::Scripts => unreachable!("parse_for filters app commands"),
+            }
+        }
+        for action in engine.apply(EngineEvent::Input(line)) {
+            if !ui.apply_action(action)? {
+                return Ok(Some(ShellOutcome::Quit));
+            }
+        }
+    }
+    Ok(None)
+}
+
 async fn run_session(
     ui: &mut TerminalShell,
     engine: &mut AppEngine,
     connection: &mut AppConnection,
+    endpoint: &str,
     started: Instant,
 ) -> Result<ShellOutcome, Box<dyn Error>> {
     let mut probe = LatencyProbe::default();
@@ -312,9 +381,9 @@ async fn run_session(
                 }
             }
             SessionWake::Input(Some(Ok(event))) => {
-                let mut submitted_secret = None;
-                let input = ui.handle_input(event, engine)?;
+                let input = ui.handle_input(event)?;
                 dirty = true;
+                let mut secret_input = false;
                 match input {
                     ShellInput::None => {}
                     ShellInput::Quit => {
@@ -324,42 +393,51 @@ async fn run_session(
                     ShellInput::SendBytes(bytes) => {
                         connection.send_bytes(&bytes).await?;
                     }
-                    ShellInput::Submit(submit_outcome) => {
+                    ShellInput::SecretInput(password) => {
+                        let password = Zeroizing::new(password);
                         probe.begin_submit();
-                        match submit_outcome {
-                            SubmitOutcome::None => probe.cancel_submit(),
-                            SubmitOutcome::Quit => {
+                        let mut send_secret = false;
+                        for action in engine.apply(EngineEvent::SecretInput) {
+                            match action {
+                                ShellAction::SubmitSecret => send_secret = true,
+                                ShellAction::SubmitInput(_) => {}
+                                other => {
+                                    if !ui.apply_action(other)? {
+                                        running = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if running
+                            && send_secret
+                            && !ui.apply_action(ShellAction::Status(StatusEvent::Text(
+                                "password sent".to_owned(),
+                            )))?
+                        {
+                            running = false;
+                        }
+                        if running && send_secret {
+                            connection.send_secret(password.as_str()).await?;
+                            secret_input = true;
+                        }
+                    }
+                    ShellInput::Submit(commands) => {
+                        probe.begin_submit();
+                        match handle_submit(ui, engine, connection, endpoint, commands)? {
+                            Some(next_outcome) => {
                                 probe.cancel_submit();
+                                outcome = next_outcome;
                                 running = false;
                             }
-                            SubmitOutcome::Secret(secret) => submitted_secret = Some(secret),
-                            SubmitOutcome::ReloadConfig(path) => {
-                                probe.cancel_submit();
-                                outcome = ShellOutcome::ReloadConfig(path);
-                                running = false;
-                            }
-                            SubmitOutcome::Connect(endpoint) => {
-                                probe.cancel_submit();
-                                outcome = ShellOutcome::Connect(endpoint);
-                                running = false;
-                            }
-                            SubmitOutcome::Disconnect => {
-                                probe.cancel_submit();
-                                outcome = ShellOutcome::Disconnect;
-                                running = false;
-                            }
+                            None => ui.finish_submit(),
                         }
                     }
                 }
 
                 if !running {
+                    probe.cancel_submit();
                     break;
-                }
-                let secret_input = submitted_secret.is_some();
-                if let Some(mut secret) = submitted_secret {
-                    let result = connection.send_secret(&secret).await;
-                    secret.zeroize();
-                    result?;
                 }
                 let line_count = flush_input(ui, connection).await?;
                 if secret_input || line_count > 0 {
@@ -438,11 +516,15 @@ fn run_supervisor(
                 &shell_endpoint,
                 config.shell.clone(),
                 preserve_screen,
-                connection.is_connected(),
                 notices,
             )?;
-            let result =
-                runtime.block_on(run_session(&mut ui, &mut engine, &mut connection, epoch));
+            let result = runtime.block_on(run_session(
+                &mut ui,
+                &mut engine,
+                &mut connection,
+                &shell_endpoint,
+                epoch,
+            ));
             let finish = ui.finish();
             let outcome = result?;
             finish?;
@@ -453,7 +535,10 @@ fn run_supervisor(
             ShellOutcome::ReloadConfig(requested) => {
                 let path = requested.or_else(|| config.config_path.clone());
                 let Some(path) = path else {
-                    pending_notices.push("no config loaded; usage: /config <path>".to_owned());
+                    pending_notices.push(format!(
+                        "no config loaded; usage: {}",
+                        Command::Config.usage()
+                    ));
                     continue;
                 };
                 match ConfigDocument::from_file(&path) {
@@ -678,6 +763,34 @@ mod tests {
     fn normalizes_telnet_endpoint() {
         assert_eq!(normalize_endpoint("telnet://host:1"), "host:1");
         assert_eq!(normalize_endpoint(" host:1 "), "host:1");
+    }
+
+    #[test]
+    fn app_commands_parse_from_the_shared_registry() {
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/config shell.toml"),
+            Some((Command::Config, "shell.toml"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/config a/b c.toml"),
+            Some((Command::Config, "a/b c.toml"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/config"),
+            Some((Command::Config, ""))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/configuration shell.toml"),
+            None
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/connect host:1"),
+            Some((Command::Connect, "host:1"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/disconnect"),
+            Some((Command::Disconnect, ""))
+        );
     }
 
     #[test]

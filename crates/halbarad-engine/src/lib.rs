@@ -10,13 +10,11 @@
 //! shared vocabulary crate, not a reason to abstract preemptively.
 
 pub mod actions;
-pub mod commands;
 pub mod events;
 pub mod session;
 pub mod traits;
 
 pub use actions::{ShellAction, StatusEvent};
-pub use commands::{LOCAL_COMMANDS, LocalCommand, LocalCommandSpec};
 pub use events::{EngineEvent, PromptEchoPolicy};
 pub use session::{EchoMode, SessionEngine};
 pub use traits::MudEngine;

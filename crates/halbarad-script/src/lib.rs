@@ -4,7 +4,6 @@
 //! and timers and tracks loaded canonical paths. Loading is manual and
 //! load-only.
 
-mod command;
 mod engine;
 mod host;
 mod line;

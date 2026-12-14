@@ -17,7 +17,6 @@ pub enum StatusEvent {
     Telnet { option: String, bytes: usize },
     Charset(String),
     PromptEcho(PromptEchoPolicy),
-    PromptEchoUsage,
     PasswordInput,
     Transport(String),
     Text(String),

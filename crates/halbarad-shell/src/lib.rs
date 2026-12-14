@@ -12,5 +12,5 @@ mod submit;
 
 pub use config::{InputRow, NotificationConfig, NotificationWhen, ShellBindings, ShellConfig};
 pub use keymap::Keymap;
-pub use run::{ShellInput, TerminalShell};
-pub use submit::SubmitOutcome;
+pub use run::TerminalShell;
+pub use submit::ShellInput;

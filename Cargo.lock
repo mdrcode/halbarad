@@ -784,6 +784,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "crossterm",
+ "halbarad-command",
  "halbarad-connection",
  "halbarad-diagnostics",
  "halbarad-engine",
@@ -803,6 +804,10 @@ dependencies = [
  "tracing-subscriber",
  "zeroize",
 ]
+
+[[package]]
+name = "halbarad-command"
+version = "0.1.0"
 
 [[package]]
 name = "halbarad-connection"
@@ -838,6 +843,7 @@ dependencies = [
 name = "halbarad-engine"
 version = "0.1.0"
 dependencies = [
+ "halbarad-command",
  "halbarad-connection",
  "tracing",
 ]
@@ -872,6 +878,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "globset",
+ "halbarad-command",
  "halbarad-connection",
  "halbarad-engine",
  "mlua",

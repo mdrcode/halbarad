@@ -1,13 +1,13 @@
 mod gmcp_session;
 mod prompt_policy;
 
+use halbarad_command::{Command, CommandOwner};
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::telnet::extensions::{msdp, mssp};
 
 use crate::MudEngine;
 use crate::actions::{ShellAction, StatusEvent};
-use crate::commands::LocalCommand;
 use crate::events::{EngineEvent, PromptEchoPolicy};
 use gmcp_session::GmcpSession;
 pub use prompt_policy::EchoMode;
@@ -19,8 +19,8 @@ use prompt_policy::PromptPolicy;
 /// deliberately consumes `ConnectionEvent`, `ServerPrompt`, `ServerLine`,
 /// `TelnetOption`, and `CharacterEncoding`; it is not transport-neutral.
 /// Prompt/secret policy lives in `prompt_policy`, GMCP lifecycle in
-/// `gmcp_session`, and local commands in `commands`. Game semantics belong in
-/// Lua scripts.
+/// `gmcp_session`, and local commands use the shared command registry. Game
+/// semantics belong in Lua scripts.
 #[derive(Debug, Default)]
 pub struct SessionEngine {
     policy: PromptPolicy,
@@ -167,7 +167,7 @@ impl SessionEngine {
         let (Some(module), Some(state), None) = (parts.next(), parts.next(), parts.next()) else {
             return vec![ShellAction::Status(StatusEvent::Text(format!(
                 "usage: {}",
-                LocalCommand::Gmcp.usage()
+                Command::Gmcp.usage()
             )))];
         };
         match state {
@@ -175,25 +175,31 @@ impl SessionEngine {
             "off" => self.gmcp.set_module(module, false),
             _ => vec![ShellAction::Status(StatusEvent::Text(format!(
                 "usage: {}",
-                LocalCommand::Gmcp.usage()
+                Command::Gmcp.usage()
             )))],
         }
     }
 
     fn apply_input(&mut self, line: &str) -> Vec<ShellAction> {
-        if let Some((command, args)) = LocalCommand::parse(line) {
-            return match command {
-                LocalCommand::PromptEcho => match PromptEchoPolicy::parse(args) {
-                    Some(policy) => vec![
-                        ShellAction::SetPromptEcho(policy),
-                        ShellAction::Status(StatusEvent::PromptEcho(policy)),
-                    ],
-                    None => vec![ShellAction::Status(StatusEvent::PromptEchoUsage)],
-                },
-                LocalCommand::Gmcp => self.gmcp_command(args),
-                LocalCommand::Password => self.policy.password_input(),
-                LocalCommand::Quit => vec![ShellAction::Quit],
-            };
+        if let Some((command, args)) = Command::parse_for(CommandOwner::Engine, line) {
+            match command {
+                Command::PromptEcho => {
+                    return match PromptEchoPolicy::parse(args) {
+                        Some(policy) => vec![
+                            ShellAction::SetPromptEcho(policy),
+                            ShellAction::Status(StatusEvent::PromptEcho(policy)),
+                        ],
+                        None => vec![ShellAction::Status(StatusEvent::Text(format!(
+                            "usage: {}",
+                            Command::PromptEcho.usage()
+                        )))],
+                    };
+                }
+                Command::Gmcp => return self.gmcp_command(args),
+                Command::Password if args.is_empty() => return self.policy.password_input(),
+                Command::Quit if args.is_empty() => return vec![ShellAction::Quit],
+                _ => {}
+            }
         }
         let mut actions = self.policy.submit();
         actions.push(ShellAction::SubmitInput(line.to_owned()));
@@ -365,7 +371,21 @@ mod tests {
         );
         assert_eq!(
             engine.apply(EngineEvent::Input("/prompt-echo nope".to_owned())),
-            [ShellAction::Status(StatusEvent::PromptEchoUsage)]
+            [ShellAction::Status(StatusEvent::Text(
+                "usage: /prompt-echo inline|separate|off".to_owned()
+            ))]
+        );
+    }
+
+    #[test]
+    fn commands_with_extra_arguments_fall_through_to_submission() {
+        let mut engine = SessionEngine::new();
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/password extra".to_owned())),
+            [
+                ShellAction::Readiness(false),
+                ShellAction::SubmitInput("/password extra".to_owned())
+            ]
         );
     }
 

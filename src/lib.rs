@@ -9,13 +9,13 @@ pub mod demo;
 pub mod replay;
 
 pub use demo::InMemoryConnection;
+pub use halbarad_command::{COMMANDS, Command, CommandOwner, CommandSpec};
 pub use halbarad_connection::{
     ConnectionEvent, MudConnection, ProtocolEmitter, ServerLine, ServerPrompt, TelnetConnection,
     TerminalSize,
 };
 pub use halbarad_engine::{
-    EchoMode, EngineEvent, LOCAL_COMMANDS, LocalCommand, LocalCommandSpec, MudEngine,
-    PromptEchoPolicy, SessionEngine, ShellAction, StatusEvent,
+    EchoMode, EngineEvent, MudEngine, PromptEchoPolicy, SessionEngine, ShellAction, StatusEvent,
 };
 pub use halbarad_script::ScriptedEngine;
-pub use halbarad_shell::{ShellConfig, ShellInput, SubmitOutcome, TerminalShell};
+pub use halbarad_shell::{ShellConfig, ShellInput, TerminalShell};

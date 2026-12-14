@@ -1,11 +1,10 @@
 use std::path::{Path, PathBuf};
 
-use halbarad_connection::ConnectionEvent;
-use halbarad_engine::{EngineEvent, MudEngine, ShellAction, StatusEvent};
-
-use crate::command::ScriptCommand;
 use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent, ScriptHost};
+use halbarad_command::{Command, CommandOwner};
+use halbarad_connection::ConnectionEvent;
+use halbarad_engine::{EngineEvent, MudEngine, ShellAction, StatusEvent};
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
 pub struct ScriptedEngine<E> {
@@ -208,27 +207,28 @@ fn apply_server_line_mutation(actions: &mut Vec<ShellAction>, mutated: LineOutco
 
 impl<E> ScriptedEngine<E> {
     fn script_command(&mut self, line: &str) -> Option<Vec<ShellAction>> {
-        let (command, path) = ScriptCommand::parse(line)?;
+        let (command, path) = Command::parse_for(CommandOwner::Script, line)?;
         Some(match command {
-            ScriptCommand::Load => self.load_command(path),
-            ScriptCommand::Reload => self.reload_command(path),
-            ScriptCommand::Unload => self.unload_command(path),
-            ScriptCommand::Scripts => {
+            Command::Load => self.load_command(path),
+            Command::Reload => self.reload_command(path),
+            Command::Unload => self.unload_command(path),
+            Command::Scripts => {
                 if path.is_empty() {
                     self.scripts_command()
                 } else {
                     vec![ShellAction::Status(StatusEvent::Text(
-                        ScriptCommand::Scripts.usage(),
+                        Command::Scripts.usage(),
                     ))]
                 }
             }
+            _ => return None,
         })
     }
 
     fn load_command(&mut self, path: &str) -> Vec<ShellAction> {
         if path.is_empty() {
             return vec![ShellAction::Status(StatusEvent::Text(
-                ScriptCommand::Load.usage(),
+                Command::Load.usage(),
             ))];
         }
         match self.host.load(path) {
@@ -249,7 +249,7 @@ impl<E> ScriptedEngine<E> {
     fn reload_command(&mut self, path: &str) -> Vec<ShellAction> {
         if path.is_empty() {
             return vec![ShellAction::Status(StatusEvent::Text(
-                ScriptCommand::Reload.usage(),
+                Command::Reload.usage(),
             ))];
         }
         match self.host.reload(path) {
@@ -270,7 +270,7 @@ impl<E> ScriptedEngine<E> {
     fn unload_command(&mut self, path: &str) -> Vec<ShellAction> {
         if path.is_empty() {
             return vec![ShellAction::Status(StatusEvent::Text(
-                ScriptCommand::Unload.usage(),
+                Command::Unload.usage(),
             ))];
         }
         match self.host.unload(path) {

@@ -1,0 +1,209 @@
+//! Slash-command vocabulary shared by dispatch, usage text, help, and completion.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandOwner {
+    App,
+    Engine,
+    Script,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Config,
+    Connect,
+    Disconnect,
+    Gmcp,
+    Password,
+    PromptEcho,
+    Quit,
+    Load,
+    Reload,
+    Unload,
+    Scripts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub command: Command,
+    pub owner: CommandOwner,
+    pub name: &'static str,
+    pub args: &'static str,
+    pub description: &'static str,
+}
+
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        command: Command::Gmcp,
+        owner: CommandOwner::Engine,
+        name: "/gmcp",
+        args: "<module> on|off",
+        description: "toggle a GMCP module",
+    },
+    CommandSpec {
+        command: Command::Password,
+        owner: CommandOwner::Engine,
+        name: "/password",
+        args: "",
+        description: "masked secret input",
+    },
+    CommandSpec {
+        command: Command::PromptEcho,
+        owner: CommandOwner::Engine,
+        name: "/prompt-echo",
+        args: "inline|separate|off",
+        description: "prompt echo policy",
+    },
+    CommandSpec {
+        command: Command::Quit,
+        owner: CommandOwner::Engine,
+        name: "/quit",
+        args: "",
+        description: "quit",
+    },
+    CommandSpec {
+        command: Command::Config,
+        owner: CommandOwner::App,
+        name: "/config",
+        args: "<path>",
+        description: "reload current config or load from TOML",
+    },
+    CommandSpec {
+        command: Command::Connect,
+        owner: CommandOwner::App,
+        name: "/connect",
+        args: "<endpoint>",
+        description: "connect to an endpoint",
+    },
+    CommandSpec {
+        command: Command::Disconnect,
+        owner: CommandOwner::App,
+        name: "/disconnect",
+        args: "",
+        description: "close the current connection",
+    },
+    CommandSpec {
+        command: Command::Load,
+        owner: CommandOwner::Script,
+        name: "/load",
+        args: "<path>",
+        description: "load a Luau script",
+    },
+    CommandSpec {
+        command: Command::Reload,
+        owner: CommandOwner::Script,
+        name: "/reload",
+        args: "<path>",
+        description: "reload a loaded Luau script",
+    },
+    CommandSpec {
+        command: Command::Unload,
+        owner: CommandOwner::Script,
+        name: "/unload",
+        args: "<path>",
+        description: "unload a loaded Luau script",
+    },
+    CommandSpec {
+        command: Command::Scripts,
+        owner: CommandOwner::Script,
+        name: "/scripts",
+        args: "",
+        description: "list loaded scripts",
+    },
+];
+
+impl Command {
+    pub fn parse_for(owner: CommandOwner, line: &str) -> Option<(Self, &str)> {
+        let (name, args) = line.split_once(' ').unwrap_or((line, ""));
+        let spec = COMMANDS
+            .iter()
+            .find(|spec| spec.owner == owner && spec.name == name)?;
+        Some((spec.command, args.trim()))
+    }
+
+    pub fn spec(self) -> &'static CommandSpec {
+        COMMANDS
+            .iter()
+            .find(|spec| spec.command == self)
+            .expect("COMMANDS covers every Command")
+    }
+
+    pub fn usage(self) -> String {
+        self.spec().usage()
+    }
+}
+
+impl CommandSpec {
+    pub fn usage(&self) -> String {
+        if self.args.is_empty() {
+            self.name.to_owned()
+        } else {
+            format!("{} {}", self.name, self.args)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn parses_commands_for_their_owner_and_preserves_arguments() {
+        assert_eq!(
+            Command::parse_for(CommandOwner::Engine, "/password"),
+            Some((Command::Password, ""))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::Engine, "/gmcp Room.Chars off"),
+            Some((Command::Gmcp, "Room.Chars off"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/config a/b c.toml"),
+            Some((Command::Config, "a/b c.toml"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/disconnect"),
+            Some((Command::Disconnect, ""))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::Script, "/load scripts/foo bar.luau"),
+            Some((Command::Load, "scripts/foo bar.luau"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/configuration shell.toml"),
+            None
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::Engine, "/load scripts/foo.luau"),
+            None
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::Script, "/connect host:1"),
+            None
+        );
+    }
+
+    #[test]
+    fn table_has_unique_names_and_complete_specs() {
+        let names: HashSet<_> = COMMANDS.iter().map(|spec| spec.name).collect();
+        assert_eq!(names.len(), COMMANDS.len());
+        for spec in COMMANDS {
+            assert!(!spec.name.is_empty());
+            assert!(!spec.description.is_empty());
+            assert_eq!(spec.command.spec(), spec);
+        }
+    }
+
+    #[test]
+    fn usages_come_from_the_table() {
+        assert_eq!(
+            Command::PromptEcho.usage(),
+            "/prompt-echo inline|separate|off"
+        );
+        assert_eq!(Command::Connect.usage(), "/connect <endpoint>");
+        assert_eq!(Command::Disconnect.usage(), "/disconnect");
+        assert_eq!(Command::Load.usage(), "/load <path>");
+        assert_eq!(Command::Scripts.usage(), "/scripts");
+    }
+}

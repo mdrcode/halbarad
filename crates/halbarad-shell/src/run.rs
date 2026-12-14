@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::io;
+use std::io::{self, Write};
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::StreamExt;
@@ -11,15 +11,7 @@ use super::config::ShellConfig;
 use super::keymap::KeyContext;
 use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
-use super::submit::{SubmitOutcome, submit};
-
-/// Result of one terminal input event.
-pub enum ShellInput {
-    None,
-    Submit(SubmitOutcome),
-    SendBytes(Vec<u8>),
-    Quit,
-}
+use super::submit::{ShellInput, submit};
 
 /// Terminal UI surface: shell state, renderer, and terminal input stream.
 pub struct TerminalShell {
@@ -33,12 +25,11 @@ impl TerminalShell {
         endpoint: &str,
         config: ShellConfig,
         preserve_screen: bool,
-        connected: bool,
         notices: impl IntoIterator<Item = String>,
     ) -> Result<Self, Box<dyn Error>> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let guard = TerminalGuard::enter()?;
-        let mut state = ShellState::new(endpoint, config, preserve_screen, connected)?;
+        let mut state = ShellState::new(endpoint, config, preserve_screen)?;
         let banner = state.banner_text();
         state.push_text(&banner)?;
         for notice in notices {
@@ -94,14 +85,7 @@ impl TerminalShell {
         self.state.take_gmcp()
     }
 
-    pub fn handle_input<E>(
-        &mut self,
-        event: Event,
-        engine: &mut E,
-    ) -> Result<ShellInput, Box<dyn Error>>
-    where
-        E: MudEngine<Event = EngineEvent, Action = ShellAction>,
-    {
+    pub fn handle_input(&mut self, event: Event) -> Result<ShellInput, Box<dyn Error>> {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 self.state.note_keypress();
@@ -135,9 +119,7 @@ impl TerminalShell {
                     match self.state.apply_input_action(action) {
                         InputOutcome::Continue => {}
                         InputOutcome::Quit => return Ok(ShellInput::Quit),
-                        InputOutcome::Submit => {
-                            return Ok(ShellInput::Submit(submit(&mut self.state, engine)?));
-                        }
+                        InputOutcome::Submit => return submit(&mut self.state),
                     }
                 }
             }
@@ -160,13 +142,20 @@ impl TerminalShell {
         Ok(ShellInput::None)
     }
 
+    pub fn finish_submit(&mut self) {
+        self.state.finish_submit();
+    }
+
     pub fn finish(&mut self) -> Result<(), Box<dyn Error>> {
-        let _ = self.state.refresh_bound_title();
+        self.state.refresh_bound_title()?;
         let remaining = self.state.display.stream.finish();
         if !remaining.is_empty() {
-            let _ = self.state.display.renderer.push_history(&remaining);
+            self.state.display.renderer.push_history(&remaining)?;
         }
-        let _ = self.state.display.renderer.clear_live();
+        self.state.display.renderer.clear_live()?;
+        let mut out = io::stdout();
+        out.write_all(b"\r\n")?;
+        out.flush()?;
         Ok(())
     }
 }
