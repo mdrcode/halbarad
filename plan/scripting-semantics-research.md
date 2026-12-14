@@ -1,7 +1,7 @@
 # Scripting Semantics: Ecosystem Research
 
 **Status:** research; v1 defaults accepted in `plan/scripting-design-v1.md`
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-13
 **Related:** `plan/scripting-design-v1.md`, `plan/scripting-ecosystem-compat.md`
 
 ## Question
@@ -11,7 +11,8 @@ What do established MUD clients do for:
 1. trigger and alias ordering, chaining, captures, and recursion;
 2. reentrancy and outbound action ordering;
 3. state across reload and restart;
-4. GMCP exposure.
+4. GMCP exposure;
+5. trigger-driven mutation of server output (replace, style, append, gag).
 
 Where there is no strong consensus, v1 should take the simplest behavior.
 
@@ -67,6 +68,51 @@ Where there is no strong consensus, v1 should take the simplest behavior.
 
 **Consensus:** none on parsed versus raw. The common shape is a module name plus a payload; parsed tables are a client convenience.
 
+### Output mutation
+
+Every major client can suppress a line. Text replacement and styling are
+common, but the important split is whether later triggers match the original
+line or a line already changed by an earlier trigger.
+
+| Client | Suppress | Rewrite text | Style | Mutation / matching model |
+|---|---|---|---|---|
+| **Mudlet** | `deleteLine` | `replaceLine`, `selectString` + `replace`, `insertText` | `fg`/`bg`/`cecho` | Triggers match the line as arrived; display edits remap spans so captures and later filters stay correct. `deleteLine` is visual only; triggers still fire. |
+| **MUSHclient** | `omit_from_output`, `omit_from_log` | No general in-place rewrite; scripts can delete lines or print replacements | Trigger colour/bold/italic/underline, `new_style` | Trigger flags and style changes; first match stops unless `keep_evaluating`, with `sequence` and `repeat`. |
+| **TinTin++** | `#gag` | `#substitute` | `#highlight` | Separate action, gag, highlight, and substitution stages; actions have priorities and only one action fires per line. |
+| **zMUD / CMUD** | `#gag` current/previous/next lines | `#substitute` | `#color`, `#hilite` | `#substitute` changes the matched text; substituted strings are explicitly not processed by further triggers. |
+| **BlightMud** | `Line:gag`, `Line:tts_gag` | `Line:replace` | `Line:tag_color`, ANSI | All triggers run; triggers match the original line; the last replacement wins. `skip_log` is separate from display gag. |
+| **TinyFugue** | `/gag` | `/substitute` | `/hilite` | `/substitute` replaces the entire triggering line; lower-priority fall-through triggers match the new text and the original line is lost. |
+
+**Findings**
+
+- **Suppression is universal; rewrite is not.** Mudlet, TinTin++, zMUD, BlightMud, and TinyFugue expose text replacement. MUSHclient primarily exposes style and omit flags, not arbitrary in-place rewriting.
+- **Mudlet keeps matching and mutation separate.** The trigger pass matches the arrived text and maps spans onto the current line before highlighting, captures, or filter children. This is the strongest precedent for “match once, mutate the display.”
+- **zMUD and TinyFugue show the sequential alternative.** zMUD stops further triggers after substitution; TinyFugue lets lower-priority fall-through triggers match the replacement. Both lose the original line for later stages.
+- **BlightMud is last-writer.** All triggers run against the original line; a line object accumulates flags and an optional replacement, and the last replacement wins.
+- **Gag is not one concept.** Mudlet `deleteLine` is visual only; MUSHclient separates `omit_from_output` from `omit_from_log`; BlightMud separates display `gag` from `skip_log`. A client must decide whether suppression affects scrollback, logs, diagnostics, or only the live screen.
+- **Styling is a separate axis from text.** MUSHclient and TinTin++ expose colour/bold/underline independently of replacement; Mudlet uses cursor/selection edits and style functions; BlightMud carries tag colour and ANSI content on the line.
+- **Ordering and composition vary.** Tree order (Mudlet), sequence (MUSHclient), priority (TinTin++, TinyFugue), unordered groups (BlightMud), and no further triggers (zMUD) are all in use.
+
+**Design axes for Halbarad**
+
+1. **Matching domain:** do triggers match the original server line, or the current mutated line? Original-line matching preserves captures and prevents mutation loops; sequential matching enables rewrites but needs re-entry bounds.
+2. **Mutation composition:** first writer, last writer, ordered edits, or explicit append/replace operations. Multiple triggers touching the same span need a defined result.
+3. **Gag scope:** live display only, scrollback, transcript, log, diagnostics, or some combination.
+4. **Line model:** plain `String` is insufficient once style spans, OSC 8 links, wide characters, and partial prompts are involved.
+5. **Ordering:** registration order is the current v1 default; mutation needs a stable order even if matching stays unordered.
+6. **Prompts and partial lines:** prompt lines, partial chunks, and multi-line matches need separate rules.
+7. **Reentrancy:** can a mutation trigger another trigger, or re-feed the mutated line? Mudlet bounds same-line trigger creation; TinyFugue explicitly re-matches lower-priority triggers.
+8. **Performance:** match once against the original line, or re-match after every rewrite; span mapping and allocations matter.
+
+**Current Halbarad boundary**
+
+v1 has `ScriptEvent::Line(String)` / `Prompt(String)` and a small action enum
+(`Print`, `SendInput`, `SendGmcp`, `Notify`). There is no line identity or
+mutation action, so a trigger cannot currently modify server output. A design
+will need either a line object passed to callbacks or explicit line-mutation
+actions, plus a decision on whether mutations are display-only or feed later
+triggers.
+
 ## V1 defaults
 
 Bias to the simplest deterministic behavior:
@@ -78,12 +124,16 @@ Bias to the simplest deterministic behavior:
 5. **Reentrancy:** callbacks only queue actions. Actions are applied after the current event; no nested engine apply. Script `echo`/`Print` is display-only and does not feed triggers. Triggers registered during a line start on the next line.
 6. **State:** reconnect keeps the same VM and live state. `/load` only adds new scripts; a duplicate canonical path is an error. There is no replacement or reload. Process restart starts fresh. No `store` or disk persistence in v1.
 7. **GMCP:** decoded `gmcp` object, raw payload access, and module callbacks. Generic `json.decode`/`json.encode` for non-GMCP data remains a follow-up.
+8. **Output mutation:** not in v1. Triggers return display actions but cannot
+   rewrite, style, or gag the triggering line. This is the next design area.
 
 These defaults deliberately drop Mudlet/MUSHclient/TinTin++ features that have no common semantics. They can be added later without changing the event/action composition.
 
 ## Sources
 
 - Mudlet trigger engine: <https://wiki.mudlet.org/w/Manual:Trigger_Engine>
+- Mudlet line mutation functions: <https://wiki.mudlet.org/w/Manual:Lua_Functions>
+- Mudlet automation execution and span mapping: <https://www.greptile.com/grepository/mudlet/mudlet/docs/automation-entities-and-execution>
 - Mudlet alias engine: <https://wiki.mudlet.org/w/Manual:Alias_Engine>
 - Mudlet trigger execution source: <https://github.com/Mudlet/Mudlet/blob/development/src/TriggerUnit.cpp>
 - Mudlet alias execution source: <https://github.com/Mudlet/Mudlet/blob/development/src/AliasUnit.cpp>
@@ -94,9 +144,21 @@ These defaults deliberately drop Mudlet/MUSHclient/TinTin++ features that have n
 - MUSHclient alias options: <https://www.mushclient.com/mushclient/functions/SetAliasOption.html>
 - MUSHclient plugin state: <https://mushclient.com/mushclient/functions/SaveState.html>
 - TinTin++ tutorial: <https://makrayne.github.io/TinTinTutorial.html>
+- TinTin++ action: <https://tintin.mudhalla.net/manual/action.php>
+- TinTin++ gag: <https://tintin.mudhalla.net/manual/gag.php>
+- TinTin++ substitute: <https://tintin.mudhalla.net/manual/substitute.php>
+- TinTin++ highlight: <https://tintin.mudhalla.net/manual/highlight.php>
 - TinTin++ priorities and one-action limitation: <https://github.com/scandum/tintin/blob/master/TODO>, <https://github.com/scandum/tintin/discussions/265>
 - TinTin++ GMCP: <https://dunemud.net/tintin/gmcp_setup>
+- zMUD trigger: <http://www.zuggsoft.com/zmud/help7/TR.htm>
+- zMUD gag: <http://www.zuggsoft.com/zmud/help7/GA.htm>
+- zMUD substitute: <http://www.zuggsoft.com/zmud/help7/SU.htm>
+- zMUD color/highlight: <http://www.zuggsoft.com/zmud/help7/CO.htm>, <http://www.zuggsoft.com/zmud/help7/HI.htm>
 - BlightMud trigger implementation: <https://github.com/Blightmud/Blightmud/blob/dev/resources/lua/trigger.lua>
+- BlightMud line API: <https://github.com/Blightmud/Blightmud/blob/dev/resources/lua/types/blightmud.d.lua>
+- BlightMud output listener application: <https://github.com/Blightmud/Blightmud/blob/dev/src/lua/lua_script.rs>
 - BlightMud alias implementation: <https://github.com/Blightmud/Blightmud/blob/dev/resources/lua/alias.lua>
 - BlightMud GMCP: <https://github.com/Blightmud/Blightmud/blob/dev/resources/lua/gmcp.lua>
 - BlightMud store: <https://github.com/Blightmud/Blightmud/blob/dev/src/lua/store.rs>
+- TinyFugue substitute: <http://flaprider.dyndns.org/~hair/tf/commands/substitute.html>
+- TinyFugue gag: <http://flaprider.dyndns.org/~hair/tf/commands/gag.html>
