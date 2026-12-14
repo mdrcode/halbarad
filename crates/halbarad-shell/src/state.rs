@@ -9,6 +9,7 @@ use halbarad_renderer::DockView;
 
 use halbarad_engine::ShellAction;
 
+use crate::notice::{Notice, NoticeQueue};
 use crate::prompt_echo::PromptEchoPolicy;
 
 use super::chrome::is_blank_line;
@@ -30,6 +31,7 @@ pub(super) struct ShellState {
     pub(super) pending_gmcp: Vec<String>,
     pending_prompt: Option<LivePrompt>,
     notification: NotificationState,
+    notices: NoticeQueue,
     shell_vars: ShellVars,
 }
 
@@ -48,6 +50,7 @@ impl ShellState {
             pending_gmcp: Vec::new(),
             pending_prompt: None,
             notification: NotificationState::default(),
+            notices: NoticeQueue::new(),
             shell_vars,
             config,
         };
@@ -280,6 +283,26 @@ impl ShellState {
         );
     }
 
+    pub(super) fn enqueue_notice(&mut self, notice: Notice) {
+        self.notices.push(notice);
+    }
+
+    pub(super) fn flush_notices(&mut self) -> Result<(), Box<dyn Error>> {
+        let lines = self.take_notice_lines();
+        self.push_history_lines_raw(lines)
+    }
+
+    fn take_notice_lines(&mut self) -> Vec<String> {
+        if self.notices.is_empty() {
+            return Vec::new();
+        }
+        self.notices
+            .drain()
+            .into_iter()
+            .flat_map(|notice| notice.styled_lines())
+            .collect()
+    }
+
     pub(super) fn queue_input(&mut self, text: String) {
         self.pending_input.push(text);
     }
@@ -323,6 +346,12 @@ impl ShellState {
     }
 
     fn push_history_lines(&mut self, lines: Vec<String>) -> Result<(), Box<dyn Error>> {
+        let mut all_lines = self.take_notice_lines();
+        all_lines.extend(lines);
+        self.push_history_lines_raw(all_lines)
+    }
+
+    fn push_history_lines_raw(&mut self, lines: Vec<String>) -> Result<(), Box<dyn Error>> {
         if lines.is_empty() {
             return Ok(());
         }

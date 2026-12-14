@@ -10,6 +10,7 @@ use halbarad_renderer::TerminalGuard;
 
 use super::config::ShellConfig;
 use super::keymap::KeyContext;
+use super::notice::Notice;
 use super::prompt_echo::PromptEchoPolicy;
 use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
@@ -56,7 +57,12 @@ impl TerminalShell {
         self.state.set_prompt_echo(policy);
     }
 
+    pub fn notice(&mut self, notice: Notice) {
+        self.state.enqueue_notice(notice);
+    }
+
     pub fn render(&mut self) -> Result<(usize, TerminalSize), Box<dyn Error>> {
+        self.state.flush_notices()?;
         self.state.refresh_bound_title()?;
         let dock = self.state.compose();
         let rows = dock.lines.len();
@@ -154,6 +160,7 @@ impl TerminalShell {
     }
 
     pub fn finish(&mut self) -> Result<(), Box<dyn Error>> {
+        self.state.flush_notices()?;
         self.state.refresh_bound_title()?;
         let remaining = self.state.display.stream.finish();
         if !remaining.is_empty() {

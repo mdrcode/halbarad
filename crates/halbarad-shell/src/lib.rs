@@ -1,6 +1,7 @@
 mod chrome;
 mod config;
 mod keymap;
+mod notice;
 mod notification;
 mod prompt;
 mod prompt_echo;
@@ -13,6 +14,7 @@ mod submit;
 
 pub use config::{InputRow, NotificationConfig, NotificationWhen, ShellBindings, ShellConfig};
 pub use keymap::Keymap;
+pub use notice::{Notice, NoticeLevel};
 pub use prompt_echo::PromptEchoPolicy;
 pub use run::TerminalShell;
 pub use submit::ShellInput;
