@@ -2,11 +2,12 @@ mod display;
 mod input;
 mod vars;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 
 use halbarad_renderer::DockView;
 
-use halbarad_engine::{MudEngine, PromptEchoPolicy, ShellAction};
+use halbarad_engine::{PromptEchoPolicy, ShellAction};
 
 use super::chrome::is_blank_line;
 use super::config::ShellConfig;
@@ -407,8 +408,12 @@ impl ShellState {
         )
     }
 
-    pub(super) fn poll_shell_vars<E: MudEngine>(&mut self, engine: &E) -> bool {
-        self.shell_vars.poll(engine)
+    pub(super) fn shell_var_names(&self) -> &[String] {
+        self.shell_vars.names()
+    }
+
+    pub(super) fn set_shell_vars(&mut self, values: BTreeMap<String, String>) -> bool {
+        self.shell_vars.update(values)
     }
 
     pub(super) fn compose(&mut self) -> DockView {

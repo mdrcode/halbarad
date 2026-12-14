@@ -2,8 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use halbarad_engine::MudEngine;
-
 use crate::config::ShellConfig;
 
 pub(crate) struct ShellVars {
@@ -19,16 +17,19 @@ impl ShellVars {
         }
     }
 
+    pub(crate) fn names(&self) -> &[String] {
+        &self.names
+    }
+
     pub(crate) fn values(&self) -> &BTreeMap<String, String> {
         &self.values
     }
 
-    pub(crate) fn poll<E: MudEngine>(&mut self, engine: &E) -> bool {
+    pub(crate) fn update(&mut self, values: BTreeMap<String, String>) -> bool {
         if self.names.is_empty() {
             return false;
         }
-        let values = engine
-            .shell_vars(&self.names)
+        let values = values
             .into_iter()
             .map(|(name, value)| (name, sanitize_shell_value(&value)))
             .collect();

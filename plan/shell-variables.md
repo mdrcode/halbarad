@@ -37,7 +37,7 @@ title, or somewhere else.
   resolved relative to the config file. Failed reloads keep the old script.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
   sanitization are implemented.
-- Tick polling updates only referenced names and marks the shell dirty on change.
+- Tick polling updates only referenced names and marks the shell dirty on change; the app supplies the snapshot and the shell owns sanitization and change detection.
 - `mume_dev/scripts/room_chars.luau` owns `Room.Info`, `Room.Chars`, and
   `Group` state and publishes `mume_room_chars`. Room chars are excluded only
   when they have at least one label and are identified as group members.
@@ -233,30 +233,33 @@ pub trait MudEngine {
 
 `ShellVars` (in `state/vars.rs`) owns the unique referenced names and the
 current sanitized snapshot. `DisplayState` receives the snapshot by reference
-while composing; it does not own subscription state. `ScriptedEngine`
-implements `shell_vars` by reading `Lua::globals()` and looking up only those
-names. If no shell template references variables, the shell does not call into
-Lua at all. Non-string, non-number, and non-boolean globals are ignored.
+while composing; it does not own subscription state. The app queries
+`engine.shell_vars(shell.shell_var_names())` and pushes the snapshot into the
+shell through `ShellState::set_shell_vars`. `ScriptedEngine` implements
+`shell_vars` by reading `Lua::globals()` and looking up only those names. If no
+shell template references variables, the app skips the query and the shell
+does not call into Lua at all. Non-string, non-number, and non-boolean globals
+are ignored.
 
 ## Render invalidation
 
 The renderer is event-driven and only draws when `dirty` is true. Lua globals
-do not emit actions, so the shell polls the referenced variables on the existing
+do not emit actions, so the app polls the referenced variables on the existing
 tick:
 
 ```text
 tick
   -> if shell templates reference names:
-       next = engine.shell_vars(names)
-       if next != state.shell_vars:
-           state.shell_vars = next
+       next = engine.shell_vars(shell.shell_var_names())
+       if shell.set_shell_vars(next):
            dirty = true
   -> render uses the last snapshot
 ```
 
 This keeps rendering event-driven from the user's perspective while making
-global changes visible within one tick. Implemented by `ShellVars::poll`, called
-from `ShellState` and the tick branch of `run_loop`.
+global changes visible within one tick. Implemented by the app tick calling
+`engine.shell_vars` and `ShellVars::update`; the shell sanitizes values and
+detects changes.
 
 If no shell template references variables, no Lua call and no comparison occur.
 

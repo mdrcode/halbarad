@@ -373,8 +373,11 @@ async fn run_session(
                 if !running {
                     break;
                 }
-                if ui.poll_shell_vars(engine) {
-                    dirty = true;
+                if !ui.shell_var_names().is_empty() {
+                    let values = engine.shell_vars(ui.shell_var_names());
+                    if ui.set_shell_vars(values) {
+                        dirty = true;
+                    }
                 }
                 if ui.tick_busy() {
                     dirty = true;

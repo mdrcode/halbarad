@@ -1,10 +1,11 @@
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{self, Write};
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::StreamExt;
 use halbarad_connection::TerminalSize;
-use halbarad_engine::{EngineEvent, MudEngine, ShellAction};
+use halbarad_engine::ShellAction;
 use halbarad_renderer::TerminalGuard;
 
 use super::config::ShellConfig;
@@ -66,11 +67,12 @@ impl TerminalShell {
         Ok((rows, content_size))
     }
 
-    pub fn poll_shell_vars<E>(&mut self, engine: &E) -> bool
-    where
-        E: MudEngine<Event = EngineEvent, Action = ShellAction>,
-    {
-        self.state.poll_shell_vars(engine)
+    pub fn shell_var_names(&self) -> &[String] {
+        self.state.shell_var_names()
+    }
+
+    pub fn set_shell_vars(&mut self, values: BTreeMap<String, String>) -> bool {
+        self.state.set_shell_vars(values)
     }
 
     pub fn tick_busy(&mut self) -> bool {
