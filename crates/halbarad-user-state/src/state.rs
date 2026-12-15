@@ -67,10 +67,10 @@ impl UserState {
         Ok(Self { db, config })
     }
 
-    /// Open an additional connection after `open` has applied migrations.
+    /// Open an additional connection without applying migrations.
     ///
-    /// Intended for concurrent readers that must not wait behind the writer's
-    /// single-connection pool.
+    /// The runtime persistence service uses one owned connection; this is
+    /// available for tools and tests that need an independent connection.
     pub async fn open_reader(config: UserStateConfig) -> Result<Self> {
         let db = open_connection(&config).await?;
         Ok(Self { db, config })

@@ -1,8 +1,8 @@
 # User State
 
 **Status:** input-history schema, store APIs, runtime wiring, shell/app capture,
-async writer with fail-open warnings, separate read connection, and
-context-scoped recall implemented; repeat parsing, permission hardening,
+background single-connection service with ordered reads/writes, fail-open
+warnings, and context-scoped recall implemented; repeat parsing, permission hardening,
 history retention, and the deferred items below remain future work
 **Last updated:** 2026-12-15
 **Related:** `plan/backlog.md` B-048, B-086, `plan/input-completion.md`,
@@ -262,7 +262,7 @@ automation sends, not direct expansions of the raw input.
   the parent and fragments with no expansion rows and log a warning; do not
   silently truncate training targets.
 - **Maximum 64 KiB per raw or expanded line.** Oversized submissions still
-  execute normally but are not persisted; writer logs a warning.
+  execute normally but are not persisted; service logs a warning.
 - Keep duplicates, including consecutive duplicates, matching the in-memory
   `InputHistory`.
 - Store and operations use transactions so parent, fragments, and expansions
@@ -277,12 +277,12 @@ automation sends, not direct expansions of the raw input.
   accepted local command) records its parent with zero expansions.
 - If dispatch/flush fails fatally, do not write a partial submission; the
   session is terminating and diagnostics covers the failure.
-- **Asynchronous writer:** app sends record commands to a dedicated single
-  writer task/channel. The UI/event loop never waits on the writer or its
-  `synchronous=FULL` commits. Ordering is preserved by the FIFO channel.
-  History recall uses a separate SQLite reader connection so reads do not
-  queue behind writer commits; startup and context-switch history loads still
-  await the reader query before input handling resumes.
+- **Single background service:** app sends record and history-load commands to
+  one background task/channel owning one SQLite connection. The UI/event loop
+  never waits on the service or its `synchronous=FULL` commits. FIFO processing
+  preserves write ordering, so a later history load observes earlier accepted
+  submissions. Startup and context-switch history loads still await the
+  service response before input handling resumes (B-091).
 - **Flush on shutdown:** stop accepting submissions, drain queued records with
   a bounded shutdown timeout, then close the database.
 - **Fail-open:** user-state persistence must not make the client unusable. Open
@@ -293,7 +293,7 @@ automation sends, not direct expansions of the raw input.
   list empty for the target context (never showing another context's history),
   and surface one user-facing warning notice.
 - **No partial dirty state:** trigger/timer sends are never inserted as
-  expansions; secret input never reaches the writer.
+  expansions; secret input never reaches the service.
 
 ## Multi-instance and permissions
 
@@ -366,9 +366,10 @@ pub async fn submissions_with_expansions(
 ) -> Result<Vec<SubmissionWithExpansions>>;
 ```
 
-Runtime wiring opens the migrating writer store and a separate reader store for
-recall queries. The app polls the writer/read warning slot and renders any
-warning notice without interrupting the session.
+Runtime wiring opens the migrating user-state store in one background service
+task that processes record and recall commands in order. The app polls the
+service warning slot and renders any warning notice without interrupting the
+session.
 
 Integration points:
 
