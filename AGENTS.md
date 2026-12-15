@@ -13,6 +13,8 @@ Our coding philosophy:
 
 - Be simple, idiomatic, robust, and flexible in all things.
 - Favor velocity over perfection, and iteration over planning.
+- Do NOT over-engineer or overly-speculate design. We will evolve our
+  architecture as we learn more about the problem space.
 - Experiment aggressively with new ideas and technologies.
 
 Additionally, this project will be an experiment in vibe coding and leveraging
