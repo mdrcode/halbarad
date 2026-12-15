@@ -911,6 +911,7 @@ name = "halbarad-telnet"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "serde_json",
  "tracing",
  "unicode-segmentation",
  "unicode-width",

@@ -3,7 +3,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
-use halbarad_connection::telnet::TelnetOption;
+use halbarad_connection::telnet::{TelnetOption, gmcp};
 use halbarad_connection::{ConnectionEvent, MudConnection};
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 use halbarad_shell::{Notice, ShellAction, ShellInput, TerminalShell};
@@ -14,7 +14,6 @@ use zeroize::{Zeroize, Zeroizing};
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::commands::handle_submit;
 use super::connection::AppConnection;
-use super::context::character_name_from_gmcp;
 use super::engine::AppEngine;
 use super::latency::LatencyProbe;
 use super::outcome::ShellOutcome;
@@ -69,7 +68,7 @@ pub(super) async fn run(
                 let mut context_changed = false;
                 if let ConnectionEvent::Subnegotiation { option, payload } = &event
                     && *option == TelnetOption::Gmcp
-                    && let Some(character) = character_name_from_gmcp(payload)
+                    && let Some(character) = gmcp::char::name(payload)
                 {
                     context_changed = context.observe_character(&character);
                 }

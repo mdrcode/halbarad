@@ -1,15 +1,17 @@
-use halbarad_connection::telnet::gmcp;
+//! GMCP Char package messages.
+
+pub const NAME: &str = "Char.Name";
 
 /// Extract a character name from a GMCP `Char.Name` payload.
-pub(super) fn character_name_from_gmcp(payload: &[u8]) -> Option<String> {
-    let message = gmcp::parse(payload)?;
-    if !message.package.eq_ignore_ascii_case("Char.Name") {
+pub fn name(payload: &[u8]) -> Option<String> {
+    let message = super::parse(payload)?;
+    if !message.package.eq_ignore_ascii_case(NAME) {
         return None;
     }
-    character_from_json(message.json)
+    name_from_json(message.json)
 }
 
-fn character_from_json(json: &str) -> Option<String> {
+fn name_from_json(json: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     for key in ["name", "fullname"] {
         if let Some(name) = value
@@ -31,25 +33,19 @@ mod tests {
     #[test]
     fn identifies_character_from_char_name_gmcp() {
         assert_eq!(
-            character_name_from_gmcp(br#"Char.Name {"name":"Helfric"}"#),
+            name(br#"Char.Name {"name":"Helfric"}"#),
             Some("Helfric".to_owned())
         );
         assert_eq!(
-            character_name_from_gmcp(br#"Char.Name {"fullname":"Helfric the Man"}"#),
+            name(br#"Char.Name {"fullname":"Helfric the Man"}"#),
             Some("Helfric the Man".to_owned())
         );
     }
 
     #[test]
     fn ignores_unrelated_or_malformed_gmcp() {
-        assert_eq!(
-            character_name_from_gmcp(br#"Char.Vitals {"name":"Wrong"}"#),
-            None
-        );
-        assert_eq!(character_name_from_gmcp(b"Char.Name {not json"), None);
-        assert_eq!(
-            character_name_from_gmcp(br#"Char.Name {"name":"  "}"#),
-            None
-        );
+        assert_eq!(name(br#"Char.Vitals {"name":"Wrong"}"#), None);
+        assert_eq!(name(b"Char.Name {not json"), None);
+        assert_eq!(name(br#"Char.Name {"name":"  "}"#), None);
     }
 }

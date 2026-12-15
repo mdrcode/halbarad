@@ -1,5 +1,6 @@
-//! GMCP payload parsing and Core package support.
+//! GMCP payload parsing and package helpers.
 
+pub mod char;
 pub mod core;
 
 /// One GMCP package advertised during the Core handshake.
