@@ -16,6 +16,7 @@ halbarad-connection = { path = "crates/halbarad-connection" }
 halbarad-diagnostics = { path = "crates/halbarad-diagnostics" }
 halbarad-script = { path = "crates/halbarad-script" }
 halbarad-shell = { path = "crates/halbarad-shell" }
+halbarad-user-state = { path = "crates/halbarad-user-state" }
 tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util"] }
 serde_json.workspace = true
 toml.workspace = true
@@ -32,7 +33,7 @@ termlens = "0.11"
 tokio = { version = "1", features = ["rt", "macros"] }
 
 [workspace]
-members = ["crates/halbarad-command", "crates/halbarad-connection", "crates/halbarad-engine", "crates/halbarad-environment", "crates/halbarad-input", "crates/halbarad-diagnostics", "crates/halbarad-renderer", "crates/halbarad-script", "crates/halbarad-shell", "crates/halbarad-telnet"]
+members = ["crates/halbarad-command", "crates/halbarad-connection", "crates/halbarad-engine", "crates/halbarad-environment", "crates/halbarad-input", "crates/halbarad-diagnostics", "crates/halbarad-renderer", "crates/halbarad-script", "crates/halbarad-shell", "crates/halbarad-telnet", "crates/halbarad-user-state"]
 resolver = "3"
 
 [workspace.package]

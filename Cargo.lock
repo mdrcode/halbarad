@@ -792,6 +792,7 @@ dependencies = [
  "halbarad-renderer",
  "halbarad-script",
  "halbarad-shell",
+ "halbarad-user-state",
  "serde_json",
  "serial_test",
  "stats_alloc",
@@ -912,6 +913,19 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "halbarad-user-state"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "halbarad-environment",
+ "sea-orm",
+ "sea-orm-migration",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
