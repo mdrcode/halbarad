@@ -75,10 +75,8 @@ impl ShellState {
                 if self.input.secret {
                     return Ok(());
                 }
+                self.input.reset_transient();
                 self.input.secret = true;
-                self.input.completion = None;
-                self.input.history.reset_navigation();
-                self.input.clear_preview_suppression();
                 self.input.composer.set_sensitive(true);
                 self.display.status = "password input (masked)".to_owned();
             }
@@ -90,9 +88,7 @@ impl ShellState {
             }
             ShellAction::CharacterMode(enabled) => {
                 self.input.character_mode = enabled;
-                self.input.completion = None;
-                self.input.history.reset_navigation();
-                self.input.clear_preview_suppression();
+                self.input.reset_transient();
                 if enabled {
                     self.input.secret = false;
                     self.input.composer.set_sensitive(false);
@@ -130,9 +126,7 @@ impl ShellState {
 
     pub(super) fn end_secret_input(&mut self) {
         self.input.secret = false;
-        self.input.completion = None;
-        self.input.history.reset_navigation();
-        self.input.clear_preview_suppression();
+        self.input.reset_transient();
         self.input.composer.set_sensitive(false);
         self.display.status = "secret input ended".to_owned();
     }
@@ -198,6 +192,7 @@ impl ShellState {
                     .history
                     .previous_entry(self.input.composer.text())
                 {
+                    self.input.mark_history_recalled();
                     self.input.composer.set_text(&text);
                 }
             }
@@ -208,6 +203,7 @@ impl ShellState {
                 if self.input.composer.move_down() {
                     self.input.history.reset_navigation();
                 } else if let Some(text) = self.input.history.next_entry() {
+                    self.input.mark_history_recalled();
                     self.input.composer.set_text(&text);
                 }
             }
@@ -220,11 +216,13 @@ impl ShellState {
                     .history
                     .previous_entry(self.input.composer.text())
                 {
+                    self.input.mark_history_recalled();
                     self.input.composer.set_text(&text);
                 }
             }
             HistoryNext => {
                 if let Some(text) = self.input.history.next_entry() {
+                    self.input.mark_history_recalled();
                     self.input.composer.set_text(&text);
                 }
             }
@@ -267,6 +265,9 @@ impl ShellState {
                     self.input.composer.clear();
                 }
             }
+        }
+        if self.input.composer.is_empty() {
+            self.input.reset_history_recalled();
         }
         if !matches!(
             action,

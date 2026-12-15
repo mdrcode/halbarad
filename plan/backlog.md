@@ -1,14 +1,14 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-15
 **Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
 `plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
 `plan/archive/gmcp-dock.md`, `plan/input-completion.md`, `plan/diagnostics.md`,
 `plan/session-lifecycle.md`, `plan/scripting-design-v1.md`,
 `plan/scripting-output-mutation.md`, `plan/shell-variables.md`,
 `plan/shell-tick.md`, `plan/terminal-notifications.md`,
-`plan/ai-model-thinking.md`
+`plan/ai-model-thinking.md`, `plan/user-state.md`
 
 This is the consolidated work list. Design documents remain authoritative for
 architecture and rationale; this file owns priority, status, and dependencies.
@@ -29,6 +29,12 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | ID | Item | Status | Priority | Depends on | Notes |
 |---|---|---|---|---|---|
 | B-048 | App storage inventory and platform paths | queued | P2 | B-044 | Storage layout and user docs started in `helpdocs/files-and-directories.md`: diagnostics, home, and MUD logs directories, OS defaults, `HALBARAD_DIAGNOSTICS_DIR`, `HALBARAD_HOME_DIR`, and `HALBARAD_LOGS_DIR`. Remaining: full inventory of future journals/config stores, permissions, and data-classification/secret review across the whole app. |
+| B-086 | User state: history retention and database maintenance | queued | P2 | B-048 | Decide whether durable input history needs context-size or age retention, pruning, VACUUM/auto_vacuum, WAL/sidecar rotation, backups, or reset/export tooling. No active pruning is implemented; runtime keeps all history and only caps recall loads and per-submission write safeguards. |
+| B-087 | Shell: clean up `ShellInput` interface | queued | P2 | — | `ShellInput` is returned by `TerminalShell::handle_input` and mixes terminal control results (`None`, `Quit`, `SendBytes`) with submission outcomes (`Submit`, `SecretInput`, `SendLine`); its doc comment still describes only submitted input. `SendLine(String)` is only ever constructed with an empty string (`submit.rs:61`). Split or reshape control vs submission outcomes, fix stale documentation and callers, and keep local terminal `Quit` distinct from MUD/engine quit. |
+| B-088 | User state: parse GMCP character identity once | queued | P2 | — | `src/app/context.rs` currently calls `gmcp::parse` and JSON parsing on `Char.Name` payloads that `GmcpSession::handle_subnegotiation` also parses in the same cycle, leaking `TelnetOption::Gmcp` and package-shape knowledge into the app. Parse the GMCP payload once and surface a typed character identity from the connection or engine layer to `ContextTracker`; avoid reintroducing typed gameplay state into the engine per B-073. Update app event-loop history reload wiring and tests. |
+| B-089 | App: consider connectionless startup | queued | P2 | — | Starting with no CLI/config endpoint currently falls back to the in-memory demo transport under the synthetic endpoint `"in-memory"`, so the shell shows that endpoint and persisted history is keyed to `"in-memory"`. Decide whether the app should instead support a real connectionless/disconnected startup state. If so, define `ContextTracker` behavior before any endpoint is selected and on later connect/disconnect: whether history recall/submission recording uses no context or a local bucket, avoid creating a fake `"in-memory"` user-state bucket, and align the tracked endpoint with the shell lifecycle. |
+| B-090 | Shell/user state: settle "Fragment" naming | queued | P2 | — | Revisit the shell and persistence input vocabulary: `ShellInput` enum, `ShellSubmission`, `ShellFragment`, app `SubmissionDraft`/`SubmissionRecord`, and user-state `InputFragment`/`InputExpansion`. Decide whether a fragment means a parsed shell input piece or a persisted record piece, whether `ShellFragment` should become `ShellInputFragment` or `ShellSubmissionFragment`, and whether shell and user-state fragment types should remain distinct. Keep cross-crate imports in `src/app/user_state.rs` unambiguous. |
+| B-091 | User state: keep all database calls off the main/UI path | queued | P1 | — | `UserStateService::open_default` (database open, migrations, reader connection), `load_history` at startup (`supervisor.rs:94`), and history reloads on context changes (`event_loop.rs:81`) are currently awaited inline and can delay the first render or pause input/connection handling. Ensure all `UserState` reads, writes, opens, and migrations run on background tasks/threads with the shell/event loop never waiting on SQLite; render and accept game interaction immediately, apply history when ready, and define cancellation, failure warnings, and ordering for pending loads. The writer is already backgrounded; audit every current and future UserState call site. |
 | B-047 | Diagnostics: headless logical replay | done | P2 | B-044 | Read-only CLI/library replay of a stored session: list/latest, canonical transcript via `ServerOutputBuffer`, event/JSON output, and engine state/actions via `SessionEngine`. No TUI, terminal geometry, or raw wire replay. |
 | B-055 | Diagnostics: recorded TUI session playback | deferred | P2 | B-056 | Read-only TUI playback from recorded post-engine output, not by re-running the current engine. Use recorded config/geometry where available; no live input, no raw wire replay. "95% accuracy" is a figurative/abstract goal, not a hard metric. |
 | B-056 | Diagnostics: semantic/app event journal | deferred | P2 | B-044 | Record post-engine display events in a separate journal: `ShellAction`s, engine state snapshots, resize/config context, and journal/renderer versions. This is the prerequisite for historical TUI playback and must not re-use `protocol_logical` as an output log. |

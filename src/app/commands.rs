@@ -2,32 +2,38 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use halbarad_command::{Command, CommandOwner};
-use halbarad_engine::{EngineEvent, MudEngine};
-use halbarad_shell::{Notice, PromptEchoPolicy, TerminalShell};
+use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
+use halbarad_shell::{Notice, PromptEchoPolicy, ShellSubmission, TerminalShell};
 
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::connection::AppConnection;
 use super::engine::AppEngine;
 use super::notice::{apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
+use super::user_state::SubmissionDraft;
 
 pub(super) fn handle_submit(
     ui: &mut TerminalShell,
     engine: &mut AppEngine,
     connection: &AppConnection,
     endpoint: &str,
-    commands: Vec<String>,
+    submission: ShellSubmission,
     outbound: &mut Outbound,
-) -> Result<Option<ShellOutcome>, Box<dyn Error>> {
-    for line in commands {
+) -> Result<(Option<ShellOutcome>, SubmissionDraft), Box<dyn Error>> {
+    let mut draft = SubmissionDraft::from_shell(submission);
+    for index in 0..draft.fragment_count() {
+        let line = draft.fragment_text(index).to_owned();
         if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
             match command {
                 Command::Config => {
-                    return Ok(Some(ShellOutcome::ReloadConfig(if args.is_empty() {
-                        None
-                    } else {
-                        Some(PathBuf::from(args))
-                    })));
+                    return Ok((
+                        Some(ShellOutcome::ReloadConfig(if args.is_empty() {
+                            None
+                        } else {
+                            Some(PathBuf::from(args))
+                        })),
+                        draft,
+                    ));
                 }
                 Command::Connect => {
                     if args.is_empty() {
@@ -45,11 +51,11 @@ pub(super) fn handle_submit(
                         apply_notice(ui, Notice::info(format!("already connected to {args}")))?;
                         continue;
                     }
-                    return Ok(Some(ShellOutcome::Connect(args.to_owned())));
+                    return Ok((Some(ShellOutcome::Connect(args.to_owned())), draft));
                 }
                 Command::Disconnect => {
                     if args.is_empty() {
-                        return Ok(Some(ShellOutcome::Disconnect));
+                        return Ok((Some(ShellOutcome::Disconnect), draft));
                     }
                     apply_notice(ui, usage_notice(Command::Disconnect))?;
                     continue;
@@ -70,16 +76,22 @@ pub(super) fn handle_submit(
                 | Command::Scripts => unreachable!("parse_for filters app commands"),
             }
         }
+        let mut expansions = Vec::new();
         for action in engine.apply(EngineEvent::Input(line)) {
+            if let EngineAction::SubmitInput(text) = &action {
+                expansions.push(text.clone());
+            }
             if matches!(
                 apply_engine_action(ui, action, outbound)?,
                 ActionOutcome::Quit
             ) {
-                return Ok(Some(ShellOutcome::Quit));
+                draft.set_expansions(index, expansions);
+                return Ok((Some(ShellOutcome::Quit), draft));
             }
         }
+        draft.set_expansions(index, expansions);
     }
-    Ok(None)
+    Ok((None, draft))
 }
 
 #[cfg(test)]

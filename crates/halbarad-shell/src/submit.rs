@@ -5,10 +5,26 @@ use crate::prompt_echo::PromptEchoPolicy;
 use super::prompt::LivePrompt;
 use super::state::ShellState;
 
+/// One trimmed shell fragment and its persistence multiplicity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellFragment {
+    pub fragment: String,
+    pub repeat_count: u32,
+}
+
+/// One parsed normal submission captured from the shell composer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellSubmission {
+    pub raw_input: String,
+    pub recalled_history: bool,
+    pub repeat_count: u32,
+    pub fragments: Vec<ShellFragment>,
+}
+
 /// Result of one submitted shell input.
 pub enum ShellInput {
     None,
-    Submit(Vec<String>),
+    Submit(ShellSubmission),
     /// Send a raw outbound line without command or engine dispatch.
     SendLine(String),
     SecretInput(String),
@@ -34,6 +50,7 @@ fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
 }
 
 fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
+    let recalled_history = state.input.take_history_recalled();
     let transcript_leader = state.transcript_leader();
     let line = state.input.composer.take();
     let prompt = state.take_echo_prompt();
@@ -57,8 +74,19 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
     state.push_text(&input_echo)?;
     state.stash_prompt(prompt);
 
-    let commands = split_compound_input(&line, state.compound_delimiter());
-    Ok(ShellInput::Submit(commands))
+    let fragments = split_compound_input(&line, state.compound_delimiter())
+        .into_iter()
+        .map(|fragment| ShellFragment {
+            fragment,
+            repeat_count: 1,
+        })
+        .collect();
+    Ok(ShellInput::Submit(ShellSubmission {
+        raw_input: line,
+        recalled_history,
+        repeat_count: 1,
+        fragments,
+    }))
 }
 
 fn combine_prompt_input(prompt: &str, input: &str) -> String {
@@ -178,5 +206,62 @@ mod tests {
         assert!(matches!(input, ShellInput::Submit(_)));
         state.finish_submit(true);
         assert_eq!(state.input.prompt.text(), None);
+    }
+
+    #[test]
+    fn submit_carries_raw_fragments_and_recalled_history_flag() {
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        state.input.history.record("look");
+        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        state.input.composer.insert_char('!');
+
+        let input = submit(&mut state).unwrap();
+        let ShellInput::Submit(submission) = input else {
+            panic!("expected a normal submission");
+        };
+        assert_eq!(submission.raw_input, "look!");
+        assert!(submission.recalled_history);
+        assert_eq!(submission.repeat_count, 1);
+        assert_eq!(
+            submission.fragments,
+            [ShellFragment {
+                fragment: "look!".to_owned(),
+                repeat_count: 1,
+            }]
+        );
+        assert!(!state.input.take_history_recalled());
+    }
+
+    #[test]
+    fn compound_submit_keeps_trimmed_fragments_and_reset_recall_flag() {
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        state.input.composer.set_text(" look; score ; ;say hi ");
+
+        let input = submit(&mut state).unwrap();
+        let ShellInput::Submit(submission) = input else {
+            panic!("expected a normal submission");
+        };
+        assert_eq!(submission.raw_input, " look; score ; ;say hi ");
+        assert!(!submission.recalled_history);
+        assert_eq!(
+            submission
+                .fragments
+                .iter()
+                .map(|fragment| fragment.fragment.as_str())
+                .collect::<Vec<_>>(),
+            ["look", "score", "say hi"]
+        );
+    }
+
+    #[test]
+    fn clearing_recalled_composer_without_submitting_resets_flag() {
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        state.input.history.record("look");
+        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        assert_eq!(state.input.composer.text(), "look");
+
+        state.apply_input_action(crate::keymap::InputAction::Escape);
+        assert_eq!(state.input.composer.text(), "");
+        assert!(!state.input.take_history_recalled());
     }
 }

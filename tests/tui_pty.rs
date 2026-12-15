@@ -1,22 +1,40 @@
 use std::net::TcpListener;
-use std::path::Path;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use halbarad_user_state::{UserContext, UserState, UserStateConfig};
 use termlens::{Key, Terminal};
 
 fn harness_diagnostics_dir() -> &'static Path {
-    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
-    DIR.get_or_init(|| tempfile::tempdir().unwrap()).path()
+    static DIR: LazyLock<tempfile::TempDir> = LazyLock::new(|| tempfile::tempdir().unwrap());
+    DIR.path()
 }
 
-fn builder() -> termlens::TerminalBuilder {
+fn fresh_home_dir() -> PathBuf {
+    static ROOT: LazyLock<tempfile::TempDir> = LazyLock::new(|| tempfile::tempdir().unwrap());
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let home = ROOT
+        .path()
+        .join(format!("home-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&home).unwrap();
+    home
+}
+
+fn builder_with_home(home: &Path) -> termlens::TerminalBuilder {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
+        .env("HALBARAD_HOME_DIR", home)
         .env("HALBARAD_DIAGNOSTICS_DIR", harness_diagnostics_dir())
         .env("HALBARAD_DIAGNOSTICS", "0")
         .timeout(Duration::from_secs(10))
+}
+
+fn builder() -> termlens::TerminalBuilder {
+    let home = fresh_home_dir();
+    builder_with_home(&home)
 }
 
 fn harness() -> termlens::Result<Terminal> {
@@ -520,7 +538,9 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     terminal.send_str("hunter2")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| {
-        screen.contains("password sent") && !screen.contains("password input (masked)")
+        screen.contains("password sent")
+            && !screen.contains("password input (masked)")
+            && screen.contains("secret input ended")
     })?;
 
     let text = terminal.screen().full_text();
@@ -1366,5 +1386,209 @@ fn config_endpoint_auto_connects() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
     server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
+    let home = tempfile::tempdir().unwrap();
+
+    {
+        let mut terminal = builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+        terminal.send_str("hello")?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("echo: hello"))?;
+        terminal.send(Key::Ctrl('c'))?;
+        assert!(terminal.wait_exit()?.success());
+    }
+
+    {
+        let mut terminal = builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+        terminal.send(Key::Up)?;
+        terminal.wait_until(|screen| screen.row_text(20).contains("hello"))?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("echo: hello"))?;
+        terminal.send(Key::Ctrl('c'))?;
+        assert!(terminal.wait_exit()?.success());
+    }
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
+            .await
+            .unwrap();
+        let context = UserContext::endpoint_only("in-memory");
+        let rows = store.recent_raw_history(&context, 10).await.unwrap();
+        let hello_rows = rows
+            .into_iter()
+            .filter(|row| row.raw_input == "hello")
+            .collect::<Vec<_>>();
+        assert_eq!(hello_rows.len(), 2);
+        assert!(hello_rows[0].recalled_history);
+        assert!(!hello_rows[1].recalled_history);
+
+        let submissions = store
+            .submissions_with_expansions(&context, 10)
+            .await
+            .unwrap();
+        let hello_submissions = submissions
+            .into_iter()
+            .filter(|submission| submission.raw_input == "hello")
+            .collect::<Vec<_>>();
+        assert_eq!(hello_submissions.len(), 2);
+        for submission in hello_submissions {
+            assert_eq!(submission.fragments.len(), 1);
+            assert_eq!(submission.fragments[0].fragment, "hello");
+            assert_eq!(submission.fragments[0].repeat_count, 1);
+            assert_eq!(submission.fragments[0].expansions.len(), 1);
+            assert_eq!(
+                submission.fragments[0].expansions[0].expanded_input,
+                "hello"
+            );
+        }
+    });
+    Ok(())
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+#[test]
+fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
+    let home = tempfile::tempdir().unwrap();
+    let scripts = tempfile::tempdir().unwrap();
+    let script = scripts.path().join("state.luau");
+    std::fs::write(
+        &script,
+        r#"
+            alias_literal("shoot", function()
+                send("shoot bear")
+                send("look")
+            end)
+            alias_literal("t", function() echo("local only") end)
+            trigger_literal("echo: marker", function() send("from trigger") end)
+        "#,
+    )
+    .unwrap();
+
+    {
+        let mut terminal = builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+        terminal.send_str(&format!("/load {}", script.display()))?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+
+        terminal.send_str("shoot")?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("echo: shoot bear"))?;
+        terminal.wait_until(|screen| screen.contains("echo: look"))?;
+
+        terminal.send_str("t")?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("local only"))?;
+
+        terminal.send_str("marker")?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("echo: marker"))?;
+        terminal.wait_until(|screen| screen.contains("echo: from trigger"))?;
+
+        terminal.send_str("/password")?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("password input"))?;
+        terminal.send_str("hunter2")?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| {
+            screen.contains("password sent") && !screen.contains("password input (masked)")
+        })?;
+
+        terminal.send(Key::Ctrl('c'))?;
+        assert!(terminal.wait_exit()?.success());
+    }
+
+    block_on(async {
+        let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
+            .await
+            .unwrap();
+        let context = UserContext::endpoint_only("in-memory");
+        let submissions = store
+            .submissions_with_expansions(&context, 20)
+            .await
+            .unwrap();
+        let find = |raw: &str| {
+            submissions
+                .iter()
+                .find(|submission| submission.raw_input == raw)
+                .unwrap()
+        };
+
+        let shoot = find("shoot");
+        assert_eq!(shoot.fragments.len(), 1);
+        assert_eq!(shoot.fragments[0].fragment, "shoot");
+        assert_eq!(
+            shoot.fragments[0]
+                .expansions
+                .iter()
+                .map(|expansion| expansion.expanded_input.as_str())
+                .collect::<Vec<_>>(),
+            ["shoot bear", "look"]
+        );
+
+        let local = find("t");
+        assert_eq!(local.fragments.len(), 1);
+        assert_eq!(local.fragments[0].fragment, "t");
+        assert!(local.fragments[0].expansions.is_empty());
+
+        let marker = find("marker");
+        assert_eq!(marker.fragments.len(), 1);
+        assert_eq!(marker.fragments[0].fragment, "marker");
+        assert_eq!(
+            marker.fragments[0]
+                .expansions
+                .iter()
+                .map(|expansion| expansion.expanded_input.as_str())
+                .collect::<Vec<_>>(),
+            ["marker"]
+        );
+
+        let leaked = submissions.iter().any(|submission| {
+            submission.raw_input.contains("hunter2")
+                || submission.fragments.iter().any(|fragment| {
+                    fragment.fragment.contains("hunter2")
+                        || fragment
+                            .expansions
+                            .iter()
+                            .any(|expansion| expansion.expanded_input.contains("hunter2"))
+                })
+        });
+        assert!(!leaked);
+    });
+    Ok(())
+}
+
+#[test]
+fn persistence_open_failure_warns_without_breaking_shell() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let blocking_home = dir.path().join("not-a-directory");
+    std::fs::write(&blocking_home, "not a directory").unwrap();
+
+    let mut terminal = builder_with_home(&blocking_home).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("input history persistence disabled"))?;
+
+    terminal.send_str("hello")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: hello"))?;
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
     Ok(())
 }

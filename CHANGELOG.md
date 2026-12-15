@@ -6,6 +6,10 @@
 
 ### Added
 
+- Input history now persists per endpoint/character in the user-state
+  database, recalls on startup and context switches, and records attributable
+  fragment/expansion metadata without storing secret input. Persistence failures
+  surface a warning notice and leave the client running.
 - Config loads now print `Loaded: <path>` at startup.
 - Luau triggers can mutate server output with `out:gag`, `out:replace`,
   `out:append`, `out:style`, and `out:style_match`. Prompt mutations are

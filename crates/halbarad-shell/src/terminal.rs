@@ -143,6 +143,10 @@ impl TerminalShell {
         self.state.finish_submit(input_submitted);
     }
 
+    pub fn replace_history(&mut self, entries: Vec<String>) {
+        self.state.input.replace_history(entries);
+    }
+
     pub fn finish(&mut self) -> Result<(), Box<dyn Error>> {
         self.state.flush_notices()?;
         self.state.refresh_bound_title()?;

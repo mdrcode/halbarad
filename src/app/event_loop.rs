@@ -3,6 +3,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
+use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::{ConnectionEvent, MudConnection};
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 use halbarad_shell::{Notice, ShellAction, ShellInput, TerminalShell};
@@ -12,9 +13,11 @@ use zeroize::{Zeroize, Zeroizing};
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::commands::handle_submit;
 use super::connection::AppConnection;
+use super::context::{ContextTracker, character_name_from_gmcp};
 use super::engine::AppEngine;
 use super::latency::LatencyProbe;
 use super::outcome::ShellOutcome;
+use super::user_state::{UserStateService, load_history};
 
 enum Wake {
     Tick,
@@ -26,6 +29,8 @@ pub(super) async fn run(
     ui: &mut TerminalShell,
     engine: &mut AppEngine,
     connection: &mut AppConnection,
+    context: &mut ContextTracker,
+    user_state: Option<&UserStateService>,
     endpoint: &str,
     started: Instant,
 ) -> Result<ShellOutcome, Box<dyn Error>> {
@@ -39,6 +44,12 @@ pub(super) async fn run(
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     while running {
+        if let Some(user_state) = user_state
+            && let Some(warning) = user_state.take_warning()
+        {
+            ui.apply_action(ShellAction::Notice(Notice::warning(warning)))?;
+            dirty = true;
+        }
         if dirty {
             probe.begin_frame();
             let (rows, content_size) = ui.render()?;
@@ -59,6 +70,16 @@ pub(super) async fn run(
         match wake {
             Wake::Connection(Some(event)) => {
                 probe.begin_server_event(&event);
+                let mut context_changed = false;
+                if let ConnectionEvent::Subnegotiation { option, payload } = &event
+                    && *option == TelnetOption::Gmcp
+                    && let Some(character) = character_name_from_gmcp(payload)
+                {
+                    context_changed = context.observe_character(&character);
+                }
+                if context_changed {
+                    load_history(ui, user_state, context.current()).await;
+                }
                 if matches!(
                     apply_actions(
                         ui,
@@ -113,6 +134,7 @@ pub(super) async fn run(
                 let input = ui.handle_input(event)?;
                 dirty = true;
                 let mut secret_input = false;
+                let mut pending_submission = None;
                 match input {
                     ShellInput::None => {}
                     ShellInput::Quit => {
@@ -148,24 +170,30 @@ pub(super) async fn run(
                             secret_input = true;
                         }
                     }
-                    ShellInput::Submit(commands) => {
+                    ShellInput::Submit(submission) => {
                         probe.begin_submit();
                         match handle_submit(
                             ui,
                             engine,
                             connection,
                             endpoint,
-                            commands,
+                            submission,
                             &mut outbound,
                         )? {
-                            Some(next_outcome) => {
+                            (Some(next_outcome), draft) => {
+                                if let Some(user_state) = user_state {
+                                    user_state.record(
+                                        draft.into_record(context.current().clone(), false),
+                                    );
+                                }
                                 probe.cancel_submit();
                                 outcome = next_outcome;
                                 running = false;
                             }
-                            None => {
+                            (None, draft) => {
                                 let input_submitted = !outbound.inputs.is_empty();
                                 ui.finish_submit(input_submitted);
+                                pending_submission = Some(draft);
                             }
                         }
                     }
@@ -182,6 +210,11 @@ pub(super) async fn run(
                     probe.cancel_submit();
                 }
                 flush_gmcp(&mut outbound, connection).await?;
+                if let Some(user_state) = user_state
+                    && let Some(draft) = pending_submission
+                {
+                    user_state.record(draft.into_record(context.current().clone(), true));
+                }
             }
             Wake::Input(Some(Err(error))) => return Err(error.into()),
             Wake::Input(None) => running = false,

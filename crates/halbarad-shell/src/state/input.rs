@@ -20,6 +20,7 @@ pub(crate) struct InputState {
     pub(crate) secret: bool,
     pub(crate) character_mode: bool,
     pub(crate) completion: Option<Completion>,
+    history_recalled: bool,
     preview_suppressed: Option<String>,
 }
 
@@ -33,8 +34,33 @@ impl InputState {
             secret: false,
             character_mode: false,
             completion: None,
+            history_recalled: false,
             preview_suppressed: None,
         }
+    }
+
+    pub(crate) fn mark_history_recalled(&mut self) {
+        self.history_recalled = true;
+    }
+
+    pub(crate) fn take_history_recalled(&mut self) -> bool {
+        std::mem::replace(&mut self.history_recalled, false)
+    }
+
+    pub(crate) fn reset_history_recalled(&mut self) {
+        self.history_recalled = false;
+    }
+
+    pub(crate) fn reset_transient(&mut self) {
+        self.completion = None;
+        self.history.reset_navigation();
+        self.preview_suppressed = None;
+        self.history_recalled = false;
+    }
+
+    pub(crate) fn replace_history(&mut self, entries: Vec<String>) {
+        self.history.replace_entries(entries);
+        self.reset_transient();
     }
 
     pub(super) fn tab(&mut self, completions: &[String]) {
@@ -42,6 +68,7 @@ impl InputState {
             self.completion = None;
             self.preview_suppressed = None;
             if let Some(text) = self.history.previous_entry(self.composer.text()) {
+                self.history_recalled = true;
                 self.composer.set_text(&text);
             }
             return;
@@ -52,6 +79,7 @@ impl InputState {
         }
         if self.history.is_navigating() {
             if let Some(text) = self.history.previous_entry(self.composer.text()) {
+                self.history_recalled = true;
                 self.composer.set_text(&text);
             }
             return;
@@ -289,5 +317,24 @@ mod tests {
         assert!(input.cancel_completion());
         assert_eq!(input.composer.text(), "he");
         assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn history_tab_marks_recalled_history_and_replacement_resets_navigation() {
+        let mut input = InputState::new();
+        input.history.record("look");
+
+        input.tab(&[]);
+        assert_eq!(input.composer.text(), "look");
+        assert!(input.take_history_recalled());
+        assert!(!input.take_history_recalled());
+
+        input.replace_history(vec!["north".to_owned(), "south".to_owned()]);
+        assert_eq!(input.composer.text(), "look");
+        assert!(!input.history.is_navigating());
+        assert_eq!(
+            input.history.entries().collect::<Vec<_>>(),
+            ["north", "south"]
+        );
     }
 }

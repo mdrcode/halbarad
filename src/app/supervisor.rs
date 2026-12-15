@@ -9,6 +9,7 @@ use halbarad_engine::{MudEngine, SessionEngine};
 use halbarad_shell::{Notice, TerminalShell};
 
 use super::connection::{AppConnection, normalize_endpoint, switch_transport};
+use super::context::ContextTracker;
 use super::engine::{AppEngine, scripted};
 use super::event_loop;
 use super::help;
@@ -16,6 +17,7 @@ use super::notice::{apply_notice, usage_text};
 use super::outcome::ShellOutcome;
 use super::run::SupervisorConfig;
 use super::scripts::load_config_scripts;
+use super::user_state::{UserStateService, load_history};
 
 struct Supervisor {
     config: SupervisorConfig,
@@ -24,9 +26,11 @@ struct Supervisor {
     connection: AppConnection,
     endpoint: String,
     shell_endpoint: String,
+    context: ContextTracker,
     epoch: Instant,
     pending_notices: Vec<Notice>,
     first_shell: bool,
+    user_state: Option<UserStateService>,
 }
 
 impl Supervisor {
@@ -43,6 +47,7 @@ impl Supervisor {
                 Ok(notice) => {
                     self.engine.reset_connection();
                     self.shell_endpoint = new_endpoint.to_owned();
+                    self.context.set_endpoint(new_endpoint);
                     notice
                 }
                 Err(notice) => Some(notice),
@@ -64,6 +69,7 @@ impl Supervisor {
                         self.engine = new_engine;
                         self.endpoint = new_endpoint.to_owned();
                         self.shell_endpoint = new_endpoint.to_owned();
+                        self.context.set_endpoint(new_endpoint);
                         self.epoch = Instant::now();
                         notice
                     }
@@ -85,6 +91,7 @@ impl Supervisor {
                     self.config.shell.clone(),
                     preserve_screen,
                 )?;
+                load_history(&mut ui, self.user_state.as_ref(), self.context.current()).await;
                 for notice in notices {
                     apply_notice(&mut ui, notice)?;
                 }
@@ -92,6 +99,8 @@ impl Supervisor {
                     &mut ui,
                     &mut self.engine,
                     &mut self.connection,
+                    &mut self.context,
+                    self.user_state.as_ref(),
                     &self.shell_endpoint,
                     self.epoch,
                 )
@@ -166,6 +175,7 @@ impl Supervisor {
                     self.connection = AppConnection::Disconnected;
                     self.engine.reset_connection();
                     self.shell_endpoint = "disconnected".to_owned();
+                    self.context.clear_character();
                 }
             }
         };
@@ -202,17 +212,39 @@ pub(super) async fn run_supervisor(
         &mut pending_notices,
     )
     .await;
+    let (user_state, persistence_notice) = match UserStateService::open_default().await {
+        Ok(service) => (Some(service), None),
+        Err(error) => {
+            tracing::warn!(%error, "user-state persistence disabled");
+            (
+                None,
+                Some(Notice::warning(
+                    "input history persistence disabled (see diagnostics log)",
+                )),
+            )
+        }
+    };
+    if let Some(notice) = persistence_notice {
+        pending_notices.push(notice);
+    }
     let shell_endpoint = endpoint.clone();
+    let context = ContextTracker::new(&endpoint);
     let mut supervisor = Supervisor {
         config,
         emitter,
         engine,
         connection,
         shell_endpoint,
+        context,
         endpoint,
         epoch: Instant::now(),
         pending_notices,
         first_shell: true,
+        user_state,
     };
-    supervisor.run().await
+    let result = supervisor.run().await;
+    if let Some(service) = supervisor.user_state.take() {
+        service.shutdown().await;
+    }
+    result
 }

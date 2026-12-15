@@ -8,7 +8,7 @@
 //! - [`HalbaradDirectories::diagnostics_dir`]: disposable diagnostics data and
 //!   diagnostic logs; safe to delete.
 //! - [`HalbaradDirectories::home_dir`]: durable app home for preferences,
-//!   profiles, persistent globals, and input history.
+//!   profiles, and input history.
 //! - [`HalbaradDirectories::logs_dir`]: player-readable MUD logs.
 
 use std::env;

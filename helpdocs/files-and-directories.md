@@ -5,7 +5,7 @@ Halbarad separates its files into three locations with different purposes:
 | Location | Purpose | Safe to delete? |
 |---|---|---|
 | **Diagnostics** | Disposable diagnostic data: replay journal and session database (`halbarad-diagnostics.db`), and diagnostic logging | Yes |
-| **App home** | Durable user state: preferences, profiles, persistent globals, and input history | No; delete only to reset user state |
+| **App home** | Durable user state: preferences, profiles, and input history | No; delete only to reset user state |
 | **MUD logs** | Human-readable session logs that players keep to revisit or share | No, unless you want to discard those logs |
 
 MUD logs are sometimes simply called **logs** by MUD players. They are separate from Halbarad's diagnostic files: the diagnostics directory contains machine-oriented replay and debugging data, while MUD logs are plain, readable records for players.
@@ -43,11 +43,11 @@ SQLite may also create `halbarad-diagnostics.db-wal` and `halbarad-diagnostics.d
 The app home is the durable location for user-owned application state. Its layout is:
 
 ```text
-halbarad.db        # durable user-state database: persistent globals and input history
+halbarad.db        # durable user-state database: input history
 config.toml        # user-owned preferences and configuration
 ```
 
-User-state records are keyed by server endpoint and, when known, character name. That keeps input history and persistent globals separate between characters on the same server.
+User-state records are keyed by server endpoint and, when known, character name. That keeps input history separate between characters on the same server.
 
 - Back up this directory to preserve your preferences and history.
 - Do not delete it unless you intend to reset user state.
@@ -66,7 +66,7 @@ MUD logs are the human-readable session logs players save to revisit, search, ar
 | Location | Status in this build |
 |---|---|
 | **Diagnostics** | Active: the session database and diagnostic tracing log are written here |
-| **App home** | Path is defined; configuration is currently loaded from the path passed with `--config` or `/config`, and durable user-state persistence is under development |
+| **App home** | Active: the durable user-state database (`halbarad.db`) stores input history. Configuration is currently loaded from the path passed with `--config` or `/config`; preference file layout is still under development |
 | **MUD logs** | Path is defined; saving player-readable MUD logs is not yet available |
 
 ## Changing locations
