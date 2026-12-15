@@ -1,8 +1,10 @@
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use halbarad::config::ConfigDocument;
 use halbarad::demo::InMemoryConnection;
+use halbarad::replay;
 use halbarad_connection::{ProtocolEmitter, TelnetConnection};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_engine::SessionEngine;
@@ -20,31 +22,51 @@ pub(super) struct SupervisorConfig {
     pub(super) config_path: Option<PathBuf>,
 }
 
-pub(crate) fn run(
-    runtime: &tokio::runtime::Runtime,
-    endpoint: Option<String>,
-    shell_config: ShellConfig,
-    scripts: Vec<PathBuf>,
-    script_root: Option<PathBuf>,
-    gmcp_packages: Option<Vec<String>>,
-    config_path: Option<PathBuf>,
-) -> Result<(), Box<dyn Error>> {
+pub(crate) async fn run() -> Result<(), Box<dyn Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("session") {
+        return replay::run(&args[2..])
+            .await
+            .map_err(|error| -> Box<dyn Error> {
+                Box::new(std::io::Error::other(error.to_string()))
+            });
+    }
+
+    let (config_path, endpoint) = parse_args(&args).map_err(std::io::Error::other)?;
+    let (shell, config_endpoint, scripts, script_root, gmcp_packages) = match config_path {
+        Some(path) => {
+            let config = ConfigDocument::from_file(path).map_err(std::io::Error::other)?;
+            (
+                config.shell,
+                config.endpoint,
+                config.scripts,
+                Path::new(path).parent().map(Path::to_path_buf),
+                config.gmcp_packages,
+            )
+        }
+        None => (ShellConfig::default(), None, Vec::new(), None, None),
+    };
+    let endpoint = endpoint.map(str::to_owned).or(config_endpoint);
+    let config = SupervisorConfig {
+        shell,
+        scripts,
+        script_root,
+        gmcp_packages,
+        config_path: config_path.map(PathBuf::from),
+    };
+
     match endpoint {
         // The in-memory transport is startup-only; no runtime endpoint selects it.
-        None => run_supervisor(
-            runtime,
-            "in-memory".to_owned(),
-            scripted(SessionEngine::new())?,
-            AppConnection::InMemory(InMemoryConnection::new()),
-            SupervisorConfig {
-                shell: shell_config,
-                scripts,
-                script_root,
-                gmcp_packages,
-                config_path: config_path.clone(),
-            },
-            None,
-        ),
+        None => {
+            run_supervisor(
+                "in-memory".to_owned(),
+                scripted(SessionEngine::new())?,
+                AppConnection::InMemory(InMemoryConnection::new()),
+                config,
+                None,
+            )
+            .await
+        }
         Some(endpoint) => {
             let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
                 Ok(diagnostics) => Some(diagnostics),
@@ -61,27 +83,61 @@ pub(crate) fn run(
                 });
 
             let mut connection = TelnetConnection::new();
-            if let Some(packages) = &gmcp_packages {
+            if let Some(packages) = &config.gmcp_packages {
                 connection = connection.with_gmcp_packages(packages.clone());
             }
             let result = run_supervisor(
-                runtime,
                 endpoint,
                 scripted(SessionEngine::new())?,
                 AppConnection::Telnet(Box::new(connection)),
-                SupervisorConfig {
-                    shell: shell_config,
-                    scripts,
-                    script_root,
-                    gmcp_packages,
-                    config_path: config_path.clone(),
-                },
+                config,
                 emitter,
-            );
+            )
+            .await;
             if let Some(diagnostics) = diagnostics {
-                runtime.block_on(diagnostics.shutdown());
+                diagnostics.shutdown().await;
             }
             result
         }
+    }
+}
+
+fn parse_args(args: &[String]) -> Result<(Option<&str>, Option<&str>), String> {
+    let mut config = None;
+    let mut endpoint = None;
+    let mut args = args.iter().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--config" {
+            config = Some(
+                args.next()
+                    .ok_or_else(|| "--config requires a path".to_owned())?
+                    .as_str(),
+            );
+        } else if endpoint.is_none() {
+            endpoint = Some(arg.as_str());
+        } else {
+            return Err(format!("unexpected argument: {arg}"));
+        }
+    }
+    Ok((config, endpoint))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_config_and_endpoint() {
+        let args = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| value.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parse_args(&args(&["halbarad", "--config", "shell.toml", "host:1"])).unwrap(),
+            (Some("shell.toml"), Some("host:1"))
+        );
+        assert!(parse_args(&args(&["halbarad", "--config"])).is_err());
     }
 }

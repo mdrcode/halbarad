@@ -339,10 +339,7 @@ mod tests {
     use halbarad_engine::SessionEngine;
 
     fn script_path(name: &str) -> String {
-        format!(
-            "{}/../../mume/scripts/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        )
+        format!("{}/../../mume/scripts/{name}", env!("CARGO_MANIFEST_DIR"))
     }
 
     fn load_room_chars(engine: &mut ScriptedEngine<SessionEngine>) {

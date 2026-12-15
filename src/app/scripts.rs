@@ -8,8 +8,7 @@ use super::connection::AppConnection;
 use super::engine::AppEngine;
 use super::notice::usage_notice;
 
-pub(super) fn load_config_scripts(
-    runtime: &tokio::runtime::Runtime,
+pub(super) async fn load_config_scripts(
     engine: &mut AppEngine,
     connection: &mut AppConnection,
     scripts: &[PathBuf],
@@ -27,7 +26,7 @@ pub(super) fn load_config_scripts(
                 for action in actions {
                     match action {
                         EngineAction::SendGmcp(message) => {
-                            if let Err(error) = runtime.block_on(connection.send_gmcp(&message)) {
+                            if let Err(error) = connection.send_gmcp(&message).await {
                                 notices
                                     .push(Notice::warning(format!("script gmcp failed: {error}")));
                             }
@@ -62,27 +61,17 @@ mod tests {
     use halbarad::demo::InMemoryConnection;
     use halbarad_engine::SessionEngine;
 
-    #[test]
-    fn config_script_send_is_notice_only() {
+    #[tokio::test]
+    async fn config_script_send_is_notice_only() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("send.luau");
         std::fs::write(&path, r#"send("look")"#).unwrap();
 
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
         let mut engine = scripted(SessionEngine::new()).unwrap();
         let mut connection = AppConnection::InMemory(InMemoryConnection::new());
         let mut notices = Vec::new();
 
-        load_config_scripts(
-            &runtime,
-            &mut engine,
-            &mut connection,
-            &[path],
-            false,
-            &mut notices,
-        );
+        load_config_scripts(&mut engine, &mut connection, &[path], false, &mut notices).await;
 
         assert!(notices.contains(&Notice::warning(
             "script send ignored during config load: look"

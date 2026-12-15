@@ -119,8 +119,7 @@ pub(super) fn normalize_endpoint(endpoint: &str) -> String {
         .to_owned()
 }
 
-fn connect_transport(
-    runtime: &tokio::runtime::Runtime,
+async fn connect_transport(
     endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
     gmcp_packages: Option<&[String]>,
@@ -132,21 +131,20 @@ fn connect_transport(
     if let Some(emitter) = emitter {
         connection.set_protocol_emitter(Some(Arc::clone(emitter)));
     }
-    runtime.block_on(connection.connect(endpoint))?;
+    connection.connect(endpoint).await?;
     Ok(AppConnection::Telnet(Box::new(connection)))
 }
 
-pub(super) fn switch_transport(
-    runtime: &tokio::runtime::Runtime,
+pub(super) async fn switch_transport(
     connection: &mut AppConnection,
     new_endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
     gmcp_packages: Option<&[String]>,
 ) -> Result<Option<Notice>, Notice> {
     let dial_endpoint = normalize_endpoint(new_endpoint);
-    match connect_transport(runtime, &dial_endpoint, emitter, gmcp_packages) {
+    match connect_transport(&dial_endpoint, emitter, gmcp_packages).await {
         Ok(new_connection) => {
-            let close_error = runtime.block_on(connection.close()).err();
+            let close_error = connection.close().await.err();
             *connection = new_connection;
             Ok(close_error.map(|error| Notice::error(format!("disconnect failed: {error}"))))
         }

@@ -17,8 +17,7 @@ use super::outcome::ShellOutcome;
 use super::run::SupervisorConfig;
 use super::scripts::load_config_scripts;
 
-struct Supervisor<'a> {
-    runtime: &'a tokio::runtime::Runtime,
+struct Supervisor {
     config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     engine: AppEngine,
@@ -30,16 +29,17 @@ struct Supervisor<'a> {
     first_shell: bool,
 }
 
-impl Supervisor<'_> {
-    fn switch_endpoint(&mut self, new_endpoint: &str) -> Option<Notice> {
+impl Supervisor {
+    async fn switch_endpoint(&mut self, new_endpoint: &str) -> Option<Notice> {
         if new_endpoint == self.endpoint.as_str() {
             return match switch_transport(
-                self.runtime,
                 &mut self.connection,
                 new_endpoint,
                 self.emitter.as_ref(),
                 self.config.gmcp_packages.as_deref(),
-            ) {
+            )
+            .await
+            {
                 Ok(notice) => {
                     self.engine.reset_connection();
                     self.shell_endpoint = new_endpoint.to_owned();
@@ -53,12 +53,13 @@ impl Supervisor<'_> {
             Ok(mut new_engine) => {
                 new_engine.set_script_root(self.config.script_root.clone());
                 match switch_transport(
-                    self.runtime,
                     &mut self.connection,
                     new_endpoint,
                     self.emitter.as_ref(),
                     self.config.gmcp_packages.as_deref(),
-                ) {
+                )
+                .await
+                {
                     Ok(notice) => {
                         self.engine = new_engine;
                         self.endpoint = new_endpoint.to_owned();
@@ -73,7 +74,7 @@ impl Supervisor<'_> {
         }
     }
 
-    fn run(&mut self) -> Result<(), Box<dyn Error>> {
+    async fn run(&mut self) -> Result<(), Box<dyn Error>> {
         let run_result: Result<(), Box<dyn Error>> = loop {
             let preserve_screen = !self.first_shell;
             self.first_shell = false;
@@ -87,13 +88,14 @@ impl Supervisor<'_> {
                 for notice in notices {
                     apply_notice(&mut ui, notice)?;
                 }
-                let result = self.runtime.block_on(event_loop::run(
+                let result = event_loop::run(
                     &mut ui,
                     &mut self.engine,
                     &mut self.connection,
                     &self.shell_endpoint,
                     self.epoch,
-                ));
+                )
+                .await;
                 let finish = ui.finish();
                 let outcome = result?;
                 finish?;
@@ -127,19 +129,19 @@ impl Supervisor<'_> {
                             // session may reconnect from the config document.
                             if !self.connection.is_connected()
                                 && let Some(new_endpoint) = document.endpoint
-                                && let Some(notice) = self.switch_endpoint(&new_endpoint)
+                                && let Some(notice) = self.switch_endpoint(&new_endpoint).await
                             {
                                 self.pending_notices.push(notice);
                             }
 
                             load_config_scripts(
-                                self.runtime,
                                 &mut self.engine,
                                 &mut self.connection,
                                 &self.config.scripts,
                                 true,
                                 &mut self.pending_notices,
-                            );
+                            )
+                            .await;
                         }
                         Err(error) => self
                             .pending_notices
@@ -152,12 +154,12 @@ impl Supervisor<'_> {
                             "already connected to {}",
                             self.endpoint
                         )));
-                    } else if let Some(notice) = self.switch_endpoint(&new_endpoint) {
+                    } else if let Some(notice) = self.switch_endpoint(&new_endpoint).await {
                         self.pending_notices.push(notice);
                     }
                 }
                 ShellOutcome::Disconnect => {
-                    if let Err(error) = self.runtime.block_on(self.connection.close()) {
+                    if let Err(error) = self.connection.close().await {
                         self.pending_notices
                             .push(Notice::error(format!("disconnect failed: {error}")));
                     }
@@ -168,15 +170,14 @@ impl Supervisor<'_> {
             }
         };
 
-        let close_result = self.runtime.block_on(self.connection.close());
+        let close_result = self.connection.close().await;
         run_result?;
         close_result?;
         Ok(())
     }
 }
 
-pub(super) fn run_supervisor(
-    runtime: &tokio::runtime::Runtime,
+pub(super) async fn run_supervisor(
     endpoint: String,
     mut engine: AppEngine,
     mut connection: AppConnection,
@@ -185,7 +186,7 @@ pub(super) fn run_supervisor(
 ) -> Result<(), Box<dyn Error>> {
     connection.set_protocol_emitter(emitter.clone());
     let dial_endpoint = normalize_endpoint(&endpoint);
-    runtime.block_on(connection.connect(&dial_endpoint))?;
+    connection.connect(&dial_endpoint).await?;
     help::apply(&mut config.shell);
     engine.set_script_root(config.script_root.clone());
 
@@ -194,16 +195,15 @@ pub(super) fn run_supervisor(
         pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
     }
     load_config_scripts(
-        runtime,
         &mut engine,
         &mut connection,
         &config.scripts,
         false,
         &mut pending_notices,
-    );
+    )
+    .await;
     let shell_endpoint = endpoint.clone();
     let mut supervisor = Supervisor {
-        runtime,
         config,
         emitter,
         engine,
@@ -214,5 +214,5 @@ pub(super) fn run_supervisor(
         pending_notices,
         first_shell: true,
     };
-    supervisor.run()
+    supervisor.run().await
 }
