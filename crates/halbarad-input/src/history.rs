@@ -19,6 +19,15 @@ impl InputHistory {
         self.reset_navigation();
     }
 
+    /// Replace all persisted entries, resetting navigation but not the composer.
+    pub fn replace_entries(&mut self, entries: impl IntoIterator<Item = String>) {
+        self.entries = entries
+            .into_iter()
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        self.reset_navigation();
+    }
+
     /// Recall the previous entry. The first call saves `current` as a draft.
     pub fn previous_entry(&mut self, current: &str) -> Option<String> {
         if self.entries.is_empty() {
@@ -111,5 +120,19 @@ mod tests {
         assert_eq!(history.next_entry(), None);
         assert_eq!(history.previous_entry("").as_deref(), Some("two"));
         assert_eq!(history.len(), 2);
+    }
+
+    #[test]
+    fn replacing_entries_resets_navigation_without_a_draft() {
+        let mut history = InputHistory::new();
+        history.record("old");
+        assert_eq!(history.previous_entry("draft").as_deref(), Some("old"));
+
+        history.replace_entries(["first".to_owned(), String::new(), "second".to_owned()]);
+        assert_eq!(history.entries().collect::<Vec<_>>(), ["first", "second"]);
+        assert!(!history.is_navigating());
+        assert_eq!(history.next_entry(), None);
+        assert_eq!(history.previous_entry("").as_deref(), Some("second"));
+        assert_eq!(history.next_entry().as_deref(), Some(""));
     }
 }
