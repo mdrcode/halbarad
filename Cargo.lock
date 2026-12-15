@@ -899,6 +899,7 @@ dependencies = [
  "halbarad-connection",
  "halbarad-input",
  "halbarad-renderer",
+ "halbarad-user-state",
  "tokio",
  "toml",
  "tracing",

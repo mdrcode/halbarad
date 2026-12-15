@@ -7,14 +7,18 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod context;
 mod input;
 mod model;
+mod runtime;
 mod state;
 
+pub use context::{ContextAware, ContextTracker};
 pub use input::{HistoryEntry, InputExpansion, InputFragment, SubmissionWithExpansions};
 pub use model::context::UserContext;
 pub use model::input::{input_expansions, input_fragments, input_history};
 pub use model::migration::Migrator;
+pub use runtime::{SubmissionRecord, UserStateHandle, UserStateService};
 pub use state::{UserState, UserStateConfig};
 
 fn now_micros() -> i64 {

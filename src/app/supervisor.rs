@@ -7,9 +7,9 @@ use halbarad_command::Command;
 use halbarad_connection::{MudConnection, ProtocolEmitter};
 use halbarad_engine::{MudEngine, SessionEngine};
 use halbarad_shell::{Notice, TerminalShell};
+use halbarad_user_state::{ContextAware, ContextTracker, UserStateService};
 
 use super::connection::{AppConnection, normalize_endpoint, switch_transport};
-use super::context::ContextTracker;
 use super::engine::{AppEngine, scripted};
 use super::event_loop;
 use super::help;
@@ -17,7 +17,6 @@ use super::notice::{apply_notice, usage_text};
 use super::outcome::ShellOutcome;
 use super::run::SupervisorConfig;
 use super::scripts::load_config_scripts;
-use super::user_state::{UserStateService, load_history};
 
 struct Supervisor {
     config: SupervisorConfig,
@@ -90,8 +89,9 @@ impl Supervisor {
                     &self.shell_endpoint,
                     self.config.shell.clone(),
                     preserve_screen,
+                    self.user_state.as_ref().map(UserStateService::handle),
                 )?;
-                load_history(&mut ui, self.user_state.as_ref(), self.context.current()).await;
+                ui.context_changed(self.context.current());
                 for notice in notices {
                     apply_notice(&mut ui, notice)?;
                 }
@@ -100,7 +100,6 @@ impl Supervisor {
                     &mut self.engine,
                     &mut self.connection,
                     &mut self.context,
-                    self.user_state.as_ref(),
                     &self.shell_endpoint,
                     self.epoch,
                 )

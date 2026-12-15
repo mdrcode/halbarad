@@ -7,17 +7,17 @@ use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::{ConnectionEvent, MudConnection};
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 use halbarad_shell::{Notice, ShellAction, ShellInput, TerminalShell};
+use halbarad_user_state::{ContextAware, ContextTracker};
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::commands::handle_submit;
 use super::connection::AppConnection;
-use super::context::{ContextTracker, character_name_from_gmcp};
+use super::context::character_name_from_gmcp;
 use super::engine::AppEngine;
 use super::latency::LatencyProbe;
 use super::outcome::ShellOutcome;
-use super::user_state::{UserStateService, load_history};
 
 enum Wake {
     Tick,
@@ -30,7 +30,6 @@ pub(super) async fn run(
     engine: &mut AppEngine,
     connection: &mut AppConnection,
     context: &mut ContextTracker,
-    user_state: Option<&UserStateService>,
     endpoint: &str,
     started: Instant,
 ) -> Result<ShellOutcome, Box<dyn Error>> {
@@ -44,10 +43,7 @@ pub(super) async fn run(
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     while running {
-        if let Some(user_state) = user_state
-            && let Some(warning) = user_state.take_warning()
-        {
-            ui.apply_action(ShellAction::Notice(Notice::warning(warning)))?;
+        if ui.drain_persistence_warning()? {
             dirty = true;
         }
         if dirty {
@@ -78,7 +74,7 @@ pub(super) async fn run(
                     context_changed = context.observe_character(&character);
                 }
                 if context_changed {
-                    load_history(ui, user_state, context.current()).await;
+                    ui.context_changed(context.current());
                 }
                 if matches!(
                     apply_actions(
@@ -181,11 +177,7 @@ pub(super) async fn run(
                             &mut outbound,
                         )? {
                             (Some(next_outcome), draft) => {
-                                if let Some(user_state) = user_state {
-                                    user_state.record(
-                                        draft.into_record(context.current().clone(), false),
-                                    );
-                                }
+                                ui.record_submission(draft.into_record(false));
                                 probe.cancel_submit();
                                 outcome = next_outcome;
                                 running = false;
@@ -210,10 +202,8 @@ pub(super) async fn run(
                     probe.cancel_submit();
                 }
                 flush_gmcp(&mut outbound, connection).await?;
-                if let Some(user_state) = user_state
-                    && let Some(draft) = pending_submission
-                {
-                    user_state.record(draft.into_record(context.current().clone(), true));
+                if let Some(draft) = pending_submission {
+                    ui.record_submission(draft.into_record(true));
                 }
             }
             Wake::Input(Some(Err(error))) => return Err(error.into()),

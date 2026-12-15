@@ -10,6 +10,7 @@ anyhow = "1"
 halbarad-environment = { path = "../halbarad-environment" }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
