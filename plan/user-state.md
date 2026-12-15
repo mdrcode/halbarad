@@ -2,8 +2,9 @@
 
 **Status:** input-history schema, store APIs, runtime wiring, shell/app capture,
 background single-connection service with ordered reads/writes, bounded queue,
-fail-open warnings, and context-scoped recall implemented; repeat parsing, permission hardening,
-history retention, and the deferred items below remain future work
+fail-open warnings, async shell history loading, and context-scoped recall
+implemented; repeat parsing, permission hardening, history retention, and the
+deferred items below remain future work
 **Last updated:** 2026-12-15
 **Related:** `plan/backlog.md` B-048, B-086, `plan/input-completion.md`,
 `helpdocs/files-and-directories.md`
@@ -60,11 +61,14 @@ names are retained.
 - **No silent migration between contexts:** if character identity arrives
   after endpoint-only input, previously stored endpoint-only rows stay
   endpoint-only.
-- **Context switch:** whenever the active context changes, fetch the most
-  recent persisted raw history for the new exact context and import it into
-  `InputHistory`. Replace the existing recalled-entry list, reset history
-  navigation, and leave the composer's current draft text untouched.
-  Persisted history is not copied from the previous context.
+- **Context switch:** whenever the active context changes, immediately clear
+  the recalled-entry list, reset history navigation, and leave the composer's
+  current draft text untouched. Start an asynchronous load of the most recent
+  persisted raw history for the new exact context; input handling remains
+  responsive while it is pending. When the load completes for the still-active
+  context, merge it with local submissions made in that context since the
+  switch and replace the recalled-entry list. Persisted history is not copied
+  from the previous context.
 - Endpoint strings are preserved verbatim as stored by `UserContext`;
   character names are trimmed and case-preserved. No endpoint or character
   case folding in v1.
@@ -283,8 +287,11 @@ automation sends, not direct expansions of the raw input.
   records with a warning and failing overflowing history loads without blocking.
   The UI/event loop never waits on the service or its `synchronous=FULL` commits.
   FIFO processing preserves write ordering, so a later history load observes
-  earlier accepted submissions. Startup and context-switch history loads still
-  await the service response before input handling resumes (B-091).
+  earlier accepted submissions. History loads do not block input handling:
+  context switches clear history and schedule a pending load that `next_input`
+  applies when ready, with generation checks and local-submission merging.
+  Startup still opens and migrates the database before the first shell render
+  (B-091).
 - **Flush on shutdown:** stop accepting submissions and drain queued commands
   with a bounded 6s timeout (longer than SQLite's 5s busy timeout), then abort
   and await the worker if the timeout expires.
@@ -294,7 +301,8 @@ automation sends, not direct expansions of the raw input.
   rate-limit repeated write warnings and surface one user-facing warning notice
   on the first failure. History load failures are logged, leave the recalled
   list empty for the target context (never showing another context's history),
-  and surface one user-facing warning notice.
+  and surface one user-facing warning notice. The shell drains the warning slot
+  before rendering.
 - **No partial dirty state:** trigger/timer sends are never inserted as
   expansions; secret input never reaches the service.
 
@@ -362,6 +370,7 @@ pub async fn recent_raw_history(
     limit: usize,
 ) -> Result<Vec<HistoryEntry>>;
 
+#[cfg(any(test, feature = "test-support"))]
 pub async fn submissions_with_expansions(
     &self,
     context: &UserContext,
@@ -369,17 +378,22 @@ pub async fn submissions_with_expansions(
 ) -> Result<Vec<SubmissionWithExpansions>>;
 ```
 
+`submissions_with_expansions` is test-only support (enabled by the
+`test-support` feature for integration tests), not part of the production
+runtime path.
+
 Runtime wiring opens the migrating user-state store in one background service
-task that processes record and recall commands in order. The app polls the
-service warning slot and renders any warning notice without interrupting the
-session.
+task that processes record and recall commands in order. `TerminalShell`
+returns a `Result` from `record_submission` when the submission cannot be
+queued (missing context, full queue, or closed service); the app logs the
+error without interrupting the session. The shell drains the service warning
+slot before rendering any warning notice.
 
 Integration points:
 
-- `ShellInput::Submit` must carry the original raw line, `recalled_history`
-  flag, whole-submission `repeat_count`, and post-split fragments with
-  per-fragment `repeat_count`. Currently it carries only `Vec<String>`
-  commands.
+- `ShellInput::Submit` carries `ShellSubmission` with the original raw line,
+  `recalled_history` flag, whole-submission `repeat_count`, and post-split
+  `ShellFragment`s with per-fragment `repeat_count`.
 - `recalled_history` is captured at submit time from shell history-recall state:
   true once the composer is populated from history recall, including if the
   recalled line is edited before submission; false for input composed without
@@ -391,10 +405,11 @@ Integration points:
   rather than duplicating rows.
 - Persistence happens after engine dispatch and outbound flush yields a stable
   result; queued-but-unflushed lines are not persisted.
-- On every context switch, query newest-first raw history for the current
-  exact context, reverse to oldest-to-newest, replace the in-memory
-  `InputHistory` entries, and reset navigation. The composer draft is not
-  modified.
+- On every context switch, clear in-memory `InputHistory` and start an async
+  query for newest-first raw history for the current exact context. When it
+  completes for the still-current context, reverse to oldest-to-newest, append
+  local submissions made since the switch, replace the in-memory entries, and
+  reset navigation. The composer draft is not modified.
 - Fetched raw history feeds existing Up/Down recall and completion behavior
   automatically; no separate persistent completion index in v1.
 
@@ -443,5 +458,9 @@ Integration points:
 - Store/app tests for effective ordering once repeat syntax is implemented,
   covering whole-submission vs fragment repetition and multi-send aliases
   repeating as a unit.
-- Manual/PTY check that persisted raw history is available on Up/Down after a
-  reconnect for the same context, including endpoint-only servers.
+- PTY check that persisted raw history is available on Up/Down after a
+  reconnect/context switch for the same context, including endpoint-only
+  servers.
+- Explicit async-load test: while a context-switch history load is pending,
+  Up does not recall another context's history and local input still works;
+  once the load completes, local and loaded entries merge in recall order.

@@ -793,6 +793,7 @@ dependencies = [
  "halbarad-script",
  "halbarad-shell",
  "halbarad-user-state",
+ "sea-orm",
  "serde_json",
  "serial_test",
  "stats_alloc",

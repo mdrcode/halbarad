@@ -26,6 +26,8 @@ tracing-subscriber.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+halbarad-user-state = { path = "crates/halbarad-user-state", features = ["test-support"] }
+sea-orm.workspace = true
 serial_test = "3"
 tempfile = "3"
 stats_alloc = "0.1"

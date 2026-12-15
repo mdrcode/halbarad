@@ -85,7 +85,9 @@ impl TerminalShell {
                     .map(str::to_owned)
                     .collect::<Vec<_>>();
                 entries.extend(local);
+                let recalled = state.input.history_recalled();
                 state.input.replace_history(entries);
+                state.input.restore_history_recalled(recalled);
             }
         }
     }
@@ -188,10 +190,15 @@ impl TerminalShell {
         self.state.finish_submit(input_submitted);
     }
 
-    pub fn record_submission(&self, record: SubmissionRecord) {
-        if let (Some(handle), Some(context)) = (&self.user_state, &self.context) {
-            handle.record_submission(context.clone(), record);
+    pub fn record_submission(&self, record: SubmissionRecord) -> Result<(), Box<dyn Error>> {
+        if let Some(handle) = &self.user_state {
+            let context = self
+                .context
+                .as_ref()
+                .ok_or_else(|| io::Error::other("shell context is not initialized"))?;
+            handle.record_submission(context.clone(), record)?;
         }
+        Ok(())
     }
 
     pub fn drain_persistence_warning(&mut self) -> Result<bool, Box<dyn Error>> {

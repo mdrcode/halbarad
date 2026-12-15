@@ -176,7 +176,9 @@ pub(super) async fn run(
                             &mut outbound,
                         )? {
                             (Some(next_outcome), draft) => {
-                                ui.record_submission(draft.into_record(false));
+                                if let Err(error) = ui.record_submission(draft.into_record(false)) {
+                                    tracing::warn!(%error, "submission record not queued");
+                                }
                                 probe.cancel_submit();
                                 outcome = next_outcome;
                                 running = false;
@@ -201,8 +203,10 @@ pub(super) async fn run(
                     probe.cancel_submit();
                 }
                 flush_gmcp(&mut outbound, connection).await?;
-                if let Some(draft) = pending_submission {
-                    ui.record_submission(draft.into_record(true));
+                if let Some(draft) = pending_submission
+                    && let Err(error) = ui.record_submission(draft.into_record(true))
+                {
+                    tracing::warn!(%error, "submission record not queued");
                 }
             }
             Wake::Input(Some(Err(error))) => return Err(error.into()),

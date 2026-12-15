@@ -41,6 +41,21 @@ fn harness() -> termlens::Result<Terminal> {
     builder().spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
 
+fn wait_for_recalled_composer(terminal: &mut Terminal, expected: &str) -> termlens::Result<()> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        terminal.send(Key::Up)?;
+        match terminal.wait_until_for(
+            |screen| screen.row_text(20).contains(expected),
+            Duration::from_millis(100),
+        ) {
+            Ok(()) => return Ok(()),
+            Err(termlens::Error::Timeout { .. }) if std::time::Instant::now() < deadline => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 #[test]
 fn interactive_smoke_uses_the_rendered_screen() -> termlens::Result<()> {
     let mut terminal = harness()?;
@@ -1406,8 +1421,7 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
     {
         let mut terminal = builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
         terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-        terminal.send(Key::Up)?;
-        terminal.wait_until(|screen| screen.row_text(20).contains("hello"))?;
+        wait_for_recalled_composer(&mut terminal, "hello")?;
         terminal.send(Key::Enter)?;
         terminal.wait_until(|screen| screen.contains("echo: hello"))?;
         terminal.send(Key::Ctrl('c'))?;
@@ -1513,8 +1527,143 @@ fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()>
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("context switched"))?;
+    wait_for_recalled_composer(&mut terminal, "helfric-entry")?;
+    assert!(!terminal.screen().contains("endpoint-only-entry"));
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
+    Ok(())
+}
+
+#[test]
+fn context_switch_history_load_is_async_and_preserves_local_input() -> termlens::Result<()> {
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database};
+    use std::io::{ErrorKind, Read, Write};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("halbarad.db");
+    block_on(async {
+        let store = UserState::open(UserStateConfig::from_path(&db_path))
+            .await
+            .unwrap();
+        let endpoint_context = UserContext::endpoint_only(&endpoint);
+        store
+            .record_submission(&endpoint_context, "endpoint-only-entry", false, 1, &[])
+            .await
+            .unwrap();
+        store
+            .record_submission(
+                &endpoint_context.with_character("Helfric"),
+                "helfric-entry",
+                false,
+                1,
+                &[],
+            )
+            .await
+            .unwrap();
+    });
+
+    let (send_context_tx, send_context_rx) = mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(50)))
+            .unwrap();
+        let deadline = Instant::now() + StdDuration::from_secs(10);
+        let mut context_sent = false;
+        let mut buffer = [0u8; 64];
+        while Instant::now() < deadline {
+            if !context_sent && send_context_rx.try_recv().is_ok() {
+                socket.write_all(&[255, 251, 201]).unwrap();
+                socket
+                    .write_all(b"\xff\xfa\xc9Char.Name {\"name\":\"Helfric\"}\xff\xf0")
+                    .unwrap();
+                socket.write_all(b"context switched\n").unwrap();
+                context_sent = true;
+            }
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(bytes) => {
+                    let chunk = String::from_utf8_lossy(&buffer[..bytes]);
+                    if chunk.contains("queued-before-switch") {
+                        socket.write_all(b"echo: queued-before-switch\n").unwrap();
+                    } else if chunk.contains("after-switch") {
+                        socket.write_all(b"echo: after-switch\n").unwrap();
+                    }
+                }
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+    });
+
+    let mut terminal = builder_with_home(home.path())
+        .args([endpoint.as_str()])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let locker = runtime.block_on(async {
+        let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", db_path.display()));
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared("BEGIN IMMEDIATE").await.unwrap();
+        db
+    });
+
+    terminal.send_str("queued-before-switch")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: queued-before-switch"))?;
+    send_context_tx.send(()).unwrap();
+    terminal.wait_until(|screen| screen.contains("context switched"))?;
+
+    // The service is blocked on the earlier write, so the GMCP context's
+    // history load is still pending. Up must not recall stale endpoint history.
     terminal.send(Key::Up)?;
-    terminal.wait_until(|screen| screen.contains("helfric-entry"))?;
+    terminal.send_str("after-switch")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: after-switch"))?;
+    assert!(!terminal.screen().contains("endpoint-only-entry"));
+
+    runtime.block_on(async {
+        locker.execute_unprepared("ROLLBACK").await.unwrap();
+    });
+    let observer = runtime
+        .block_on(UserState::open_reader(UserStateConfig::from_path(&db_path)))
+        .unwrap();
+    let character_context = UserContext::endpoint_only(&endpoint).with_character("Helfric");
+    let deadline = Instant::now() + StdDuration::from_secs(5);
+    runtime.block_on(async {
+        loop {
+            let rows = observer
+                .recent_raw_history(&character_context, 10)
+                .await
+                .unwrap();
+            if rows.iter().any(|row| row.raw_input == "after-switch") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "after-switch was not persisted");
+            tokio::time::sleep(StdDuration::from_millis(10)).await;
+        }
+    });
+
+    // The queued load has now been answered and applied. The local submission
+    // survived the merge, with loaded history available behind it.
+    terminal.send(Key::Up)?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("after-switch"))?;
+    terminal.send(Key::Up)?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("helfric-entry"))?;
+    assert!(!terminal.screen().row_text(20).contains("after-switch"));
     assert!(!terminal.screen().contains("endpoint-only-entry"));
 
     terminal.send(Key::Ctrl('c'))?;

@@ -1,3 +1,4 @@
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,6 +16,24 @@ const READ_WARNING: &str =
     "input history could not be loaded; history may be missing (see diagnostics log)";
 const WRITE_WARNING: &str =
     "input history persistence failed; recent input may not be saved (see diagnostics log)";
+
+/// Why a submission could not be queued for persistence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordError {
+    QueueFull,
+    ServiceClosed,
+}
+
+impl fmt::Display for RecordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::QueueFull => f.write_str("user-state command queue is full"),
+            Self::ServiceClosed => f.write_str("user-state service is unavailable"),
+        }
+    }
+}
+
+impl std::error::Error for RecordError {}
 
 /// One completed input submission queued for persistence.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,19 +66,23 @@ pub struct UserStateHandle {
 }
 
 impl UserStateHandle {
-    pub fn record_submission(&self, context: UserContext, record: SubmissionRecord) {
+    pub fn record_submission(
+        &self,
+        context: UserContext,
+        record: SubmissionRecord,
+    ) -> Result<(), RecordError> {
         match self
             .sender
             .try_send(UserStateCommand::Record { context, record })
         {
-            Ok(()) => {}
+            Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => {
-                tracing::warn!("user-state command queue full; dropping submission record");
                 set_warning(&self.warning, WRITE_WARNING);
+                Err(RecordError::QueueFull)
             }
             Err(TrySendError::Closed(_)) => {
-                tracing::warn!("user-state service unavailable; dropping submission record");
                 set_warning(&self.warning, WRITE_WARNING);
+                Err(RecordError::ServiceClosed)
             }
         }
     }
@@ -261,21 +284,23 @@ mod tests {
         let service = UserStateService::start(Arc::clone(&store));
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
-        handle.record_submission(
-            context.clone(),
-            SubmissionRecord {
-                raw_input: "look".to_owned(),
-                recalled_history: false,
-                repeat_count: 1,
-                fragments: vec![InputFragment {
-                    fragment: "look".to_owned(),
+        handle
+            .record_submission(
+                context.clone(),
+                SubmissionRecord {
+                    raw_input: "look".to_owned(),
+                    recalled_history: false,
                     repeat_count: 1,
-                    expansions: vec![InputExpansion {
-                        expanded_input: "look".to_owned(),
+                    fragments: vec![InputFragment {
+                        fragment: "look".to_owned(),
+                        repeat_count: 1,
+                        expansions: vec![InputExpansion {
+                            expanded_input: "look".to_owned(),
+                        }],
                     }],
-                }],
-            },
-        );
+                },
+            )
+            .unwrap();
         service.shutdown().await;
 
         let rows = store.recent_raw_history(&context, 10).await.unwrap();
@@ -289,9 +314,15 @@ mod tests {
         let service = UserStateService::start_with_capacity(Arc::clone(&store), 1);
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
-        for raw in ["first", "second"] {
-            handle.record_submission(context.clone(), record(raw));
-        }
+        assert!(
+            handle
+                .record_submission(context.clone(), record("first"))
+                .is_ok()
+        );
+        assert_eq!(
+            handle.record_submission(context.clone(), record("second")),
+            Err(RecordError::QueueFull)
+        );
 
         assert_eq!(handle.take_warning().as_deref(), Some(WRITE_WARNING));
         service.shutdown().await;
@@ -328,16 +359,20 @@ mod tests {
         let service = UserStateService::start(Arc::clone(&store));
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
-        handle.record_submission(
-            context.clone(),
-            SubmissionRecord {
-                raw_input: "bad".to_owned(),
-                recalled_history: false,
-                repeat_count: 0,
-                fragments: vec![],
-            },
-        );
-        handle.record_submission(context.clone(), record("good"));
+        handle
+            .record_submission(
+                context.clone(),
+                SubmissionRecord {
+                    raw_input: "bad".to_owned(),
+                    recalled_history: false,
+                    repeat_count: 0,
+                    fragments: vec![],
+                },
+            )
+            .unwrap();
+        handle
+            .record_submission(context.clone(), record("good"))
+            .unwrap();
         let warning = tokio::time::timeout(Duration::from_secs(1), async {
             loop {
                 if let Some(warning) = handle.take_warning() {
@@ -362,7 +397,9 @@ mod tests {
         let service = UserStateService::start(Arc::clone(&store));
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
-        handle.record_submission(context.clone(), record("look"));
+        handle
+            .record_submission(context.clone(), record("look"))
+            .unwrap();
 
         assert_eq!(handle.recent_raw_history(&context).await.unwrap(), ["look"]);
         service.shutdown().await;

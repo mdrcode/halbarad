@@ -1,6 +1,8 @@
 mod operations;
 
-pub(crate) use operations::{recent_raw_history, record_submission, submissions_with_expansions};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use operations::submissions_with_expansions;
+pub(crate) use operations::{recent_raw_history, record_submission};
 
 pub(crate) const DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION: usize = 128;
 pub(crate) const DEFAULT_MAX_LINE_BYTES: usize = 64 * 1024;
@@ -36,6 +38,7 @@ pub struct InputFragment {
 }
 
 /// One stored submission with its ordered fragments and expansions.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubmissionWithExpansions {
     pub id: i64,

@@ -187,13 +187,8 @@ impl ShellState {
             MoveUp => {
                 if self.input.composer.move_up() {
                     self.input.history.reset_navigation();
-                } else if let Some(text) = self
-                    .input
-                    .history
-                    .previous_entry(self.input.composer.text())
-                {
-                    self.input.mark_history_recalled();
-                    self.input.composer.set_text(&text);
+                } else {
+                    self.input.recall_previous();
                 }
             }
             MoveUpSelecting => {
@@ -202,30 +197,15 @@ impl ShellState {
             MoveDown => {
                 if self.input.composer.move_down() {
                     self.input.history.reset_navigation();
-                } else if let Some(text) = self.input.history.next_entry() {
-                    self.input.mark_history_recalled();
-                    self.input.composer.set_text(&text);
+                } else {
+                    self.input.recall_next();
                 }
             }
             MoveDownSelecting => {
                 self.input.composer.move_down_selecting();
             }
-            HistoryPrevious => {
-                if let Some(text) = self
-                    .input
-                    .history
-                    .previous_entry(self.input.composer.text())
-                {
-                    self.input.mark_history_recalled();
-                    self.input.composer.set_text(&text);
-                }
-            }
-            HistoryNext => {
-                if let Some(text) = self.input.history.next_entry() {
-                    self.input.mark_history_recalled();
-                    self.input.composer.set_text(&text);
-                }
-            }
+            HistoryPrevious => self.input.recall_previous(),
+            HistoryNext => self.input.recall_next(),
             Tab => self.input.tab(&self.config.completions),
             DeleteWordLeft => {
                 self.input.composer.delete_word_left();

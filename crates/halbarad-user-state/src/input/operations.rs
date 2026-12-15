@@ -7,7 +7,9 @@ use sea_orm::{
 use crate::model::context::UserContext;
 use crate::model::input::{input_expansions, input_fragments, input_history};
 
-use super::{HistoryEntry, InputExpansion, InputFragment, InputLimits, SubmissionWithExpansions};
+use super::{HistoryEntry, InputFragment, InputLimits};
+#[cfg(any(test, feature = "test-support"))]
+use super::{InputExpansion, SubmissionWithExpansions};
 
 pub(crate) async fn record_submission(
     db: &DatabaseConnection,
@@ -139,6 +141,7 @@ pub(crate) async fn recent_raw_history(
         .collect()
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) async fn submissions_with_expansions(
     db: &DatabaseConnection,
     context: &UserContext,

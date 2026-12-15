@@ -14,11 +14,13 @@ mod runtime;
 mod state;
 
 pub use context::{ContextAware, ContextTracker};
-pub use input::{HistoryEntry, InputExpansion, InputFragment, SubmissionWithExpansions};
+#[cfg(feature = "test-support")]
+pub use input::SubmissionWithExpansions;
+pub use input::{HistoryEntry, InputExpansion, InputFragment};
 pub use model::context::UserContext;
 pub use model::input::{input_expansions, input_fragments, input_history};
 pub use model::migration::Migrator;
-pub use runtime::{SubmissionRecord, UserStateHandle, UserStateService};
+pub use runtime::{RecordError, SubmissionRecord, UserStateHandle, UserStateService};
 pub use state::{UserState, UserStateConfig};
 
 fn now_micros() -> i64 {

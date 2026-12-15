@@ -264,4 +264,43 @@ mod tests {
         assert_eq!(state.input.composer.text(), "");
         assert!(!state.input.take_history_recalled());
     }
+
+    #[test]
+    fn returning_to_unrecalled_draft_clears_recall_flag() {
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        state.input.history.record("look");
+        state.input.composer.set_text("draft");
+        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        assert_eq!(state.input.composer.text(), "look");
+        state.apply_input_action(crate::keymap::InputAction::HistoryNext);
+        assert_eq!(state.input.composer.text(), "draft");
+
+        let input = submit(&mut state).unwrap();
+        let ShellInput::Submit(submission) = input else {
+            panic!("expected a normal submission");
+        };
+        assert_eq!(submission.raw_input, "draft");
+        assert!(!submission.recalled_history);
+    }
+
+    #[test]
+    fn returning_to_recalled_draft_preserves_recall_flag() {
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        state.input.history.record("look");
+        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        state.input.composer.insert_char('!');
+        state.input.history.reset_navigation();
+
+        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        assert_eq!(state.input.composer.text(), "look");
+        state.apply_input_action(crate::keymap::InputAction::HistoryNext);
+        assert_eq!(state.input.composer.text(), "look!");
+
+        let input = submit(&mut state).unwrap();
+        let ShellInput::Submit(submission) = input else {
+            panic!("expected a normal submission");
+        };
+        assert_eq!(submission.raw_input, "look!");
+        assert!(submission.recalled_history);
+    }
 }

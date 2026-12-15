@@ -5,9 +5,11 @@ use halbarad_environment::HalbaradEnvironment;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::input::SubmissionWithExpansions;
 use crate::input::{
     self, DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION, DEFAULT_MAX_LINE_BYTES, HistoryEntry,
-    InputFragment, InputLimits, SubmissionWithExpansions,
+    InputFragment, InputLimits,
 };
 use crate::model::context::UserContext;
 use crate::model::migration::Migrator;
@@ -111,6 +113,9 @@ impl UserState {
     }
 
     /// Return newest-first submissions with ordered fragments and expansions.
+    ///
+    /// Available only to tests via the `test-support` feature.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn submissions_with_expansions(
         &self,
         context: &UserContext,

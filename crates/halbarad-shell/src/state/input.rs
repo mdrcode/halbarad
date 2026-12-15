@@ -21,6 +21,7 @@ pub(crate) struct InputState {
     pub(crate) character_mode: bool,
     pub(crate) completion: Option<Completion>,
     history_recalled: bool,
+    history_draft_recalled: bool,
     preview_suppressed: Option<String>,
 }
 
@@ -35,12 +36,9 @@ impl InputState {
             character_mode: false,
             completion: None,
             history_recalled: false,
+            history_draft_recalled: false,
             preview_suppressed: None,
         }
-    }
-
-    pub(crate) fn mark_history_recalled(&mut self) {
-        self.history_recalled = true;
     }
 
     pub(crate) fn take_history_recalled(&mut self) -> bool {
@@ -49,6 +47,15 @@ impl InputState {
 
     pub(crate) fn reset_history_recalled(&mut self) {
         self.history_recalled = false;
+        self.history_draft_recalled = false;
+    }
+
+    pub(crate) fn history_recalled(&self) -> bool {
+        self.history_recalled
+    }
+
+    pub(crate) fn restore_history_recalled(&mut self, recalled: bool) {
+        self.history_recalled = recalled;
     }
 
     pub(crate) fn reset_transient(&mut self) {
@@ -56,6 +63,30 @@ impl InputState {
         self.history.reset_navigation();
         self.preview_suppressed = None;
         self.history_recalled = false;
+        self.history_draft_recalled = false;
+    }
+
+    pub(crate) fn recall_previous(&mut self) {
+        let was_navigating = self.history.is_navigating();
+        let draft_recalled = self.history_recalled;
+        if let Some(text) = self.history.previous_entry(self.composer.text()) {
+            if !was_navigating {
+                self.history_draft_recalled = draft_recalled;
+            }
+            self.history_recalled = true;
+            self.composer.set_text(&text);
+        }
+    }
+
+    pub(crate) fn recall_next(&mut self) {
+        if let Some(text) = self.history.next_entry() {
+            self.history_recalled = if self.history.is_navigating() {
+                true
+            } else {
+                self.history_draft_recalled
+            };
+            self.composer.set_text(&text);
+        }
     }
 
     pub(crate) fn replace_history(&mut self, entries: Vec<String>) {
@@ -67,10 +98,7 @@ impl InputState {
         if self.composer.is_empty() {
             self.completion = None;
             self.preview_suppressed = None;
-            if let Some(text) = self.history.previous_entry(self.composer.text()) {
-                self.history_recalled = true;
-                self.composer.set_text(&text);
-            }
+            self.recall_previous();
             return;
         }
         if self.completion.is_some() {
@@ -78,10 +106,7 @@ impl InputState {
             return;
         }
         if self.history.is_navigating() {
-            if let Some(text) = self.history.previous_entry(self.composer.text()) {
-                self.history_recalled = true;
-                self.composer.set_text(&text);
-            }
+            self.recall_previous();
             return;
         }
         self.preview_suppressed = None;
