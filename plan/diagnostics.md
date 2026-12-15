@@ -6,6 +6,7 @@ replay
 **Related:** `plan/backlog.md` B-044/B-045/B-047/B-055/B-056/B-057, `plan/diagnostics-performance.md`, `plan/seams.md`
 **Crate:** `crates/halbarad-diagnostics`
 **Environment:** `crates/halbarad-environment` (`HalbaradDirectories`, `HalbaradEnvironment`)
+**User docs:** `helpdocs/files-and-directories.md`
 
 ## Goal
 
@@ -59,7 +60,7 @@ IAC escaping, fragmentation, or wire replay.
 
 ```rust
 let diagnostics = Diagnostics::start(DiagnosticsConfig {
-    database_url: "sqlite://halbarad.db".into(),
+    database_url: "sqlite://halbarad-diagnostics.db".into(),
     journal: JournalConfig {
         logical: true,
     },
@@ -117,7 +118,7 @@ halbarad session replay --latest --ansi
 - `--payload` adds payload hex to replay events/JSON output.
 - `--timing`/`--speed` use recorded event timestamps.
 - `--db` is a global session option accepting a path or SQLite URL; otherwise
-  `HALBARAD_STATE_DIR` and the platform state path are used.
+  `HALBARAD_DIAGNOSTICS_DIR` and the platform diagnostics path are used.
 
 The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
 from `halbarad-diagnostics`. `ReplaySource` projects stored events into
@@ -189,13 +190,14 @@ only serializes their metadata. The encoded bytes remain the payload.
 - Protocol secret input is redacted by default; raw secret journaling requires
   explicit opt-in when `ProtocolRawJournal` lands.
 - Env vars plus defaults for B-044; config file later.
-- `HALBARAD_STATE_DIR=<path>` overrides the state directory for both the
-  database and log; `HALBARAD_STATE_DIR=0` disables state storage.
-- `HALBARAD_DIAGNOSTICS=0` disables diagnostics.
+- `HALBARAD_DIAGNOSTICS_DIR=<path>` overrides the diagnostics directory for
+  both the database and log; `0` disables diagnostics storage.
+- `HALBARAD_DIAGNOSTICS=0` disables diagnostics journaling.
 - `HALBARAD_RETENTION_DAYS` and `HALBARAD_RETENTION_SESSIONS` override the
   default retention age and session count.
-- Default database lives in the platform state directory, falling back to the
-  data directory.
+- Default database lives in the diagnostics directory:
+  `$XDG_CACHE_HOME/halbarad` or `~/.cache/halbarad` on Unix, and
+  `%LOCALAPPDATA%\halbarad\diagnostics` on Windows.
 
 ## Retention
 
@@ -209,7 +211,7 @@ RetentionConfig {
 }
 ```
 
-- One SQLite database in the platform state directory (data directory fallback).
+- One SQLite database in the diagnostics directory.
 - Prune only completed sessions; never prune the active session.
 - Never delete individual events or split a session during pruning.
 - Always keep the newest completed session.
@@ -283,11 +285,12 @@ RetentionConfig {
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
   behavior; temp-file SQLite for file database and post-shutdown reads.
 - **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
-- **State path:** `HALBARAD_STATE_DIR` override; `0` disables state storage.
-- **Database path:** platform state directory when available (`XDG_STATE_HOME`
-  on Linux), otherwise the data directory.
-- **Tracing log:** platform state directory when available (`XDG_STATE_HOME`
-  on Linux), otherwise the data directory; `halbarad.log`.
+- **Diagnostics path:** `HALBARAD_DIAGNOSTICS_DIR` override; `0` disables
+  diagnostics storage.
+- **Database path:** diagnostics directory (`$XDG_CACHE_HOME/halbarad` or
+  `~/.cache/halbarad` on Unix; `%LOCALAPPDATA%\halbarad\diagnostics` on
+  Windows).
+- **Tracing log:** diagnostics directory; `halbarad-diagnostics.log`.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
 - **Replay:** headless logical replay (B-047); recorded TUI playback later

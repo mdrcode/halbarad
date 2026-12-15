@@ -258,7 +258,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let blocker = directory.path().join("blocked");
         std::fs::write(&blocker, b"not a directory").unwrap();
-        let url = crate::config::database_url_for_path(&blocker.join("halbarad.db"));
+        let url = crate::config::database_url_for_path(&blocker.join("halbarad-diagnostics.db"));
         let diagnostics = Diagnostics::start(DiagnosticsConfig {
             database_url: url,
             ..config()
@@ -448,7 +448,10 @@ mod file_tests {
     #[tokio::test]
     async fn creates_file_database() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("with space").join("halbarad.db");
+        let path = directory
+            .path()
+            .join("with space")
+            .join("halbarad-diagnostics.db");
         let url = crate::config::database_url_for_path(&path);
         let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: url,

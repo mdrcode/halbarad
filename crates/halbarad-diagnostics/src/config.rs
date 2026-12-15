@@ -66,8 +66,8 @@ impl Default for DiagnosticsConfig {
 impl DiagnosticsConfig {
     /// Build configuration from environment overrides.
     ///
-    /// `HALBARAD_DIAGNOSTICS=0` disables diagnostics. `HALBARAD_STATE_DIR`
-    /// selects the state directory for the database and log.
+    /// `HALBARAD_DIAGNOSTICS=0` disables diagnostics. `HALBARAD_DIAGNOSTICS_DIR`
+    /// selects the diagnostics directory for the database and log.
     pub fn from_env() -> Self {
         Self::from_environment(&HalbaradEnvironment::from_env())
     }
@@ -76,11 +76,14 @@ impl DiagnosticsConfig {
         let defaults = RetentionConfig::default();
         Self {
             enabled: environment.diagnostics_enabled.unwrap_or(true)
-                && environment.directories.state_dir().is_some(),
-            database_url: environment.directories.database_path().map_or_else(
-                || "sqlite::memory:".to_owned(),
-                |path| database_url_for_path(&path),
-            ),
+                && environment.directories.diagnostics_dir().is_some(),
+            database_url: environment
+                .directories
+                .diagnostics_database_path()
+                .map_or_else(
+                    || "sqlite::memory:".to_owned(),
+                    |path| database_url_for_path(&path),
+                ),
             journal: JournalConfig::default(),
             queue: QueueConfig::default(),
             retention: RetentionConfig {
@@ -130,8 +133,8 @@ mod tests {
     #[test]
     fn parses_sqlite_url_path() {
         assert_eq!(
-            database_path("sqlite:///tmp/halbarad.db?mode=rwc"),
-            Some(PathBuf::from("/tmp/halbarad.db"))
+            database_path("sqlite:///tmp/halbarad-diagnostics.db?mode=rwc"),
+            Some(PathBuf::from("/tmp/halbarad-diagnostics.db"))
         );
         assert_eq!(database_path("sqlite::memory:"), None);
     }

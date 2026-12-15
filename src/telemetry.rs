@@ -1,10 +1,12 @@
 //! Tracing for the interactive shell.
 //!
-//! Logging is on by default and appends to `halbarad.log` in the platform state
-//! directory, falling back to the data directory. That means `XDG_STATE_HOME`
-//! on Linux, `Application Support` on macOS, and `AppData` on Windows.
-//! `HALBARAD_STATE_DIR=<path>` moves the state files; `HALBARAD_STATE_DIR=0`
-//! disables state storage, including logging. `RUST_LOG` controls filtering and
+//! Logging is on by default and appends to `halbarad-diagnostics.log` in the
+//! diagnostics directory: `$XDG_CACHE_HOME/halbarad` or `~/.cache/halbarad` on Unix, and
+//! `%LOCALAPPDATA%\halbarad\diagnostics` on Windows.
+//! `HALBARAD_DIAGNOSTICS_DIR=<path>` moves the diagnostics files. A value of
+//! `0`, `false`, `off`, or `no` disables diagnostics storage, including logging.
+//! `HALBARAD_DIAGNOSTICS=0` disables the diagnostics journaling database but
+//! does not disable this tracing log. `RUST_LOG` controls filtering and
 //! defaults to `halbarad=debug`, which matches every `halbarad_*` crate target
 //! by prefix.
 //!
@@ -20,7 +22,7 @@ use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 pub(super) fn init() -> Result<Option<WorkerGuard>> {
     let environment = HalbaradEnvironment::from_env();
-    let Some(path) = environment.directories.log_path() else {
+    let Some(path) = environment.directories.diagnostics_log_path() else {
         return Ok(None);
     };
     if let Some(parent) = path

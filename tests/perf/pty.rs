@@ -61,11 +61,11 @@ fn on_composer(screen: &termlens::Screen, predicate: impl Fn(&str) -> bool) -> b
     composer_row(screen).is_some_and(|row| predicate(&screen.row_text(row)))
 }
 
-fn trace_harness(state_dir: &Path) -> termlens::Result<Terminal> {
+fn trace_harness(diagnostics_dir: &Path) -> termlens::Result<Terminal> {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
-        .env("HALBARAD_STATE_DIR", state_dir)
+        .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir)
         .env("HALBARAD_DIAGNOSTICS", "0")
         .env("RUST_LOG", "halbarad::latency=trace")
         .timeout(Duration::from_secs(600))
@@ -118,7 +118,7 @@ fn report_trace(groups: &BTreeMap<String, Vec<u64>>) {
 fn measures_trace_latency() -> termlens::Result<()> {
     let samples = sample_count();
     let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("halbarad.log");
+    let log = dir.path().join("halbarad-diagnostics.log");
     let mut terminal = trace_harness(dir.path())?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| composer_row(screen).is_some())?;
@@ -249,13 +249,13 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let state_dir =
+        let diagnostics_dir =
             std::env::temp_dir().join(format!("halbarad-perf-{}-{unique}", std::process::id()));
-        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&diagnostics_dir).unwrap();
         let mut builder = Terminal::builder()
             .size(80, 24)
             .env("TERM", "xterm-256color")
-            .env("HALBARAD_STATE_DIR", &state_dir)
+            .env("HALBARAD_DIAGNOSTICS_DIR", &diagnostics_dir)
             .env("HALBARAD_DIAGNOSTICS", if enabled { "1" } else { "0" })
             .timeout(Duration::from_secs(10))
             .arg(address.to_string());
@@ -284,9 +284,11 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
         stop.store(true, Ordering::Relaxed);
         let _ = server.join();
         for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(state_dir.join(format!("halbarad.db{suffix}")));
+            let _ = std::fs::remove_file(
+                diagnostics_dir.join(format!("halbarad-diagnostics.db{suffix}")),
+            );
         }
-        let _ = std::fs::remove_dir(&state_dir);
+        let _ = std::fs::remove_dir(&diagnostics_dir);
         Ok(samples)
     }
 

@@ -2,12 +2,20 @@
 //!
 //! This crate is the only place that reads Halbarad environment variables or
 //! uses the `directories` crate.
+//!
+//! Three persistent locations are resolved:
+//!
+//! - [`HalbaradDirectories::diagnostics_dir`]: disposable diagnostics data and
+//!   diagnostic logs; safe to delete.
+//! - [`HalbaradDirectories::home_dir`]: durable app home for preferences,
+//!   profiles, persistent globals, and input history.
+//! - [`HalbaradDirectories::logs_dir`]: player-readable MUD logs.
 
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use directories::ProjectDirs;
+use directories::{BaseDirs, UserDirs};
 
 /// Resolved Halbarad environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,56 +40,214 @@ impl HalbaradEnvironment {
     }
 }
 
-/// Resolved Halbarad state locations.
+/// Resolved Halbarad directory locations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HalbaradDirectories {
-    state_dir: Option<PathBuf>,
+    diagnostics_dir: Option<PathBuf>,
+    home_dir: Option<PathBuf>,
+    logs_dir: Option<PathBuf>,
 }
 
 impl HalbaradDirectories {
     /// Resolve paths from the process environment.
     pub fn from_env() -> Self {
-        Self::from_state_dir(env::var_os("HALBARAD_STATE_DIR"))
+        Self::from_lookup(|name| env::var_os(name))
     }
 
-    /// The state directory, or `None` when state storage is disabled.
-    pub fn state_dir(&self) -> Option<&Path> {
-        self.state_dir.as_deref()
+    fn from_lookup<F>(lookup: F) -> Self
+    where
+        F: Fn(&str) -> Option<OsString>,
+    {
+        Self {
+            diagnostics_dir: resolve_diagnostics_dir(&lookup),
+            home_dir: resolve_home_dir(&lookup),
+            logs_dir: resolve_logs_dir(&lookup),
+        }
+    }
+
+    /// The diagnostics directory, or `None` when diagnostics storage is disabled.
+    pub fn diagnostics_dir(&self) -> Option<&Path> {
+        self.diagnostics_dir.as_deref()
+    }
+
+    /// The durable app home directory.
+    pub fn home_dir(&self) -> Option<&Path> {
+        self.home_dir.as_deref()
+    }
+
+    /// The player-facing MUD logs directory.
+    pub fn logs_dir(&self) -> Option<&Path> {
+        self.logs_dir.as_deref()
     }
 
     /// The diagnostics database path.
-    pub fn database_path(&self) -> Option<PathBuf> {
-        self.state_file("halbarad.db")
+    pub fn diagnostics_database_path(&self) -> Option<PathBuf> {
+        self.diagnostics_file("halbarad-diagnostics.db")
     }
 
-    /// The tracing log path.
-    pub fn log_path(&self) -> Option<PathBuf> {
-        self.state_file("halbarad.log")
+    /// The diagnostic tracing log path.
+    pub fn diagnostics_log_path(&self) -> Option<PathBuf> {
+        self.diagnostics_file("halbarad-diagnostics.log")
     }
 
-    fn state_file(&self, name: impl AsRef<Path>) -> Option<PathBuf> {
-        self.state_dir.as_ref().map(|dir| dir.join(name))
-    }
-
-    fn from_state_dir(value: Option<OsString>) -> Self {
-        let state_dir = match value {
-            None => default_state_dir(),
-            Some(value) => match value.to_string_lossy().trim().to_ascii_lowercase().as_str() {
-                "" => default_state_dir(),
-                "0" | "false" | "off" | "no" => None,
-                _ => Some(PathBuf::from(value)),
-            },
-        };
-        Self { state_dir }
+    fn diagnostics_file(&self, name: &str) -> Option<PathBuf> {
+        self.diagnostics_dir.as_ref().map(|dir| dir.join(name))
     }
 }
 
-fn default_state_dir() -> Option<PathBuf> {
-    ProjectDirs::from("", "", "halbarad").map(|dirs| {
-        dirs.state_dir()
-            .unwrap_or_else(|| dirs.data_dir())
-            .to_path_buf()
-    })
+fn resolve_diagnostics_dir<F>(lookup: &F) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<OsString>,
+{
+    resolve_with_overrides(
+        lookup,
+        &["HALBARAD_DIAGNOSTICS_DIR"],
+        true,
+        if cfg!(unix) {
+            Some("XDG_CACHE_HOME")
+        } else {
+            None
+        },
+        "halbarad",
+        default_diagnostics_dir(),
+    )
+}
+
+fn resolve_home_dir<F>(lookup: &F) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<OsString>,
+{
+    resolve_with_overrides(
+        lookup,
+        &["HALBARAD_HOME_DIR"],
+        false,
+        if cfg!(unix) {
+            Some("XDG_DATA_HOME")
+        } else {
+            None
+        },
+        "halbarad",
+        default_home_dir(),
+    )
+}
+
+fn resolve_logs_dir<F>(lookup: &F) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<OsString>,
+{
+    resolve_with_overrides(
+        lookup,
+        &["HALBARAD_LOGS_DIR"],
+        false,
+        None,
+        "",
+        default_logs_dir(),
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum EnvPath {
+    Unset,
+    Disabled,
+    Path(PathBuf),
+}
+
+fn parse_env_path(value: Option<OsString>, allow_disable: bool) -> EnvPath {
+    let Some(value) = value else {
+        return EnvPath::Unset;
+    };
+    let text = value.to_string_lossy();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return EnvPath::Unset;
+    }
+    if allow_disable
+        && matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        )
+    {
+        return EnvPath::Disabled;
+    }
+    let path = PathBuf::from(value.as_os_str());
+    if path.is_absolute() {
+        EnvPath::Path(path)
+    } else {
+        EnvPath::Unset
+    }
+}
+
+fn resolve_with_overrides<F>(
+    lookup: &F,
+    override_vars: &[&str],
+    allow_disable: bool,
+    xdg_var: Option<&str>,
+    xdg_child: &str,
+    fallback: Option<PathBuf>,
+) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<OsString>,
+{
+    for var in override_vars {
+        match parse_env_path(lookup(var), allow_disable) {
+            EnvPath::Path(path) => return Some(path),
+            EnvPath::Disabled => return None,
+            EnvPath::Unset => {}
+        }
+    }
+    if let Some(var) = xdg_var
+        && let EnvPath::Path(base) = parse_env_path(lookup(var), false)
+    {
+        return Some(base.join(xdg_child));
+    }
+    fallback
+}
+
+#[cfg(unix)]
+fn default_diagnostics_dir() -> Option<PathBuf> {
+    Some(BaseDirs::new()?.home_dir().join(".cache").join("halbarad"))
+}
+
+#[cfg(windows)]
+fn default_diagnostics_dir() -> Option<PathBuf> {
+    Some(
+        BaseDirs::new()?
+            .data_local_dir()
+            .join("halbarad")
+            .join("diagnostics"),
+    )
+}
+
+#[cfg(not(any(unix, windows)))]
+fn default_diagnostics_dir() -> Option<PathBuf> {
+    Some(BaseDirs::new()?.cache_dir().join("halbarad"))
+}
+
+#[cfg(unix)]
+fn default_home_dir() -> Option<PathBuf> {
+    Some(BaseDirs::new()?.home_dir().join(".halbarad"))
+}
+
+#[cfg(windows)]
+fn default_home_dir() -> Option<PathBuf> {
+    Some(
+        BaseDirs::new()?
+            .data_local_dir()
+            .join("halbarad")
+            .join("data"),
+    )
+}
+
+#[cfg(not(any(unix, windows)))]
+fn default_home_dir() -> Option<PathBuf> {
+    Some(BaseDirs::new()?.data_local_dir().join("halbarad"))
+}
+
+fn default_logs_dir() -> Option<PathBuf> {
+    let documents = UserDirs::new()
+        .and_then(|dirs| dirs.document_dir().map(Path::to_path_buf))
+        .or_else(|| BaseDirs::new().map(|dirs| dirs.home_dir().join("Documents")))?;
+    Some(documents.join("halbarad").join("logs"))
 }
 
 fn env_bool(name: &str) -> Option<bool> {
@@ -101,34 +267,145 @@ fn env_u64(name: &str) -> Option<u64> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn explicit_path_is_used_for_both_files() {
-        let directories = HalbaradDirectories::from_state_dir(Some("/tmp/halbarad".into()));
-        assert_eq!(directories.state_dir(), Some(Path::new("/tmp/halbarad")));
-        assert_eq!(
-            directories.database_path(),
-            Some(PathBuf::from("/tmp/halbarad/halbarad.db"))
-        );
-        assert_eq!(
-            directories.log_path(),
-            Some(PathBuf::from("/tmp/halbarad/halbarad.log"))
-        );
+    fn abs(name: &str) -> String {
+        std::env::temp_dir()
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let entries: Vec<(String, OsString)> = pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), OsString::from(value)))
+            .collect();
+        move |name| {
+            entries
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        }
     }
 
     #[test]
-    fn zero_disables_state() {
-        let directories = HalbaradDirectories::from_state_dir(Some("0".into()));
-        assert!(directories.state_dir().is_none());
-        assert!(directories.database_path().is_none());
-        assert!(directories.log_path().is_none());
+    fn explicit_directories_are_used_for_diagnostics_files() {
+        let diagnostics = abs("halbarad-diagnostics");
+        let home = abs("halbarad-home");
+        let logs = abs("halbarad-logs");
+        let directories = HalbaradDirectories::from_lookup(lookup(&[
+            ("HALBARAD_DIAGNOSTICS_DIR", diagnostics.as_str()),
+            ("HALBARAD_HOME_DIR", home.as_str()),
+            ("HALBARAD_LOGS_DIR", logs.as_str()),
+        ]));
+        let diagnostics_path = Path::new(&diagnostics);
+        assert_eq!(directories.diagnostics_dir(), Some(diagnostics_path));
+        assert_eq!(
+            directories.diagnostics_database_path(),
+            Some(diagnostics_path.join("halbarad-diagnostics.db"))
+        );
+        assert_eq!(
+            directories.diagnostics_log_path(),
+            Some(diagnostics_path.join("halbarad-diagnostics.log"))
+        );
+        assert_eq!(directories.home_dir(), Some(Path::new(&home)));
+        assert_eq!(directories.logs_dir(), Some(Path::new(&logs)));
     }
 
     #[test]
-    fn empty_value_uses_the_default() {
-        assert!(
-            HalbaradDirectories::from_state_dir(Some("".into()))
-                .state_dir()
-                .is_some()
+    fn diagnostics_override_precedes_xdg() {
+        let diagnostics = abs("diagnostics");
+        let xdg = abs("xdg");
+        let directories = HalbaradDirectories::from_lookup(lookup(&[
+            ("HALBARAD_DIAGNOSTICS_DIR", diagnostics.as_str()),
+            ("XDG_CACHE_HOME", xdg.as_str()),
+        ]));
+        assert_eq!(directories.diagnostics_dir(), Some(Path::new(&diagnostics)));
+    }
+
+    #[test]
+    fn diagnostics_disable_values_return_none() {
+        for value in ["0", "false", "off", "no", " OFF "] {
+            let directories =
+                HalbaradDirectories::from_lookup(lookup(&[("HALBARAD_DIAGNOSTICS_DIR", value)]));
+            assert_eq!(directories.diagnostics_dir(), None, "value={value:?}");
+            assert_eq!(directories.diagnostics_database_path(), None);
+            assert_eq!(directories.diagnostics_log_path(), None);
+        }
+    }
+
+    #[test]
+    fn relative_and_empty_paths_are_ignored() {
+        for value in ["", "   ", "relative/path"] {
+            assert_eq!(
+                parse_env_path(Some(OsString::from(value)), true),
+                EnvPath::Unset,
+                "value={value:?}"
+            );
+        }
+        assert_eq!(
+            parse_env_path(Some(OsString::from("0")), false),
+            EnvPath::Unset
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn xdg_cache_home_is_used_when_set_and_absolute() {
+        let cache = abs("cache");
+        let fallback = Some(PathBuf::from(abs("fallback")));
+        let resolved = resolve_with_overrides(
+            &lookup(&[("XDG_CACHE_HOME", cache.as_str())]),
+            &["HALBARAD_DIAGNOSTICS_DIR"],
+            true,
+            Some("XDG_CACHE_HOME"),
+            "halbarad",
+            fallback.clone(),
+        );
+        assert_eq!(resolved, Some(Path::new(&cache).join("halbarad")));
+
+        let relative = resolve_with_overrides(
+            &lookup(&[("XDG_CACHE_HOME", "relative/cache")]),
+            &["HALBARAD_DIAGNOSTICS_DIR"],
+            true,
+            Some("XDG_CACHE_HOME"),
+            "halbarad",
+            fallback.clone(),
+        );
+        assert_eq!(relative, fallback);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn xdg_data_home_resolves_the_home_directory() {
+        let data = abs("data");
+        let directories =
+            HalbaradDirectories::from_lookup(lookup(&[("XDG_DATA_HOME", data.as_str())]));
+        let expected = Path::new(&data).join("halbarad");
+        assert_eq!(directories.home_dir(), Some(expected.as_path()));
+    }
+
+    #[test]
+    fn logs_override_precedes_the_documents_fallback() {
+        let logs = abs("logs");
+        let fallback = Some(Path::new(&abs("documents")).join("halbarad").join("logs"));
+        let override_path = resolve_with_overrides(
+            &lookup(&[("HALBARAD_LOGS_DIR", logs.as_str())]),
+            &["HALBARAD_LOGS_DIR"],
+            false,
+            None,
+            "",
+            fallback.clone(),
+        );
+        assert_eq!(override_path, Some(PathBuf::from(&logs)));
+
+        let relative = resolve_with_overrides(
+            &lookup(&[("HALBARAD_LOGS_DIR", "relative/logs")]),
+            &["HALBARAD_LOGS_DIR"],
+            false,
+            None,
+            "",
+            fallback.clone(),
+        );
+        assert_eq!(relative, fallback);
     }
 }

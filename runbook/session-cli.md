@@ -11,8 +11,8 @@ halbarad session [--db <path|url>] <command> [options]
 Database resolution:
 
 1. `--db <path|url>`
-2. `HALBARAD_STATE_DIR`
-3. Platform state directory, falling back to the data directory (`halbarad.db`)
+2. `HALBARAD_DIAGNOSTICS_DIR`
+3. Platform diagnostics directory (`halbarad-diagnostics.db`)
 
 The command works with a database created by a normal `halbarad` run.
 
@@ -153,8 +153,8 @@ halbarad session simulate --latest --format actions
 Use an alternate database:
 
 ```sh
-halbarad session --db /tmp/halbarad.db list
-halbarad session replay --db /tmp/halbarad.db --latest
+halbarad session --db /tmp/halbarad-diagnostics.db list
+halbarad session replay --db /tmp/halbarad-diagnostics.db --latest
 ```
 
 ## Related

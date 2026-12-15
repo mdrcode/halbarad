@@ -1,0 +1,138 @@
+# Files and directories
+
+Halbarad separates its files into three locations with different purposes:
+
+| Location | Purpose | Safe to delete? |
+|---|---|---|
+| **Diagnostics** | Disposable diagnostic data: replay journal and session database (`halbarad-diagnostics.db`), and diagnostic logging | Yes |
+| **App home** | Durable user state: preferences, profiles, persistent globals, and input history | No; delete only to reset user state |
+| **MUD logs** | Human-readable session logs that players keep to revisit or share | No, unless you want to discard those logs |
+
+MUD logs are sometimes simply called **logs** by MUD players. They are separate from Halbarad's diagnostic files: the diagnostics directory contains machine-oriented replay and debugging data, while MUD logs are plain, readable records for players.
+
+## Default locations
+
+| Location | Linux | macOS | Windows |
+|---|---|---|---|
+| **Diagnostics** | `$XDG_CACHE_HOME/halbarad`, or `~/.cache/halbarad` if unset | `$XDG_CACHE_HOME/halbarad`, or `~/.cache/halbarad` if unset | `%LOCALAPPDATA%\halbarad\diagnostics` |
+| **App home** | `$XDG_DATA_HOME/halbarad`, or `~/.halbarad` if unset | `$XDG_DATA_HOME/halbarad`, or `~/.halbarad` if unset | `%LOCALAPPDATA%\halbarad\data` |
+| **MUD logs** | Your configured Documents folder plus `/halbarad/logs`, falling back to `~/Documents/halbarad/logs` | `~/Documents/halbarad/logs` | Your Documents folder plus `\halbarad\logs` (normally `%USERPROFILE%\Documents\halbarad\logs`) |
+
+XDG variables are honored on Linux and macOS only when they contain an absolute path. Relative values are ignored.
+
+## What is stored where
+
+### Diagnostics
+
+The diagnostics directory holds disposable operational data:
+
+```text
+halbarad-diagnostics.db       # session metadata and logical protocol replay journal
+halbarad-diagnostics.log      # diagnostic/tracing log
+```
+
+SQLite may also create `halbarad-diagnostics.db-wal` and `halbarad-diagnostics.db-shm` alongside the database.
+
+- The replay journal in `halbarad-diagnostics.db` is used for debugging, session inspection, and replay tooling. Most players never need to interact with it directly.
+- `halbarad-diagnostics.log` is diagnostic output, not a MUD session log.
+- The entire diagnostics directory is safe to delete while Halbarad is not running. Halbarad recreates what it needs.
+- Completed diagnostics sessions are pruned automatically according to the retention settings.
+
+### App home
+
+The app home is the durable location for user-owned application state. Its layout is:
+
+```text
+halbarad.db        # durable user-state database: persistent globals and input history
+config.toml        # user-owned preferences and configuration
+```
+
+User-state records are keyed by server endpoint and, when known, character name. That keeps input history and persistent globals separate between characters on the same server.
+
+- Back up this directory to preserve your preferences and history.
+- Do not delete it unless you intend to reset user state.
+- Configuration files are user-owned and may be edited by hand; the user-state database is managed by Halbarad.
+
+### MUD logs
+
+MUD logs are the human-readable session logs players save to revisit, search, archive, or share.
+
+- They are stored as plain, readable files under the logs directory, typically organized by profile and session.
+- They are not diagnostics and should not be deleted when clearing the diagnostics directory.
+- MUD logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage. Use `HALBARAD_LOGS_DIR` if you want logs kept elsewhere.
+
+## Current availability
+
+| Location | Status in this build |
+|---|---|
+| **Diagnostics** | Active: the session database and diagnostic tracing log are written here |
+| **App home** | Path is defined; configuration is currently loaded from the path passed with `--config` or `/config`, and durable user-state persistence is under development |
+| **MUD logs** | Path is defined; saving player-readable MUD logs is not yet available |
+
+## Changing locations
+
+Set an environment variable to an absolute path to override a location:
+
+| Location | Environment variable |
+|---|---|
+| **Diagnostics** | `HALBARAD_DIAGNOSTICS_DIR` |
+| **App home** | `HALBARAD_HOME_DIR` |
+| **MUD logs** | `HALBARAD_LOGS_DIR` |
+
+Empty values and relative paths are ignored and fall through to the next default. A directory-specific override takes precedence over XDG variables.
+
+Examples:
+
+```sh
+HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-diagnostics halbarad
+HALBARAD_HOME_DIR="$HOME/sync/halbarad" halbarad
+HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
+```
+
+### Precedence
+
+**Diagnostics:**
+
+1. `HALBARAD_DIAGNOSTICS_DIR`
+2. `$XDG_CACHE_HOME/halbarad` on Linux/macOS, when set to an absolute path
+3. `~/.cache/halbarad` on Linux/macOS; `%LOCALAPPDATA%\halbarad\diagnostics` on Windows
+
+**App home:**
+
+1. `HALBARAD_HOME_DIR`
+2. `$XDG_DATA_HOME/halbarad` on Linux/macOS, when set to an absolute path
+3. `~/.halbarad` on Linux/macOS; `%LOCALAPPDATA%\halbarad\data` on Windows
+
+**MUD logs:**
+
+1. `HALBARAD_LOGS_DIR`
+2. The operating system's Documents folder plus `/halbarad/logs`
+
+### Diagnostics controls
+
+| Variable | Effect |
+|---|---|
+| `HALBARAD_DIAGNOSTICS=0` | Disable diagnostics session journaling (`false`, `off`, and `no` also disable it) |
+| `HALBARAD_DIAGNOSTICS_DIR=0` | Disable diagnostics storage, including the diagnostic tracing log (`false`, `off`, and `no` also disable it) |
+| `HALBARAD_RETENTION_DAYS` | Override the default session retention age (7 days) |
+| `HALBARAD_RETENTION_SESSIONS` | Override the maximum retained completed sessions (100) |
+| `RUST_LOG` | Control diagnostic tracing-log filtering |
+
+## Backing up and cleaning up
+
+- **Back up:** the app home and MUD logs directory.
+- **Optional to back up:** diagnostics; it is disposable and can be regenerated or discarded.
+- **Clear diagnostics:** exit Halbarad and remove the diagnostics directory. This does not affect preferences, persistent state, or MUD logs.
+- **Reset user state:** remove the app home directory. This discards preferences and saved state.
+- **Delete MUD logs:** remove individual log files or the logs directory. This discards player-readable logs only.
+
+## Inspecting diagnostics sessions
+
+If you need to inspect the replay journal, use the session commands:
+
+```sh
+halbarad session list
+halbarad session replay --latest
+```
+
+If you have moved the diagnostics directory, `--db` or `HALBARAD_DIAGNOSTICS_DIR` points the session commands at the database.

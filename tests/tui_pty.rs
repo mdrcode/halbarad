@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use termlens::{Key, Terminal};
 
-fn harness_state_dir() -> &'static Path {
+fn harness_diagnostics_dir() -> &'static Path {
     static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
     DIR.get_or_init(|| tempfile::tempdir().unwrap()).path()
 }
@@ -14,7 +14,7 @@ fn builder() -> termlens::TerminalBuilder {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
-        .env("HALBARAD_STATE_DIR", harness_state_dir())
+        .env("HALBARAD_DIAGNOSTICS_DIR", harness_diagnostics_dir())
         .env("HALBARAD_DIAGNOSTICS", "0")
         .timeout(Duration::from_secs(10))
 }
@@ -949,7 +949,7 @@ fn tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Resul
 
 #[test]
 fn default_harness_does_not_create_diagnostics_database() -> termlens::Result<()> {
-    let db = harness_state_dir().join("halbarad.db");
+    let db = harness_diagnostics_dir().join("halbarad-diagnostics.db");
     let _ = std::fs::remove_file(&db);
 
     let mut terminal = harness()?;
@@ -965,13 +965,13 @@ fn default_harness_does_not_create_diagnostics_database() -> termlens::Result<()
 }
 
 #[test]
-fn tracing_writes_to_the_state_directory() -> termlens::Result<()> {
+fn tracing_writes_to_the_diagnostics_directory() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("halbarad.log");
+    let path = dir.path().join("halbarad-diagnostics.log");
     let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
-        .env("HALBARAD_STATE_DIR", dir.path())
+        .env("HALBARAD_DIAGNOSTICS_DIR", dir.path())
         .env("RUST_LOG", "halbarad_shell=info")
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
