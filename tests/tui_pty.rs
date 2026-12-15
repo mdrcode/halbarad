@@ -1455,6 +1455,74 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
     Ok(())
 }
 
+#[test]
+fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let home = tempfile::tempdir().unwrap();
+    block_on(async {
+        let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
+            .await
+            .unwrap();
+        let endpoint_context = UserContext::endpoint_only(&endpoint);
+        store
+            .record_submission(&endpoint_context, "endpoint-only-entry", false, 1, &[])
+            .await
+            .unwrap();
+        store
+            .record_submission(
+                &endpoint_context.with_character("Helfric"),
+                "helfric-entry",
+                false,
+                1,
+                &[],
+            )
+            .await
+            .unwrap();
+    });
+
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(&[255, 251, 201]).unwrap(); // WILL GMCP
+        socket
+            .write_all(b"\xff\xfa\xc9Char.Name {\"name\":\"Helfric\"}\xff\xf0")
+            .unwrap();
+        socket.write_all(b"context switched\n").unwrap();
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .unwrap();
+        let mut buffer = [0u8; 64];
+        let deadline = Instant::now() + StdDuration::from_secs(5);
+        while Instant::now() < deadline {
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+    });
+
+    let mut terminal = builder_with_home(home.path())
+        .args([endpoint.as_str()])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("context switched"))?;
+    terminal.send(Key::Up)?;
+    terminal.wait_until(|screen| screen.contains("helfric-entry"))?;
+    assert!(!terminal.screen().contains("endpoint-only-entry"));
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
+    Ok(())
+}
+
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

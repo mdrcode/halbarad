@@ -3,11 +3,14 @@ use std::time::Duration;
 
 use halbarad_shell::{ShellSubmission, TerminalShell};
 use halbarad_user_state::{InputExpansion, InputFragment, UserContext, UserState, UserStateConfig};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 const HISTORY_RECALL_LIMIT: usize = 5_000;
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+const COMMAND_QUEUE_CAPACITY: usize = 64;
+// Longer than SQLite's 5s busy_timeout so an in-flight write can finish.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);
 const READ_WARNING: &str =
     "input history could not be loaded; history may be missing (see diagnostics log)";
 const WRITE_WARNING: &str =
@@ -109,7 +112,7 @@ enum UserStateCommand {
 
 /// Fail-open runtime handle around one background user-state service task.
 pub(super) struct UserStateService {
-    sender: mpsc::UnboundedSender<UserStateCommand>,
+    sender: mpsc::Sender<UserStateCommand>,
     worker: JoinHandle<()>,
     warning: Arc<Mutex<Option<String>>>,
 }
@@ -122,7 +125,11 @@ impl UserStateService {
     }
 
     fn start(store: Arc<UserState>) -> Self {
-        let (sender, receiver) = mpsc::unbounded_channel();
+        Self::start_with_capacity(store, COMMAND_QUEUE_CAPACITY)
+    }
+
+    fn start_with_capacity(store: Arc<UserState>, capacity: usize) -> Self {
+        let (sender, receiver) = mpsc::channel(capacity);
         let warning = Arc::new(Mutex::new(None));
         let worker_warning = Arc::clone(&warning);
         let worker = tokio::spawn(async move {
@@ -136,13 +143,16 @@ impl UserStateService {
     }
 
     pub(super) fn record(&self, submission: SubmissionRecord) {
-        if self
-            .sender
-            .send(UserStateCommand::Record(submission))
-            .is_err()
-        {
-            tracing::warn!("user-state service unavailable; dropping submission record");
-            set_warning(&self.warning, WRITE_WARNING);
+        match self.sender.try_send(UserStateCommand::Record(submission)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                tracing::warn!("user-state command queue full; dropping submission record");
+                set_warning(&self.warning, WRITE_WARNING);
+            }
+            Err(TrySendError::Closed(_)) => {
+                tracing::warn!("user-state service unavailable; dropping submission record");
+                set_warning(&self.warning, WRITE_WARNING);
+            }
         }
     }
 
@@ -158,28 +168,48 @@ impl UserStateService {
         context: &UserContext,
     ) -> anyhow::Result<Vec<String>> {
         let (reply, response) = oneshot::channel();
-        self.sender
-            .send(UserStateCommand::LoadHistory {
-                context: context.clone(),
-                reply,
-            })
-            .map_err(|_| anyhow::anyhow!("user-state service unavailable"))?;
+        match self.sender.try_send(UserStateCommand::LoadHistory {
+            context: context.clone(),
+            reply,
+        }) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                return Err(anyhow::anyhow!("user-state command queue is full"));
+            }
+            Err(TrySendError::Closed(_)) => {
+                return Err(anyhow::anyhow!("user-state service unavailable"));
+            }
+        }
         response.await.map_err(|_| {
             anyhow::anyhow!("user-state service stopped before answering history load")
         })?
     }
 
     pub(super) async fn shutdown(self) {
+        self.shutdown_with_timeout(SHUTDOWN_TIMEOUT).await;
+    }
+
+    async fn shutdown_with_timeout(self, timeout: Duration) {
         let Self {
             sender,
-            worker,
+            mut worker,
             warning: _,
         } = self;
         drop(sender);
-        match tokio::time::timeout(SHUTDOWN_TIMEOUT, worker).await {
+        match tokio::time::timeout(timeout, &mut worker).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(%error, "user-state worker task failed"),
-            Err(_) => tracing::warn!("user-state worker shutdown timed out"),
+            Err(_) => {
+                tracing::warn!("user-state worker shutdown timed out; aborting task");
+                worker.abort();
+                match worker.await {
+                    Ok(()) => {}
+                    Err(error) if error.is_cancelled() => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "user-state worker task failed during abort");
+                    }
+                }
+            }
         }
     }
 }
@@ -194,7 +224,7 @@ fn set_warning(warning: &Mutex<Option<String>>, message: &str) {
 
 async fn service_loop(
     store: Arc<UserState>,
-    mut receiver: mpsc::UnboundedReceiver<UserStateCommand>,
+    mut receiver: mpsc::Receiver<UserStateCommand>,
     warning: Arc<Mutex<Option<String>>>,
 ) {
     let mut consecutive_failures = 0usize;
@@ -324,6 +354,53 @@ mod tests {
         let rows = store.recent_raw_history(&context, 10).await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].raw_input, "look");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn command_queue_full_drops_record_and_warns() {
+        let store = in_memory_store().await;
+        let service = UserStateService::start_with_capacity(Arc::clone(&store), 1);
+        let context = UserContext::endpoint_only("mume.org:4242");
+        for raw in ["first", "second"] {
+            service.record(SubmissionRecord {
+                context: context.clone(),
+                raw_input: raw.to_owned(),
+                recalled_history: false,
+                repeat_count: 1,
+                fragments: vec![],
+            });
+        }
+
+        assert_eq!(service.take_warning().as_deref(), Some(WRITE_WARNING));
+        service.shutdown().await;
+
+        let rows = store.recent_raw_history(&context, 10).await.unwrap();
+        assert_eq!(
+            rows.into_iter()
+                .map(|row| row.raw_input)
+                .collect::<Vec<_>>(),
+            ["first"]
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_timeout_aborts_worker_and_closes_channel() {
+        let store = in_memory_store().await;
+        let service = UserStateService::start(Arc::clone(&store));
+        let sender = service.sender.clone();
+
+        service
+            .shutdown_with_timeout(Duration::from_millis(50))
+            .await;
+
+        let send = sender.try_send(UserStateCommand::Record(SubmissionRecord {
+            context: UserContext::endpoint_only("mume.org:4242"),
+            raw_input: "late".to_owned(),
+            recalled_history: false,
+            repeat_count: 1,
+            fragments: vec![],
+        }));
+        assert!(matches!(send, Err(TrySendError::Closed(_))));
     }
 
     #[tokio::test]

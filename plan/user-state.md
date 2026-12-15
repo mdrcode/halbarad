@@ -1,8 +1,8 @@
 # User State
 
 **Status:** input-history schema, store APIs, runtime wiring, shell/app capture,
-background single-connection service with ordered reads/writes, fail-open
-warnings, and context-scoped recall implemented; repeat parsing, permission hardening,
+background single-connection service with ordered reads/writes, bounded queue,
+fail-open warnings, and context-scoped recall implemented; repeat parsing, permission hardening,
 history retention, and the deferred items below remain future work
 **Last updated:** 2026-12-15
 **Related:** `plan/backlog.md` B-048, B-086, `plan/input-completion.md`,
@@ -278,13 +278,16 @@ automation sends, not direct expansions of the raw input.
 - If dispatch/flush fails fatally, do not write a partial submission; the
   session is terminating and diagnostics covers the failure.
 - **Single background service:** app sends record and history-load commands to
-  one background task/channel owning one SQLite connection. The UI/event loop
-  never waits on the service or its `synchronous=FULL` commits. FIFO processing
-  preserves write ordering, so a later history load observes earlier accepted
-  submissions. Startup and context-switch history loads still await the
-  service response before input handling resumes (B-091).
-- **Flush on shutdown:** stop accepting submissions, drain queued records with
-  a bounded shutdown timeout, then close the database.
+  one background task/channel owning one SQLite connection. The command queue is
+  bounded (64 entries); enqueue uses nonblocking `try_send`, dropping overflowing
+  records with a warning and failing overflowing history loads without blocking.
+  The UI/event loop never waits on the service or its `synchronous=FULL` commits.
+  FIFO processing preserves write ordering, so a later history load observes
+  earlier accepted submissions. Startup and context-switch history loads still
+  await the service response before input handling resumes (B-091).
+- **Flush on shutdown:** stop accepting submissions and drain queued commands
+  with a bounded 6s timeout (longer than SQLite's 5s busy timeout), then abort
+  and await the worker if the timeout expires.
 - **Fail-open:** user-state persistence must not make the client unusable. Open
   failure logs a warning, disables persistence for the run, and queues one
   user-facing warning notice. Write failures are logged and skipped, not fatal;
