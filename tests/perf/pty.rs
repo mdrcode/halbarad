@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use serial_test::serial;
 use termlens::{Key, Terminal};
 
-fn harness() -> termlens::Result<Terminal> {
+fn harness(home: &Path) -> termlens::Result<Terminal> {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
+        .env("HALBARAD_HOME_DIR", home)
         .env("HALBARAD_DIAGNOSTICS", "0")
         .env("HALBARAD_TEST_IN_MEMORY", "1")
         .timeout(Duration::from_secs(10))
@@ -62,10 +63,11 @@ fn on_composer(screen: &termlens::Screen, predicate: impl Fn(&str) -> bool) -> b
     composer_row(screen).is_some_and(|row| predicate(&screen.row_text(row)))
 }
 
-fn trace_harness(diagnostics_dir: &Path) -> termlens::Result<Terminal> {
+fn trace_harness(diagnostics_dir: &Path, home: &Path) -> termlens::Result<Terminal> {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
+        .env("HALBARAD_HOME_DIR", home)
         .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir)
         .env("HALBARAD_DIAGNOSTICS", "0")
         .env("HALBARAD_TEST_IN_MEMORY", "1")
@@ -120,8 +122,9 @@ fn report_trace(groups: &BTreeMap<String, Vec<u64>>) {
 fn measures_trace_latency() -> termlens::Result<()> {
     let samples = sample_count();
     let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
     let log = dir.path().join("halbarad-diagnostics.log");
-    let mut terminal = trace_harness(dir.path())?;
+    let mut terminal = trace_harness(dir.path(), home.path())?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| composer_row(screen).is_some())?;
 
@@ -153,7 +156,8 @@ fn measures_trace_latency() -> termlens::Result<()> {
 #[serial]
 #[ignore = "manual interaction timing measurement"]
 fn measures_keypress_to_render_timing() -> termlens::Result<()> {
-    let mut terminal = harness()?;
+    let home = tempfile::tempdir().unwrap();
+    let mut terminal = harness(home.path())?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| composer_row(screen).is_some())?;
 
@@ -254,9 +258,11 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
         let diagnostics_dir =
             std::env::temp_dir().join(format!("halbarad-perf-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&diagnostics_dir).unwrap();
+        let home = tempfile::tempdir().unwrap();
         let mut builder = Terminal::builder()
             .size(80, 24)
             .env("TERM", "xterm-256color")
+            .env("HALBARAD_HOME_DIR", home.path())
             .env("HALBARAD_DIAGNOSTICS_DIR", &diagnostics_dir)
             .env("HALBARAD_DIAGNOSTICS", if enabled { "1" } else { "0" })
             .timeout(Duration::from_secs(10))
