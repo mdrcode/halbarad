@@ -8,8 +8,8 @@ use sea_orm_migration::MigratorTrait;
 #[cfg(any(test, feature = "test-support"))]
 use crate::input::StoredSubmittedLine;
 use crate::input::{
-    self, DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION, DEFAULT_MAX_LINE_BYTES, HistoryEntry,
-    InputFragment, InputLimits,
+    self, DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION, DEFAULT_MAX_LINE_BYTES, HistoryEntry, InputLimits,
+    SubmittedLineFragment,
 };
 use crate::model::context::UserContext;
 use crate::model::migration::Migrator;
@@ -116,12 +116,12 @@ impl UserState {
     ///
     /// Available only to tests via the `test-support` feature.
     #[cfg(any(test, feature = "test-support"))]
-    pub async fn submissions_with_expansions(
+    pub async fn stored_submitted_lines(
         &self,
         context: &UserContext,
         limit: usize,
-    ) -> Result<Vec<SubmissionWithExpansions>> {
-        input::submissions_with_expansions(&self.db, context, limit).await
+    ) -> Result<Vec<StoredSubmittedLine>> {
+        input::stored_submitted_lines(&self.db, context, limit).await
     }
 }
 
@@ -227,11 +227,7 @@ mod tests {
             ["look"]
         );
         assert_eq!(
-            store
-                .submissions_with_expansions(&context, 10)
-                .await
-                .unwrap()[0]
-                .fragments,
+            store.stored_submitted_lines(&context, 10).await.unwrap()[0].fragments,
             fragments
         );
     }

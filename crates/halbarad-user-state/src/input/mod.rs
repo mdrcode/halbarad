@@ -40,7 +40,7 @@ pub struct SubmittedLineFragment {
 /// One stored submitted line with its ordered fragments and expansions.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SubmissionWithExpansions {
+pub struct StoredSubmittedLine {
     pub id: i64,
     pub raw_input: String,
     pub recalled_history: bool,

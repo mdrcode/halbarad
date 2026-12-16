@@ -190,7 +190,10 @@ impl TerminalShell {
         self.state.finish_submit(input_submitted);
     }
 
-    pub fn record_submission(&self, record: SubmissionRecord) -> Result<(), Box<dyn Error>> {
+    pub fn record_submitted_line(
+        &self,
+        submitted_line: SubmittedLine,
+    ) -> Result<(), Box<dyn Error>> {
         if let Some(handle) = &self.user_state {
             let context = self
                 .context

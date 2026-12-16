@@ -101,7 +101,11 @@ pub(super) fn handle_submit(
         }
         for action in engine.apply(EngineEvent::Input(line)) {
             if let EngineAction::SubmitInput(text) = &action {
-                expansions.push(text.clone());
+                submitted_line.fragments[index]
+                    .expansions
+                    .push(SubmittedLineExpansion {
+                        expanded_input: text.clone(),
+                    });
             }
             if matches!(
                 apply_engine_action(ui, action, outbound)?,

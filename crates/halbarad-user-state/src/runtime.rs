@@ -38,7 +38,7 @@ impl std::error::Error for RecordError {}
 
 /// One completed submitted line queued for persistence.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SubmissionRecord {
+pub struct SubmittedLine {
     pub raw_input: String,
     pub recalled_history: bool,
     pub repeat_count: u32,
@@ -48,7 +48,7 @@ pub struct SubmissionRecord {
 enum UserStateCommand {
     Record {
         context: UserContext,
-        record: SubmissionRecord,
+        submitted_line: SubmittedLine,
     },
     LoadHistory {
         context: UserContext,
@@ -70,12 +70,12 @@ impl UserStateHandle {
     pub fn record_submitted_line(
         &self,
         context: UserContext,
-        record: SubmissionRecord,
+        submitted_line: SubmittedLine,
     ) -> Result<(), RecordError> {
-        match self
-            .sender
-            .try_send(UserStateCommand::Record { context, record })
-        {
+        match self.sender.try_send(UserStateCommand::Record {
+            context,
+            submitted_line,
+        }) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => {
                 set_warning(&self.warning, WRITE_WARNING);
@@ -313,8 +313,8 @@ mod tests {
         )
     }
 
-    fn record(raw_input: &str) -> SubmissionRecord {
-        SubmissionRecord {
+    fn record(raw_input: &str) -> SubmittedLine {
+        SubmittedLine {
             raw_input: raw_input.to_owned(),
             recalled_history: false,
             repeat_count: 1,
@@ -331,7 +331,7 @@ mod tests {
         handle
             .record_submitted_line(
                 context.clone(),
-                SubmissionRecord {
+                SubmittedLine {
                     raw_input: "look".to_owned(),
                     recalled_history: false,
                     repeat_count: 1,
@@ -406,7 +406,7 @@ mod tests {
         handle
             .record_submitted_line(
                 context.clone(),
-                SubmissionRecord {
+                SubmittedLine {
                     raw_input: "bad".to_owned(),
                     recalled_history: false,
                     repeat_count: 0,

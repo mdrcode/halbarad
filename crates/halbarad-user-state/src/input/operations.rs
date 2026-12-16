@@ -7,9 +7,9 @@ use sea_orm::{
 use crate::model::context::UserContext;
 use crate::model::input::{input_expansions, input_fragments, input_history};
 
-use super::{HistoryEntry, InputFragment, InputLimits};
+use super::{HistoryEntry, InputLimits, SubmittedLineFragment};
 #[cfg(any(test, feature = "test-support"))]
-use super::{InputExpansion, SubmissionWithExpansions};
+use super::{StoredSubmittedLine, SubmittedLineExpansion};
 
 pub(crate) async fn record_submitted_line(
     db: &DatabaseConnection,
@@ -142,7 +142,7 @@ pub(crate) async fn recent_raw_history(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) async fn submissions_with_expansions(
+pub(crate) async fn stored_submitted_lines(
     db: &DatabaseConnection,
     context: &UserContext,
     limit: usize,
@@ -326,10 +326,7 @@ mod tests {
         assert!(history[0].recalled_history);
         assert_eq!(history[0].repeat_count, 4);
 
-        let submissions = store
-            .submissions_with_expansions(&context, 10)
-            .await
-            .unwrap();
+        let submissions = store.stored_submitted_lines(&context, 10).await.unwrap();
         assert_eq!(submissions.len(), 1);
         assert_eq!(submissions[0].raw_input, "n;shoot;flee;load crossbow");
         assert!(submissions[0].recalled_history);
@@ -405,10 +402,7 @@ mod tests {
             .await
             .unwrap();
 
-        let submissions = store
-            .submissions_with_expansions(&context, 10)
-            .await
-            .unwrap();
+        let submissions = store.stored_submitted_lines(&context, 10).await.unwrap();
         assert_eq!(submissions.len(), 2);
         assert_eq!(submissions[0].raw_input, "two");
         assert_eq!(submissions[0].fragments[0].expansions.len(), 2);

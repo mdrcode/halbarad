@@ -1446,10 +1446,7 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
         assert!(hello_rows[0].recalled_history);
         assert!(!hello_rows[1].recalled_history);
 
-        let submissions = store
-            .submissions_with_expansions(&context, 10)
-            .await
-            .unwrap();
+        let submissions = store.stored_submitted_lines(&context, 10).await.unwrap();
         let hello_submissions = submissions
             .into_iter()
             .filter(|submission| submission.raw_input == "hello")
@@ -1737,10 +1734,7 @@ fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
             .await
             .unwrap();
         let context = UserContext::endpoint_only("in-memory");
-        let submissions = store
-            .submissions_with_expansions(&context, 20)
-            .await
-            .unwrap();
+        let submissions = store.stored_submitted_lines(&context, 20).await.unwrap();
         let find = |raw: &str| {
             submissions
                 .iter()
