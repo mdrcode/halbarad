@@ -11,13 +11,13 @@ use super::{HistoryEntry, InputFragment, InputLimits};
 #[cfg(any(test, feature = "test-support"))]
 use super::{InputExpansion, SubmissionWithExpansions};
 
-pub(crate) async fn record_submission(
+pub(crate) async fn record_submitted_line(
     db: &DatabaseConnection,
     context: &UserContext,
     raw_input: &str,
     recalled_history: bool,
     repeat_count: u32,
-    fragments: &[InputFragment],
+    fragments: &[SubmittedLineFragment],
     limits: InputLimits,
 ) -> Result<()> {
     let max_line_bytes = limits.max_line_bytes;
@@ -146,7 +146,7 @@ pub(crate) async fn submissions_with_expansions(
     db: &DatabaseConnection,
     context: &UserContext,
     limit: usize,
-) -> Result<Vec<SubmissionWithExpansions>> {
+) -> Result<Vec<StoredSubmittedLine>> {
     if limit == 0 {
         return Ok(Vec::new());
     }
@@ -174,20 +174,20 @@ pub(crate) async fn submissions_with_expansions(
                 .order_by_asc(input_expansions::Column::Ordinal)
                 .all(db)
                 .await?;
-            fragments.push(InputFragment {
+            fragments.push(SubmittedLineFragment {
                 fragment: fragment_row.fragment,
                 repeat_count: u32::try_from(fragment_row.repeat_count)
                     .context("stored fragment repeat_count is out of range")?,
                 expansions: expansion_rows
                     .into_iter()
-                    .map(|expansion| InputExpansion {
+                    .map(|expansion| SubmittedLineExpansion {
                         expanded_input: expansion.expanded_input,
                     })
                     .collect(),
             });
         }
 
-        submissions.push(SubmissionWithExpansions {
+        submissions.push(StoredSubmittedLine {
             id: row.id,
             raw_input: row.raw_input,
             recalled_history: row.recalled_history,
@@ -212,14 +212,14 @@ mod tests {
     use super::*;
     use crate::state::{UserState, UserStateConfig};
 
-    fn expansion(text: &str) -> InputExpansion {
-        InputExpansion {
+    fn expansion(text: &str) -> SubmittedLineExpansion {
+        SubmittedLineExpansion {
             expanded_input: text.to_owned(),
         }
     }
 
-    fn fragment(text: &str, repeat_count: u32, expansions: &[&str]) -> InputFragment {
-        InputFragment {
+    fn fragment(text: &str, repeat_count: u32, expansions: &[&str]) -> SubmittedLineFragment {
+        SubmittedLineFragment {
             fragment: text.to_owned(),
             repeat_count,
             expansions: expansions.iter().copied().map(expansion).collect(),
@@ -244,7 +244,7 @@ mod tests {
         let fighter = endpoint.clone().with_character("Grom");
 
         store
-            .record_submission(
+            .record_submitted_line(
                 &endpoint,
                 "look",
                 false,
@@ -254,7 +254,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .record_submission(
+            .record_submitted_line(
                 &caster,
                 "cast fireball",
                 false,
@@ -264,11 +264,11 @@ mod tests {
             .await
             .unwrap();
         store
-            .record_submission(&caster, "look", true, 1, &[fragment("look", 1, &["look"])])
+            .record_submitted_line(&caster, "look", true, 1, &[fragment("look", 1, &["look"])])
             .await
             .unwrap();
         store
-            .record_submission(
+            .record_submitted_line(
                 &fighter,
                 "stab orc",
                 false,
@@ -278,7 +278,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .record_submission(&caster, "   ", false, 1, &[])
+            .record_submitted_line(&caster, "   ", false, 1, &[])
             .await
             .unwrap();
 
@@ -316,7 +316,7 @@ mod tests {
         ];
 
         store
-            .record_submission(&context, "n;shoot;flee;load crossbow", true, 4, &fragments)
+            .record_submitted_line(&context, "n;shoot;flee;load crossbow", true, 4, &fragments)
             .await
             .unwrap();
 
@@ -343,7 +343,7 @@ mod tests {
         let context = UserContext::endpoint_only("mume.org:4242");
 
         store
-            .record_submission(
+            .record_submitted_line(
                 &context,
                 "look",
                 false,
@@ -353,11 +353,11 @@ mod tests {
             .await
             .unwrap();
         store
-            .record_submission(&context, "look", true, 1, &[fragment("look", 1, &["look"])])
+            .record_submitted_line(&context, "look", true, 1, &[fragment("look", 1, &["look"])])
             .await
             .unwrap();
         store
-            .record_submission(
+            .record_submitted_line(
                 &context,
                 "look",
                 false,
@@ -385,7 +385,7 @@ mod tests {
         let context = UserContext::endpoint_only("mume.org:4242");
 
         store
-            .record_submission(
+            .record_submitted_line(
                 &context,
                 "one",
                 false,
@@ -395,7 +395,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .record_submission(
+            .record_submitted_line(
                 &context,
                 "two",
                 false,
@@ -426,15 +426,15 @@ mod tests {
         let context = UserContext::endpoint_only("mume.org:4242");
 
         store
-            .record_submission(&context, "   ", false, 1, &[])
+            .record_submitted_line(&context, "   ", false, 1, &[])
             .await
             .unwrap();
         store
-            .record_submission(&context, "123456789", false, 1, &[])
+            .record_submitted_line(&context, "123456789", false, 1, &[])
             .await
             .unwrap();
         store
-            .record_submission(
+            .record_submitted_line(
                 &context,
                 "ok",
                 false,
@@ -445,13 +445,13 @@ mod tests {
             .unwrap();
         assert!(
             store
-                .record_submission(&context, "ok", false, 0, &[])
+                .record_submitted_line(&context, "ok", false, 0, &[])
                 .await
                 .is_err()
         );
         assert!(
             store
-                .record_submission(&context, "ok", false, 1, &[fragment("ok", 0, &[])],)
+                .record_submitted_line(&context, "ok", false, 1, &[fragment("ok", 0, &[])],)
                 .await
                 .is_err()
         );
@@ -464,7 +464,7 @@ mod tests {
         );
 
         store
-            .record_submission(&context, "ok", false, 1, &[fragment("ok", 1, &["ok"])])
+            .record_submitted_line(&context, "ok", false, 1, &[fragment("ok", 1, &["ok"])])
             .await
             .unwrap();
         assert_eq!(

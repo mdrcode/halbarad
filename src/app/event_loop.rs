@@ -12,7 +12,7 @@ use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
-use super::commands::handle_submit;
+use super::commands::{discard_unflushed_expansions, handle_submit};
 use super::connection::AppConnection;
 use super::engine::AppEngine;
 use super::latency::LatencyProbe;
@@ -129,7 +129,7 @@ pub(super) async fn run(
                 let input = ui.handle_input(event)?;
                 dirty = true;
                 let mut secret_input = false;
-                let mut pending_submission = None;
+                let mut pending_submitted_line = None;
                 match input {
                     ShellInput::Internal => {}
                     ShellInput::Interrupted => {
@@ -165,28 +165,30 @@ pub(super) async fn run(
                             secret_input = true;
                         }
                     }
-                    ShellInput::Line(submission) => {
+                    ShellInput::Line(input_line) => {
                         probe.begin_submit();
                         match handle_submit(
                             ui,
                             engine,
                             connection,
                             endpoint,
-                            submission,
+                            input_line,
                             &mut outbound,
                         )? {
-                            (Some(next_outcome), draft) => {
-                                if let Err(error) = ui.record_submission(draft.into_record(false)) {
-                                    tracing::warn!(%error, "submission record not queued");
+                            (Some(next_outcome), mut submitted_line) => {
+                                discard_unflushed_expansions(&mut submitted_line);
+                                // Minor interface smell: app hands finalized record back to shell; kept for history read/write parity, revisit with ownership.
+                                if let Err(error) = ui.record_submitted_line(submitted_line) {
+                                    tracing::warn!(%error, "submitted line not queued");
                                 }
                                 probe.cancel_submit();
                                 outcome = next_outcome;
                                 running = false;
                             }
-                            (None, draft) => {
+                            (None, submitted_line) => {
                                 let input_submitted = !outbound.inputs.is_empty();
                                 ui.finish_submit(input_submitted);
-                                pending_submission = Some(draft);
+                                pending_submitted_line = Some(submitted_line);
                             }
                         }
                     }
@@ -203,10 +205,10 @@ pub(super) async fn run(
                     probe.cancel_submit();
                 }
                 flush_gmcp(&mut outbound, connection).await?;
-                if let Some(draft) = pending_submission
-                    && let Err(error) = ui.record_submission(draft.into_record(true))
+                if let Some(submitted_line) = pending_submitted_line
+                    && let Err(error) = ui.record_submitted_line(submitted_line)
                 {
-                    tracing::warn!(%error, "submission record not queued");
+                    tracing::warn!(%error, "submitted line not queued");
                 }
             }
             Wake::Input(Some(Err(error))) => return Err(error.into()),

@@ -5,20 +5,20 @@ use crate::prompt_echo::PromptEchoPolicy;
 use super::prompt::LivePrompt;
 use super::state::ShellState;
 
-/// One trimmed shell fragment and its persistence multiplicity.
+/// One trimmed fragment of a parsed input line and its repeat multiplicity.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShellFragment {
+pub struct InputLineFragment {
     pub fragment: String,
     pub repeat_count: u32,
 }
 
-/// One parsed normal submission captured from the shell composer.
+/// One parsed non-empty input line captured from the shell composer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShellSubmission {
+pub struct InputLine {
     pub raw_input: String,
     pub recalled_history: bool,
     pub repeat_count: u32,
-    pub fragments: Vec<ShellFragment>,
+    pub fragments: Vec<InputLineFragment>,
 }
 
 /// Outcome of one terminal event handled by the shell.
@@ -27,8 +27,8 @@ pub enum ShellInput {
     Internal,
     /// Empty composer submit: send one bare outbound line without engine dispatch.
     Empty,
-    /// Completed non-empty composer submission.
-    Line(ShellSubmission),
+    /// Completed non-empty composer line.
+    Line(InputLine),
     /// Completed masked secret submission.
     Secret(String),
     /// Send raw character-at-a-time bytes unchanged.
@@ -82,12 +82,12 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
 
     let fragments = split_compound_input(&line, state.compound_delimiter())
         .into_iter()
-        .map(|fragment| ShellFragment {
+        .map(|fragment| InputLineFragment {
             fragment,
             repeat_count: 1,
         })
         .collect();
-    Ok(ShellInput::Line(ShellSubmission {
+    Ok(ShellInput::Line(InputLine {
         raw_input: line,
         recalled_history,
         repeat_count: 1,
@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(submission.repeat_count, 1);
         assert_eq!(
             submission.fragments,
-            [ShellFragment {
+            [InputLineFragment {
                 fragment: "look!".to_owned(),
                 repeat_count: 1,
             }]

@@ -347,23 +347,23 @@ automation sends, not direct expansions of the raw input.
 Recommended store API additions/replacements:
 
 ```rust
-pub struct InputExpansion {
+pub struct SubmittedLineExpansion {
     pub expanded_input: String,
 }
 
-pub struct InputFragment {
+pub struct SubmittedLineFragment {
     pub fragment: String,
     pub repeat_count: u32,
-    pub expansions: Vec<InputExpansion>,
+    pub expansions: Vec<SubmittedLineExpansion>,
 }
 
-pub async fn record_submission(
+pub async fn record_submitted_line(
     &self,
     context: &UserContext,
     raw_input: &str,
     recalled_history: bool,
     repeat_count: u32,
-    fragments: &[InputFragment],
+    fragments: &[SubmittedLineFragment],
 ) -> Result<()>;
 
 pub async fn recent_raw_history(
@@ -373,29 +373,29 @@ pub async fn recent_raw_history(
 ) -> Result<Vec<HistoryEntry>>;
 
 #[cfg(any(test, feature = "test-support"))]
-pub async fn submissions_with_expansions(
+pub async fn stored_submitted_lines(
     &self,
     context: &UserContext,
     limit: usize,
-) -> Result<Vec<SubmissionWithExpansions>>;
+) -> Result<Vec<StoredSubmittedLine>>;
 ```
 
-`submissions_with_expansions` is test-only support (enabled by the
+`stored_submitted_lines` is test-only support (enabled by the
 `test-support` feature for integration tests), not part of the production
 runtime path.
 
 Runtime wiring opens the migrating user-state store in one background service
 task that processes record and recall commands in order. `TerminalShell`
-returns a `Result` from `record_submission` when the submission cannot be
+returns a `Result` from `record_submitted_line` when the submission cannot be
 queued (missing context, full queue, or closed service); the app logs the
 error without interrupting the session. The shell drains the service warning
 slot before rendering any warning notice.
 
 Integration points:
 
-- `ShellInput::Line` carries `ShellSubmission` with the original raw line,
-  `recalled_history` flag, whole-submission `repeat_count`, and post-split
-  `ShellFragment`s with per-fragment `repeat_count`.
+- `ShellInput::Line` carries `InputLine` with the original raw line,
+  `recalled_history` flag, whole-line `repeat_count`, and post-split
+  `InputLineFragment`s with per-fragment `repeat_count`.
 - `recalled_history` is captured at submit time from shell history-recall state:
   true once the composer is populated from history recall, including if the
   recalled line is edited before submission; false for input composed without

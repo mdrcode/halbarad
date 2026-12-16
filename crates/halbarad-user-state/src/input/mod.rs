@@ -1,8 +1,8 @@
 mod operations;
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use operations::submissions_with_expansions;
-pub(crate) use operations::{recent_raw_history, record_submission};
+pub(crate) use operations::stored_submitted_lines;
+pub(crate) use operations::{recent_raw_history, record_submitted_line};
 
 pub(crate) const DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION: usize = 128;
 pub(crate) const DEFAULT_MAX_LINE_BYTES: usize = 64 * 1024;
@@ -25,19 +25,19 @@ pub struct HistoryEntry {
 
 /// One effective outbound line attributed to a fragment.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InputExpansion {
+pub struct SubmittedLineExpansion {
     pub expanded_input: String,
 }
 
-/// One fragment of a user submission and its attributable expansions.
+/// One fragment of a submitted line and its attributable expansions.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InputFragment {
+pub struct SubmittedLineFragment {
     pub fragment: String,
     pub repeat_count: u32,
-    pub expansions: Vec<InputExpansion>,
+    pub expansions: Vec<SubmittedLineExpansion>,
 }
 
-/// One stored submission with its ordered fragments and expansions.
+/// One stored submitted line with its ordered fragments and expansions.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubmissionWithExpansions {
@@ -46,5 +46,5 @@ pub struct SubmissionWithExpansions {
     pub recalled_history: bool,
     pub repeat_count: u32,
     pub recorded_at: i64,
-    pub fragments: Vec<InputFragment>,
+    pub fragments: Vec<SubmittedLineFragment>,
 }

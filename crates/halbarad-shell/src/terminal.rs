@@ -8,7 +8,7 @@ use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::StreamExt;
 use halbarad_connection::TerminalSize;
 use halbarad_renderer::TerminalGuard;
-use halbarad_user_state::{ContextAware, SubmissionRecord, UserContext, UserStateHandle};
+use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
 
 use super::actions::ShellAction;
 
@@ -196,7 +196,7 @@ impl TerminalShell {
                 .context
                 .as_ref()
                 .ok_or_else(|| io::Error::other("shell context is not initialized"))?;
-            handle.record_submission(context.clone(), record)?;
+            handle.record_submitted_line(context.clone(), submitted_line)?;
         }
         Ok(())
     }

@@ -1484,11 +1484,11 @@ fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()>
             .unwrap();
         let endpoint_context = UserContext::endpoint_only(&endpoint);
         store
-            .record_submission(&endpoint_context, "endpoint-only-entry", false, 1, &[])
+            .record_submitted_line(&endpoint_context, "endpoint-only-entry", false, 1, &[])
             .await
             .unwrap();
         store
-            .record_submission(
+            .record_submitted_line(
                 &endpoint_context.with_character("Helfric"),
                 "helfric-entry",
                 false,
@@ -1554,11 +1554,11 @@ fn context_switch_history_load_is_async_and_preserves_local_input() -> termlens:
             .unwrap();
         let endpoint_context = UserContext::endpoint_only(&endpoint);
         store
-            .record_submission(&endpoint_context, "endpoint-only-entry", false, 1, &[])
+            .record_submitted_line(&endpoint_context, "endpoint-only-entry", false, 1, &[])
             .await
             .unwrap();
         store
-            .record_submission(
+            .record_submitted_line(
                 &endpoint_context.with_character("Helfric"),
                 "helfric-entry",
                 false,

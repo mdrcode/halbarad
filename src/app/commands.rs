@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use halbarad_command::{Command, CommandOwner};
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
-use halbarad_shell::{Notice, PromptEchoPolicy, ShellSubmission, TerminalShell};
-use halbarad_user_state::{InputExpansion, InputFragment, SubmissionRecord};
+use halbarad_shell::{InputLine, Notice, PromptEchoPolicy, TerminalShell};
+use halbarad_user_state::{SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment};
 
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::connection::AppConnection;
@@ -12,75 +12,26 @@ use super::engine::AppEngine;
 use super::notice::{apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FragmentDraft {
-    fragment: String,
-    repeat_count: u32,
-    expansions: Vec<String>,
+fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
+    SubmittedLine {
+        raw_input: input_line.raw_input,
+        recalled_history: input_line.recalled_history,
+        repeat_count: input_line.repeat_count,
+        fragments: input_line
+            .fragments
+            .into_iter()
+            .map(|fragment| SubmittedLineFragment {
+                fragment: fragment.fragment,
+                repeat_count: fragment.repeat_count,
+                expansions: Vec::new(),
+            })
+            .collect(),
+    }
 }
 
-/// In-memory submission captured while the app dispatches and flushes it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SubmissionDraft {
-    raw_input: String,
-    recalled_history: bool,
-    repeat_count: u32,
-    fragments: Vec<FragmentDraft>,
-}
-
-impl SubmissionDraft {
-    fn from_shell(submission: ShellSubmission) -> Self {
-        Self {
-            raw_input: submission.raw_input,
-            recalled_history: submission.recalled_history,
-            repeat_count: submission.repeat_count,
-            fragments: submission
-                .fragments
-                .into_iter()
-                .map(|fragment| FragmentDraft {
-                    fragment: fragment.fragment,
-                    repeat_count: fragment.repeat_count,
-                    expansions: Vec::new(),
-                })
-                .collect(),
-        }
-    }
-
-    fn fragment_count(&self) -> usize {
-        self.fragments.len()
-    }
-
-    fn fragment_text(&self, index: usize) -> &str {
-        &self.fragments[index].fragment
-    }
-
-    fn set_expansions(&mut self, index: usize, expansions: Vec<String>) {
-        self.fragments[index].expansions = expansions;
-    }
-
-    pub(super) fn into_record(self, include_expansions: bool) -> SubmissionRecord {
-        SubmissionRecord {
-            raw_input: self.raw_input,
-            recalled_history: self.recalled_history,
-            repeat_count: self.repeat_count,
-            fragments: self
-                .fragments
-                .into_iter()
-                .map(|fragment| InputFragment {
-                    fragment: fragment.fragment,
-                    repeat_count: fragment.repeat_count,
-                    expansions: if include_expansions {
-                        fragment
-                            .expansions
-                            .into_iter()
-                            .map(|expanded_input| InputExpansion { expanded_input })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    },
-                })
-                .collect(),
-        }
+pub(super) fn discard_unflushed_expansions(submitted_line: &mut SubmittedLine) {
+    for fragment in &mut submitted_line.fragments {
+        fragment.expansions.clear();
     }
 }
 
@@ -89,12 +40,12 @@ pub(super) fn handle_submit(
     engine: &mut AppEngine,
     connection: &AppConnection,
     endpoint: &str,
-    submission: ShellSubmission,
+    input_line: InputLine,
     outbound: &mut Outbound,
-) -> Result<(Option<ShellOutcome>, SubmissionDraft), Box<dyn Error>> {
-    let mut draft = SubmissionDraft::from_shell(submission);
-    for index in 0..draft.fragment_count() {
-        let line = draft.fragment_text(index).to_owned();
+) -> Result<(Option<ShellOutcome>, SubmittedLine), Box<dyn Error>> {
+    let mut submitted_line = submitted_line_from_input_line(input_line);
+    for index in 0..submitted_line.fragments.len() {
+        let line = submitted_line.fragments[index].fragment.clone();
         if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
             match command {
                 Command::Config => {
@@ -104,7 +55,7 @@ pub(super) fn handle_submit(
                         } else {
                             Some(PathBuf::from(args))
                         })),
-                        draft,
+                        submitted_line,
                     ));
                 }
                 Command::Connect => {
@@ -123,11 +74,11 @@ pub(super) fn handle_submit(
                         apply_notice(ui, Notice::info(format!("already connected to {args}")))?;
                         continue;
                     }
-                    return Ok((Some(ShellOutcome::Connect(args.to_owned())), draft));
+                    return Ok((Some(ShellOutcome::Connect(args.to_owned())), submitted_line));
                 }
                 Command::Disconnect => {
                     if args.is_empty() {
-                        return Ok((Some(ShellOutcome::Disconnect), draft));
+                        return Ok((Some(ShellOutcome::Disconnect), submitted_line));
                     }
                     apply_notice(ui, usage_notice(Command::Disconnect))?;
                     continue;
@@ -148,7 +99,6 @@ pub(super) fn handle_submit(
                 | Command::Scripts => unreachable!("parse_for filters app commands"),
             }
         }
-        let mut expansions = Vec::new();
         for action in engine.apply(EngineEvent::Input(line)) {
             if let EngineAction::SubmitInput(text) = &action {
                 expansions.push(text.clone());
@@ -157,45 +107,65 @@ pub(super) fn handle_submit(
                 apply_engine_action(ui, action, outbound)?,
                 ActionOutcome::Quit
             ) {
-                draft.set_expansions(index, expansions);
-                return Ok((Some(ShellOutcome::Quit), draft));
+                return Ok((Some(ShellOutcome::Quit), submitted_line));
             }
         }
-        draft.set_expansions(index, expansions);
     }
-    Ok((None, draft))
+    Ok((None, submitted_line))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halbarad_shell::ShellFragment;
 
     #[test]
-    fn draft_keeps_expansions_only_when_flushed() {
-        let submission = ShellSubmission {
-            raw_input: "shoot".to_owned(),
+    fn unflushed_submitted_line_keeps_fragments_and_discards_expansions() {
+        let mut submitted_line = SubmittedLine {
+            raw_input: "n;shoot".to_owned(),
             recalled_history: true,
-            repeat_count: 1,
-            fragments: vec![ShellFragment {
-                fragment: "shoot".to_owned(),
-                repeat_count: 1,
-            }],
+            repeat_count: 2,
+            fragments: vec![
+                SubmittedLineFragment {
+                    fragment: "n".to_owned(),
+                    repeat_count: 1,
+                    expansions: vec![SubmittedLineExpansion {
+                        expanded_input: "n".to_owned(),
+                    }],
+                },
+                SubmittedLineFragment {
+                    fragment: "shoot".to_owned(),
+                    repeat_count: 2,
+                    expansions: vec![
+                        SubmittedLineExpansion {
+                            expanded_input: "shoot bear".to_owned(),
+                        },
+                        SubmittedLineExpansion {
+                            expanded_input: "look".to_owned(),
+                        },
+                    ],
+                },
+            ],
         };
-        let mut draft = SubmissionDraft::from_shell(submission);
-        draft.set_expansions(0, vec!["shoot bear".to_owned(), "look".to_owned()]);
 
-        let flushed = draft.clone().into_record(true);
-        assert_eq!(flushed.fragments[0].expansions.len(), 2);
+        discard_unflushed_expansions(&mut submitted_line);
+
+        assert_eq!(submitted_line.raw_input, "n;shoot");
+        assert!(submitted_line.recalled_history);
+        assert_eq!(submitted_line.repeat_count, 2);
         assert_eq!(
-            flushed.fragments[0].expansions[0].expanded_input,
-            "shoot bear"
+            submitted_line
+                .fragments
+                .iter()
+                .map(|fragment| (fragment.fragment.as_str(), fragment.repeat_count))
+                .collect::<Vec<_>>(),
+            [("n", 1), ("shoot", 2)]
         );
-        assert!(flushed.recalled_history);
-
-        let short_circuited = draft.into_record(false);
-        assert!(short_circuited.fragments[0].expansions.is_empty());
-        assert_eq!(short_circuited.fragments[0].fragment, "shoot");
+        assert!(
+            submitted_line
+                .fragments
+                .iter()
+                .all(|fragment| fragment.expansions.is_empty())
+        );
     }
 
     #[test]

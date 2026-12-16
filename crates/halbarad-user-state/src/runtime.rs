@@ -6,7 +6,7 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::{InputFragment, UserContext, UserState, UserStateConfig};
+use crate::{SubmittedLineFragment, UserContext, UserState, UserStateConfig};
 
 const HISTORY_RECALL_LIMIT: usize = 5_000;
 const COMMAND_QUEUE_CAPACITY: usize = 64;
@@ -36,13 +36,13 @@ impl fmt::Display for RecordError {
 
 impl std::error::Error for RecordError {}
 
-/// One completed input submission queued for persistence.
+/// One completed submitted line queued for persistence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubmissionRecord {
     pub raw_input: String,
     pub recalled_history: bool,
     pub repeat_count: u32,
-    pub fragments: Vec<InputFragment>,
+    pub fragments: Vec<SubmittedLineFragment>,
 }
 
 enum UserStateCommand {
@@ -67,7 +67,7 @@ pub struct UserStateHandle {
 }
 
 impl UserStateHandle {
-    pub fn record_submission(
+    pub fn record_submitted_line(
         &self,
         context: UserContext,
         record: SubmissionRecord,
@@ -254,14 +254,17 @@ async fn service_loop(
     let mut consecutive_failures = 0usize;
     while let Some(command) = receiver.recv().await {
         match command {
-            UserStateCommand::Record { context, record } => {
+            UserStateCommand::Record {
+                context,
+                submitted_line,
+            } => {
                 let result = store
-                    .record_submission(
+                    .record_submitted_line(
                         &context,
-                        &record.raw_input,
-                        record.recalled_history,
-                        record.repeat_count,
-                        &record.fragments,
+                        &submitted_line.raw_input,
+                        submitted_line.recalled_history,
+                        submitted_line.repeat_count,
+                        &submitted_line.fragments,
                     )
                     .await;
                 match result {
@@ -300,7 +303,7 @@ async fn service_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputExpansion, UserContext};
+    use crate::{SubmittedLineExpansion, UserContext};
 
     async fn in_memory_store() -> Arc<UserState> {
         Arc::new(
@@ -326,16 +329,16 @@ mod tests {
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
         handle
-            .record_submission(
+            .record_submitted_line(
                 context.clone(),
                 SubmissionRecord {
                     raw_input: "look".to_owned(),
                     recalled_history: false,
                     repeat_count: 1,
-                    fragments: vec![InputFragment {
+                    fragments: vec![SubmittedLineFragment {
                         fragment: "look".to_owned(),
                         repeat_count: 1,
-                        expansions: vec![InputExpansion {
+                        expansions: vec![SubmittedLineExpansion {
                             expanded_input: "look".to_owned(),
                         }],
                     }],
@@ -357,11 +360,11 @@ mod tests {
         let context = UserContext::endpoint_only("mume.org:4242");
         assert!(
             handle
-                .record_submission(context.clone(), record("first"))
+                .record_submitted_line(context.clone(), record("first"))
                 .is_ok()
         );
         assert_eq!(
-            handle.record_submission(context.clone(), record("second")),
+            handle.record_submitted_line(context.clone(), record("second")),
             Err(RecordError::QueueFull)
         );
 
@@ -401,7 +404,7 @@ mod tests {
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
         handle
-            .record_submission(
+            .record_submitted_line(
                 context.clone(),
                 SubmissionRecord {
                     raw_input: "bad".to_owned(),
@@ -412,7 +415,7 @@ mod tests {
             )
             .unwrap();
         handle
-            .record_submission(context.clone(), record("good"))
+            .record_submitted_line(context.clone(), record("good"))
             .unwrap();
         let warning = tokio::time::timeout(Duration::from_secs(1), async {
             loop {
@@ -439,7 +442,7 @@ mod tests {
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
         handle
-            .record_submission(context.clone(), record("look"))
+            .record_submitted_line(context.clone(), record("look"))
             .unwrap();
 
         assert_eq!(handle.recent_raw_history(&context).await.unwrap(), ["look"]);
@@ -482,7 +485,7 @@ mod tests {
         assert!(handle.recent_raw_history(&context).await.is_err());
         assert_eq!(handle.take_warning().as_deref(), Some(STARTUP_WARNING));
         assert_eq!(
-            handle.record_submission(context, record("look")),
+            handle.record_submitted_line(context, record("look")),
             Err(RecordError::ServiceClosed)
         );
         service.shutdown().await;
@@ -495,12 +498,12 @@ mod tests {
         let caster = endpoint.clone().with_character("Helfric");
         for raw in ["first", "second"] {
             store
-                .record_submission(&caster, raw, false, 1, &[])
+                .record_submitted_line(&caster, raw, false, 1, &[])
                 .await
                 .unwrap();
         }
         store
-            .record_submission(&endpoint, "endpoint-only", false, 1, &[])
+            .record_submitted_line(&endpoint, "endpoint-only", false, 1, &[])
             .await
             .unwrap();
 

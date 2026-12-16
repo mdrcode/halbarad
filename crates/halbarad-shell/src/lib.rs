@@ -18,5 +18,6 @@ pub use config::{InputRow, NotificationConfig, NotificationWhen, ShellBindings, 
 pub use keymap::Keymap;
 pub use notice::{Notice, NoticeLevel};
 pub use prompt_echo::PromptEchoPolicy;
-pub use submit::{ShellFragment, ShellInput, ShellSubmission};
+pub use submit::{InputLine, InputLineFragment, ShellInput};
+
 pub use terminal::TerminalShell;

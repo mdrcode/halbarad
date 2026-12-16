@@ -6,7 +6,7 @@ use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 
 #[cfg(any(test, feature = "test-support"))]
-use crate::input::SubmissionWithExpansions;
+use crate::input::StoredSubmittedLine;
 use crate::input::{
     self, DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION, DEFAULT_MAX_LINE_BYTES, HistoryEntry,
     InputFragment, InputLimits,
@@ -78,20 +78,20 @@ impl UserState {
         Ok(Self { db, config })
     }
 
-    /// Record one raw user submission with its fragments and flushed expansions.
-    pub async fn record_submission(
+    /// Record one raw input line with its fragments and flushed expansions.
+    pub async fn record_submitted_line(
         &self,
         context: &UserContext,
         raw_input: &str,
         recalled_history: bool,
         repeat_count: u32,
-        fragments: &[InputFragment],
+        fragments: &[SubmittedLineFragment],
     ) -> Result<()> {
         let limits = InputLimits {
             max_expansions_per_submission: self.config.max_expansions_per_submission,
             max_line_bytes: self.config.max_line_bytes,
         };
-        input::record_submission(
+        input::record_submitted_line(
             &self.db,
             context,
             raw_input,
@@ -177,17 +177,17 @@ async fn configure_db(db: &DatabaseConnection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::InputExpansion;
+    use crate::input::SubmittedLineExpansion;
     use crate::model::context::UserContext;
 
-    fn expansion(text: &str) -> InputExpansion {
-        InputExpansion {
+    fn expansion(text: &str) -> SubmittedLineExpansion {
+        SubmittedLineExpansion {
             expanded_input: text.to_owned(),
         }
     }
 
-    fn fragment(text: &str, repeat_count: u32, expansions: &[&str]) -> InputFragment {
-        InputFragment {
+    fn fragment(text: &str, repeat_count: u32, expansions: &[&str]) -> SubmittedLineFragment {
+        SubmittedLineFragment {
             fragment: text.to_owned(),
             repeat_count,
             expansions: expansions.iter().copied().map(expansion).collect(),
@@ -216,7 +216,7 @@ mod tests {
         {
             let store = UserState::open(config.clone()).await.unwrap();
             store
-                .record_submission(&context, "look", true, 1, &fragments)
+                .record_submitted_line(&context, "look", true, 1, &fragments)
                 .await
                 .unwrap();
         }
