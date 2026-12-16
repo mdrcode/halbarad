@@ -2,13 +2,13 @@ use std::convert::Infallible;
 use std::io;
 use std::sync::Arc;
 
-use halbarad::in_memory::InMemoryConnection;
+use crate::in_memory::InMemoryConnection;
 use halbarad_connection::{
     ConnectionEvent, MudConnection, ProtocolEmitter, TelnetConnection, TerminalSize,
 };
 use halbarad_shell::Notice;
 
-pub(super) enum AppConnection {
+pub(crate) enum AppConnection {
     InMemory(InMemoryConnection),
     Telnet(Box<TelnetConnection>),
     Disconnected,

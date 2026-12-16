@@ -1,22 +1,31 @@
 use std::error::Error;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use halbarad::config::ConfigDocument;
+use crate::config::ConfigDocument;
 use halbarad_command::Command;
 use halbarad_connection::{MudConnection, ProtocolEmitter};
-use halbarad_engine::{MudEngine, SessionEngine};
-use halbarad_shell::{Notice, TerminalShell};
+use halbarad_engine::{MudEngine, TelnetEngine};
+use halbarad_shell::{Notice, ShellConfig, TerminalShell};
 use halbarad_user_state::{ContextAware, ContextTracker, UserStateService};
 
 use super::connection::{AppConnection, normalize_endpoint, switch_transport};
-use super::engine::{AppEngine, scripted};
 use super::event_loop;
 use super::help;
 use super::notice::{apply_notice, usage_text};
 use super::outcome::ShellOutcome;
-use super::run::SupervisorConfig;
 use super::scripts::load_config_scripts;
+use super::{AppEngine, scripted};
+
+#[derive(Default)]
+pub(crate) struct SupervisorConfig {
+    pub(crate) shell: ShellConfig,
+    pub(crate) scripts: Vec<PathBuf>,
+    pub(crate) script_root: Option<PathBuf>,
+    pub(crate) gmcp_packages: Option<Vec<String>>,
+    pub(crate) config_path: Option<PathBuf>,
+}
 
 struct Supervisor {
     config: SupervisorConfig,
@@ -53,7 +62,7 @@ impl Supervisor {
             };
         }
 
-        match scripted(SessionEngine::new()) {
+        match scripted(TelnetEngine::new()) {
             Ok(mut new_engine) => {
                 new_engine.set_script_root(self.config.script_root.clone());
                 match switch_transport(
@@ -188,7 +197,7 @@ impl Supervisor {
     }
 }
 
-pub(super) async fn run_supervisor(
+pub(crate) async fn run_supervisor(
     endpoint: Option<String>,
     mut engine: AppEngine,
     mut connection: AppConnection,

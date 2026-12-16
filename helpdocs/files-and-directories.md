@@ -139,11 +139,11 @@ HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 
 ## Inspecting diagnostics sessions
 
-If you need to inspect the replay journal, use the session commands:
+If you need to inspect the replay journal, use the diagnostics commands:
 
 ```sh
-halbarad session list
-halbarad session replay --latest
+halbarad diagnostics list
+halbarad diagnostics replay --latest
 ```
 
-If you have moved the diagnostics directory, `--db` or `HALBARAD_DIAGNOSTICS_DIR` points the session commands at the database.
+If you have moved the diagnostics directory, `--db` or `HALBARAD_DIAGNOSTICS_DIR` points the diagnostics commands at the database.

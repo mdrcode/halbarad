@@ -8,9 +8,9 @@ use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
 };
 
+use super::AppEngine;
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::connection::AppConnection;
-use super::engine::AppEngine;
 use super::notice::{apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 

@@ -76,7 +76,7 @@ post-v1 workstream.
 ```mermaid
 flowchart LR
   Wire[Telnet / connection] -->|all decoded server events| Host[ScriptHost: Luau]
-  Host -->|same event| Engine[SessionEngine]
+  Host -->|same event| Engine[TelnetEngine]
   Engine -->|engine actions| Host
   Host -->|filtered / augmented EngineActions| App[App translation]
   App --> Shell[Shell / renderer]
@@ -158,7 +158,7 @@ after the event; `ShellAction` carries presentation effects only.
 
 ## Lifetimes and ownership
 
-- One `ScriptedEngine` per MUD instance; it owns one `SessionEngine` and one
+- One `ScriptedEngine` per MUD instance; it owns one `TelnetEngine` and one
   `ScriptHost`.
 - A reconnect is the same `ScriptedEngine`, engine, and script host.
 - A new MUD gets a new `ScriptedEngine` and script host.

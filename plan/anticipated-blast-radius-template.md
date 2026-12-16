@@ -123,10 +123,10 @@ wire replay, no schema changes.
 |---|---|---:|
 | `crates/halbarad-diagnostics/src/read.rs` | Read-only session store and queries | +180 |
 | `crates/halbarad-diagnostics/src/lib.rs` | Export read API | +6 |
-| `src/replay.rs` | CLI, transcript projection, event formatting | +300 |
-| `src/main.rs` | `halbarad session` subcommand dispatch | +12 / −2 |
+| `src/diagnostics.rs` | CLI, transcript projection, event formatting | +300 |
+| `src/main.rs` | `halbarad diagnostics` subcommand dispatch | +12 / −2 |
 | `Cargo.toml` | Root `serde_json` dependency | +1 |
-| `tests/replay.rs` | CLI and transcript coverage | +180 |
+| `tests/diagnostics.rs` | CLI and transcript coverage | +180 |
 | `plan/diagnostics.md` | Replay semantics and examples | +40 |
 | `plan/backlog.md` | Status updates | +2 / −2 |
 
@@ -177,7 +177,7 @@ SQLite (mode=ro)
   → stdout
 ```
 
-`main.rs` dispatches `halbarad session ...` before treating the first argument
+`main.rs` dispatches `halbarad diagnostics ...` before treating the first argument
 as an endpoint.
 
 ### Deferred

@@ -1,115 +1,16 @@
-use std::io::{self, Write};
+use std::io::Write;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use halbarad_connection::telnet::{CharacterEncoding, TelnetOption, prompt::ServerOutputBuffer};
 use halbarad_connection::{ConnectionEvent, ServerLine, ServerPrompt};
-use halbarad_diagnostics::{ReplaySession, SessionStore, SessionSummary};
-use halbarad_engine::{EchoMode, EngineEvent, MudEngine, SessionEngine};
+use halbarad_diagnostics::ReplaySession;
+use halbarad_engine::{EchoMode, EngineEvent, MudEngine, TelnetEngine};
 use serde_json::{Map, Value, json};
 
-pub async fn run(args: &[String]) -> Result<()> {
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        print_help();
-        return Ok(());
-    }
-    let cli = SessionCli::parse(args)?;
-    let store = match &cli.db {
-        Some(db) => SessionStore::open_read_only(db).await?,
-        None => SessionStore::open_default().await?,
-    };
-    let mut out = io::stdout().lock();
-
-    match cli.command {
-        SessionCommand::List(args) => {
-            let sessions = store.list_sessions(args.limit).await?;
-            if args.json {
-                print_session_list_json(&mut out, &sessions)?;
-            } else {
-                print_session_list(&mut out, &sessions)?;
-            }
-        }
-        SessionCommand::Replay(args) => {
-            let session = load_selected(&store, args.latest, args.session.as_deref()).await?;
-            match args.format {
-                Format::Transcript => render_transcript(&mut out, &session, &args).await?,
-                Format::Events => print_events(&mut out, &session, &args)?,
-                Format::Json => print_json(&mut out, &session, &args)?,
-            }
-        }
-        SessionCommand::Simulate(args) => {
-            let session = load_selected(&store, args.latest, args.session.as_deref()).await?;
-            render_engine(&mut out, &session, args.format)?;
-        }
-    }
-    Ok(())
-}
-
-async fn load_selected(
-    store: &SessionStore,
-    latest: bool,
-    session: Option<&str>,
-) -> Result<ReplaySession> {
-    if latest {
-        let sessions = store.list_sessions(1).await?;
-        let latest = sessions
-            .first()
-            .context("no sessions in diagnostics database")?;
-        return store
-            .load_session(&latest.uuid)
-            .await?
-            .context("latest session disappeared");
-    }
-    let uuid = session.context("missing session UUID")?;
-    store
-        .load_session(uuid)
-        .await?
-        .with_context(|| format!("session not found: {uuid}"))
-}
-
-fn print_session_list_json(out: &mut impl Write, sessions: &[SessionSummary]) -> Result<()> {
-    let values: Vec<Value> = sessions
-        .iter()
-        .map(|session| {
-            json!({
-                "uuid": session.uuid,
-                "endpoint": session.endpoint,
-                "started_at": session.started_at,
-                "ended_at": session.ended_at,
-                "end_reason": session.end_reason,
-                "event_count": session.event_count,
-            })
-        })
-        .collect();
-    writeln!(out, "{}", Value::Array(values))?;
-    Ok(())
-}
-
-fn print_session_list(out: &mut impl Write, sessions: &[SessionSummary]) -> Result<()> {
-    if sessions.is_empty() {
-        writeln!(out, "no sessions")?;
-        return Ok(());
-    }
-    writeln!(
-        out,
-        "{:<38}  {:<24}  {:<27}  {:>8}  END",
-        "SESSION", "ENDPOINT", "STARTED (UTC)", "EVENTS"
-    )?;
-    for session in sessions {
-        writeln!(
-            out,
-            "{:<38}  {:<24}  {:<27}  {:>8}  {}",
-            session.uuid,
-            session.endpoint,
-            format_epoch(session.started_at),
-            session.event_count,
-            session.end_reason.as_deref().unwrap_or("-"),
-        )?;
-    }
-    Ok(())
-}
-
-async fn render_transcript(
+use super::cli::{ReplayArgs, SimulateFormat};
+use super::format::{format_epoch, hex, seconds};
+pub(super) async fn render_transcript(
     out: &mut impl Write,
     session: &ReplaySession,
     args: &ReplayArgs,
@@ -317,14 +218,14 @@ impl Default for ReplaySource {
     }
 }
 
-fn render_engine(
+pub(super) fn render_engine(
     out: &mut impl Write,
     session: &ReplaySession,
     format: SimulateFormat,
 ) -> Result<()> {
     print_header(out, session)?;
     let mut source = ReplaySource::new();
-    let mut engine = SessionEngine::new();
+    let mut engine = TelnetEngine::new();
     for event in &session.events {
         if event.origin == "client" {
             continue;
@@ -384,7 +285,7 @@ fn render_engine(
     Ok(())
 }
 
-fn engine_state(engine: &SessionEngine) -> String {
+fn engine_state(engine: &TelnetEngine) -> String {
     format!(
         "ready={} echo={} gmcp={:?} msdp={} mssp={}",
         engine.is_ready(),
@@ -410,7 +311,7 @@ fn echo_state(echo: Option<EchoMode>) -> &'static str {
     }
 }
 
-fn engine_state_json(engine: &SessionEngine) -> Value {
+fn engine_state_json(engine: &TelnetEngine) -> Value {
     json!({
         "ready": engine.is_ready(),
         "echo": echo_state(engine.echo()),
@@ -420,7 +321,11 @@ fn engine_state_json(engine: &SessionEngine) -> Value {
     })
 }
 
-fn print_events(out: &mut impl Write, session: &ReplaySession, args: &ReplayArgs) -> Result<()> {
+pub(super) fn print_events(
+    out: &mut impl Write,
+    session: &ReplaySession,
+    args: &ReplayArgs,
+) -> Result<()> {
     print_header(out, session)?;
     for event in &session.events {
         if !args.client && event.origin == "client" {
@@ -451,7 +356,11 @@ fn print_events(out: &mut impl Write, session: &ReplaySession, args: &ReplayArgs
     Ok(())
 }
 
-fn print_json(out: &mut impl Write, session: &ReplaySession, args: &ReplayArgs) -> Result<()> {
+pub(super) fn print_json(
+    out: &mut impl Write,
+    session: &ReplaySession,
+    args: &ReplayArgs,
+) -> Result<()> {
     for event in &session.events {
         if !args.client && event.origin == "client" {
             continue;
@@ -524,38 +433,6 @@ fn relative_seconds(session: &ReplaySession, recorded_at: i64) -> f64 {
     seconds(recorded_at - session.session.started_at)
 }
 
-fn seconds(micros: i64) -> f64 {
-    micros as f64 / 1_000_000.0
-}
-
-fn format_epoch(micros: i64) -> String {
-    let seconds = micros.div_euclid(1_000_000);
-    let millis = micros.rem_euclid(1_000_000) / 1_000;
-    let days = seconds.div_euclid(86_400);
-    let day_seconds = seconds.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    let hour = day_seconds / 3_600;
-    let minute = (day_seconds % 3_600) / 60;
-    let second = day_seconds % 60;
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{millis:03} UTC")
-}
-
-/// Convert days since the Unix epoch to a civil UTC date.
-fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let day_of_era = z - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
-    let year = year + i64::from(month <= 2);
-    (year, month as u32, day as u32)
-}
-
 async fn wait_for_event(args: &ReplayArgs, previous: Option<i64>, recorded_at: i64) {
     if !args.timing {
         return;
@@ -568,264 +445,9 @@ async fn wait_for_event(args: &ReplayArgs, previous: Option<i64>, recorded_at: i
     tokio::time::sleep(Duration::from_micros(delay)).await;
 }
 
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        output.push(DIGITS[(byte >> 4) as usize] as char);
-        output.push(DIGITS[(byte & 0x0f) as usize] as char);
-    }
-    output
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Format {
-    Transcript,
-    Events,
-    Json,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SimulateFormat {
-    State,
-    Actions,
-    Json,
-}
-
-struct SessionCli {
-    db: Option<String>,
-    command: SessionCommand,
-}
-
-enum SessionCommand {
-    List(ListArgs),
-    Replay(ReplayArgs),
-    Simulate(SimulateArgs),
-}
-
-struct ListArgs {
-    limit: usize,
-    json: bool,
-}
-
-struct ReplayArgs {
-    latest: bool,
-    format: Format,
-    client: bool,
-    ansi: bool,
-    payload: bool,
-    timing: bool,
-    speed: f64,
-    session: Option<String>,
-}
-
-struct SimulateArgs {
-    latest: bool,
-    format: SimulateFormat,
-    session: Option<String>,
-}
-
-impl SessionCli {
-    fn parse(args: &[String]) -> Result<Self> {
-        let mut db = None;
-        let mut rest = Vec::new();
-        let mut index = 0;
-        while index < args.len() {
-            if args[index] == "--db" {
-                index += 1;
-                db = Some(
-                    args.get(index)
-                        .context("--db requires a path or sqlite URL")?
-                        .clone(),
-                );
-            } else {
-                rest.push(args[index].clone());
-            }
-            index += 1;
-        }
-        let command_name = rest.first().context("missing session command")?;
-        let command_args = &rest[1..];
-        let command = match command_name.as_str() {
-            "list" => SessionCommand::List(ListArgs::parse(command_args)?),
-            "replay" => SessionCommand::Replay(ReplayArgs::parse(command_args)?),
-            "simulate" => SessionCommand::Simulate(SimulateArgs::parse(command_args)?),
-            other => bail!("unknown session command: {other}"),
-        };
-        Ok(Self { db, command })
-    }
-}
-
-impl ListArgs {
-    fn parse(args: &[String]) -> Result<Self> {
-        let mut parsed = Self {
-            limit: 20,
-            json: false,
-        };
-        let mut index = 0;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--limit" => {
-                    index += 1;
-                    parsed.limit = args
-                        .get(index)
-                        .context("--limit requires a positive number")?
-                        .parse()
-                        .context("--limit requires a positive number")?;
-                    if parsed.limit == 0 {
-                        bail!("--limit requires a positive number");
-                    }
-                }
-                "--json" => parsed.json = true,
-                value => bail!("unknown list option: {value}"),
-            }
-            index += 1;
-        }
-        Ok(parsed)
-    }
-}
-
-impl ReplayArgs {
-    fn parse(args: &[String]) -> Result<Self> {
-        let mut parsed = Self {
-            latest: false,
-            format: Format::Transcript,
-            client: false,
-            ansi: false,
-            payload: false,
-            timing: false,
-            speed: 1.0,
-            session: None,
-        };
-        let mut index = 0;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--latest" => parsed.latest = true,
-                "--format" => {
-                    index += 1;
-                    parsed.format = match args.get(index).map(String::as_str) {
-                        Some("transcript") => Format::Transcript,
-                        Some("events") => Format::Events,
-                        Some("json") => Format::Json,
-                        Some(other) => bail!("unknown replay format: {other}"),
-                        None => bail!("--format requires transcript, events, or json"),
-                    };
-                }
-                "--client" => parsed.client = true,
-                "--ansi" => parsed.ansi = true,
-                "--payload" => parsed.payload = true,
-                "--timing" => parsed.timing = true,
-                "--speed" => {
-                    index += 1;
-                    parsed.speed = args
-                        .get(index)
-                        .context("--speed requires a positive number")?
-                        .parse()
-                        .context("--speed requires a positive number")?;
-                    if parsed.speed <= 0.0 {
-                        bail!("--speed requires a positive number");
-                    }
-                }
-                value if value.starts_with('-') => bail!("unknown replay option: {value}"),
-                value => {
-                    if parsed.session.is_some() {
-                        bail!("multiple session UUIDs provided");
-                    }
-                    parsed.session = Some(value.to_owned());
-                }
-            }
-            index += 1;
-        }
-        validate_selection(parsed.latest, parsed.session.as_deref())?;
-        if parsed.ansi && parsed.format != Format::Transcript {
-            bail!("--ansi requires --format transcript");
-        }
-        if parsed.payload && parsed.format == Format::Transcript {
-            bail!("--payload requires --format events or json");
-        }
-        Ok(parsed)
-    }
-}
-
-impl SimulateArgs {
-    fn parse(args: &[String]) -> Result<Self> {
-        let mut parsed = Self {
-            latest: false,
-            format: SimulateFormat::State,
-            session: None,
-        };
-        let mut index = 0;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--latest" => parsed.latest = true,
-                "--format" => {
-                    index += 1;
-                    parsed.format = match args.get(index).map(String::as_str) {
-                        Some("state") => SimulateFormat::State,
-                        Some("actions") => SimulateFormat::Actions,
-                        Some("json") => SimulateFormat::Json,
-                        Some(other) => bail!("unknown simulate format: {other}"),
-                        None => bail!("--format requires state, actions, or json"),
-                    };
-                }
-                value if value.starts_with('-') => bail!("unknown simulate option: {value}"),
-                value => {
-                    if parsed.session.is_some() {
-                        bail!("multiple session UUIDs provided");
-                    }
-                    parsed.session = Some(value.to_owned());
-                }
-            }
-            index += 1;
-        }
-        validate_selection(parsed.latest, parsed.session.as_deref())?;
-        Ok(parsed)
-    }
-}
-
-fn validate_selection(latest: bool, session: Option<&str>) -> Result<()> {
-    if latest && session.is_some() {
-        bail!("--latest cannot be combined with a session UUID");
-    }
-    if !latest && session.is_none() {
-        bail!("specify a session UUID or --latest");
-    }
-    Ok(())
-}
-
-fn print_help() {
-    println!(
-        "Usage: halbarad session [--db <path|url>] <COMMAND> [OPTIONS]
-
-Commands:
-  list       List stored sessions
-  replay     Replay logical protocol events; no engine
-  simulate   Run the current engine over recorded server events
-
-Global options:
-  --db <path|url>       Diagnostics database override
-  -h, --help            Show this help
-
-Replay options:
-  --latest              Replay the newest session
-  --format <format>     transcript (default), events, or json
-  --client              Include client-origin events
-  --ansi                Emit raw server application bytes (transcript only)
-  --payload             Include payload hex (events/json only)
-  --timing              Respect recorded event timing
-  --speed <factor>      Playback speed multiplier with --timing
-
-Simulate options:
-  --latest              Simulate the newest session
-  --format <format>     state (default), actions, or json
-
-List options:
-  --limit <n>           Number of sessions, default 20
-  --json                Emit JSON"
-    );
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::cli::Format;
     use super::*;
     use halbarad_diagnostics::{protocol_logical, sessions};
 
@@ -912,16 +534,6 @@ mod tests {
         assert!(output.contains("ready=true"));
         assert!(output.contains("echo=none"));
     }
-
-    #[test]
-    fn formats_utc_timestamps() {
-        assert_eq!(format_epoch(0), "1970-01-01 00:00:00.000 UTC");
-        assert_eq!(
-            format_epoch(1_704_067_200_123_456),
-            "2024-01-01 00:00:00.123 UTC"
-        );
-    }
-
     #[test]
     fn formats_echo_modes() {
         assert_eq!(echo_state(None), "none");
@@ -983,54 +595,5 @@ mod tests {
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(r#""preview":"red\n""#));
         assert!(!output.contains("payload_hex"));
-    }
-
-    #[test]
-    fn parses_latest_and_format() {
-        let parsed = ReplayArgs::parse(&[
-            "--latest".to_owned(),
-            "--format".to_owned(),
-            "json".to_owned(),
-        ])
-        .unwrap();
-        assert!(parsed.latest);
-        assert_eq!(parsed.format, Format::Json);
-    }
-
-    #[test]
-    fn parses_session_commands() {
-        let cli = SessionCli::parse(&[
-            "--db".to_owned(),
-            "db.sqlite".to_owned(),
-            "list".to_owned(),
-            "--limit".to_owned(),
-            "5".to_owned(),
-            "--json".to_owned(),
-        ])
-        .unwrap();
-        assert_eq!(cli.db.as_deref(), Some("db.sqlite"));
-        assert!(matches!(
-            cli.command,
-            SessionCommand::List(ListArgs {
-                limit: 5,
-                json: true
-            })
-        ));
-
-        let cli = SessionCli::parse(&[
-            "simulate".to_owned(),
-            "--latest".to_owned(),
-            "--format".to_owned(),
-            "actions".to_owned(),
-        ])
-        .unwrap();
-        assert!(matches!(
-            cli.command,
-            SessionCommand::Simulate(SimulateArgs {
-                latest: true,
-                format: SimulateFormat::Actions,
-                ..
-            })
-        ));
     }
 }

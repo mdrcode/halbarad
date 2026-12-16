@@ -204,7 +204,7 @@ ready, so `/load` during a session still registers modules.
 Keeping the engine does not mean keeping transport state. On a same-endpoint
 reconnect, reset connection-scoped state while preserving scripts and callbacks:
 
-- `SessionEngine`: readiness, ECHO/SGA, secret/character mode, GMCP lifecycle,
+- `TelnetEngine`: readiness, ECHO/SGA, secret/character mode, GMCP lifecycle,
   keepalive deadline, package, MSDP/MSSP, and last option.
 - `ScriptHost`: GMCP data/raw and `gmcp_ready = false`; preserve loaded scripts,
   triggers, aliases, timers, and GMCP callbacks.

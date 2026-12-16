@@ -84,22 +84,22 @@ connection.set_protocol_emitter(Some(Arc::new(
 - Database failure logs and disables journaling, not the MUD session.
 - `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
 
-## Session CLI
+## Diagnostics CLI
 
-`halbarad session` reads the existing SQLite file with `mode=ro`. It does not
+`halbarad diagnostics` reads the existing SQLite file with `mode=ro`. It does not
 start the writer, apply migrations, prune sessions, or mutate the database.
 
 ```sh
-halbarad session list
-halbarad session list --limit 50 --json
-halbarad session replay --latest
-halbarad session replay <session-uuid> --format transcript
-halbarad session replay --latest --format events --client
-halbarad session replay --latest --format json
-halbarad session simulate --latest --format state
-halbarad session simulate --latest --format actions
-halbarad session simulate --latest --format json
-halbarad session replay --latest --ansi
+halbarad diagnostics list
+halbarad diagnostics list --limit 50 --json
+halbarad diagnostics replay --latest
+halbarad diagnostics replay <session-uuid> --format transcript
+halbarad diagnostics replay --latest --format events --client
+halbarad diagnostics replay --latest --format json
+halbarad diagnostics simulate --latest --format state
+halbarad diagnostics simulate --latest --format actions
+halbarad diagnostics simulate --latest --format json
+halbarad diagnostics replay --latest --ansi
 ```
 
 - `list` shows recent sessions; `--json` emits a JSON array.
@@ -107,7 +107,7 @@ halbarad session replay --latest --ansi
   - `transcript` reconstructs lines and prompts with `ServerOutputBuffer`.
   - `events` emits one human-readable line per logical event.
   - `json` emits JSONL, one object per event.
-- `simulate` runs the current `SessionEngine` over recorded server events.
+- `simulate` runs the current `TelnetEngine` over recorded server events.
   - `state` prints a state snapshot per event and a final state.
   - `actions` prints `EngineAction`s per event.
   - `json` emits JSONL with actions and structured state.
@@ -124,7 +124,7 @@ The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
 from `halbarad-diagnostics`. `ReplaySource` projects stored events into
 `ConnectionEvent`s for headless engine simulation.
 
-See [Session CLI](../runbook/session-cli.md) for command examples and format
+See [Diagnostics CLI](../runbook/diagnostics-cli.md) for command examples and format
 details.
 
 ## Schema

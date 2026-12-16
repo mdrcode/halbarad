@@ -10,10 +10,10 @@ use halbarad_user_state::ContextTracker;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
+use super::AppEngine;
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::commands::{discard_unflushed_expansions, handle_submit};
 use super::connection::AppConnection;
-use super::engine::AppEngine;
 use super::latency::LatencyProbe;
 use super::outcome::ShellOutcome;
 

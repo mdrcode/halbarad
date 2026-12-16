@@ -180,7 +180,7 @@ The two are related, not identical.
   outer shell lifecycle, `event_loop.rs` inner input/tick/connection loop,
   `actions.rs` translation, and `connection.rs` transport switching. The app
   event loop drives `EngineEvent::Tick` and shell-variable polling.
-- `halbarad-engine` owns `SessionEngine`, readiness, ECHO/SGA, password/secret
+- `halbarad-engine` owns `TelnetEngine`, readiness, ECHO/SGA, password/secret
   policy, GMCP framing/Core lifecycle/MSDP/MSSP state, and local command policy.
   Shared command metadata lives in `halbarad-command` (for example `/gmcp`,
   `/password`, `/quit`); gameplay semantics live in Lua scripts (B-073).

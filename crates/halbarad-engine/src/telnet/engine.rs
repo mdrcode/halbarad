@@ -1,17 +1,13 @@
-mod gmcp_session;
-mod prompt_policy;
-
 use halbarad_command::{Command, CommandOwner};
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::telnet::extensions::{msdp, mssp};
 use halbarad_connection::{ConnectionEvent, StatusEvent};
 
+use super::gmcp_session::GmcpSession;
+use super::prompt_policy::{EchoMode, PromptPolicy};
 use crate::MudEngine;
 use crate::actions::EngineAction;
 use crate::events::EngineEvent;
-use gmcp_session::GmcpSession;
-pub use prompt_policy::EchoMode;
-use prompt_policy::PromptPolicy;
 
 /// Stateful Telnet session engine.
 ///
@@ -21,13 +17,13 @@ use prompt_policy::PromptPolicy;
 /// lifecycle in `gmcp_session`, and local commands use the shared command
 /// registry. Game semantics belong in Lua scripts.
 #[derive(Debug, Default)]
-pub struct SessionEngine {
+pub struct TelnetEngine {
     policy: PromptPolicy,
     gmcp: GmcpSession,
     last_option: Option<TelnetOption>,
 }
 
-impl SessionEngine {
+impl TelnetEngine {
     pub fn new() -> Self {
         Self::default()
     }
@@ -64,12 +60,12 @@ impl SessionEngine {
     }
 }
 
-impl MudEngine for SessionEngine {
+impl MudEngine for TelnetEngine {
     type Event = EngineEvent;
     type Action = EngineAction;
 
     fn reset_connection(&mut self) {
-        SessionEngine::reset_connection(self);
+        TelnetEngine::reset_connection(self);
     }
 
     fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
@@ -88,7 +84,7 @@ impl MudEngine for SessionEngine {
     }
 }
 
-impl SessionEngine {
+impl TelnetEngine {
     fn apply_connection(&mut self, event: ConnectionEvent) -> Vec<EngineAction> {
         match event {
             ConnectionEvent::Line(line) => {
@@ -190,7 +186,7 @@ impl SessionEngine {
 
 #[cfg(test)]
 mod tests {
-    use super::gmcp_session::KEEPALIVE_INTERVAL_MS;
+    use super::super::gmcp_session::KEEPALIVE_INTERVAL_MS;
     use super::*;
     use halbarad_connection::ServerPrompt;
     use halbarad_connection::telnet::CharacterEncoding;
@@ -204,7 +200,7 @@ mod tests {
 
     #[test]
     fn password_prompt_is_idempotent_until_a_normal_prompt() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
             [
@@ -231,7 +227,7 @@ mod tests {
 
     #[test]
     fn secret_submission_leaves_secret_mode() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Password:")));
         assert_eq!(
             engine.apply(EngineEvent::SecretInput),
@@ -248,7 +244,7 @@ mod tests {
 
     #[test]
     fn secret_prompt_wins_over_echo_character_mode() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
             [
@@ -268,7 +264,7 @@ mod tests {
             ]
         );
 
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         engine.apply_connection(ConnectionEvent::Echo {
             enabled: true,
             sga: true,
@@ -285,7 +281,7 @@ mod tests {
 
     #[test]
     fn tracks_ready_and_prompts() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert!(!engine.is_ready());
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Ready),
@@ -305,7 +301,7 @@ mod tests {
 
     #[test]
     fn reset_connection_clears_transport_state() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         engine.apply_connection(ConnectionEvent::Ready);
         engine.apply_connection(ConnectionEvent::Echo {
             enabled: true,
@@ -333,7 +329,7 @@ mod tests {
 
     #[test]
     fn maps_chunks_to_stream_actions() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Chunk("partial".to_owned())),
             [EngineAction::StreamChunk("partial".to_owned())]
@@ -342,7 +338,7 @@ mod tests {
 
     #[test]
     fn commands_with_extra_arguments_fall_through_to_submission() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply(EngineEvent::Input("/password extra".to_owned())),
             [
@@ -354,7 +350,7 @@ mod tests {
 
     #[test]
     fn tracks_echo_and_sga() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Echo {
                 enabled: true,
@@ -399,7 +395,7 @@ mod tests {
 
     #[test]
     fn raw_gmcp_updates_package_without_typed_actions() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
             option: TelnetOption::Gmcp,
             payload: br#"Room.Info {"num":123,"name":"On a hill"}"#.to_vec(),
@@ -411,7 +407,7 @@ mod tests {
 
     #[test]
     fn gmcp_char_name_maps_to_character_identity_action() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
             option: TelnetOption::Gmcp,
             payload: br#"Char.Name {"name":"Helfric"}"#.to_vec(),
@@ -425,7 +421,7 @@ mod tests {
 
     #[test]
     fn gmcp_char_name_clear_and_malformed_payloads() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
             option: TelnetOption::Gmcp,
             payload: br#"Char.Name {"name":""}"#.to_vec(),
@@ -441,7 +437,7 @@ mod tests {
 
     #[test]
     fn toggles_gmcp_module_support() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         let actions = engine.apply(EngineEvent::Input("/gmcp Room.Chars off".to_owned()));
         assert!(actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Remove [\"Room.Chars\"]".to_owned()
@@ -471,7 +467,7 @@ mod tests {
 
     #[test]
     fn displays_core_goodbye_reason() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Subnegotiation {
                 option: TelnetOption::Gmcp,
@@ -487,7 +483,7 @@ mod tests {
 
     #[test]
     fn schedules_gmcp_keepalive_after_ready() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady)),
             [EngineAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
@@ -510,7 +506,7 @@ mod tests {
 
     #[test]
     fn gmcp_disable_resets_lifecycle() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
         engine.apply_connection(ConnectionEvent::Subnegotiation {
             option: TelnetOption::Gmcp,
@@ -533,7 +529,7 @@ mod tests {
 
     #[test]
     fn reports_negotiated_charset() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Charset(CharacterEncoding::Latin1)),
             [EngineAction::Status(StatusEvent::Charset(
@@ -544,7 +540,7 @@ mod tests {
 
     #[test]
     fn reports_unknown_subnegotiation_as_display_text() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Subnegotiation {
                 option: TelnetOption::Other(99),
@@ -559,7 +555,7 @@ mod tests {
 
     #[test]
     fn forwards_transport_status() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Status(
                 "MCCP2 compression enabled".to_owned()
@@ -572,7 +568,7 @@ mod tests {
 
     #[test]
     fn routes_input_commands_and_submissions() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply(EngineEvent::Input("/password".to_owned())),
             [
@@ -600,7 +596,7 @@ mod tests {
 
     #[test]
     fn decodes_mssp_and_msdp_into_state() {
-        let mut engine = SessionEngine::new();
+        let mut engine = TelnetEngine::new();
         let mssp_payload = [
             mssp::VAR,
             b'N',

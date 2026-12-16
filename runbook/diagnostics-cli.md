@@ -1,11 +1,11 @@
-# Session CLI
+# Diagnostics CLI
 
-`halbarad session` inspects stored diagnostics sessions without connecting to a
+`halbarad diagnostics` inspects stored diagnostics sessions without connecting to a
 MUD. It opens the SQLite database read-only: no migrations, writer, retention, or
 pruning run.
 
 ```sh
-halbarad session [--db <path|url>] <command> [options]
+halbarad diagnostics [--db <path|url>] <command> [options]
 ```
 
 Database resolution:
@@ -19,9 +19,9 @@ The command works with a database created by a normal `halbarad` run.
 ## List sessions
 
 ```sh
-halbarad session list
-halbarad session list --limit 50
-halbarad session list --json
+halbarad diagnostics list
+halbarad diagnostics list --limit 50
+halbarad diagnostics list --json
 ```
 
 The table shows session UUID, endpoint, UTC start time, event count, and end
@@ -33,11 +33,11 @@ reason. `--json` emits a JSON array with `uuid`, `endpoint`, `started_at`,
 `replay` reads stored protocol events. It does **not** run the engine.
 
 ```sh
-halbarad session replay --latest
-halbarad session replay <session-uuid>
-halbarad session replay --latest --format transcript
-halbarad session replay --latest --format events
-halbarad session replay --latest --format json
+halbarad diagnostics replay --latest
+halbarad diagnostics replay <session-uuid>
+halbarad diagnostics replay --latest --format transcript
+halbarad diagnostics replay --latest --format events
+halbarad diagnostics replay --latest --format json
 ```
 
 Selection:
@@ -67,10 +67,10 @@ Options:
 Examples:
 
 ```sh
-halbarad session replay --latest --format events --client
-halbarad session replay --latest --format json --payload
-halbarad session replay --latest --ansi
-halbarad session replay --latest --timing --speed 2
+halbarad diagnostics replay --latest --format events --client
+halbarad diagnostics replay --latest --format json --payload
+halbarad diagnostics replay --latest --ansi
+halbarad diagnostics replay --latest --timing --speed 2
 ```
 
 The transcript is reconstructed from recorded application bytes, not from a
@@ -78,16 +78,16 @@ stored screen. It does not reproduce the original terminal state.
 
 ## Simulate engine state
 
-`simulate` runs the **current** `SessionEngine` over recorded server events. It
+`simulate` runs the **current** `TelnetEngine` over recorded server events. It
 does not simulate user input, local commands, aliases, macros, triggers, ticks,
 or secret input.
 
 ```sh
-halbarad session simulate --latest
-halbarad session simulate <session-uuid>
-halbarad session simulate --latest --format state
-halbarad session simulate --latest --format actions
-halbarad session simulate --latest --format json
+halbarad diagnostics simulate --latest
+halbarad diagnostics simulate <session-uuid>
+halbarad diagnostics simulate --latest --format state
+halbarad diagnostics simulate --latest --format actions
+halbarad diagnostics simulate --latest --format json
 ```
 
 Formats:
@@ -117,44 +117,44 @@ engine, config, local commands, or scripts differ.
 Find a session:
 
 ```sh
-halbarad session list --limit 20
+halbarad diagnostics list --limit 20
 ```
 
 Inspect the newest session as text:
 
 ```sh
-halbarad session replay --latest
+halbarad diagnostics replay --latest
 ```
 
 Inspect exact event order:
 
 ```sh
-halbarad session replay --latest --format events
+halbarad diagnostics replay --latest --format events
 ```
 
 Pipe machine-readable events:
 
 ```sh
-halbarad session replay --latest --format json | jq .
+halbarad diagnostics replay --latest --format json | jq .
 ```
 
 Check current engine state transitions:
 
 ```sh
-halbarad session simulate --latest --format state
+halbarad diagnostics simulate --latest --format state
 ```
 
 Inspect engine actions:
 
 ```sh
-halbarad session simulate --latest --format actions
+halbarad diagnostics simulate --latest --format actions
 ```
 
 Use an alternate database:
 
 ```sh
-halbarad session --db /tmp/halbarad-diagnostics.db list
-halbarad session replay --db /tmp/halbarad-diagnostics.db --latest
+halbarad diagnostics --db /tmp/halbarad-diagnostics.db list
+halbarad diagnostics replay --db /tmp/halbarad-diagnostics.db --latest
 ```
 
 ## Related

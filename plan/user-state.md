@@ -96,7 +96,7 @@ Input history has three distinct levels:
 
 Aliases are script callbacks, not textual macros:
 
-- Direct input that reaches `SessionEngine::apply_input` produces one
+- Direct input that reaches `TelnetEngine::apply_input` produces one
   `EngineAction::SubmitInput` equal to the fragment.
 - A script alias can emit zero, one, or multiple `SendInput` actions, mapped to
   `EngineAction::SubmitInput`, and can perform local-only state changes.

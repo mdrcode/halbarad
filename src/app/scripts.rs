@@ -4,8 +4,8 @@ use halbarad_connection::MudConnection;
 use halbarad_engine::EngineAction;
 use halbarad_shell::Notice;
 
+use super::AppEngine;
 use super::connection::AppConnection;
-use super::engine::AppEngine;
 use super::notice::usage_notice;
 
 pub(super) async fn load_config_scripts(
@@ -56,10 +56,10 @@ pub(super) async fn load_config_scripts(
 
 #[cfg(test)]
 mod tests {
-    use super::super::engine::scripted;
+    use super::super::scripted;
     use super::*;
-    use halbarad::in_memory::InMemoryConnection;
-    use halbarad_engine::SessionEngine;
+    use crate::in_memory::InMemoryConnection;
+    use halbarad_engine::TelnetEngine;
 
     #[tokio::test]
     async fn config_script_send_is_notice_only() {
@@ -67,7 +67,7 @@ mod tests {
         let path = dir.path().join("send.luau");
         std::fs::write(&path, r#"send("look")"#).unwrap();
 
-        let mut engine = scripted(SessionEngine::new()).unwrap();
+        let mut engine = scripted(TelnetEngine::new()).unwrap();
         let mut connection = AppConnection::InMemory(InMemoryConnection::new());
         let mut notices = Vec::new();
 
