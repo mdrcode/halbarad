@@ -813,6 +813,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "halbarad-telnet",
+ "serde_json",
  "tokio",
  "tracing",
  "zeroize",
@@ -843,6 +844,7 @@ version = "0.1.0"
 dependencies = [
  "halbarad-command",
  "halbarad-connection",
+ "serde_json",
  "tracing",
 ]
 

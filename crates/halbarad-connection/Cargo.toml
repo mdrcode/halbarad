@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 bytes = "1"
 halbarad-telnet = { path = "../halbarad-telnet" }
+serde_json.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
 tracing.workspace = true
 zeroize.workspace = true

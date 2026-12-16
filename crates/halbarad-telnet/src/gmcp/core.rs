@@ -1,5 +1,7 @@
 //! GMCP Core package messages.
 
+use serde_json::Value;
+
 pub const HELLO: &str = "Core.Hello";
 pub const GOODBYE: &str = "Core.Goodbye";
 pub const KEEPALIVE: &str = "Core.KeepAlive";
@@ -12,12 +14,12 @@ pub fn handshake(version: &str, registry: &super::Registry) -> [String; 2] {
     [hello(version), registry.supports_set()]
 }
 
-pub fn goodbye_reason(json: &str) -> Option<String> {
-    if json.trim().is_empty() {
+pub fn goodbye_reason(raw: &str, json: Option<&Value>) -> Option<String> {
+    if raw.trim().is_empty() {
         return None;
     }
-    match super::parse_json(GOODBYE, json)? {
-        serde_json::Value::String(reason) => Some(reason),
+    match json? {
+        Value::String(reason) => Some(reason.clone()),
         _ => {
             tracing::warn!(
                 package = GOODBYE,
@@ -111,8 +113,10 @@ mod tests {
 
     #[test]
     fn decodes_goodbye_reason() {
+        let raw = "\"Goodbye, adventurer\"";
+        let json = super::super::parse_json(GOODBYE, raw);
         assert_eq!(
-            goodbye_reason("\"Goodbye, adventurer\""),
+            goodbye_reason(raw, json.as_ref()),
             Some("Goodbye, adventurer".to_owned())
         );
     }

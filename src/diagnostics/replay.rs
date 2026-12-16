@@ -196,10 +196,14 @@ impl ReplaySource {
                 let option = meta_i64(meta.as_ref(), "option_byte")
                     .map(|byte| TelnetOption::from_byte(byte as u8))
                     .unwrap_or(TelnetOption::Other(0));
-                vec![ConnectionEvent::Subnegotiation {
-                    option,
-                    payload: event.payload.clone().unwrap_or_default(),
-                }]
+                let payload = event.payload.clone().unwrap_or_default();
+                if option == TelnetOption::Gmcp
+                    && let Some(gmcp) = ConnectionEvent::gmcp(&payload)
+                {
+                    vec![gmcp]
+                } else {
+                    vec![ConnectionEvent::Subnegotiation { option, payload }]
+                }
             }
             "error" => vec![ConnectionEvent::Status(
                 meta_str(meta.as_ref(), "message")

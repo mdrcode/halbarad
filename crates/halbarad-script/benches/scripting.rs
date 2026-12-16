@@ -8,7 +8,6 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use halbarad_connection::ConnectionEvent;
-use halbarad_connection::telnet::TelnetOption;
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 use halbarad_script::ScriptedMudEngine;
 use tempfile::TempDir;
@@ -52,12 +51,9 @@ fn apply_line(engine: &mut ScriptedMudEngine<NullEngine>, line: &str) {
 }
 
 fn apply_gmcp(engine: &mut ScriptedMudEngine<NullEngine>, module: &str, payload: &str) {
-    black_box(
-        engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-            option: TelnetOption::Gmcp,
-            payload: format!("{module} {payload}").into_bytes(),
-        })),
-    );
+    let message = format!("{module} {payload}");
+    let event = ConnectionEvent::gmcp(message.as_bytes()).expect("valid GMCP payload");
+    black_box(engine.apply(EngineEvent::Connection(event)));
 }
 
 fn report(name: &str, ops: usize, samples: &[Duration]) {

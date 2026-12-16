@@ -1,4 +1,5 @@
 use halbarad_telnet::{CharacterEncoding, TelnetOption};
+use serde_json::Value;
 
 /// A live server prompt tagged with its transport generation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +32,12 @@ pub enum ConnectionEvent {
     Ready,
     /// Telnet ECHO/SGA state changed.
     Echo { enabled: bool, sga: bool },
+    /// Decoded GMCP package message.
+    Gmcp {
+        package: String,
+        raw: String,
+        json: Option<Value>,
+    },
     /// GMCP negotiation completed and the handshake was sent.
     GmcpReady,
     /// The peer disabled GMCP.
@@ -44,4 +51,23 @@ pub enum ConnectionEvent {
         option: TelnetOption,
         payload: Vec<u8>,
     },
+}
+
+impl ConnectionEvent {
+    /// Decode a GMCP subnegotiation payload into a connection event.
+    ///
+    /// Returns `None` for invalid UTF-8 or an invalid GMCP envelope; the
+    /// caller should preserve the original subnegotiation in that case.
+    pub fn gmcp(payload: &[u8]) -> Option<Self> {
+        let message = halbarad_telnet::gmcp::parse(payload)?;
+        let raw = message.json.to_owned();
+        let json = (!raw.is_empty())
+            .then(|| halbarad_telnet::gmcp::parse_json(message.package, &raw))
+            .flatten();
+        Some(Self::Gmcp {
+            package: message.package.to_owned(),
+            raw,
+            json,
+        })
+    }
 }

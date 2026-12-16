@@ -19,7 +19,11 @@ pub(crate) enum ScriptEvent {
     Line(String),
     Prompt(String),
     Tick(u64),
-    Gmcp { module: String, payload: String },
+    Gmcp {
+        module: String,
+        payload: String,
+        json: Option<serde_json::Value>,
+    },
     GmcpReady,
     GmcpDisabled,
 }

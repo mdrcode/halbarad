@@ -380,7 +380,11 @@ impl ScriptHost {
         match event {
             ScriptEvent::Line(text) => return self.on_line(text, false).0,
             ScriptEvent::Prompt(text) => return self.on_line(text, true).0,
-            ScriptEvent::Gmcp { module, payload } => self.on_gmcp(module, payload),
+            ScriptEvent::Gmcp {
+                module,
+                payload,
+                json,
+            } => self.on_gmcp(module, payload, json.as_ref()),
             ScriptEvent::GmcpReady => {
                 self.clear_gmcp();
                 self.state.borrow_mut().gmcp_ready = true;
@@ -427,12 +431,12 @@ impl ScriptHost {
         Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
 
-    fn on_gmcp(&mut self, module: &str, payload: &str) {
+    fn on_gmcp(&mut self, module: &str, payload: &str, json: Option<&JsonValue>) {
         if is_reserved_gmcp_module(module) {
             tracing::warn!(module = %module, "ignoring reserved GMCP module name");
             return;
         }
-        let value = self.decode_gmcp(module, payload);
+        let value = self.decode_gmcp(module, payload, json);
         self.state
             .borrow_mut()
             .gmcp_raw
@@ -452,7 +456,7 @@ impl ScriptHost {
         let _ = self.run_triggers(module, false);
     }
 
-    fn decode_gmcp(&self, module: &str, payload: &str) -> Option<Value> {
+    fn decode_gmcp(&self, module: &str, payload: &str, json: Option<&JsonValue>) -> Option<Value> {
         if payload.is_empty() {
             return None;
         }
@@ -465,8 +469,8 @@ impl ScriptHost {
             );
             return None;
         }
-        let parsed: JsonValue = gmcp_protocol::parse_json(module, payload)?;
-        match json_to_lua(&self.lua, &parsed, 0) {
+        let parsed = json?;
+        match json_to_lua(&self.lua, parsed, 0) {
             Ok(value) => Some(value),
             Err(error) => {
                 tracing::warn!(module = %module, %error, "gmcp json conversion failed");
@@ -1214,9 +1218,13 @@ mod tests {
     }
 
     fn gmcp(module: &str, payload: &str) -> ScriptEvent {
+        let json = (!payload.is_empty())
+            .then(|| gmcp_protocol::parse_json(module, payload))
+            .flatten();
         ScriptEvent::Gmcp {
             module: module.to_owned(),
             payload: payload.to_owned(),
+            json,
         }
     }
 

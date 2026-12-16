@@ -81,18 +81,11 @@ impl<E> ScriptedMudEngine<E> {
                 ConnectionEvent::ServerPrompt(prompt) => {
                     Some(ScriptEvent::Prompt(prompt.text.clone()))
                 }
-                ConnectionEvent::Subnegotiation { option, payload }
-                    if *option == halbarad_connection::telnet::TelnetOption::Gmcp =>
-                {
-                    let text = String::from_utf8_lossy(payload);
-                    let (module, payload) = text
-                        .split_once(' ')
-                        .map_or((text.as_ref(), ""), |(module, payload)| (module, payload));
-                    Some(ScriptEvent::Gmcp {
-                        module: module.to_owned(),
-                        payload: payload.to_owned(),
-                    })
-                }
+                ConnectionEvent::Gmcp { package, raw, json } => Some(ScriptEvent::Gmcp {
+                    module: package.clone(),
+                    payload: raw.clone(),
+                    json: json.clone(),
+                }),
                 ConnectionEvent::GmcpReady => Some(ScriptEvent::GmcpReady),
                 ConnectionEvent::GmcpDisabled => Some(ScriptEvent::GmcpDisabled),
                 _ => None,
@@ -352,10 +345,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
         engine.apply(gmcp(
             "Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}",
@@ -419,10 +409,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
         engine.apply(gmcp(
             "Group.Set [{\"id\":1,\"type\":\"you\"},{\"id\":2,\"name\":\"pack horse\",\"label\":\"p\",\"type\":\"npc\"}]",
@@ -446,10 +433,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
         engine.apply(gmcp("Room.Info {\"id\":123,\"name\":\"Room\"}"));
         engine.apply(gmcp(
@@ -479,10 +463,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
         engine.apply(gmcp(
             "Room.Chars.Set [{\"id\":1,\"name\":\"target\",\"flags\":[\"opponent\"],\"type\":\"enemy\"},{\"id\":2,\"name\":\"fighting-you\",\"fighting\":\"you\",\"type\":\"enemy\"},{\"id\":3,\"name\":\"enemy\",\"type\":\"enemy\"},{\"id\":4,\"name\":\"fighting-other\",\"fighting\":9,\"type\":\"neutral\"},{\"id\":5,\"name\":\"ally\",\"type\":\"ally\"},{\"id\":6,\"name\":\"npc\",\"type\":\"npc\"}]",
@@ -503,10 +484,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
         let names = ["mume_char_critical".to_owned()];
         assert_eq!(engine.shell_vars(&names)["mume_char_critical"], "");
@@ -538,10 +516,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
         engine.apply(gmcp(
             "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true}]",
@@ -565,10 +540,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
         engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
         engine.apply(gmcp(
@@ -606,10 +578,10 @@ mod tests {
         let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_shell_vars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
-        let list = EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-            option: halbarad_connection::telnet::TelnetOption::Gmcp,
-            payload: br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#.to_vec(),
-        });
+        let list = EngineEvent::Connection(
+            ConnectionEvent::gmcp(br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#)
+                .unwrap(),
+        );
         let actions = engine.apply(list.clone());
         assert!(actions.contains(&EngineAction::SendGmcp(
             "Comm.Channel.Enable \"tells\"".to_owned()
@@ -688,10 +660,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
         let line = |text: &str| {
             EngineEvent::Connection(ConnectionEvent::ServerLine(
@@ -1243,10 +1212,9 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-            option: halbarad_connection::telnet::TelnetOption::Gmcp,
-            payload: b"Char.Vitals {\"hp\":10}".to_vec(),
-        }));
+        let actions = engine.apply(EngineEvent::Connection(
+            ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
+        ));
         assert!(actions.contains(&EngineAction::Print("10".to_owned())));
     }
 
@@ -1277,10 +1245,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let gmcp = |payload: &str| {
-            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-                option: halbarad_connection::telnet::TelnetOption::Gmcp,
-                payload: payload.as_bytes().to_vec(),
-            })
+            EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap())
         };
 
         let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"standing\"}"));
@@ -1334,10 +1299,9 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
-            option: halbarad_connection::telnet::TelnetOption::Gmcp,
-            payload: b"Char.Vitals {\"hp\":10}".to_vec(),
-        }));
+        let actions = engine.apply(EngineEvent::Connection(
+            ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
+        ));
 
         assert!(actions.contains(&EngineAction::Print("gmcp".to_owned())));
     }

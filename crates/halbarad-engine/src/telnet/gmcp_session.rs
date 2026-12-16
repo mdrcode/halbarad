@@ -4,6 +4,7 @@ use halbarad_connection::StatusEvent;
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::telnet::extensions::{msdp, mssp};
 use halbarad_connection::telnet::gmcp;
+use serde_json::Value;
 
 use crate::actions::EngineAction;
 
@@ -82,32 +83,36 @@ impl GmcpSession {
         actions
     }
 
+    pub(super) fn handle_gmcp(
+        &mut self,
+        package: &str,
+        raw: &str,
+        json: Option<&Value>,
+    ) -> Vec<EngineAction> {
+        tracing::trace!(package = %package, "gmcp message");
+        self.package = Some(package.to_owned());
+        let mut actions = Vec::new();
+        if package.eq_ignore_ascii_case(gmcp::char::NAME)
+            && let Some(name) = gmcp::char::decode(raw, json)
+        {
+            actions.push(EngineAction::GmcpCharName(name));
+        }
+        if package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
+            let reason = gmcp::core::goodbye_reason(raw, json)
+                .unwrap_or_else(|| raw.trim_matches('"').to_owned());
+            if !reason.is_empty() {
+                actions.push(EngineAction::Print(reason));
+            }
+            actions.push(EngineAction::Status(StatusEvent::ServerClosing));
+        }
+        actions
+    }
+
     pub(super) fn handle_subnegotiation(
         &mut self,
         option: TelnetOption,
         payload: &[u8],
     ) -> Option<Vec<EngineAction>> {
-        if option == TelnetOption::Gmcp {
-            let message = gmcp::parse(payload)?;
-            tracing::trace!(package = %message.package, "gmcp message");
-            self.package = Some(message.package.to_owned());
-            let mut actions = Vec::new();
-            if message.package.eq_ignore_ascii_case(gmcp::char::NAME)
-                && let Some(name) = gmcp::char::decode(message.json)
-            {
-                actions.push(EngineAction::GmcpCharName(name));
-            }
-            if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
-                let reason = gmcp::core::goodbye_reason(message.json)
-                    .unwrap_or_else(|| message.json.trim_matches('"').to_owned());
-                if !reason.is_empty() {
-                    actions.push(EngineAction::Print(reason));
-                }
-                actions.push(EngineAction::Status(StatusEvent::ServerClosing));
-                return Some(actions);
-            }
-            return Some(actions);
-        }
         if option == TelnetOption::Msdp {
             if let Some(message) = msdp::parse(payload) {
                 let count = message.variables.len();

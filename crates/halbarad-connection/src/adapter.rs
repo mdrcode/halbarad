@@ -160,8 +160,14 @@ impl TelnetConnection {
                             "gmcp payload"
                         );
                     }
-                    self.events
-                        .push_back(ConnectionEvent::Subnegotiation { option, payload });
+                    if option == TelnetOption::Gmcp
+                        && let Some(event) = ConnectionEvent::gmcp(&payload)
+                    {
+                        self.events.push_back(event);
+                    } else {
+                        self.events
+                            .push_back(ConnectionEvent::Subnegotiation { option, payload });
+                    }
                 }
                 TelnetEvent::EchoMode { enabled, sga } => {
                     self.emit(|| {
@@ -435,6 +441,47 @@ mod tests {
         assert_eq!(
             connection.events.pop_front(),
             Some(ConnectionEvent::GmcpDisabled)
+        );
+    }
+
+    #[tokio::test]
+    async fn decodes_gmcp_subnegotiation_into_package_event() {
+        let mut connection = TelnetConnection::new();
+        connection
+            .handle_events(vec![TelnetEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: b"Char.Vitals {\"hp\":10}".to_vec(),
+            }])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ConnectionEvent::Gmcp {
+                package: "Char.Vitals".to_owned(),
+                raw: "{\"hp\":10}".to_owned(),
+                json: Some(serde_json::json!({ "hp": 10 })),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn keeps_malformed_gmcp_payload_as_raw_subnegotiation() {
+        let mut connection = TelnetConnection::new();
+        connection
+            .handle_events(vec![TelnetEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: vec![0xff, 0xfe],
+            }])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Gmcp,
+                payload: vec![0xff, 0xfe],
+            })
         );
     }
 
