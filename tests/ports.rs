@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
 use halbarad_connection::{MudConnection, TerminalSize};
-use halbarad_engine::MudEngine;
+use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 
 struct MockConnection;
 
@@ -45,10 +45,7 @@ impl MudConnection for MockConnection {
 struct MockEngine;
 
 impl MudEngine for MockEngine {
-    type Event = ();
-    type Action = String;
-
-    fn apply(&mut self, _event: Self::Event) -> Vec<Self::Action> {
+    fn apply(&mut self, _event: EngineEvent) -> Vec<EngineAction> {
         Vec::new()
     }
 }
@@ -56,6 +53,6 @@ impl MudEngine for MockEngine {
 #[test]
 fn ports_are_implementable() {
     let mut engine = MockEngine;
-    assert!(engine.apply(()).is_empty());
+    assert!(engine.apply(EngineEvent::SecretInput).is_empty());
     let _connection = MockConnection;
 }

@@ -1,4 +1,3 @@
-use std::convert::Infallible;
 use std::io;
 use std::sync::Arc;
 
@@ -42,19 +41,13 @@ impl AppConnection {
     }
 }
 
-fn infallible_to_io(error: Infallible) -> io::Error {
-    match error {}
-}
-
 impl MudConnection for AppConnection {
     type Event = ConnectionEvent;
     type Error = io::Error;
 
     async fn connect(&mut self, endpoint: &str) -> io::Result<()> {
         match &mut self.inner {
-            AppConnectionInner::InMemory(connection) => {
-                connection.connect(endpoint).await.map_err(infallible_to_io)
-            }
+            AppConnectionInner::InMemory(connection) => connection.connect(endpoint).await,
             AppConnectionInner::Telnet(connection) => connection.connect(endpoint).await,
             AppConnectionInner::Disconnected => Err(io::Error::other("not connected")),
         }
@@ -62,9 +55,7 @@ impl MudConnection for AppConnection {
 
     async fn send_line(&mut self, line: &str) -> io::Result<()> {
         match &mut self.inner {
-            AppConnectionInner::InMemory(connection) => {
-                connection.send_line(line).await.map_err(infallible_to_io)
-            }
+            AppConnectionInner::InMemory(connection) => connection.send_line(line).await,
             AppConnectionInner::Telnet(connection) => connection.send_line(line).await,
             AppConnectionInner::Disconnected => Ok(()),
         }
@@ -72,9 +63,7 @@ impl MudConnection for AppConnection {
 
     async fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
         match &mut self.inner {
-            AppConnectionInner::InMemory(connection) => {
-                connection.send_bytes(bytes).await.map_err(infallible_to_io)
-            }
+            AppConnectionInner::InMemory(connection) => connection.send_bytes(bytes).await,
             AppConnectionInner::Telnet(connection) => connection.send_bytes(bytes).await,
             AppConnectionInner::Disconnected => Ok(()),
         }
@@ -82,10 +71,7 @@ impl MudConnection for AppConnection {
 
     async fn send_gmcp(&mut self, message: &str) -> io::Result<()> {
         match &mut self.inner {
-            AppConnectionInner::InMemory(connection) => connection
-                .send_gmcp(message)
-                .await
-                .map_err(infallible_to_io),
+            AppConnectionInner::InMemory(connection) => connection.send_gmcp(message).await,
             AppConnectionInner::Telnet(connection) => connection.send_gmcp(message).await,
             AppConnectionInner::Disconnected => Ok(()),
         }
@@ -93,9 +79,7 @@ impl MudConnection for AppConnection {
 
     async fn send_secret(&mut self, line: &str) -> io::Result<()> {
         match &mut self.inner {
-            AppConnectionInner::InMemory(connection) => {
-                connection.send_secret(line).await.map_err(infallible_to_io)
-            }
+            AppConnectionInner::InMemory(connection) => connection.send_secret(line).await,
             AppConnectionInner::Telnet(connection) => connection.send_secret(line).await,
             AppConnectionInner::Disconnected => Ok(()),
         }
@@ -111,9 +95,7 @@ impl MudConnection for AppConnection {
 
     async fn resize(&mut self, size: TerminalSize) -> io::Result<()> {
         match &mut self.inner {
-            AppConnectionInner::InMemory(connection) => {
-                connection.resize(size).await.map_err(infallible_to_io)
-            }
+            AppConnectionInner::InMemory(connection) => connection.resize(size).await,
             AppConnectionInner::Telnet(connection) => connection.resize(size).await,
             AppConnectionInner::Disconnected => Ok(()),
         }
@@ -122,9 +104,7 @@ impl MudConnection for AppConnection {
     async fn close(&mut self) -> io::Result<()> {
         // The supervisor owns the transition to `Disconnected`.
         match &mut self.inner {
-            AppConnectionInner::InMemory(connection) => {
-                connection.close().await.map_err(infallible_to_io)
-            }
+            AppConnectionInner::InMemory(connection) => connection.close().await,
             AppConnectionInner::Telnet(connection) => connection.close().await,
             AppConnectionInner::Disconnected => Ok(()),
         }

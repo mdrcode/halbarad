@@ -6,16 +6,17 @@ use crate::config::ConfigDocument;
 use halbarad_command::Command;
 use halbarad_connection::{MudConnection, ProtocolEmitter, TelnetConnection};
 use halbarad_engine::{MudEngine, TelnetEngine};
+use halbarad_script::ScriptedMudEngine;
 use halbarad_shell::{Notice, ShellConfig, TerminalShell};
 use halbarad_user_state::{ContextAware, ContextTracker, UserStateService};
 
+use super::boxed_error;
 use super::connection::{AppConnection, normalize_endpoint, switch_transport};
 use super::event_loop;
 use super::help;
 use super::notice::{apply_notice, usage_text};
 use super::outcome::ShellOutcome;
 use super::scripts::load_config_scripts;
-use super::{AppEngine, boxed_error, scripted};
 
 #[derive(Default)]
 pub struct SupervisorConfig {
@@ -39,7 +40,7 @@ impl SupervisorConfig {
 pub fn load_config(
     config_path: Option<PathBuf>,
     endpoint: Option<String>,
-) -> Result<(SupervisorConfig, Option<String>), Box<dyn std::error::Error + Send + Sync>> {
+) -> anyhow::Result<(SupervisorConfig, Option<String>)> {
     let Some(path) = config_path else {
         return Ok((SupervisorConfig::default(), endpoint));
     };
@@ -60,7 +61,7 @@ pub fn load_config(
 struct Supervisor {
     config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
-    engine: AppEngine,
+    engine: ScriptedMudEngine<TelnetEngine>,
     connection: AppConnection,
     endpoint: Option<String>,
     shell_endpoint: String,
@@ -92,7 +93,7 @@ impl Supervisor {
             };
         }
 
-        match scripted(TelnetEngine::new()) {
+        match ScriptedMudEngine::new(TelnetEngine::new()) {
             Ok(mut new_engine) => {
                 new_engine.set_script_root(self.config.script_root.clone());
                 match switch_transport(
@@ -230,19 +231,7 @@ impl Supervisor {
 
 pub async fn run_supervisor(
     endpoint: Option<String>,
-    engine: AppEngine,
-    connection: AppConnection,
-    config: SupervisorConfig,
-    emitter: Option<Arc<dyn ProtocolEmitter>>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    run_supervisor_inner(endpoint, engine, connection, config, emitter)
-        .await
-        .map_err(|error| error.into_boxed_dyn_error())
-}
-
-async fn run_supervisor_inner(
-    endpoint: Option<String>,
-    mut engine: AppEngine,
+    mut engine: ScriptedMudEngine<TelnetEngine>,
     mut connection: AppConnection,
     mut config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,

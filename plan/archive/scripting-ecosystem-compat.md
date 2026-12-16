@@ -327,9 +327,9 @@ flowchart LR
 
 Proposed crate boundary: `halbarad-script`.
 
-- `ScriptedEngine<E>`: owns one engine and one host, implements `MudEngine`,
+- `ScriptedMudEngine<E>`: owns one engine and one host, implements `MudEngine`,
   and drives event dispatch and outbound routing.
-- `ScriptHost`: owns one runtime instance **per `ScriptedEngine`**, not per
+- `ScriptHost`: owns one runtime instance **per `ScriptedMudEngine`**, not per
   connection session. A reconnect keeps the same engine and script host; a new
   engine/MUD gets a new host. Here “session” means a sustained connection, not
   the lifetime of the engine.
@@ -743,7 +743,7 @@ patterns become translation diagnostics and manual fixups.
     splitter.
 
 18. **Do scripts run per engine or per connection session?**
-    Default: one runtime per `ScriptedEngine`/MUD. A reconnect preserves the
+    Default: one runtime per `ScriptedMudEngine`/MUD. A reconnect preserves the
     engine and script host; a new engine/MUD gets a new host. Packages are
     shared read-only; explicit cross-engine APIs later.
 

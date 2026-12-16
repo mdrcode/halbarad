@@ -1,15 +1,15 @@
 use std::path::PathBuf;
 
 use halbarad_connection::MudConnection;
-use halbarad_engine::EngineAction;
+use halbarad_engine::{EngineAction, TelnetEngine};
+use halbarad_script::ScriptedMudEngine;
 use halbarad_shell::Notice;
 
-use super::AppEngine;
 use super::connection::AppConnection;
 use super::notice::usage_notice;
 
 pub(super) async fn load_config_scripts(
-    engine: &mut AppEngine,
+    engine: &mut ScriptedMudEngine<TelnetEngine>,
     connection: &mut AppConnection,
     scripts: &[PathBuf],
     reload_existing: bool,
@@ -56,9 +56,7 @@ pub(super) async fn load_config_scripts(
 
 #[cfg(test)]
 mod tests {
-    use super::super::scripted;
     use super::*;
-    use halbarad_engine::TelnetEngine;
 
     #[tokio::test]
     async fn config_script_send_is_notice_only() {
@@ -66,7 +64,8 @@ mod tests {
         let path = dir.path().join("send.luau");
         std::fs::write(&path, r#"send("look")"#).unwrap();
 
-        let mut engine = scripted(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
+
         let mut connection = AppConnection::in_memory();
         let mut notices = Vec::new();
 

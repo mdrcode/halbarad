@@ -1,15 +1,14 @@
 use std::collections::BTreeMap;
 
+use crate::{EngineAction, EngineEvent};
+
 /// Synchronous event/action port for the shell.
 ///
 /// This abstracts over engine implementations, not transports. No I/O, no async,
 /// no terminal access.
 pub trait MudEngine {
-    type Event;
-    type Action;
-
     /// Apply one event and return the actions it produced.
-    fn apply(&mut self, event: Self::Event) -> Vec<Self::Action>;
+    fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction>;
 
     /// Clear transport-scoped state while keeping the engine lifetime.
     fn reset_connection(&mut self) {}

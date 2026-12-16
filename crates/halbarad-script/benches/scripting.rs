@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
-use halbarad_script::ScriptedEngine;
+use halbarad_script::ScriptedMudEngine;
 use tempfile::TempDir;
 
 const MATCHER_LINES: usize = 200_000;
@@ -26,20 +26,17 @@ const GMCP_WARMUP: usize = 100;
 struct NullEngine;
 
 impl MudEngine for NullEngine {
-    type Event = EngineEvent;
-    type Action = EngineAction;
-
     fn apply(&mut self, _event: EngineEvent) -> Vec<EngineAction> {
         Vec::new()
     }
 }
 
-fn load(source: &str) -> (ScriptedEngine<NullEngine>, TempDir) {
+fn load(source: &str) -> (ScriptedMudEngine<NullEngine>, TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("bench.luau");
     std::fs::write(&path, source).unwrap();
 
-    let mut engine = ScriptedEngine::new(NullEngine).unwrap();
+    let mut engine = ScriptedMudEngine::new(NullEngine).unwrap();
     let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
     assert!(
         matches!(actions.as_slice(), [EngineAction::Status(_)]),
@@ -48,13 +45,13 @@ fn load(source: &str) -> (ScriptedEngine<NullEngine>, TempDir) {
     (engine, dir)
 }
 
-fn apply_line(engine: &mut ScriptedEngine<NullEngine>, line: &str) {
+fn apply_line(engine: &mut ScriptedMudEngine<NullEngine>, line: &str) {
     black_box(engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
         line.to_owned(),
     ))));
 }
 
-fn apply_gmcp(engine: &mut ScriptedEngine<NullEngine>, module: &str, payload: &str) {
+fn apply_gmcp(engine: &mut ScriptedMudEngine<NullEngine>, module: &str, payload: &str) {
     black_box(
         engine.apply(EngineEvent::Connection(ConnectionEvent::Subnegotiation {
             option: TelnetOption::Gmcp,

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
-use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::future::pending;
+use std::io;
 
 use halbarad_connection::ConnectionEvent;
 use halbarad_connection::{MudConnection, TerminalSize};
@@ -23,13 +23,13 @@ impl InMemoryConnection {
 
 impl MudConnection for InMemoryConnection {
     type Event = ConnectionEvent;
-    type Error = Infallible;
+    type Error = io::Error;
 
-    async fn connect(&mut self, _endpoint: &str) -> Result<(), Self::Error> {
+    async fn connect(&mut self, _endpoint: &str) -> io::Result<()> {
         Ok(())
     }
 
-    async fn send_line(&mut self, line: &str) -> Result<(), Self::Error> {
+    async fn send_line(&mut self, line: &str) -> io::Result<()> {
         if let Some(events) = stream_events(line) {
             self.events.extend(events);
             return Ok(());
@@ -40,16 +40,16 @@ impl MudConnection for InMemoryConnection {
         Ok(())
     }
 
-    async fn send_secret(&mut self, _line: &str) -> Result<(), Self::Error> {
+    async fn send_secret(&mut self, _line: &str) -> io::Result<()> {
         self.events.push_back(ConnectionEvent::Ready);
         Ok(())
     }
 
-    async fn send_bytes(&mut self, _bytes: &[u8]) -> Result<(), Self::Error> {
+    async fn send_bytes(&mut self, _bytes: &[u8]) -> io::Result<()> {
         Ok(())
     }
 
-    async fn send_gmcp(&mut self, _message: &str) -> Result<(), Self::Error> {
+    async fn send_gmcp(&mut self, _message: &str) -> io::Result<()> {
         Ok(())
     }
 
@@ -63,11 +63,11 @@ impl MudConnection for InMemoryConnection {
         }
     }
 
-    async fn resize(&mut self, _size: TerminalSize) -> Result<(), Self::Error> {
+    async fn resize(&mut self, _size: TerminalSize) -> io::Result<()> {
         Ok(())
     }
 
-    async fn close(&mut self) -> Result<(), Self::Error> {
+    async fn close(&mut self) -> io::Result<()> {
         self.closed = true;
         Ok(())
     }

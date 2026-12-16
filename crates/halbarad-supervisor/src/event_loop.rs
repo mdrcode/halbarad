@@ -3,13 +3,13 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
 use halbarad_connection::{ConnectionEvent, MudConnection};
-use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
+use halbarad_engine::{EngineAction, EngineEvent, MudEngine, TelnetEngine};
+use halbarad_script::ScriptedMudEngine;
 use halbarad_shell::{Notice, ShellAction, ShellInput, TerminalShell};
 use halbarad_user_state::ContextTracker;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::AppEngine;
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::boxed_error;
 use super::commands::{discard_unflushed_expansions, handle_submit};
@@ -25,8 +25,9 @@ enum Wake {
 
 pub(super) async fn run(
     ui: &mut TerminalShell,
-    engine: &mut AppEngine,
+    engine: &mut ScriptedMudEngine<TelnetEngine>,
     connection: &mut AppConnection,
+
     context: &mut ContextTracker,
     endpoint: &str,
     started: Instant,

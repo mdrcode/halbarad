@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
 use halbarad_command::{Command, CommandOwner};
-use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
+use halbarad_engine::{EngineAction, EngineEvent, MudEngine, TelnetEngine};
+use halbarad_script::ScriptedMudEngine;
 use halbarad_shell::{InputLine, Notice, PromptEchoPolicy, TerminalShell};
 use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
 };
 
-use super::AppEngine;
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::connection::AppConnection;
 use super::notice::{apply_notice, usage_notice};
@@ -39,8 +39,9 @@ pub(super) fn discard_unflushed_expansions(submitted_line: &mut SubmittedLine) {
 pub(super) fn handle_submit(
     ui: &mut TerminalShell,
     context: &mut ContextTracker,
-    engine: &mut AppEngine,
+    engine: &mut ScriptedMudEngine<TelnetEngine>,
     connection: &AppConnection,
+
     endpoint: &str,
     input_line: InputLine,
     outbound: &mut Outbound,

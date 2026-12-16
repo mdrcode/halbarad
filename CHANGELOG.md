@@ -26,6 +26,9 @@
 
 ### Changed
 
+- `MudEngine` now uses the concrete `EngineEvent`/`EngineAction` vocabulary
+  instead of associated types, removing the matching bounds from scripted
+  engine wrappers and mocks.
 - Application composition and lifecycle moved from `src/app/` into the new
   `halbarad-supervisor` crate; the binary now handles CLI bootstrap and
   diagnostics dispatch.

@@ -7,13 +7,13 @@ use halbarad_connection::ConnectionEvent;
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
-pub struct ScriptedEngine<E> {
+pub struct ScriptedMudEngine<E> {
     engine: E,
     host: ScriptHost,
     display_root: Option<PathBuf>,
 }
 
-impl<E> ScriptedEngine<E> {
+impl<E> ScriptedMudEngine<E> {
     /// Load a config-provided script if it is not already loaded.
     pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<EngineAction>, String> {
         let path = path.as_ref();
@@ -105,13 +105,7 @@ impl<E> ScriptedEngine<E> {
     }
 }
 
-impl<E> MudEngine for ScriptedEngine<E>
-where
-    E: MudEngine<Event = EngineEvent, Action = EngineAction>,
-{
-    type Event = EngineEvent;
-    type Action = EngineAction;
-
+impl<E: MudEngine> MudEngine for ScriptedMudEngine<E> {
     fn shell_vars(&self, names: &[String]) -> std::collections::BTreeMap<String, String> {
         self.host.shell_vars(names)
     }
@@ -121,7 +115,7 @@ where
         self.host.reset_connection();
     }
 
-    fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
+    fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {
         if let EngineEvent::Input(line) = &event {
             if let Some(actions) = self.script_command(line) {
                 return actions;
@@ -205,7 +199,7 @@ fn apply_server_line_mutation(actions: &mut Vec<EngineAction>, mutated: LineOutc
     }
 }
 
-impl<E> ScriptedEngine<E> {
+impl<E> ScriptedMudEngine<E> {
     fn script_command(&mut self, line: &str) -> Option<Vec<EngineAction>> {
         let (command, path) = Command::parse_for(CommandOwner::Script, line)?;
         Some(match command {
@@ -342,18 +336,18 @@ mod tests {
         format!("{}/../../mume/scripts/{name}", env!("CARGO_MANIFEST_DIR"))
     }
 
-    fn load_room_chars(engine: &mut ScriptedEngine<TelnetEngine>) {
+    fn load_room_chars(engine: &mut ScriptedMudEngine<TelnetEngine>) {
         engine.load_script(script_path("room_chars.luau")).unwrap();
     }
 
-    fn load_shell_vars(engine: &mut ScriptedEngine<TelnetEngine>) {
+    fn load_shell_vars(engine: &mut ScriptedMudEngine<TelnetEngine>) {
         load_room_chars(engine);
         engine.load_script(script_path("shell_vars.luau")).unwrap();
     }
 
     #[test]
     fn mume_shell_vars_provider_sets_bindings_from_gmcp() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_shell_vars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -420,7 +414,7 @@ mod tests {
 
     #[test]
     fn mume_room_chars_does_not_filter_colliding_group_ids() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_room_chars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -447,7 +441,7 @@ mod tests {
 
     #[test]
     fn mume_room_chars_filters_only_labelled_group_members() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_room_chars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -480,7 +474,7 @@ mod tests {
 
     #[test]
     fn mume_room_chars_uses_the_category_order() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_room_chars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -504,7 +498,7 @@ mod tests {
 
     #[test]
     fn mume_char_critical_lists_urgent_conditions_only() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_shell_vars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -539,7 +533,7 @@ mod tests {
 
     #[test]
     fn mume_room_chars_state_survives_reload() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_shell_vars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -566,7 +560,7 @@ mod tests {
 
     #[test]
     fn mume_shell_vars_state_survives_reload() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_shell_vars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -609,7 +603,7 @@ mod tests {
 
     #[test]
     fn mume_shell_vars_provider_enables_channels_once() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         load_shell_vars(&mut engine);
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
         let list = EngineEvent::Connection(ConnectionEvent::Subnegotiation {
@@ -628,7 +622,7 @@ mod tests {
 
     #[test]
     fn mume_target_script_loads_and_sets_target() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../mume/scripts/target.luau"
@@ -655,7 +649,7 @@ mod tests {
 
     #[test]
     fn mume_herbs_script_appends_short_names() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine.load_script(script_path("herbs.luau")).unwrap();
 
         let line = "A small plant grows here, with long, pointed leaves and flowers at its top.";
@@ -689,7 +683,7 @@ mod tests {
 
     #[test]
     fn mume_xp_per_kill_script_attributes_xp() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine.load_script(script_path("xp_per_kill.luau")).unwrap();
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -707,7 +701,7 @@ mod tests {
                 },
             ))
         };
-        let server_text = |engine: &mut ScriptedEngine<TelnetEngine>, text: &str| {
+        let server_text = |engine: &mut ScriptedMudEngine<TelnetEngine>, text: &str| {
             let actions = engine.apply(line(text));
             actions
                 .into_iter()
@@ -717,7 +711,7 @@ mod tests {
                 })
                 .unwrap_or_default()
         };
-        let killed = |engine: &mut ScriptedEngine<TelnetEngine>, victim: &str| {
+        let killed = |engine: &mut ScriptedMudEngine<TelnetEngine>, victim: &str| {
             server_text(engine, &format!("{victim} is dead! R.I.P."))
         };
         let share = "You receive your share of experience.";
@@ -837,7 +831,7 @@ mod tests {
 
     #[test]
     fn script_actions_are_appended_to_engine_actions() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -874,7 +868,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
@@ -897,7 +891,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
 
         std::fs::write(
@@ -937,7 +931,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         let actions = engine.load_script(&path).unwrap();
         assert_eq!(
             actions,
@@ -974,7 +968,7 @@ mod tests {
         let path = dir.path().join("script.luau");
         std::fs::write(&path, r#"script_banner("first\nsecond")"#).unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
@@ -996,7 +990,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input("/scripts".to_owned()));
         assert_eq!(
             actions,
@@ -1024,7 +1018,7 @@ mod tests {
         let path = dir.path().join("missing.luau");
         std::fs::write(&path, "echo('x')").unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
         assert!(matches!(
             actions.as_slice(),
@@ -1039,7 +1033,7 @@ mod tests {
 
     #[test]
     fn reconnect_keeps_host_state_and_new_engine_is_fresh() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1068,7 +1062,7 @@ mod tests {
                 .contains(&EngineAction::Print("2".to_owned()))
         );
 
-        let mut fresh = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut fresh = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         let actions = fresh.apply(line());
         assert!(!actions.contains(&EngineAction::Print("1".to_owned())));
         assert!(!actions.contains(&EngineAction::Print("2".to_owned())));
@@ -1076,7 +1070,7 @@ mod tests {
 
     #[test]
     fn shell_vars_forwards_to_script_globals() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source("vars.luau", r#"char_status = "poisoned""#)
@@ -1089,7 +1083,7 @@ mod tests {
 
     #[test]
     fn secret_input_does_not_reach_script_triggers() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1116,7 +1110,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(!actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Add [\"Room 1\"]".to_owned()
@@ -1140,7 +1134,7 @@ mod tests {
         .unwrap();
         std::fs::write(&bad, r#"trigger_literal("bad", function() end"#).unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine.apply(EngineEvent::Input(format!("/load {}", good.display())));
 
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", bad.display())));
@@ -1160,7 +1154,7 @@ mod tests {
 
     #[test]
     fn alias_consumes_input_before_the_engine() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1175,7 +1169,7 @@ mod tests {
 
     #[test]
     fn send_bypasses_aliases() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1196,7 +1190,7 @@ mod tests {
 
     #[test]
     fn timer_actions_are_appended_to_tick_actions() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source("test.luau", r#"after(10, function() echo("timer") end)"#)
@@ -1208,7 +1202,7 @@ mod tests {
 
     #[test]
     fn send_gmcp_actions_are_mapped() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1225,7 +1219,7 @@ mod tests {
 
     #[test]
     fn gmcp_ready_reaches_the_script_host() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1240,7 +1234,7 @@ mod tests {
 
     #[test]
     fn gmcp_subnegotiation_reaches_script_object_access() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1258,7 +1252,7 @@ mod tests {
 
     #[test]
     fn reset_connection_keeps_script_registrations() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1278,7 +1272,7 @@ mod tests {
 
     #[test]
     fn combat_script_detects_not_fighting_to_fighting_transition() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine.load_script(script_path("combat.luau")).unwrap();
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
@@ -1327,7 +1321,7 @@ mod tests {
 
     #[test]
     fn gmcp_payload_is_split_into_module_and_payload() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1350,7 +1344,7 @@ mod tests {
 
     #[test]
     fn trigger_can_rewrite_a_server_line() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1368,7 +1362,7 @@ mod tests {
 
     #[test]
     fn trigger_can_gag_a_server_line() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1389,7 +1383,7 @@ mod tests {
 
     #[test]
     fn trigger_can_append_and_style_a_server_line() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1413,7 +1407,7 @@ mod tests {
 
     #[test]
     fn trigger_can_style_the_matched_span() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(
@@ -1430,7 +1424,7 @@ mod tests {
 
     #[test]
     fn prompt_mutations_are_rejected() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
             .load_source(

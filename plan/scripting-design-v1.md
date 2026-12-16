@@ -13,7 +13,7 @@
 Halbarad v1 scripting is:
 
 - **Luau** via `mlua`
-- **one `ScriptHost` per `ScriptedEngine`/MUD**
+- **one `ScriptHost` per `ScriptedMudEngine`/MUD**
 - **one Luau VM per `ScriptHost`** in v1; per-package isolation is deferred
 - **two-way engine/script composition**: the host sees all server output and
   returns typed actions, including outbound commands
@@ -95,26 +95,20 @@ The host has two primary message types:
   desktop notification. The host never owns the connection or writes terminal
   internals.
 
-`ScriptedEngine<E>` is the composition type. It owns one `E` and one
+`ScriptedMudEngine<E>` is the composition type. It owns one `E` and one
 `ScriptHost`, and implements `MudEngine`. The engine does not own the host and
 the host does not own the engine; the wrapper drives both. That avoids a
 reference cycle and keeps the existing `MudEngine` event/action port.
 
-v1 specializes the wrapper to `EngineEvent`/`EngineAction`:
+The wrapper uses the shared `EngineEvent`/`EngineAction` vocabulary:
 
 ```rust
-pub struct ScriptedEngine<E> {
+pub struct ScriptedMudEngine<E> {
     engine: E,
     host: ScriptHost,
 }
 
-impl<E> MudEngine for ScriptedEngine<E>
-where
-    E: MudEngine<Event = EngineEvent, Action = EngineAction>,
-{
-    type Event = EngineEvent;
-    type Action = EngineAction;
-
+impl<E: MudEngine> MudEngine for ScriptedMudEngine<E> {
     fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {
         // event -> host -> engine -> actions -> route
         // ...
@@ -122,14 +116,14 @@ where
 }
 ```
 
-Crate: `halbarad-script`. Its public API is `ScriptedEngine`; the host,
+Crate: `halbarad-script`. Its public API is `ScriptedMudEngine`; the host,
 event, and action types stay internal. Script command dispatch metadata stays
 internal; `halbarad-supervisor` owns in-app help and completion names in its `help.rs`.
 
 - `ScriptHost`: owns one Luau VM per MUD/engine instance in v1; owns all
   triggers, aliases, and timers; tracks loaded canonical paths. Per-package
   isolation is deferred.
-- `ScriptedEngine<E>`: owns the engine and host; drives event dispatch and
+- `ScriptedMudEngine<E>`: owns the engine and host; drives event dispatch and
   action routing.
 - `ScriptEvent`: server lines, prompts, decoded GMCP module data plus raw
   payload, GMCP ready/disabled, and ticks.
@@ -140,7 +134,7 @@ directly.
 
 ### Event and action ordering
 
-For each event, `ScriptedEngine` runs:
+For each event, `ScriptedMudEngine` runs:
 
 1. host receives the decoded event;
 2. engine applies the event and returns typed actions;
@@ -158,10 +152,10 @@ after the event; `ShellAction` carries presentation effects only.
 
 ## Lifetimes and ownership
 
-- One `ScriptedEngine` per MUD instance; it owns one `TelnetEngine` and one
+- One `ScriptedMudEngine` per MUD instance; it owns one `TelnetEngine` and one
   `ScriptHost`.
-- A reconnect is the same `ScriptedEngine`, engine, and script host.
-- A new MUD gets a new `ScriptedEngine` and script host.
+- A reconnect is the same `ScriptedMudEngine`, engine, and script host.
+- A new MUD gets a new `ScriptedMudEngine` and script host.
 - See [session lifecycle](session-lifecycle.md) for the exact `/connect` vs
   `/config` behavior and the connection/engine/script-host ownership table.
 - “Session” means a sustained connection, not the engine lifetime.
@@ -388,7 +382,7 @@ capability design, which is deferred with B-058 package management.
 
 ## Loading
 
-- `/load <path>` is a host-level local command. `ScriptedEngine` dispatches it
+- `/load <path>` is a host-level local command. `ScriptedMudEngine` dispatches it
   before alias matching; it never reaches the server. `/reload`, `/unload`, and
   `/scripts` use the same path. Register them in local command help/completion.
 - `/load` paths are absolute or relative to the process working directory.
@@ -448,9 +442,9 @@ Not v1:
 
 ## Implementation outline
 
-1. Create `halbarad-script` with `ScriptedEngine`, `ScriptHost`, `ScriptEvent`,
+1. Create `halbarad-script` with `ScriptedMudEngine`, `ScriptHost`, `ScriptEvent`,
    and `ScriptAction`.
-2. Add Luau via `mlua`; own one host per `ScriptedEngine`; wire lines, prompts,
+2. Add Luau via `mlua`; own one host per `ScriptedMudEngine`; wire lines, prompts,
    GMCP, and ticks.
 3. Queue `SubmitInput`/`SendGmcp` from every event path and flush after the
    event.

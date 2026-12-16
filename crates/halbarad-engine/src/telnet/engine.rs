@@ -61,14 +61,11 @@ impl TelnetEngine {
 }
 
 impl MudEngine for TelnetEngine {
-    type Event = EngineEvent;
-    type Action = EngineAction;
-
     fn reset_connection(&mut self) {
         TelnetEngine::reset_connection(self);
     }
 
-    fn apply(&mut self, event: Self::Event) -> Vec<Self::Action> {
+    fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {
         match event {
             EngineEvent::Connection(event) => self.apply_connection(event),
             EngineEvent::Input(line) => {

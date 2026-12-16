@@ -4,7 +4,7 @@ use std::sync::Arc;
 use halbarad_connection::ProtocolEmitter;
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_engine::TelnetEngine;
-use halbarad_script::ScriptedEngine;
+use halbarad_script::ScriptedMudEngine;
 use halbarad_supervisor::{AppConnection, load_config, run_supervisor};
 
 mod diagnostics;
@@ -62,31 +62,16 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
 }
 
 async fn run(options: RunOptions) -> anyhow::Result<()> {
-    let (config, endpoint) =
-        load_config(options.config_path, options.endpoint).map_err(boxed_error)?;
-
-    if endpoint.is_none() && test_in_memory_fixture_enabled() {
-        return run_supervisor(
-            Some("in-memory".to_owned()),
-            ScriptedEngine::new(TelnetEngine::new())?,
-            AppConnection::in_memory(),
-            config,
-            None,
-        )
-        .await
-        .map_err(boxed_error);
-    }
+    let (config, endpoint) = load_config(options.config_path, options.endpoint)?;
+    let engine = ScriptedMudEngine::new(TelnetEngine::new())?;
 
     let Some(endpoint) = endpoint else {
-        return run_supervisor(
-            None,
-            ScriptedEngine::new(TelnetEngine::new())?,
-            AppConnection::disconnected(),
-            config,
-            None,
-        )
-        .await
-        .map_err(boxed_error);
+        let (endpoint, connection) = if test_in_memory_fixture_enabled() {
+            (Some("in-memory".to_owned()), AppConnection::in_memory())
+        } else {
+            (None, AppConnection::disconnected())
+        };
+        return run_supervisor(endpoint, engine, connection, config, None).await;
     };
 
     let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
@@ -102,22 +87,11 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
         .map(|diagnostics| Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>);
 
     let connection = AppConnection::telnet(config.telnet_connection());
-    let result = run_supervisor(
-        Some(endpoint),
-        ScriptedEngine::new(TelnetEngine::new())?,
-        connection,
-        config,
-        emitter,
-    )
-    .await;
+    let result = run_supervisor(Some(endpoint), engine, connection, config, emitter).await;
     if let Some(diagnostics) = diagnostics {
         diagnostics.shutdown().await;
     }
-    result.map_err(boxed_error)
-}
-
-fn boxed_error(error: Box<dyn std::error::Error + Send + Sync>) -> anyhow::Error {
-    anyhow::Error::from_boxed(error)
+    result
 }
 
 fn test_in_memory_fixture_enabled() -> bool {
