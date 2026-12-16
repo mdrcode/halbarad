@@ -21,15 +21,21 @@ pub struct ShellSubmission {
     pub fragments: Vec<ShellFragment>,
 }
 
-/// Result of one submitted shell input.
+/// Outcome of one terminal event handled by the shell.
 pub enum ShellInput {
-    None,
-    Submit(ShellSubmission),
-    /// Send a raw outbound line without command or engine dispatch.
-    SendLine(String),
-    SecretInput(String),
-    SendBytes(Vec<u8>),
-    Quit,
+    /// Handled inside the shell; no action crosses into the app.
+    Internal,
+    /// Empty composer submit: send one bare outbound line without engine dispatch.
+    Empty,
+    /// Completed non-empty composer submission.
+    Line(ShellSubmission),
+    /// Completed masked secret submission.
+    Secret(String),
+    /// Send raw character-at-a-time bytes unchanged.
+    Bytes(Vec<u8>),
+    /// Local terminal interrupt request (for example Ctrl-C), distinct from
+    /// `/quit` or an engine quit.
+    Interrupted,
 }
 
 pub(super) fn submit(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
@@ -46,7 +52,7 @@ fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
     if let Some(prompt) = state.take_echo_prompt() {
         state.echo_prompt(&prompt)?;
     }
-    Ok(ShellInput::SecretInput(password))
+    Ok(ShellInput::Secret(password))
 }
 
 fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
@@ -58,7 +64,7 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
         if let Some(prompt) = &prompt {
             state.echo_prompt(prompt)?;
         }
-        return Ok(ShellInput::SendLine(String::new()));
+        return Ok(ShellInput::Empty);
     }
 
     state.input.history.record(&line);
@@ -81,7 +87,7 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
             repeat_count: 1,
         })
         .collect();
-    Ok(ShellInput::Submit(ShellSubmission {
+    Ok(ShellInput::Line(ShellSubmission {
         raw_input: line,
         recalled_history,
         repeat_count: 1,
@@ -181,7 +187,7 @@ mod tests {
         state.input.composer.set_text("kills");
 
         let input = submit(&mut state).unwrap();
-        assert!(matches!(input, ShellInput::Submit(_)));
+        assert!(matches!(input, ShellInput::Line(_)));
         assert_eq!(state.input.prompt.text(), None);
 
         state.finish_submit(false);
@@ -193,7 +199,7 @@ mod tests {
         let mut state = prompt_state();
 
         let input = submit(&mut state).unwrap();
-        assert!(matches!(input, ShellInput::SendLine(line) if line.is_empty()));
+        assert!(matches!(input, ShellInput::Empty));
         assert_eq!(state.input.prompt.text(), None);
     }
 
@@ -203,7 +209,7 @@ mod tests {
         state.input.composer.set_text("look");
 
         let input = submit(&mut state).unwrap();
-        assert!(matches!(input, ShellInput::Submit(_)));
+        assert!(matches!(input, ShellInput::Line(_)));
         state.finish_submit(true);
         assert_eq!(state.input.prompt.text(), None);
     }
@@ -216,7 +222,7 @@ mod tests {
         state.input.composer.insert_char('!');
 
         let input = submit(&mut state).unwrap();
-        let ShellInput::Submit(submission) = input else {
+        let ShellInput::Line(submission) = input else {
             panic!("expected a normal submission");
         };
         assert_eq!(submission.raw_input, "look!");
@@ -238,7 +244,7 @@ mod tests {
         state.input.composer.set_text(" look; score ; ;say hi ");
 
         let input = submit(&mut state).unwrap();
-        let ShellInput::Submit(submission) = input else {
+        let ShellInput::Line(submission) = input else {
             panic!("expected a normal submission");
         };
         assert_eq!(submission.raw_input, " look; score ; ;say hi ");
@@ -276,7 +282,7 @@ mod tests {
         assert_eq!(state.input.composer.text(), "draft");
 
         let input = submit(&mut state).unwrap();
-        let ShellInput::Submit(submission) = input else {
+        let ShellInput::Line(submission) = input else {
             panic!("expected a normal submission");
         };
         assert_eq!(submission.raw_input, "draft");
@@ -297,7 +303,7 @@ mod tests {
         assert_eq!(state.input.composer.text(), "look!");
 
         let input = submit(&mut state).unwrap();
-        let ShellInput::Submit(submission) = input else {
+        let ShellInput::Line(submission) = input else {
             panic!("expected a normal submission");
         };
         assert_eq!(submission.raw_input, "look!");

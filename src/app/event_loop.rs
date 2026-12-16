@@ -131,16 +131,16 @@ pub(super) async fn run(
                 let mut secret_input = false;
                 let mut pending_submission = None;
                 match input {
-                    ShellInput::None => {}
-                    ShellInput::Quit => {
+                    ShellInput::Internal => {}
+                    ShellInput::Interrupted => {
                         probe.cancel_submit();
                         running = false;
                     }
-                    ShellInput::SendBytes(bytes) => {
+                    ShellInput::Bytes(bytes) => {
                         connection.send_bytes(&bytes).await?;
                     }
-                    ShellInput::SendLine(line) => outbound.inputs.push(line),
-                    ShellInput::SecretInput(password) => {
+                    ShellInput::Empty => outbound.inputs.push(String::new()),
+                    ShellInput::Secret(password) => {
                         let password = Zeroizing::new(password);
                         probe.begin_submit();
                         let mut send_secret = false;
@@ -165,7 +165,7 @@ pub(super) async fn run(
                             secret_input = true;
                         }
                     }
-                    ShellInput::Submit(submission) => {
+                    ShellInput::Line(submission) => {
                         probe.begin_submit();
                         match handle_submit(
                             ui,

@@ -95,7 +95,7 @@ Aliases are script callbacks, not textual macros:
 - Triggers, timers, and scripts can emit `SubmitInput` without a user
   submission. Those are **not** user-input expansions.
 
-Secret input is never persisted. `ShellInput::SecretInput` bypasses history
+Secret input is never persisted. `ShellInput::Secret` bypasses history
 and must produce neither a submission row nor fragment or expansion rows.
 
 ### Schema
@@ -393,7 +393,7 @@ slot before rendering any warning notice.
 
 Integration points:
 
-- `ShellInput::Submit` carries `ShellSubmission` with the original raw line,
+- `ShellInput::Line` carries `ShellSubmission` with the original raw line,
   `recalled_history` flag, whole-submission `repeat_count`, and post-split
   `ShellFragment`s with per-fragment `repeat_count`.
 - `recalled_history` is captured at submit time from shell history-recall state:

@@ -137,7 +137,7 @@ impl TerminalShell {
 
                 if self.state.input.character_mode {
                     if control && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')) {
-                        return Ok(ShellInput::Quit);
+                        return Ok(ShellInput::Interrupted);
                     }
                     if key.code == KeyCode::F(1) {
                         self.state.display.help.toggle();
@@ -150,9 +150,9 @@ impl TerminalShell {
                             self.state.display.help.scroll_down(5);
                         }
                     } else if let Some(bytes) = character_input(key.code, key.modifiers) {
-                        return Ok(ShellInput::SendBytes(bytes));
+                        return Ok(ShellInput::Bytes(bytes));
                     }
-                    return Ok(ShellInput::None);
+                    return Ok(ShellInput::Internal);
                 }
 
                 let context = KeyContext {
@@ -162,14 +162,14 @@ impl TerminalShell {
                 if let Some(action) = self.state.input_action(key.code, key.modifiers, context) {
                     match self.state.apply_input_action(action) {
                         InputOutcome::Continue => {}
-                        InputOutcome::Quit => return Ok(ShellInput::Quit),
+                        InputOutcome::Quit => return Ok(ShellInput::Interrupted),
                         InputOutcome::Submit => return submit(&mut self.state),
                     }
                 }
             }
             Event::Paste(text) => {
                 if self.state.input.character_mode {
-                    return Ok(ShellInput::SendBytes(text.into_bytes()));
+                    return Ok(ShellInput::Bytes(text.into_bytes()));
                 }
                 self.state.input.completion = None;
                 self.state.input.history.reset_navigation();
@@ -183,7 +183,7 @@ impl TerminalShell {
             Event::FocusLost => self.state.set_focus(false),
             _ => {}
         }
-        Ok(ShellInput::None)
+        Ok(ShellInput::Internal)
     }
 
     pub fn finish_submit(&mut self, input_submitted: bool) {
