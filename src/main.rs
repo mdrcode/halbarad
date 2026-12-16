@@ -3,10 +3,8 @@ use std::sync::Arc;
 
 use halbarad_connection::ProtocolEmitter;
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
-use halbarad_engine::TelnetEngine;
-use halbarad_script::ScriptedMudEngine;
 use halbarad_shell::TerminalShell;
-use halbarad_supervisor::{AppConnection, load_config, run_supervisor};
+use halbarad_supervisor::{load_config, run_supervisor};
 
 mod diagnostics;
 mod telemetry;
@@ -64,40 +62,26 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
 
 async fn run(options: RunOptions) -> anyhow::Result<()> {
     let (config, endpoint) = load_config(options.config_path, options.endpoint)?;
-    let engine = ScriptedMudEngine::new(TelnetEngine::new())?;
-
-    let Some(endpoint) = endpoint else {
-        let (endpoint, connection) = if test_in_memory_fixture_enabled() {
-            (Some("in-memory".to_owned()), AppConnection::in_memory())
-        } else {
-            (None, AppConnection::disconnected())
-        };
-        return run_supervisor::<TerminalShell>(endpoint, engine, connection, config, None).await;
-    };
-
-    let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
-        Ok(diagnostics) => Some(diagnostics),
-        Err(error) => {
-            tracing::error!(error = %error, "diagnostics disabled");
-            None
+    let diagnostics = if endpoint.is_some() {
+        match Diagnostics::start(DiagnosticsConfig::from_env()) {
+            Ok(diagnostics) => Some(diagnostics),
+            Err(error) => {
+                tracing::error!(error = %error, "diagnostics disabled");
+                None
+            }
         }
+    } else {
+        None
     };
     let emitter = diagnostics
         .as_ref()
         .filter(|diagnostics| diagnostics.is_enabled())
         .map(|diagnostics| Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>);
-
-    let connection = AppConnection::telnet(config.telnet_connection());
-    let result =
-        run_supervisor::<TerminalShell>(Some(endpoint), engine, connection, config, emitter).await;
+    let result = run_supervisor::<TerminalShell>(endpoint, config, emitter).await;
     if let Some(diagnostics) = diagnostics {
         diagnostics.shutdown().await;
     }
     result
-}
-
-fn test_in_memory_fixture_enabled() -> bool {
-    std::env::var("HALBARAD_TEST_IN_MEMORY").ok().as_deref() == Some("1")
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ use std::time::Duration;
 use halbarad_user_state::{UserContext, UserState, UserStateConfig};
 use termlens::{Key, Terminal};
 
+mod common;
+
 fn harness_diagnostics_dir() -> &'static Path {
     static DIR: LazyLock<tempfile::TempDir> = LazyLock::new(|| tempfile::tempdir().unwrap());
     DIR.path()
@@ -33,7 +35,11 @@ fn plain_builder_with_home(home: &Path) -> termlens::TerminalBuilder {
 }
 
 fn builder_with_home(home: &Path) -> termlens::TerminalBuilder {
-    plain_builder_with_home(home).env("HALBARAD_TEST_IN_MEMORY", "1")
+    plain_builder_with_home(home)
+}
+
+fn echo_builder_with_home(home: &Path) -> termlens::TerminalBuilder {
+    plain_builder_with_home(home).arg(common::echo_endpoint())
 }
 
 fn builder() -> termlens::TerminalBuilder {
@@ -42,7 +48,17 @@ fn builder() -> termlens::TerminalBuilder {
 }
 
 fn harness() -> termlens::Result<Terminal> {
-    builder().spawn(env!("CARGO_BIN_EXE_halbarad"))
+    echo_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))
+}
+
+fn echo_harness_with_home(home: &Path) -> termlens::Result<Terminal> {
+    echo_builder_with_home(home).spawn(env!("CARGO_BIN_EXE_halbarad"))
+}
+
+fn silent_harness() -> termlens::Result<Terminal> {
+    plain_builder_with_home(&fresh_home_dir())
+        .arg(common::silent_endpoint())
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
 
 fn wait_for_recalled_composer(terminal: &mut Terminal, expected: &str) -> termlens::Result<()> {
@@ -95,7 +111,6 @@ fn no_endpoint_startup_is_connectionless_and_does_not_persist_fake_history() -> 
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-    assert!(!terminal.screen().contains("in-memory"));
 
     terminal.send_str("hello")?;
     terminal.send(Key::Enter)?;
@@ -116,11 +131,7 @@ fn no_endpoint_startup_is_connectionless_and_does_not_persist_fake_history() -> 
         let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
             .await
             .unwrap();
-        let names = [
-            "in-memory".to_owned(),
-            "disconnected".to_owned(),
-            endpoint.to_string(),
-        ];
+        let names = ["disconnected".to_owned(), endpoint.to_string()];
         for name in names {
             let context = UserContext::endpoint_only(&name);
             assert!(
@@ -143,7 +154,7 @@ fn stream_command_keeps_partial_tail_live() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str("stream")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("Hello from the in-memory connection."))?;
+    terminal.wait_until(|screen| screen.contains("Hello from the test connection."))?;
     terminal.wait_until(|screen| screen.contains("Partial tail stays live."))?;
 
     terminal.send_str("/quit")?;
@@ -806,7 +817,7 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     )
     .unwrap();
 
-    let mut terminal = harness()?;
+    let mut terminal = silent_harness()?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str(&format!("/load {}", path.display()))?;
@@ -1274,6 +1285,7 @@ fn tracing_writes_to_the_diagnostics_directory() -> termlens::Result<()> {
         .env("TERM", "xterm-256color")
         .env("HALBARAD_DIAGNOSTICS_DIR", dir.path())
         .env("RUST_LOG", "halbarad_shell=info")
+        .arg(common::echo_endpoint())
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
@@ -1283,7 +1295,7 @@ fn tracing_writes_to_the_diagnostics_directory() -> termlens::Result<()> {
     assert!(terminal.wait_exit()?.success());
     let log = std::fs::read_to_string(&path).unwrap();
     assert!(log.contains("shell starting"));
-    assert!(log.contains("endpoint=in-memory"));
+    assert!(log.contains(&format!("endpoint={}", common::echo_endpoint())));
     Ok(())
 }
 
@@ -1301,7 +1313,11 @@ fn transcript_uses_configured_input_leader() -> termlens::Result<()> {
     .unwrap();
 
     let mut terminal = builder()
-        .args(["--config", config.to_str().unwrap()])
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            common::echo_endpoint(),
+        ])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str("hello")?;
@@ -1354,7 +1370,8 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
     terminal.wait_until(|screen| screen.contains("an orc"))?;
-    terminal.wait_until(|screen| screen.title() == "T:Bound:in-memory")?;
+    terminal
+        .wait_until(|screen| screen.title() == format!("T:Bound:{}", common::echo_endpoint()))?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
@@ -1523,7 +1540,11 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
     let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
-        .args(["--config", config.to_str().unwrap()])
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            common::echo_endpoint(),
+        ])
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
@@ -1533,7 +1554,8 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
     terminal.wait_until(|screen| screen.contains("an orc"))?;
-    terminal.wait_until(|screen| screen.title() == "T:Flag:in-memory")?;
+    terminal
+        .wait_until(|screen| screen.title() == format!("T:Flag:{}", common::echo_endpoint()))?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
@@ -1577,7 +1599,11 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     let mut terminal = builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
-        .args(["--config", config.to_str().unwrap()])
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            common::echo_endpoint(),
+        ])
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
@@ -1675,7 +1701,7 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
     let home = tempfile::tempdir().unwrap();
 
     {
-        let mut terminal = builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        let mut terminal = echo_harness_with_home(home.path())?;
         terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
         terminal.send_str("hello")?;
         terminal.send(Key::Enter)?;
@@ -1685,7 +1711,7 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
     }
 
     {
-        let mut terminal = builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        let mut terminal = echo_harness_with_home(home.path())?;
         terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
         wait_for_recalled_composer(&mut terminal, "hello")?;
         terminal.send(Key::Enter)?;
@@ -1702,7 +1728,7 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
         let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
             .await
             .unwrap();
-        let context = UserContext::endpoint_only("in-memory");
+        let context = UserContext::endpoint_only(common::echo_endpoint());
         let rows = store.recent_raw_history(&context, 10).await.unwrap();
         let hello_rows = rows
             .into_iter()
@@ -1977,7 +2003,7 @@ fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
     .unwrap();
 
     {
-        let mut terminal = builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        let mut terminal = echo_harness_with_home(home.path())?;
         terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
         terminal.send_str(&format!("/load {}", script.display()))?;
         terminal.send(Key::Enter)?;
@@ -2014,7 +2040,7 @@ fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
         let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
             .await
             .unwrap();
-        let context = UserContext::endpoint_only("in-memory");
+        let context = UserContext::endpoint_only(common::echo_endpoint());
         let submissions = store.stored_submitted_lines(&context, 20).await.unwrap();
         let find = |raw: &str| {
             submissions
@@ -2073,7 +2099,7 @@ fn persistence_open_failure_warns_without_breaking_shell() -> termlens::Result<(
     let blocking_home = dir.path().join("not-a-directory");
     std::fs::write(&blocking_home, "not a directory").unwrap();
 
-    let mut terminal = builder_with_home(&blocking_home).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    let mut terminal = echo_harness_with_home(&blocking_home)?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("input history persistence disabled"))?;
 

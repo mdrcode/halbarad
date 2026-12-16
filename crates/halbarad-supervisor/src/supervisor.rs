@@ -4,14 +4,14 @@ use std::time::Instant;
 
 use crate::config::ConfigDocument;
 use halbarad_command::Command;
-use halbarad_connection::{MudConnection, ProtocolEmitter, TelnetConnection};
+use halbarad_connection::{MudConnection, ProtocolEmitter};
 use halbarad_engine::{MudEngine, TelnetEngine};
 use halbarad_script::ScriptedMudEngine;
 use halbarad_shell::{MudShell, Notice, ShellConfig};
 use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
-use super::connection::{AppConnection, normalize_endpoint, switch_transport};
+use super::connection::{ConnectionSlot, normalize_endpoint};
 use super::event_loop;
 use super::help;
 use super::notice::{apply_notice, usage_text};
@@ -25,16 +25,6 @@ pub struct SupervisorConfig {
     pub(crate) script_root: Option<PathBuf>,
     pub(crate) gmcp_packages: Option<Vec<String>>,
     pub(crate) config_path: Option<PathBuf>,
-}
-
-impl SupervisorConfig {
-    pub fn telnet_connection(&self) -> TelnetConnection {
-        let connection = TelnetConnection::new();
-        match &self.gmcp_packages {
-            Some(packages) => connection.with_gmcp_packages(packages.clone()),
-            None => connection,
-        }
-    }
 }
 
 pub fn load_config(
@@ -62,8 +52,10 @@ struct Supervisor {
     config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     engine: ScriptedMudEngine<TelnetEngine>,
-    connection: AppConnection,
-    endpoint: Option<String>,
+    connection: ConnectionSlot,
+    // Endpoint associated with the current engine; retained while disconnected
+    // so reconnecting to the same endpoint preserves script state.
+    engine_endpoint: Option<String>,
     shell_endpoint: String,
     context: ContextTracker,
     epoch: Instant,
@@ -74,19 +66,22 @@ struct Supervisor {
 
 impl Supervisor {
     async fn switch_endpoint(&mut self, new_endpoint: &str) -> Option<Notice> {
-        if self.endpoint.as_deref() == Some(new_endpoint) {
-            return match switch_transport(
-                &mut self.connection,
-                new_endpoint,
-                self.emitter.as_ref(),
-                self.config.gmcp_packages.as_deref(),
-            )
-            .await
+        let new_endpoint = normalize_endpoint(new_endpoint);
+        if self.engine_endpoint.as_deref() == Some(new_endpoint.as_str()) {
+            return match self
+                .connection
+                .switch(
+                    &new_endpoint,
+                    self.emitter.as_ref(),
+                    self.config.gmcp_packages.as_deref(),
+                )
+                .await
             {
                 Ok(notice) => {
                     self.engine.reset_connection();
-                    self.shell_endpoint = new_endpoint.to_owned();
-                    self.context.set_endpoint(new_endpoint);
+                    self.shell_endpoint = new_endpoint.clone();
+                    self.context.set_endpoint(&new_endpoint);
+                    self.epoch = Instant::now();
                     notice
                 }
                 Err(notice) => Some(notice),
@@ -96,19 +91,20 @@ impl Supervisor {
         match ScriptedMudEngine::new(TelnetEngine::new()) {
             Ok(mut new_engine) => {
                 new_engine.set_script_root(self.config.script_root.clone());
-                match switch_transport(
-                    &mut self.connection,
-                    new_endpoint,
-                    self.emitter.as_ref(),
-                    self.config.gmcp_packages.as_deref(),
-                )
-                .await
+                match self
+                    .connection
+                    .switch(
+                        &new_endpoint,
+                        self.emitter.as_ref(),
+                        self.config.gmcp_packages.as_deref(),
+                    )
+                    .await
                 {
                     Ok(notice) => {
                         self.engine = new_engine;
-                        self.endpoint = Some(new_endpoint.to_owned());
-                        self.shell_endpoint = new_endpoint.to_owned();
-                        self.context.set_endpoint(new_endpoint);
+                        self.engine_endpoint = Some(new_endpoint.clone());
+                        self.shell_endpoint = new_endpoint.clone();
+                        self.context.set_endpoint(&new_endpoint);
                         self.epoch = Instant::now();
                         notice
                     }
@@ -198,8 +194,9 @@ impl Supervisor {
                     }
                 }
                 ShellOutcome::Connect(new_endpoint) => {
+                    let new_endpoint = normalize_endpoint(&new_endpoint);
                     if self.connection.is_connected()
-                        && self.endpoint.as_deref() == Some(new_endpoint.as_str())
+                        && self.engine_endpoint.as_deref() == Some(new_endpoint.as_str())
                     {
                         self.pending_notices.push(Notice::info(format!(
                             "already connected to {}",
@@ -214,7 +211,6 @@ impl Supervisor {
                         self.pending_notices
                             .push(Notice::error(format!("disconnect failed: {error}")));
                     }
-                    self.connection = AppConnection::disconnected();
                     self.engine.reset_connection();
                     self.shell_endpoint = "disconnected".to_owned();
                     self.context.disconnect();
@@ -231,19 +227,25 @@ impl Supervisor {
 
 pub async fn run_supervisor<S: MudShell>(
     endpoint: Option<String>,
-    mut engine: ScriptedMudEngine<TelnetEngine>,
-    mut connection: AppConnection,
     mut config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
 ) -> anyhow::Result<()> {
-    connection.set_protocol_emitter(emitter.clone());
-    if let Some(endpoint) = &endpoint {
-        let dial_endpoint = normalize_endpoint(endpoint);
-        connection.connect(&dial_endpoint).await?;
-    }
-    help::apply(&mut config.shell);
+    let mut engine = ScriptedMudEngine::new(TelnetEngine::new())?;
     engine.set_script_root(config.script_root.clone());
 
+    let endpoint = endpoint.map(|endpoint| normalize_endpoint(&endpoint));
+    let mut connection = ConnectionSlot::disconnected();
+    if let Some(endpoint) = &endpoint {
+        connection
+            .connect_initial(endpoint, emitter.as_ref(), config.gmcp_packages.as_deref())
+            .await?;
+    }
+    let (shell_endpoint, context) = match &endpoint {
+        Some(endpoint) => (endpoint.clone(), ContextTracker::new(endpoint)),
+        None => ("disconnected".to_owned(), ContextTracker::disconnected()),
+    };
+
+    help::apply(&mut config.shell);
     let mut pending_notices = Vec::new();
     if let Some(path) = &config.config_path {
         pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
@@ -256,10 +258,6 @@ pub async fn run_supervisor<S: MudShell>(
         &mut pending_notices,
     )
     .await;
-    let (shell_endpoint, context) = match &endpoint {
-        Some(endpoint) => (endpoint.clone(), ContextTracker::new(endpoint)),
-        None => ("disconnected".to_owned(), ContextTracker::disconnected()),
-    };
     let mut supervisor = Supervisor {
         config,
         emitter,
@@ -267,7 +265,7 @@ pub async fn run_supervisor<S: MudShell>(
         connection,
         shell_endpoint,
         context,
-        endpoint,
+        engine_endpoint: endpoint,
         epoch: Instant::now(),
         pending_notices,
         first_shell: true,

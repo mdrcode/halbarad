@@ -12,7 +12,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::boxed_error;
 use super::commands::{discard_unflushed_expansions, handle_submit};
-use super::connection::AppConnection;
+use super::connection::ConnectionSlot;
 use super::latency::LatencyProbe;
 use super::outcome::ShellOutcome;
 
@@ -25,7 +25,7 @@ enum Wake<Input> {
 pub(super) async fn run<S: MudShell>(
     ui: &mut S,
     engine: &mut ScriptedMudEngine<TelnetEngine>,
-    connection: &mut AppConnection,
+    connection: &mut ConnectionSlot,
 
     context: &mut ContextTracker,
     endpoint: &str,
@@ -233,7 +233,7 @@ fn apply_actions<S: MudShell>(
 
 async fn flush_input(
     outbound: &mut Outbound,
-    connection: &mut AppConnection,
+    connection: &mut ConnectionSlot,
 ) -> anyhow::Result<usize> {
     let lines = std::mem::take(&mut outbound.inputs);
     let count = lines.len();
@@ -245,7 +245,10 @@ async fn flush_input(
     Ok(count)
 }
 
-async fn flush_gmcp(outbound: &mut Outbound, connection: &mut AppConnection) -> anyhow::Result<()> {
+async fn flush_gmcp(
+    outbound: &mut Outbound,
+    connection: &mut ConnectionSlot,
+) -> anyhow::Result<()> {
     for message in std::mem::take(&mut outbound.gmcp) {
         connection.send_gmcp(&message).await?;
     }

@@ -5,12 +5,12 @@ use halbarad_engine::{EngineAction, TelnetEngine};
 use halbarad_script::ScriptedMudEngine;
 use halbarad_shell::Notice;
 
-use super::connection::AppConnection;
+use super::connection::ConnectionSlot;
 use super::notice::usage_notice;
 
 pub(super) async fn load_config_scripts(
     engine: &mut ScriptedMudEngine<TelnetEngine>,
-    connection: &mut AppConnection,
+    connection: &mut ConnectionSlot,
     scripts: &[PathBuf],
     reload_existing: bool,
     notices: &mut Vec<Notice>,
@@ -66,7 +66,7 @@ mod tests {
 
         let mut engine = ScriptedMudEngine::new(TelnetEngine::new()).unwrap();
 
-        let mut connection = AppConnection::in_memory();
+        let mut connection = ConnectionSlot::disconnected();
         let mut notices = Vec::new();
 
         load_config_scripts(&mut engine, &mut connection, &[path], false, &mut notices).await;

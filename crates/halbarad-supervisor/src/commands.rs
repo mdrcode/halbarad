@@ -9,7 +9,7 @@ use halbarad_user_state::{
 };
 
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
-use super::connection::AppConnection;
+use super::connection::{ConnectionSlot, normalize_endpoint};
 use super::notice::{apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 
@@ -40,7 +40,7 @@ pub(super) fn handle_submit<S: MudShell>(
     ui: &mut S,
     context: &mut ContextTracker,
     engine: &mut ScriptedMudEngine<TelnetEngine>,
-    connection: &AppConnection,
+    connection: &ConnectionSlot,
 
     endpoint: &str,
     input_line: InputLine,
@@ -73,8 +73,12 @@ pub(super) fn handle_submit<S: MudShell>(
                         }
                         continue;
                     }
-                    if connection.is_connected() && args == endpoint {
-                        apply_notice(ui, Notice::info(format!("already connected to {args}")))?;
+                    let normalized = normalize_endpoint(args);
+                    if connection.is_connected() && normalized == endpoint {
+                        apply_notice(
+                            ui,
+                            Notice::info(format!("already connected to {normalized}")),
+                        )?;
                         continue;
                     }
                     return Ok((Some(ShellOutcome::Connect(args.to_owned())), submitted_line));
