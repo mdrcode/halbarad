@@ -5,7 +5,7 @@
 //! consumes `halbarad_connection::ConnectionEvent` and Telnet vocabulary
 //! directly.
 //!
-//! `MudEngine` is a synchronous event/action port with no I/O or async code.
+//! `Engine` is a synchronous event/action port with no I/O or async code.
 
 pub mod actions;
 pub mod events;
@@ -15,4 +15,4 @@ pub mod traits;
 pub use actions::EngineAction;
 pub use events::EngineEvent;
 pub use telnet::{EchoMode, TelnetEngine};
-pub use traits::MudEngine;
+pub use traits::Engine;

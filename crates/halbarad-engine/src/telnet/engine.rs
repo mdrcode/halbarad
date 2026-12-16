@@ -5,7 +5,7 @@ use halbarad_connection::{ConnectionEvent, StatusEvent};
 
 use super::gmcp_session::GmcpSession;
 use super::prompt_policy::{EchoMode, PromptPolicy};
-use crate::MudEngine;
+use crate::Engine;
 use crate::actions::EngineAction;
 use crate::events::EngineEvent;
 
@@ -60,7 +60,7 @@ impl TelnetEngine {
     }
 }
 
-impl MudEngine for TelnetEngine {
+impl Engine for TelnetEngine {
     fn reset_connection(&mut self) {
         TelnetEngine::reset_connection(self);
     }
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(engine.gmcp_package(), Some("Room.Info"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
 
-        MudEngine::reset_connection(&mut engine);
+        Engine::reset_connection(&mut engine);
 
         assert!(!engine.is_ready());
         assert!(engine.echo().is_none());

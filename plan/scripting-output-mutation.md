@@ -137,7 +137,7 @@ struct StyleSpan {
 
 Notes:
 
-- `ScriptedMudEngine::apply` parses `ConnectionEvent::Line` and `ServerLine` text
+- `ScriptedEngine::apply` parses `ConnectionEvent::Line` and `ServerLine` text
   into `StyledLine` before calling the host; the shell does not convert this
   path.
 - Mutated lines are serialized back to ANSI from the cells, so non-SGR escapes

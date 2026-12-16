@@ -2,7 +2,7 @@
 //!
 //! This crate parses arbitrary byte chunks into Telnet events, negotiates common
 //! options, and exposes MUD subnegotiation payloads. It is synchronous and has
-//! no socket or async dependency; the async `MudConnection` adapter lives in
+//! no socket or async dependency; the async `TelnetConnection` adapter lives in
 //! `halbarad-connection`.
 //!
 //! Implemented:

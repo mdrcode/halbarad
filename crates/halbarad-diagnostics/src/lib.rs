@@ -595,7 +595,7 @@ mod file_tests {
 mod end_to_end_tests {
     use std::sync::Arc;
 
-    use halbarad_connection::{ConnectionEvent, MudConnection, TelnetConnection};
+    use halbarad_connection::{ConnectionEvent, TelnetConnection};
     use sea_orm::EntityTrait;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

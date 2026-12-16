@@ -4,7 +4,7 @@ use std::time::Duration;
 use halbarad_connection::telnet::{CharacterEncoding, TelnetOption, prompt::ServerOutputBuffer};
 use halbarad_connection::{ConnectionEvent, ServerLine, ServerPrompt};
 use halbarad_diagnostics::ReplaySession;
-use halbarad_engine::{EchoMode, EngineEvent, MudEngine, TelnetEngine};
+use halbarad_engine::{EchoMode, Engine, EngineEvent, TelnetEngine};
 use serde_json::{Map, Value, json};
 
 use super::cli::{ReplayArgs, SimulateFormat};

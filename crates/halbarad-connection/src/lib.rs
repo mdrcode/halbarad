@@ -1,14 +1,14 @@
-//! Connection ports and async adapters for Halbarad.
+//! Async Telnet adapter and typed connection events for Halbarad.
 //!
-//! The crate owns the shell-facing `MudConnection` seam and the async Telnet
-//! adapter. The synchronous protocol core lives in `halbarad-telnet` and is
+//! The crate owns the `TelnetConnection` adapter and connection event
+//! vocabulary. The synchronous protocol core lives in `halbarad-telnet` and is
 //! re-exported as [`telnet`] for existing engine/shell imports.
 
 pub mod adapter;
 pub mod events;
 pub mod protocol;
 pub mod status;
-pub mod traits;
+pub mod types;
 
 pub use adapter::TelnetConnection;
 pub use events::{ConnectionEvent, ServerLine, ServerPrompt};
@@ -18,4 +18,4 @@ pub use protocol::{
     SessionStart,
 };
 pub use status::StatusEvent;
-pub use traits::{MudConnection, TerminalSize};
+pub use types::TerminalSize;

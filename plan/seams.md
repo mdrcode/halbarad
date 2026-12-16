@@ -189,10 +189,10 @@ The two are related, not identical.
   `/password`, `/quit`); gameplay semantics live in Lua scripts (B-073).
 - `halbarad-telnet` owns the synchronous Telnet protocol core (IAC parsing,
   options, NAWS/TTYPE, GMCP/MSDP/MSSP helpers, MCCP2/3, CHARSET, prompt assembly,
-  raw subnegotiation); `halbarad-connection` owns `MudConnection`,
-  `TelnetConnection`, and typed `ConnectionEvent`s (`Line`, `Chunk`,
-  `ServerPrompt`, `ServerLine`, `Charset`, `Ready`, `Echo`, `GmcpReady`,
-  `GmcpDisabled`, `Subnegotiation`, `Status`).
+  raw subnegotiation); `halbarad-connection` owns `TelnetConnection` and typed
+  `ConnectionEvent`s (`Line`, `Chunk`, `ServerPrompt`, `ServerLine`, `Charset`,
+  `Ready`, `Echo`, `Gmcp`, `GmcpReady`, `GmcpDisabled`, `Subnegotiation`,
+  `Status`).
 - `halbarad-supervisor`'s in-memory fixture provides the explicit test transport;
   normal no-endpoint startup is disconnected and the shell does not advertise
   fixture commands.

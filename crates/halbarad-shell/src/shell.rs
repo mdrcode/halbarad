@@ -11,7 +11,7 @@ use crate::{PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};
 pub type ShellError = Box<dyn Error + Send + Sync>;
 
 /// Interactive shell surface owned by the supervisor event loop.
-pub trait MudShell: ContextAware {
+pub trait Shell: ContextAware {
     type InputEvent;
 
     fn open(

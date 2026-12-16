@@ -7,7 +7,7 @@ use crate::protocol::{
     Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
     SessionStart,
 };
-use crate::traits::{MudConnection, TerminalSize};
+use crate::types::TerminalSize;
 use bytes::{Bytes, BytesMut};
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
@@ -22,7 +22,7 @@ use zeroize::Zeroize;
 /// Telnet-aware TCP connection.
 ///
 /// Negotiation, NAWS, and terminal-type handling live in this module; this
-/// adapter owns the socket, line assembly, and the async `MudConnection` shape.
+/// adapter owns the socket, line assembly, and the async transport API.
 pub struct TelnetConnection {
     stream: Option<TcpStream>,
     session: TelnetSession,
@@ -284,11 +284,9 @@ impl Default for TelnetConnection {
     }
 }
 
-impl MudConnection for TelnetConnection {
-    type Event = ConnectionEvent;
-    type Error = io::Error;
-
-    async fn connect(&mut self, endpoint: &str) -> Result<(), Self::Error> {
+impl TelnetConnection {
+    /// Establish and negotiate the connection.
+    pub async fn connect(&mut self, endpoint: &str) -> io::Result<()> {
         let stream = TcpStream::connect(endpoint).await?;
         stream.set_nodelay(true)?;
         self.stream = Some(stream);
@@ -316,7 +314,8 @@ impl MudConnection for TelnetConnection {
         Ok(())
     }
 
-    async fn send_line(&mut self, line: &str) -> Result<(), Self::Error> {
+    /// Send one logical input line; the connection owns line endings.
+    pub async fn send_line(&mut self, line: &str) -> io::Result<()> {
         if line.is_empty() {
             self.flush_pending_prompt();
         }
@@ -327,12 +326,14 @@ impl MudConnection for TelnetConnection {
         self.send_wire(line, false).await
     }
 
-    async fn send_secret(&mut self, line: &str) -> Result<(), Self::Error> {
+    /// Send a line that must not be echoed back by the adapter.
+    pub async fn send_secret(&mut self, line: &str) -> io::Result<()> {
         self.output.clear();
         self.send_wire(line, true).await
     }
 
-    async fn send_gmcp(&mut self, message: &str) -> Result<(), Self::Error> {
+    /// Send a GMCP package message with Telnet framing and compression.
+    pub async fn send_gmcp(&mut self, message: &str) -> io::Result<()> {
         let enabled = self.session.remote_enabled().contains(&TelnetOption::Gmcp);
         if !enabled {
             return Ok(());
@@ -352,7 +353,8 @@ impl MudConnection for TelnetConnection {
         result
     }
 
-    async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+    /// Send raw terminal input bytes without adding line endings.
+    pub async fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
         let input = self.encoding.encode_bytes(bytes);
         let encoding = self.encoding;
         let mut encoded = self.session.encode_client_data(&input);
@@ -366,7 +368,8 @@ impl MudConnection for TelnetConnection {
         result
     }
 
-    async fn next_event(&mut self) -> Option<Self::Event> {
+    /// Yield the next decoded event. `None` means the connection ended.
+    pub async fn next_event(&mut self) -> Option<ConnectionEvent> {
         loop {
             if let Some(event) = self.events.pop_front() {
                 return Some(event);
@@ -404,12 +407,14 @@ impl MudConnection for TelnetConnection {
         }
     }
 
-    async fn resize(&mut self, size: TerminalSize) -> Result<(), Self::Error> {
+    /// Update the peer-visible content dimensions.
+    pub async fn resize(&mut self, size: TerminalSize) -> io::Result<()> {
         let events = self.session.set_window_size(size.cols, size.rows);
         self.handle_events(events).await
     }
 
-    async fn close(&mut self) -> Result<(), Self::Error> {
+    /// Close and release the connection.
+    pub async fn close(&mut self) -> io::Result<()> {
         self.end_journal_session(self.session_end_reason);
         if let Some(mut stream) = self.stream.take() {
             let _ = stream.shutdown().await;
@@ -421,7 +426,8 @@ impl MudConnection for TelnetConnection {
         Ok(())
     }
 
-    fn set_protocol_emitter(&mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) {
+    /// Attach a logical protocol emitter.
+    pub fn set_protocol_emitter(&mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) {
         self.emitter = emitter;
     }
 }

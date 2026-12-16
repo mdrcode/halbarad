@@ -1,9 +1,9 @@
 use halbarad_command::Command;
-use halbarad_shell::{MudShell, Notice, ShellAction};
+use halbarad_shell::{Notice, Shell, ShellAction};
 
 use super::boxed_error;
 
-pub(super) fn apply_notice<S: MudShell>(ui: &mut S, notice: Notice) -> anyhow::Result<()> {
+pub(super) fn apply_notice<S: Shell>(ui: &mut S, notice: Notice) -> anyhow::Result<()> {
     ui.apply_action(ShellAction::Notice(notice))
         .map_err(boxed_error)?;
     Ok(())

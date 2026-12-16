@@ -1,10 +1,10 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use halbarad_connection::{ConnectionEvent, MudConnection};
-use halbarad_engine::{EngineAction, EngineEvent, MudEngine, TelnetEngine};
-use halbarad_script::ScriptedMudEngine;
-use halbarad_shell::{MudShell, Notice, ShellAction, ShellInput};
+use halbarad_connection::ConnectionEvent;
+use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
+use halbarad_script::ScriptedEngine;
+use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_user_state::ContextTracker;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
@@ -22,9 +22,9 @@ enum Wake<Input> {
     Input(Option<io::Result<Input>>),
 }
 
-pub(super) async fn run<S: MudShell>(
+pub(super) async fn run<S: Shell>(
     ui: &mut S,
-    engine: &mut ScriptedMudEngine<TelnetEngine>,
+    engine: &mut ScriptedEngine<TelnetEngine>,
     connection: &mut ConnectionSlot,
 
     context: &mut ContextTracker,
@@ -212,7 +212,7 @@ pub(super) async fn run<S: MudShell>(
     Ok(outcome)
 }
 
-fn apply_actions<S: MudShell>(
+fn apply_actions<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     actions: impl IntoIterator<Item = EngineAction>,

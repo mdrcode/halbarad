@@ -1,9 +1,7 @@
 use std::io;
 use std::sync::Arc;
 
-use halbarad_connection::{
-    ConnectionEvent, MudConnection, ProtocolEmitter, TelnetConnection, TerminalSize,
-};
+use halbarad_connection::{ConnectionEvent, ProtocolEmitter, TelnetConnection, TerminalSize};
 use halbarad_shell::Notice;
 
 pub(crate) struct ConnectionSlot {
@@ -37,7 +35,7 @@ impl ConnectionSlot {
     ) -> Result<Option<Notice>, Notice> {
         match connect_transport(new_endpoint, emitter, gmcp_packages).await {
             Ok(new_connection) => {
-                let close_error = <Self as MudConnection>::close(self).await.err();
+                let close_error = self.close().await.err();
                 *self = new_connection;
                 Ok(close_error.map(|error| Notice::error(format!("disconnect failed: {error}"))))
             }
@@ -46,70 +44,54 @@ impl ConnectionSlot {
     }
 }
 
-impl MudConnection for ConnectionSlot {
-    type Event = ConnectionEvent;
-    type Error = io::Error;
-
-    async fn connect(&mut self, endpoint: &str) -> io::Result<()> {
-        match &mut self.connection {
-            Some(connection) => connection.connect(endpoint).await,
-            None => Err(io::Error::other("not connected")),
-        }
-    }
-
-    async fn send_line(&mut self, line: &str) -> io::Result<()> {
+impl ConnectionSlot {
+    pub(crate) async fn send_line(&mut self, line: &str) -> io::Result<()> {
         match &mut self.connection {
             Some(connection) => connection.send_line(line).await,
             None => Ok(()),
         }
     }
 
-    async fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub(crate) async fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
         match &mut self.connection {
             Some(connection) => connection.send_bytes(bytes).await,
             None => Ok(()),
         }
     }
 
-    async fn send_gmcp(&mut self, message: &str) -> io::Result<()> {
+    pub(crate) async fn send_gmcp(&mut self, message: &str) -> io::Result<()> {
         match &mut self.connection {
             Some(connection) => connection.send_gmcp(message).await,
             None => Ok(()),
         }
     }
 
-    async fn send_secret(&mut self, line: &str) -> io::Result<()> {
+    pub(crate) async fn send_secret(&mut self, line: &str) -> io::Result<()> {
         match &mut self.connection {
             Some(connection) => connection.send_secret(line).await,
             None => Ok(()),
         }
     }
 
-    async fn next_event(&mut self) -> Option<ConnectionEvent> {
+    pub(crate) async fn next_event(&mut self) -> Option<ConnectionEvent> {
         match &mut self.connection {
             Some(connection) => connection.next_event().await,
             None => std::future::pending().await,
         }
     }
 
-    async fn resize(&mut self, size: TerminalSize) -> io::Result<()> {
+    pub(crate) async fn resize(&mut self, size: TerminalSize) -> io::Result<()> {
         match &mut self.connection {
             Some(connection) => connection.resize(size).await,
             None => Ok(()),
         }
     }
 
-    async fn close(&mut self) -> io::Result<()> {
+    pub(crate) async fn close(&mut self) -> io::Result<()> {
         let Some(mut connection) = self.connection.take() else {
             return Ok(());
         };
         connection.close().await
-    }
-
-    fn set_protocol_emitter(&mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) {
-        if let Some(connection) = &mut self.connection {
-            connection.set_protocol_emitter(emitter);
-        }
     }
 }
 

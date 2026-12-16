@@ -225,7 +225,7 @@ pub struct ConfigDocument {
     pub gmcp_packages: Option<Vec<String>>,
 }
 
-pub trait MudEngine {
+pub trait Engine {
     // ...
     fn shell_vars(&self, names: &[String]) -> BTreeMap<String, String> {
         BTreeMap::new()
@@ -237,7 +237,7 @@ pub trait MudEngine {
 current sanitized snapshot. `DisplayState` receives the snapshot by reference
 while composing; it does not own subscription state. The app queries
 `engine.shell_vars(shell.shell_var_names())` and pushes the snapshot into the
-shell through `ShellState::set_shell_vars`. `ScriptedMudEngine` implements
+shell through `ShellState::set_shell_vars`. `ScriptedEngine` implements
 `shell_vars` by reading `Lua::globals()` and looking up only those names. If no
 shell template references variables, the app skips the query and the shell
 does not call into Lua at all. Non-string, non-number, and non-boolean globals

@@ -26,7 +26,7 @@
 
 ### Changed
 
-- `MudEngine` now uses the concrete `EngineEvent`/`EngineAction` vocabulary
+- `Engine` now uses the concrete `EngineEvent`/`EngineAction` vocabulary
   instead of associated types, removing the matching bounds from scripted
   engine wrappers and mocks.
 - Application composition and lifecycle moved from `src/app/` into the new

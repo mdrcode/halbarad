@@ -9,7 +9,7 @@ use halbarad_connection::TerminalSize;
 use halbarad_renderer::TerminalGuard;
 use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
 
-use crate::{MudShell, ShellError};
+use crate::{Shell, ShellError};
 
 use super::actions::ShellAction;
 
@@ -34,7 +34,7 @@ pub struct TerminalShell {
     _guard: TerminalGuard,
 }
 
-impl MudShell for TerminalShell {
+impl Shell for TerminalShell {
     type InputEvent = Event;
 
     fn open(

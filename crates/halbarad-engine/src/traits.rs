@@ -6,7 +6,7 @@ use crate::{EngineAction, EngineEvent};
 ///
 /// This abstracts over engine implementations, not transports. No I/O, no async,
 /// no terminal access.
-pub trait MudEngine {
+pub trait Engine {
     /// Apply one event and return the actions it produced.
     fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction>;
 

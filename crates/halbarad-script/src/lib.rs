@@ -10,7 +10,7 @@ mod line;
 mod mutation_api;
 mod rule;
 
-pub use engine::ScriptedMudEngine;
+pub use engine::ScriptedEngine;
 pub(crate) use host::ScriptHost;
 
 /// Input to the script host.

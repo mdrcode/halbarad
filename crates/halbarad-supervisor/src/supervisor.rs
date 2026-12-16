@@ -4,10 +4,10 @@ use std::time::Instant;
 
 use crate::config::ConfigDocument;
 use halbarad_command::Command;
-use halbarad_connection::{MudConnection, ProtocolEmitter};
-use halbarad_engine::{MudEngine, TelnetEngine};
-use halbarad_script::ScriptedMudEngine;
-use halbarad_shell::{MudShell, Notice, ShellConfig};
+use halbarad_connection::ProtocolEmitter;
+use halbarad_engine::{Engine, TelnetEngine};
+use halbarad_script::ScriptedEngine;
+use halbarad_shell::{Notice, Shell, ShellConfig};
 use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
@@ -51,7 +51,7 @@ pub fn load_config(
 struct Supervisor {
     config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
-    engine: ScriptedMudEngine<TelnetEngine>,
+    engine: ScriptedEngine<TelnetEngine>,
     connection: ConnectionSlot,
     // Endpoint associated with the current engine; retained while disconnected
     // so reconnecting to the same endpoint preserves script state.
@@ -88,7 +88,7 @@ impl Supervisor {
             };
         }
 
-        match ScriptedMudEngine::new(TelnetEngine::new()) {
+        match ScriptedEngine::new(TelnetEngine::new()) {
             Ok(mut new_engine) => {
                 new_engine.set_script_root(self.config.script_root.clone());
                 match self
@@ -115,7 +115,7 @@ impl Supervisor {
         }
     }
 
-    async fn run<S: MudShell>(&mut self) -> anyhow::Result<()> {
+    async fn run<S: Shell>(&mut self) -> anyhow::Result<()> {
         let run_result: anyhow::Result<()> = loop {
             let preserve_screen = !self.first_shell;
             self.first_shell = false;
@@ -225,12 +225,12 @@ impl Supervisor {
     }
 }
 
-pub async fn run_supervisor<S: MudShell>(
+pub async fn run_supervisor<S: Shell>(
     endpoint: Option<String>,
     mut config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
 ) -> anyhow::Result<()> {
-    let mut engine = ScriptedMudEngine::new(TelnetEngine::new())?;
+    let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
     engine.set_script_root(config.script_root.clone());
 
     let endpoint = endpoint.map(|endpoint| normalize_endpoint(&endpoint));
