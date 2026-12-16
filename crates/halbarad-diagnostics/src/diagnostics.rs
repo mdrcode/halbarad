@@ -287,7 +287,7 @@ fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Ar
 }
 
 async fn open_database(config: &DiagnosticsConfig) -> Result<DatabaseConnection> {
-    ensure_parent(&config.database_url)?;
+    prepare_storage(&config.database_url)?;
     let mut options = ConnectOptions::new(config.database_url.clone());
     options.max_connections(1);
     let db = Database::connect(options)
@@ -308,17 +308,18 @@ async fn configure_db(db: &DatabaseConnection) -> Result<()> {
     Ok(())
 }
 
-fn ensure_parent(url: &str) -> Result<()> {
+fn prepare_storage(url: &str) -> Result<()> {
     let Some(path) = database_path(url) else {
         return Ok(());
     };
-    let Some(parent) = path.parent() else {
-        return Ok(());
-    };
-    if parent.as_os_str().is_empty() {
-        return Ok(());
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        halbarad_environment::create_private_dir_all(parent)
+            .with_context(|| format!("create database directory {}", parent.display()))?;
     }
-    std::fs::create_dir_all(parent)
-        .with_context(|| format!("create database directory {}", parent.display()))?;
+    halbarad_environment::create_private_file(&path)
+        .with_context(|| format!("create database {}", path.display()))?;
     Ok(())
 }

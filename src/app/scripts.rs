@@ -58,7 +58,7 @@ pub(super) async fn load_config_scripts(
 mod tests {
     use super::super::engine::scripted;
     use super::*;
-    use halbarad::demo::InMemoryConnection;
+    use halbarad::in_memory::InMemoryConnection;
     use halbarad_engine::SessionEngine;
 
     #[tokio::test]

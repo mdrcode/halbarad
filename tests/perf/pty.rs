@@ -11,6 +11,7 @@ fn harness() -> termlens::Result<Terminal> {
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .env("HALBARAD_DIAGNOSTICS", "0")
+        .env("HALBARAD_TEST_IN_MEMORY", "1")
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
@@ -67,6 +68,7 @@ fn trace_harness(diagnostics_dir: &Path) -> termlens::Result<Terminal> {
         .env("TERM", "xterm-256color")
         .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir)
         .env("HALBARAD_DIAGNOSTICS", "0")
+        .env("HALBARAD_TEST_IN_MEMORY", "1")
         .env("RUST_LOG", "halbarad::latency=trace")
         .timeout(Duration::from_secs(600))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))

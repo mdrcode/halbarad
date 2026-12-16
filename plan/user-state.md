@@ -66,6 +66,10 @@ names are retained.
   the active character; an empty or missing name clears it while keeping the
   endpoint context. Malformed GMCP JSON is logged and ignored rather than
   clearing the active identity.
+- **Disconnected startup:** no endpoint means no active `UserContext`. The shell
+  shows `disconnected`; input remains local to the shell and is not persisted or
+  recalled until `/connect` (or a config endpoint) establishes an endpoint
+  context. Disconnecting clears the active endpoint and character context.
 - **Context switch:** whenever the active context changes, immediately clear
   the recalled-entry list, reset history navigation, and leave the composer's
   current draft text untouched. Start an asynchronous load of the most recent
@@ -319,11 +323,12 @@ automation sends, not direct expansions of the raw input.
   multi-process safety; no exclusive app-instance lock is required for v1.
 - Submission writes occur in transactions; SQLite serializes concurrent
   writers.
-- Current implementation relies on per-user profile/default OS permissions.
-  Unix app-home `0700` and database/sidecar `0600` hardening—including safe
-  tightening of existing directories, never weakening permissions—remains
-  part of B-048's permissions pass.
-- Secrets, backups, and full data-classification review remain part of B-048.
+- Managed storage directories and newly created files use private Unix
+  creation permissions (`0700` directories, `0600` files); existing paths are
+  left untouched. Windows relies on user-profile ACLs. See
+  `helpdocs/files-and-directories.md` for the storage sensitivity table.
+- Secret input is never persisted. Backup and export policies remain open
+  follow-ups.
 
 ## Training and privacy
 
@@ -391,8 +396,9 @@ runtime path.
 
 Runtime wiring opens the migrating user-state store in one background service
 task that processes record and recall commands in order. `TerminalShell`
-returns a `Result` from `record_submitted_line` when the submission cannot be
-queued (missing context, full queue, or closed service); the app logs the
+skips `record_submitted_line` while no active context is set (disconnected
+startup or after `/disconnect`). It returns a `Result` error when an active
+submission cannot be queued (full queue or closed service); the app logs the
 error without interrupting the session. The shell drains the service warning
 slot before rendering any warning notice.
 
@@ -436,12 +442,10 @@ Integration points:
   training or diagnostics (not part of user input).
 - Persistent history search, ranking, and cross-context recall.
 - Profiles/multiple identities beyond `(endpoint, character)`.
-- Export/backup format, optional encryption, and user-facing reset commands.
+- Export/backup format and user-facing reset commands.
 - History retention and database maintenance (B-086): context-size or age
   pruning, VACUUM/auto_vacuum, WAL/sidecar rotation, backups, and reset/export
   tooling. No active pruning is implemented.
-- Unix directory/database permission hardening and safe tightening of existing
-  directories (B-048).
 - Aligning the initial SeaORM migration with the SQL sketch's `DEFAULT ''`
   sentinel and `CHECK` constraints; store APIs validate repeat counts and
   always write the sentinel.

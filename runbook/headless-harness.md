@@ -47,13 +47,17 @@ for dock placement, history/scrollback, and resize/WINCH smoke checks.
 
 Prerequisites: `tmux`, built binary (`cargo build`).
 
+Default no-endpoint startup is disconnected. The `stream` checks below use
+the explicit in-memory test fixture via `HALBARAD_TEST_IN_MEMORY=1`; do not
+rely on a synthetic endpoint in normal runs.
+
 Run from the repository root:
 
 ```sh
 SOCK=halbarad-harness
 tmux -L "$SOCK" kill-server 2>/dev/null || true
 tmux -L "$SOCK" new-session -d -s halbarad -x 100 -y 30 \
-  "cd '$PWD' && ./target/debug/halbarad"
+  "cd '$PWD' && HALBARAD_TEST_IN_MEMORY=1 ./target/debug/halbarad"
 
 # Let the first frame settle.
 sleep 1
@@ -103,7 +107,7 @@ kitty --config NONE --start-as=hidden \
   --listen-on="unix:$SOCK" \
   -o allow_remote_control=yes -o input_delay=0 \
   --detach --detached-log="$LOG" \
-  ./target/debug/halbarad
+  env HALBARAD_TEST_IN_MEMORY=1 ./target/debug/halbarad
 
 kitten @ --to "unix:$SOCK" ls
 kitten @ --to "unix:$SOCK" get-text --match id:1
@@ -122,6 +126,10 @@ kitty. This is optional/manual and not part of `cargo test`.
 
 Ghostty 1.4 exposes a scripting API. Launch a disposable window with a surface
 configuration, then capture the screen or scrollback:
+
+`stream 2` below requires the explicit in-memory test fixture; set
+`HALBARAD_TEST_IN_MEMORY=1` in the launched environment when updating this
+procedure.
 
 ```sh
 osascript <<'APPLESCRIPT'

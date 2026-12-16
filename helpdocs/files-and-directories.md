@@ -61,6 +61,17 @@ MUD logs are the human-readable session logs players save to revisit, search, ar
 - They are not diagnostics and should not be deleted when clearing the diagnostics directory.
 - MUD logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage. Use `HALBARAD_LOGS_DIR` if you want logs kept elsewhere.
 
+## Permissions and data sensitivity
+
+Halbarad creates managed storage directories with private permissions (`0700`) and newly created files with private permissions (`0600`) on Unix. Existing directories and files are left untouched. If you point an environment override at an existing location, restore a backup, or manage files with another tool, manage their permissions yourself. On Windows, managed files inherit the user-profile ACLs under `%LOCALAPPDATA%`; user-chosen locations follow the operating system's defaults.
+
+| Store | Contents | Sensitivity | Reset or cleanup |
+|---|---|---|---|
+| **Diagnostics directory** (`halbarad-diagnostics.db` and `.log`) | Session journal, replay metadata, and diagnostic tracing | May include server output and submitted input; treat as private | Stop Halbarad and delete the directory |
+| **App home** (`halbarad.db`) | Durable input history, expanded commands, and endpoint/character context | Personal history; secret input is never recorded, but treat the database as private | Remove the directory only to reset user state |
+| **Configuration** (`config.toml` or the path passed to `--config`/`/config`) | User-owned preferences and script references | User-managed | Edit or remove the file directly |
+| **MUD logs directory** (when saving is implemented) | Player-readable session output | May contain private messages, account details, or other sensitive content; treat as private | Delete individual log files or the directory |
+
 ## Current availability
 
 | Location | Status in this build |

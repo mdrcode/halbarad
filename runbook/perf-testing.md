@@ -9,7 +9,7 @@ Repeatable latency and overhead measurements for the interactive shell. UI
 latency has two layers:
 
 1. A PTY synthetic benchmark for `pty_keypress_to_render`.
-2. Trace metrics from the automated demo shell, or manually from a real MUD, for
+2. Trace metrics from the automated fixture shell, or manually from a real MUD, for
    `shell_submit_to_send`, `shell_frame_render`, and
    `shell_server_event_to_render`.
 
@@ -132,7 +132,7 @@ metric="shell_frame_render" duration_us=... rows=...
 ```
 
 `event_kind=prompt` is a live server prompt, `line` is a completed server line,
-and `raw_line` is the generic/demo connection line.
+and `raw_line` is the generic/fixture connection line.
 
 `tests/perf/pty.rs::measures_trace_latency` drives N commands through the shell
 with tracing enabled and reports these metrics. Set `HALBARAD_PERF_SAMPLES` for
@@ -152,6 +152,7 @@ Record manually with:
 ```sh
 HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-latency \
 RUST_LOG=halbarad::latency=trace \
+HALBARAD_TEST_IN_MEMORY=1 \
 ./target/debug/halbarad
 ```
 

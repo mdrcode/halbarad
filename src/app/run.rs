@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use halbarad::config::ConfigDocument;
-use halbarad::demo::InMemoryConnection;
+use halbarad::in_memory::InMemoryConnection;
 use halbarad::replay;
 use halbarad_connection::{ProtocolEmitter, TelnetConnection};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
@@ -55,51 +55,60 @@ pub(crate) async fn run() -> Result<(), Box<dyn Error>> {
         config_path: config_path.map(PathBuf::from),
     };
 
-    match endpoint {
-        // The in-memory transport is startup-only; no runtime endpoint selects it.
-        None => {
-            run_supervisor(
-                "in-memory".to_owned(),
-                scripted(SessionEngine::new())?,
-                AppConnection::InMemory(InMemoryConnection::new()),
-                config,
-                None,
-            )
-            .await
-        }
-        Some(endpoint) => {
-            let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
-                Ok(diagnostics) => Some(diagnostics),
-                Err(error) => {
-                    tracing::error!(error = %error, "diagnostics disabled");
-                    None
-                }
-            };
-            let emitter = diagnostics
-                .as_ref()
-                .filter(|diagnostics| diagnostics.is_enabled())
-                .map(|diagnostics| {
-                    Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>
-                });
-
-            let mut connection = TelnetConnection::new();
-            if let Some(packages) = &config.gmcp_packages {
-                connection = connection.with_gmcp_packages(packages.clone());
-            }
-            let result = run_supervisor(
-                endpoint,
-                scripted(SessionEngine::new())?,
-                AppConnection::Telnet(Box::new(connection)),
-                config,
-                emitter,
-            )
-            .await;
-            if let Some(diagnostics) = diagnostics {
-                diagnostics.shutdown().await;
-            }
-            result
-        }
+    if endpoint.is_none() && test_in_memory_fixture_enabled() {
+        return run_supervisor(
+            Some("in-memory".to_owned()),
+            scripted(SessionEngine::new())?,
+            AppConnection::InMemory(InMemoryConnection::new()),
+            config,
+            None,
+        )
+        .await;
     }
+
+    let Some(endpoint) = endpoint else {
+        return run_supervisor(
+            None,
+            scripted(SessionEngine::new())?,
+            AppConnection::Disconnected,
+            config,
+            None,
+        )
+        .await;
+    };
+
+    let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
+        Ok(diagnostics) => Some(diagnostics),
+        Err(error) => {
+            tracing::error!(error = %error, "diagnostics disabled");
+            None
+        }
+    };
+    let emitter = diagnostics
+        .as_ref()
+        .filter(|diagnostics| diagnostics.is_enabled())
+        .map(|diagnostics| Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>);
+
+    let mut connection = TelnetConnection::new();
+    if let Some(packages) = &config.gmcp_packages {
+        connection = connection.with_gmcp_packages(packages.clone());
+    }
+    let result = run_supervisor(
+        Some(endpoint),
+        scripted(SessionEngine::new())?,
+        AppConnection::Telnet(Box::new(connection)),
+        config,
+        emitter,
+    )
+    .await;
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.shutdown().await;
+    }
+    result
+}
+
+fn test_in_memory_fixture_enabled() -> bool {
+    std::env::var("HALBARAD_TEST_IN_MEMORY").ok().as_deref() == Some("1")
 }
 
 fn parse_args(args: &[String]) -> Result<(Option<&str>, Option<&str>), String> {

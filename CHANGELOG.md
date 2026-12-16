@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Known Issues
+
+- The user-state database grows indefinitely and has no pruning or retention
+  policy yet.
+
 ### Added
 
 - Input history now persists per endpoint/character in the user-state
@@ -21,6 +26,10 @@
 
 ### Changed
 
+- Managed storage directories and newly created user-state, diagnostics, and
+  log files use private Unix creation permissions (`0700` directories, `0600`
+  files). Existing paths are left untouched. Storage docs now describe
+  permissions, sensitivity, and cleanup.
 - Diagnostics storage now resolves to a dedicated diagnostics directory
   (`HALBARAD_DIAGNOSTICS_DIR`), with `halbarad-diagnostics.db` and
   `halbarad-diagnostics.log`. Defaults are `$XDG_CACHE_HOME/halbarad` or

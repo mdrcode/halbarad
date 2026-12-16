@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use halbarad_environment::HalbaradEnvironment;
+use halbarad_environment::{HalbaradEnvironment, create_private_dir_all, create_private_file};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 
@@ -126,7 +126,7 @@ impl UserState {
 }
 
 async fn open_connection(config: &UserStateConfig) -> Result<DatabaseConnection> {
-    ensure_parent(&config.database_url)?;
+    prepare_storage(&config.database_url)?;
     let mut options = ConnectOptions::new(config.database_url.clone());
     options.max_connections(1);
     let db = Database::connect(options)
@@ -150,18 +150,19 @@ fn database_path(url: &str) -> Option<PathBuf> {
     }
 }
 
-fn ensure_parent(url: &str) -> Result<()> {
+fn prepare_storage(url: &str) -> Result<()> {
     let Some(path) = database_path(url) else {
         return Ok(());
     };
-    let Some(parent) = path.parent() else {
-        return Ok(());
-    };
-    if parent.as_os_str().is_empty() {
-        return Ok(());
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        create_private_dir_all(parent)
+            .with_context(|| format!("create user-state directory {}", parent.display()))?;
     }
-    std::fs::create_dir_all(parent)
-        .with_context(|| format!("create user-state directory {}", parent.display()))?;
+    create_private_file(&path)
+        .with_context(|| format!("create user-state database {}", path.display()))?;
     Ok(())
 }
 

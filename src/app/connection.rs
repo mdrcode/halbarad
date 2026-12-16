@@ -2,7 +2,7 @@ use std::convert::Infallible;
 use std::io;
 use std::sync::Arc;
 
-use halbarad::demo::InMemoryConnection;
+use halbarad::in_memory::InMemoryConnection;
 use halbarad_connection::{
     ConnectionEvent, MudConnection, ProtocolEmitter, TelnetConnection, TerminalSize,
 };

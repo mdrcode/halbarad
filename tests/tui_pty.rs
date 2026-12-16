@@ -22,7 +22,7 @@ fn fresh_home_dir() -> PathBuf {
     home
 }
 
-fn builder_with_home(home: &Path) -> termlens::TerminalBuilder {
+fn plain_builder_with_home(home: &Path) -> termlens::TerminalBuilder {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
@@ -30,6 +30,10 @@ fn builder_with_home(home: &Path) -> termlens::TerminalBuilder {
         .env("HALBARAD_DIAGNOSTICS_DIR", harness_diagnostics_dir())
         .env("HALBARAD_DIAGNOSTICS", "0")
         .timeout(Duration::from_secs(10))
+}
+
+fn builder_with_home(home: &Path) -> termlens::TerminalBuilder {
+    plain_builder_with_home(home).env("HALBARAD_TEST_IN_MEMORY", "1")
 }
 
 fn builder() -> termlens::TerminalBuilder {
@@ -72,6 +76,63 @@ fn interactive_smoke_uses_the_rendered_screen() -> termlens::Result<()> {
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn no_endpoint_startup_is_connectionless_and_does_not_persist_fake_history() -> termlens::Result<()>
+{
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let (release, hold) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let _stream = listener.accept().unwrap();
+        let _ = hold.recv();
+    });
+    let home = tempfile::tempdir().unwrap();
+    let mut terminal =
+        plain_builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+    assert!(!terminal.screen().contains("in-memory"));
+
+    terminal.send_str("hello")?;
+    terminal.send(Key::Enter)?;
+    terminal.send_str(&format!("/connect {endpoint}"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    release.send(()).unwrap();
+    server.join().unwrap();
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
+            .await
+            .unwrap();
+        let names = [
+            "in-memory".to_owned(),
+            "disconnected".to_owned(),
+            endpoint.to_string(),
+        ];
+        for name in names {
+            let context = UserContext::endpoint_only(&name);
+            assert!(
+                store
+                    .recent_raw_history(&context, 10)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "unexpected persisted history for {name}"
+            );
+        }
+    });
     Ok(())
 }
 
@@ -226,7 +287,7 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
 
     terminal.send(Key::Esc)?;
     terminal.wait_until(|screen| !screen.row_text(19).contains("look"))?;
-    // Escape restores the original token; the demo may still show a busy leader.
+    // Escape restores the original token; the fixture may still show a busy leader.
     terminal.wait_until(|screen| screen.row_text(20).trim() == "❯ loo")?;
 
     terminal.send(Key::Ctrl('c'))?;

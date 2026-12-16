@@ -190,8 +190,9 @@ The two are related, not identical.
   `TelnetConnection`, and typed `ConnectionEvent`s (`Line`, `Chunk`,
   `ServerPrompt`, `ServerLine`, `Charset`, `Ready`, `Echo`, `GmcpReady`,
   `GmcpDisabled`, `Subnegotiation`, `Status`).
-- `src/demo.rs` provides the in-memory demo transport; the shell does not
-  advertise demo commands.
+- `src/in_memory.rs` provides the explicit in-memory fixture transport; normal
+  no-endpoint startup is disconnected and the shell does not advertise fixture
+  commands.
 - `ServerOutputBuffer` owns prompt replacement, cursor/cell grid handling,
   grapheme width, and prompt generations; the shell applies `/prompt-echo
   inline|separate|off` and commits live prompts by generation.

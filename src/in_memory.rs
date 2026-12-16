@@ -8,7 +8,7 @@ use halbarad_connection::{MudConnection, TerminalSize};
 
 const MAX_BULK_LINES: usize = 100_000;
 
-/// In-memory connection used to exercise the shell without a server.
+/// In-memory fixture connection used to exercise the shell without a server.
 #[derive(Debug, Default)]
 pub struct InMemoryConnection {
     events: VecDeque<ConnectionEvent>,
@@ -81,7 +81,7 @@ fn stream_events(line: &str) -> Option<Vec<ConnectionEvent>> {
             ConnectionEvent::Chunk("from ".to_owned()),
             ConnectionEvent::Chunk("the in-memory connection.\n".to_owned()),
             ConnectionEvent::Chunk("Partial tail stays live.".to_owned()),
-            ConnectionEvent::Status("demo stream: partial tail live".to_owned()),
+            ConnectionEvent::Status("fixture stream: partial tail live".to_owned()),
         ]);
     }
 
@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(
             connection.next_event().await,
             Some(ConnectionEvent::Status(
-                "demo stream: partial tail live".to_owned()
+                "fixture stream: partial tail live".to_owned()
             ))
         );
     }

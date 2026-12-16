@@ -23,7 +23,7 @@ struct Supervisor {
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     engine: AppEngine,
     connection: AppConnection,
-    endpoint: String,
+    endpoint: Option<String>,
     shell_endpoint: String,
     context: ContextTracker,
     epoch: Instant,
@@ -34,7 +34,7 @@ struct Supervisor {
 
 impl Supervisor {
     async fn switch_endpoint(&mut self, new_endpoint: &str) -> Option<Notice> {
-        if new_endpoint == self.endpoint.as_str() {
+        if self.endpoint.as_deref() == Some(new_endpoint) {
             return match switch_transport(
                 &mut self.connection,
                 new_endpoint,
@@ -66,7 +66,7 @@ impl Supervisor {
                 {
                     Ok(notice) => {
                         self.engine = new_engine;
-                        self.endpoint = new_endpoint.to_owned();
+                        self.endpoint = Some(new_endpoint.to_owned());
                         self.shell_endpoint = new_endpoint.to_owned();
                         self.context.set_endpoint(new_endpoint);
                         self.epoch = Instant::now();
@@ -157,10 +157,12 @@ impl Supervisor {
                     }
                 }
                 ShellOutcome::Connect(new_endpoint) => {
-                    if self.connection.is_connected() && new_endpoint == self.endpoint {
+                    if self.connection.is_connected()
+                        && self.endpoint.as_deref() == Some(new_endpoint.as_str())
+                    {
                         self.pending_notices.push(Notice::info(format!(
                             "already connected to {}",
-                            self.endpoint
+                            new_endpoint
                         )));
                     } else if let Some(notice) = self.switch_endpoint(&new_endpoint).await {
                         self.pending_notices.push(notice);
@@ -174,7 +176,7 @@ impl Supervisor {
                     self.connection = AppConnection::Disconnected;
                     self.engine.reset_connection();
                     self.shell_endpoint = "disconnected".to_owned();
-                    self.context.clear_character();
+                    self.context.disconnect();
                 }
             }
         };
@@ -187,15 +189,17 @@ impl Supervisor {
 }
 
 pub(super) async fn run_supervisor(
-    endpoint: String,
+    endpoint: Option<String>,
     mut engine: AppEngine,
     mut connection: AppConnection,
     mut config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
 ) -> Result<(), Box<dyn Error>> {
     connection.set_protocol_emitter(emitter.clone());
-    let dial_endpoint = normalize_endpoint(&endpoint);
-    connection.connect(&dial_endpoint).await?;
+    if let Some(endpoint) = &endpoint {
+        let dial_endpoint = normalize_endpoint(endpoint);
+        connection.connect(&dial_endpoint).await?;
+    }
     help::apply(&mut config.shell);
     engine.set_script_root(config.script_root.clone());
 
@@ -211,8 +215,10 @@ pub(super) async fn run_supervisor(
         &mut pending_notices,
     )
     .await;
-    let shell_endpoint = endpoint.clone();
-    let context = ContextTracker::new(&endpoint);
+    let (shell_endpoint, context) = match &endpoint {
+        Some(endpoint) => (endpoint.clone(), ContextTracker::new(endpoint)),
+        None => ("disconnected".to_owned(), ContextTracker::disconnected()),
+    };
     let mut supervisor = Supervisor {
         config,
         emitter,

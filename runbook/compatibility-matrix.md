@@ -74,6 +74,9 @@ tmux, termless, and native GUI procedures are in
 [`headless-harness.md`](headless-harness.md); Ghostty uses tier 2c. Record
 each run by changing the row status and appending a dated note below.
 
+`stream`-based terminal checks use the explicit test fixture
+(`HALBARAD_TEST_IN_MEMORY=1`); default no-endpoint startup is disconnected.
+
 ## Result log
 
 - **2026-12-13** — Full native smoke on `main` at `bfea9a5` (after

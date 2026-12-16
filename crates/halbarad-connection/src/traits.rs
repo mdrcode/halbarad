@@ -42,7 +42,7 @@ pub trait MudConnection {
 
     /// Send a line that must not be echoed back by the adapter.
     ///
-    /// A connection may still transmit it; this exists so local/demo adapters
+    /// A connection may still transmit it; this exists so local/fixture adapters
     /// do not turn secrets into transcript events.
     fn send_secret(&mut self, line: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
 

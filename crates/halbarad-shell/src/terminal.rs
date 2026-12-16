@@ -194,11 +194,9 @@ impl TerminalShell {
         &self,
         submitted_line: SubmittedLine,
     ) -> Result<(), Box<dyn Error>> {
-        if let Some(handle) = &self.user_state {
-            let context = self
-                .context
-                .as_ref()
-                .ok_or_else(|| io::Error::other("shell context is not initialized"))?;
+        if let Some(handle) = &self.user_state
+            && let Some(context) = &self.context
+        {
             handle.record_submitted_line(context.clone(), submitted_line)?;
         }
         Ok(())
@@ -233,15 +231,15 @@ impl TerminalShell {
 }
 
 impl ContextAware for TerminalShell {
-    fn context_changed(&mut self, context: &UserContext) {
-        if self.context.as_ref() == Some(context) {
+    fn context_changed(&mut self, context: Option<&UserContext>) {
+        if self.context.as_ref() == context {
             return;
         }
-        self.context = Some(context.clone());
+        self.context = context.cloned();
         self.state.input.replace_history(Vec::new());
         self.history_generation = self.history_generation.wrapping_add(1);
         let generation = self.history_generation;
-        if let Some(handle) = self.user_state.clone() {
+        if let (Some(handle), Some(context)) = (self.user_state.clone(), context) {
             let context = context.clone();
             let future: PendingHistory =
                 Box::pin(async move { handle.recent_raw_history(&context).await.map_err(|_| ()) });

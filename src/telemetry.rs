@@ -13,10 +13,8 @@
 //! Logging is file-only: the terminal UI must never receive diagnostic output
 //! on stdout or stderr while raw mode is active.
 
-use std::fs::{OpenOptions, create_dir_all};
-
 use anyhow::{Context, Result};
-use halbarad_environment::HalbaradEnvironment;
+use halbarad_environment::{HalbaradEnvironment, create_private_dir_all, open_private_append};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
@@ -29,14 +27,11 @@ pub(super) fn init() -> Result<Option<WorkerGuard>> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        create_dir_all(parent)
+        create_private_dir_all(parent)
             .with_context(|| format!("create log directory {}", parent.display()))?;
     }
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .with_context(|| format!("open log file {}", path.display()))?;
+    let file =
+        open_private_append(&path).with_context(|| format!("open log file {}", path.display()))?;
     let (writer, guard) = tracing_appender::non_blocking(file);
     // EnvFilter target directives match by prefix, so this covers all current
     // and future `halbarad_*` crates without a growing whitelist.
