@@ -12,7 +12,7 @@ mod outcome;
 mod scripts;
 mod supervisor;
 
-pub use supervisor::{SupervisorConfig, load_config, run_supervisor};
+pub use supervisor::{Supervisor, SupervisorBuilder, SupervisorConfig, load_config};
 
 pub(crate) fn boxed_error(error: Box<dyn std::error::Error + Send + Sync>) -> anyhow::Error {
     anyhow::Error::from_boxed(error)

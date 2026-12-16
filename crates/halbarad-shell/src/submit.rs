@@ -170,7 +170,7 @@ mod tests {
     }
 
     fn prompt_state() -> ShellState {
-        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
         state
             .input
             .prompt
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn submit_carries_raw_fragments_and_recalled_history_flag() {
-        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
         state.input.history.record("look");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
         state.input.composer.insert_char('!');
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn compound_submit_keeps_trimmed_fragments_and_reset_recall_flag() {
-        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
         state.input.composer.set_text(" look; score ; ;say hi ");
 
         let input = submit(&mut state).unwrap();
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn clearing_recalled_composer_without_submitting_resets_flag() {
-        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
         state.input.history.record("look");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
         assert_eq!(state.input.composer.text(), "look");
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn returning_to_unrecalled_draft_clears_recall_flag() {
-        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
         state.input.history.record("look");
         state.input.composer.set_text("draft");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn returning_to_recalled_draft_preserves_recall_flag() {
-        let mut state = ShellState::new("test:1", crate::ShellConfig::default(), false).unwrap();
+        let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
         state.input.history.record("look");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
         state.input.composer.insert_char('!');

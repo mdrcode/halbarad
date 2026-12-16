@@ -1,6 +1,6 @@
-mod display;
 mod input;
 mod vars;
+mod view;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -17,15 +17,15 @@ use super::keymap::InputAction;
 use super::notification::{NotificationOutcome, NotificationState};
 use super::prompt::LivePrompt;
 use super::status::format_status;
-pub(super) use display::DisplayState;
 pub(super) use input::{InputOutcome, InputState};
 use vars::ShellVars;
+pub(super) use view::ViewState;
 
 pub(super) struct ShellState {
     endpoint: String,
     config: ShellConfig,
     pub(super) input: InputState,
-    pub(super) display: DisplayState,
+    pub(super) view: ViewState,
     pending_prompt: Option<LivePrompt>,
     notification: NotificationState,
     notices: NoticeQueue,
@@ -36,13 +36,12 @@ impl ShellState {
     pub(super) fn new(
         endpoint: &str,
         config: ShellConfig,
-        preserve_screen: bool,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let shell_vars = ShellVars::new(&config);
         let mut state = Self {
             endpoint: endpoint.to_owned(),
             input: InputState::new(),
-            display: DisplayState::new(endpoint, &config, preserve_screen)?,
+            view: ViewState::new(endpoint, &config)?,
             pending_prompt: None,
             notification: NotificationState::default(),
             notices: NoticeQueue::new(),
@@ -51,6 +50,45 @@ impl ShellState {
         };
         state.refresh_title()?;
         Ok(state)
+    }
+
+    pub(super) fn apply_config(
+        &mut self,
+        config: ShellConfig,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.shell_vars.set_names(config.variable_names());
+        if config.help != self.config.help {
+            self.view.help.set_lines(config.help.clone());
+        }
+        self.config = config;
+        if self.input.composer.is_empty() {
+            self.input.completion = None;
+        } else {
+            self.refresh_completion_preview();
+        }
+        self.refresh_title()?;
+        Ok(())
+    }
+
+    pub(super) fn reset_session(
+        &mut self,
+        endpoint: &str,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.flush_notices()?;
+        let remaining = self.view.stream.finish();
+        if !remaining.is_empty() {
+            self.push_history_lines(remaining)?;
+        }
+        self.view.renderer.clear_live()?;
+
+        self.input.reset_session();
+        self.pending_prompt = None;
+        self.view.reset_session(endpoint);
+        self.endpoint = endpoint.to_owned();
+        self.refresh_title()?;
+        let banner = self.banner_text();
+        self.push_text(&banner)?;
+        Ok(())
     }
 
     pub(super) fn apply(
@@ -68,10 +106,10 @@ impl ShellState {
             }
             ShellAction::ClearPrompt => self.input.prompt.clear(),
             ShellAction::Readiness(ready) => {
-                if self.display.ready != ready {
-                    self.display.ready = ready;
-                    self.display.busy_frame = 0;
-                    self.display.busy_ticks = 0;
+                if self.view.ready != ready {
+                    self.view.ready = ready;
+                    self.view.busy_frame = 0;
+                    self.view.busy_ticks = 0;
                 }
             }
             ShellAction::Secret(true) => {
@@ -81,7 +119,7 @@ impl ShellState {
                 self.input.reset_transient();
                 self.input.secret = true;
                 self.input.composer.set_sensitive(true);
-                self.display.status = "password input (masked)".to_owned();
+                self.view.status = "password input (masked)".to_owned();
             }
             ShellAction::Secret(false) => {
                 if !self.input.secret {
@@ -100,12 +138,12 @@ impl ShellState {
             }
             ShellAction::StreamChunk(chunk) => self.apply_stream_chunk(&chunk)?,
             ShellAction::EndStream => {
-                let remaining = self.display.stream.finish();
+                let remaining = self.view.stream.finish();
                 if !remaining.is_empty() {
                     self.push_history_lines(remaining)?;
                 }
             }
-            ShellAction::Status(status) => self.display.status = format_status(status),
+            ShellAction::Status(status) => self.view.status = format_status(status),
             ShellAction::Notice(notice) => self.enqueue_notice(notice),
             ShellAction::Notify { title, body } => {
                 match self
@@ -113,7 +151,7 @@ impl ShellState {
                     .prepare(self.config.notifications, title.as_deref(), &body)
                 {
                     NotificationOutcome::Sequence(sequence) => {
-                        if let Err(error) = self.display.renderer.write_osc(&sequence) {
+                        if let Err(error) = self.view.renderer.write_osc(&sequence) {
                             tracing::warn!(%error, "notification write failed");
                             return Err(error.into());
                         }
@@ -131,12 +169,12 @@ impl ShellState {
         self.input.secret = false;
         self.input.reset_transient();
         self.input.composer.set_sensitive(false);
-        self.display.status = "secret input ended".to_owned();
+        self.view.status = "secret input ended".to_owned();
     }
 
     pub(super) fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
         self.input.prompt_echo = policy;
-        self.display.status = format!("prompt echo: {policy}");
+        self.view.status = format!("prompt echo: {policy}");
     }
 
     pub(super) fn apply_input_action(&mut self, action: InputAction) -> InputOutcome {
@@ -164,9 +202,9 @@ impl ShellState {
                 self.input.clear_preview_suppression();
                 return InputOutcome::Submit;
             }
-            ToggleHelp => self.display.help.toggle(),
-            HelpPageUp => self.display.help.scroll_up(5),
-            HelpPageDown => self.display.help.scroll_down(5),
+            ToggleHelp => self.view.help.toggle(),
+            HelpPageUp => self.view.help.scroll_up(5),
+            HelpPageDown => self.view.help.scroll_down(5),
             MoveHome => self.input.composer.move_home(),
             MoveHomeSelecting => self.input.composer.move_home_selecting(),
             MoveEnd => self.input.composer.move_end(),
@@ -241,7 +279,7 @@ impl ShellState {
                 } else if self.input.secret {
                     self.input.secret = false;
                     self.input.composer.set_sensitive(false);
-                    self.display.status = "password input cancelled".to_owned();
+                    self.view.status = "password input cancelled".to_owned();
                 } else if self.input.composer.selection_range().is_some() {
                     self.input.composer.clear_selection();
                 } else {
@@ -289,7 +327,7 @@ impl ShellState {
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {
-        self.display.tick_busy(&self.config.input.busy_leader)
+        self.view.tick_busy(&self.config.input.busy_leader)
     }
 
     pub(super) fn set_focus(&mut self, focused: bool) {
@@ -304,8 +342,8 @@ impl ShellState {
         &mut self,
         chunk: &str,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.display.stream.push_chunk(chunk);
-        let complete = self.display.stream.take_complete();
+        self.view.stream.push_chunk(chunk);
+        let complete = self.view.stream.take_complete();
         if !complete.is_empty() {
             self.push_history_lines(complete)?;
         }
@@ -337,9 +375,9 @@ impl ShellState {
         if lines.is_empty() {
             return Ok(());
         }
-        self.display.last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line));
+        self.view.last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line));
         let dock = self.compose();
-        self.display
+        self.view
             .renderer
             .push_history_with_live(&lines, dock.lines, Some(dock.cursor))?;
         Ok(())
@@ -376,7 +414,7 @@ impl ShellState {
     }
 
     pub(super) fn refresh_title(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.display.refresh_title(
+        self.view.refresh_title(
             &self.config,
             &self.endpoint,
             &self.input,
@@ -396,7 +434,7 @@ impl ShellState {
     }
 
     pub(super) fn transcript_leader(&self) -> String {
-        self.display.transcript_leader(
+        self.view.transcript_leader(
             &self.endpoint,
             &self.input,
             &self.config,
@@ -414,7 +452,7 @@ impl ShellState {
     }
 
     pub(super) fn banner_text(&self) -> String {
-        self.display.banner_text(
+        self.view.banner_text(
             &self.endpoint,
             &self.input,
             &self.config,
@@ -431,11 +469,112 @@ impl ShellState {
     }
 
     pub(super) fn compose(&mut self) -> DockView {
-        self.display.compose(
+        self.view.compose(
             &self.input,
             &self.endpoint,
             &self.config,
             self.shell_vars.values(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halbarad_connection::ServerPrompt;
+
+    #[test]
+    fn apply_config_preserves_session_state_and_updates_config() {
+        let mut old = ShellConfig::default();
+        old.dock.rows[0].left = "${old} ${keep}".to_owned();
+        let mut state = ShellState::new("a:1", old).unwrap();
+        state.set_shell_vars(BTreeMap::from([
+            ("old".to_owned(), "1".to_owned()),
+            ("keep".to_owned(), "2".to_owned()),
+        ]));
+        state.input.history.record("earlier");
+        state.input.prompt_echo = PromptEchoPolicy::Off;
+        state.input.prompt.receive(ServerPrompt {
+            text: "HP>".to_owned(),
+            generation: 1,
+        });
+        state.view.help.open();
+        state.view.help.scroll_down(10);
+        state.view.last_transcript_blank = true;
+
+        let mut new = ShellConfig::default();
+        new.dock.rows[0].left = "${keep} ${newvar}".to_owned();
+        new.help = vec!["replacement".to_owned()];
+        new.completions = vec!["local".to_owned()];
+        new.completion_preview_chars = 1;
+        new.banner = "New banner".to_owned();
+        state.input.composer.set_text("loc");
+
+        state.apply_config(new).unwrap();
+
+        assert_eq!(state.config.banner, "New banner");
+        assert_eq!(state.shell_var_names(), ["keep", "newvar"]);
+        assert_eq!(state.banner_text(), "New banner");
+        assert_eq!(
+            state.shell_vars.values().get("keep").map(String::as_str),
+            Some("2")
+        );
+        assert!(!state.shell_vars.values().contains_key("old"));
+        assert!(!state.shell_vars.values().contains_key("newvar"));
+        assert!(state.view.help.is_open());
+        assert_eq!(state.view.help.scroll(), 0);
+        assert_eq!(state.input.composer.text(), "loc");
+        assert_eq!(state.input.prompt.text(), Some("HP>"));
+        assert_eq!(state.input.prompt_echo, PromptEchoPolicy::Off);
+        assert_eq!(
+            state.input.history.entries().collect::<Vec<_>>(),
+            ["earlier"]
+        );
+        assert!(state.input.completion.is_some());
+        assert!(state.view.last_transcript_blank);
+    }
+
+    #[test]
+    fn reset_session_clears_connection_state_and_keeps_history() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        state.input.composer.set_text("draft");
+        state.input.secret = true;
+        state.input.character_mode = true;
+        state.input.history.record("earlier");
+        state.input.history.reset_navigation();
+        state.input.prompt.receive(ServerPrompt {
+            text: "HP>".to_owned(),
+            generation: 1,
+        });
+        state.pending_prompt = Some(LivePrompt {
+            text: "pending>".to_owned(),
+            generation: 2,
+        });
+        state.view.stream.push_chunk("partial");
+        state.view.ready = false;
+        state.view.busy_frame = 3;
+        state.view.busy_ticks = 7;
+        state.view.last_transcript_blank = true;
+
+        state.reset_session("disconnected").unwrap();
+
+        assert_eq!(state.endpoint, "disconnected");
+        assert_eq!(state.view.status, "connected: disconnected");
+        assert_eq!(state.input.composer.text(), "");
+        assert!(!state.input.secret);
+        assert!(!state.input.character_mode);
+        assert!(state.input.completion.is_none());
+        assert_eq!(state.input.prompt.text(), None);
+        assert!(state.pending_prompt.is_none());
+        assert_eq!(state.view.stream.partial(), "");
+        assert!(state.view.ready);
+        assert_eq!(state.view.busy_frame, 0);
+        assert_eq!(state.view.busy_ticks, 0);
+        assert_eq!(
+            state.input.history.entries().collect::<Vec<_>>(),
+            ["earlier"]
+        );
+        assert!(!state.input.history.is_navigating());
+        assert!(state.view.last_transcript_blank);
     }
 }

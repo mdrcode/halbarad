@@ -25,9 +25,17 @@ pub(super) async fn load_config_scripts(
                 for action in actions {
                     match action {
                         EngineAction::SendGmcp(message) => {
-                            if let Err(error) = connection.send_gmcp(&message).await {
-                                notices
-                                    .push(Notice::warning(format!("script gmcp failed: {error}")));
+                            if connection.is_connected() {
+                                if let Err(error) = connection.send_gmcp(&message).await {
+                                    notices.push(Notice::warning(format!(
+                                        "script gmcp failed: {error}"
+                                    )));
+                                }
+                            } else {
+                                tracing::warn!(%message, "config script gmcp ignored during load");
+                                notices.push(Notice::warning(format!(
+                                    "script gmcp ignored during config load: {message}"
+                                )));
                             }
                         }
                         EngineAction::Print(text) | EngineAction::Notice(text) => {
@@ -56,6 +64,23 @@ pub(super) async fn load_config_scripts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn config_script_gmcp_is_notice_only_when_disconnected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gmcp.luau");
+        std::fs::write(&path, r#"send_gmcp("Char.Vitals {}")"#).unwrap();
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut connection = ConnectionSlot::disconnected();
+        let mut notices = Vec::new();
+
+        load_config_scripts(&mut engine, &mut connection, &[path], false, &mut notices).await;
+
+        assert!(notices.contains(&Notice::warning(
+            "script gmcp ignored during config load: Char.Vitals {}"
+        )));
+    }
 
     #[tokio::test]
     async fn config_script_send_is_notice_only() {

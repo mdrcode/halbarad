@@ -90,6 +90,15 @@ impl Diagnostics {
         }
     }
 
+    /// Protocol emitter adapter when journaling is enabled.
+    ///
+    /// Returns `None` for disabled diagnostics so connections can skip protocol
+    /// event construction entirely.
+    pub fn protocol_emitter(&self) -> Option<Arc<dyn ProtocolEmitter>> {
+        self.is_enabled()
+            .then(|| Arc::new(self.logical_journal()) as Arc<dyn ProtocolEmitter>)
+    }
+
     async fn wait_ready(&self) -> Result<()> {
         let Some(queue) = &self.inner else {
             return Ok(());

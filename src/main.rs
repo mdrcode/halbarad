@@ -1,10 +1,8 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use halbarad_connection::ProtocolEmitter;
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_shell::TerminalShell;
-use halbarad_supervisor::{load_config, run_supervisor};
+use halbarad_supervisor::{Supervisor, load_config};
 
 mod diagnostics;
 mod telemetry;
@@ -62,22 +60,23 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
 
 async fn run(options: RunOptions) -> anyhow::Result<()> {
     let (config, endpoint) = load_config(options.config_path, options.endpoint)?;
-    let diagnostics = if endpoint.is_some() {
-        match Diagnostics::start(DiagnosticsConfig::from_env()) {
-            Ok(diagnostics) => Some(diagnostics),
-            Err(error) => {
-                tracing::error!(error = %error, "diagnostics disabled");
-                None
-            }
+    let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
+        Ok(diagnostics) => Some(diagnostics),
+        Err(error) => {
+            tracing::error!(error = %error, "diagnostics failed to start");
+            None
         }
-    } else {
-        None
     };
-    let emitter = diagnostics
-        .as_ref()
-        .filter(|diagnostics| diagnostics.is_enabled())
-        .map(|diagnostics| Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>);
-    let result = run_supervisor::<TerminalShell>(endpoint, config, emitter).await;
+    let emitter = diagnostics.as_ref().and_then(Diagnostics::protocol_emitter);
+    let result = async {
+        let supervisor = Supervisor::builder(config)
+            .with_initial_endpoint(endpoint)
+            .with_emitter(emitter)
+            .build()
+            .await?;
+        supervisor.run::<TerminalShell>().await
+    }
+    .await;
     if let Some(diagnostics) = diagnostics {
         diagnostics.shutdown().await;
     }

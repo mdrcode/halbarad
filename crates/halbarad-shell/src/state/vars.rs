@@ -21,6 +21,12 @@ impl ShellVars {
         &self.names
     }
 
+    pub(crate) fn set_names(&mut self, names: Vec<String>) {
+        self.names = names;
+        self.values
+            .retain(|name, _| self.names.iter().any(|existing| existing == name));
+    }
+
     pub(crate) fn values(&self) -> &BTreeMap<String, String> {
         &self.values
     }

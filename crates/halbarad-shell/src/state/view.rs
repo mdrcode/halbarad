@@ -1,4 +1,4 @@
-//! Display state and display-only behavior.
+//! View state and display-only behavior.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -17,7 +17,7 @@ use super::InputState;
 
 const BUSY_TICKS_PER_FRAME: u8 = 8;
 
-pub(crate) struct DisplayState {
+pub(crate) struct ViewState {
     pub(crate) renderer: PinnedRenderer<CrosstermTerminal>,
     pub(crate) help: HelpPane,
     pub(crate) stream: StreamBuffer,
@@ -29,19 +29,13 @@ pub(crate) struct DisplayState {
     pub(crate) last_transcript_blank: bool,
 }
 
-impl DisplayState {
+impl ViewState {
     pub(crate) fn new(
         endpoint: &str,
         config: &ShellConfig,
-        preserve_screen: bool,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let renderer = if preserve_screen {
-            PinnedRenderer::new_preserving_screen(CrosstermTerminal::new())?
-        } else {
-            PinnedRenderer::new(CrosstermTerminal::new())?
-        };
         Ok(Self {
-            renderer,
+            renderer: PinnedRenderer::new(CrosstermTerminal::new())?,
             help: HelpPane::new(config.help.clone()),
             stream: StreamBuffer::new(),
             status: format!("connected: {endpoint}"),
@@ -51,6 +45,13 @@ impl DisplayState {
             title: None,
             last_transcript_blank: false,
         })
+    }
+
+    pub(crate) fn reset_session(&mut self, endpoint: &str) {
+        self.ready = true;
+        self.busy_frame = 0;
+        self.busy_ticks = 0;
+        self.status = format!("connected: {endpoint}");
     }
 
     pub(super) fn tick_busy(&mut self, busy_leader: &[String]) -> bool {
@@ -92,7 +93,7 @@ impl DisplayState {
     }
 }
 
-impl DisplayState {
+impl ViewState {
     fn expand(
         &self,
         template: &str,

@@ -66,6 +66,16 @@ impl InputState {
         self.history_draft_recalled = false;
     }
 
+    pub(crate) fn reset_session(&mut self) {
+        self.secret = false;
+        self.character_mode = false;
+        self.composer.set_sensitive(false);
+        self.completion = None;
+        self.history.reset_navigation();
+        self.prompt.reset();
+        self.reset_transient();
+    }
+
     pub(crate) fn recall_previous(&mut self) {
         let was_navigating = self.history.is_navigating();
         let draft_recalled = self.history_recalled;

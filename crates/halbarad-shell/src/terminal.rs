@@ -40,12 +40,11 @@ impl Shell for TerminalShell {
     fn open(
         endpoint: &str,
         config: ShellConfig,
-        preserve_screen: bool,
         user_state: Option<UserStateHandle>,
     ) -> Result<Self, ShellError> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let guard = TerminalGuard::enter()?;
-        let mut state = ShellState::new(endpoint, config, preserve_screen)?;
+        let mut state = ShellState::new(endpoint, config)?;
         let banner = state.banner_text();
         state.push_text(&banner)?;
         Ok(Self {
@@ -57,6 +56,14 @@ impl Shell for TerminalShell {
             pending_history: None,
             _guard: guard,
         })
+    }
+
+    fn apply_config(&mut self, config: ShellConfig) -> Result<(), ShellError> {
+        self.state.apply_config(config)
+    }
+
+    fn reset_session(&mut self, endpoint: &str) -> Result<(), ShellError> {
+        self.state.reset_session(endpoint)
     }
 
     async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
@@ -108,13 +115,13 @@ impl Shell for TerminalShell {
         self.state.refresh_bound_title()?;
         let dock = self.state.compose();
         let rows = dock.lines.len();
-        let size = self.state.display.renderer.size();
+        let size = self.state.view.renderer.size();
         let content_size = TerminalSize {
             cols: size.cols,
             rows: content_rows(size.rows, rows),
         };
         self.state
-            .display
+            .view
             .renderer
             .set_live_with_cursor(dock.lines, dock.cursor)?;
         Ok((rows, content_size))
@@ -143,14 +150,14 @@ impl Shell for TerminalShell {
                         return Ok(ShellInput::Interrupted);
                     }
                     if key.code == KeyCode::F(1) {
-                        self.state.display.help.toggle();
-                    } else if self.state.display.help.is_open()
+                        self.state.view.help.toggle();
+                    } else if self.state.view.help.is_open()
                         && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
                     {
                         if key.code == KeyCode::PageUp {
-                            self.state.display.help.scroll_up(5);
+                            self.state.view.help.scroll_up(5);
                         } else {
-                            self.state.display.help.scroll_down(5);
+                            self.state.view.help.scroll_down(5);
                         }
                     } else if let Some(bytes) = character_input(key.code, key.modifiers) {
                         return Ok(ShellInput::Bytes(bytes));
@@ -160,7 +167,7 @@ impl Shell for TerminalShell {
 
                 let context = KeyContext {
                     secret: self.state.input.secret,
-                    help_open: self.state.display.help.is_open(),
+                    help_open: self.state.view.help.is_open(),
                 };
                 if let Some(action) = self.state.input_action(key.code, key.modifiers, context) {
                     match self.state.apply_input_action(action) {
@@ -180,7 +187,7 @@ impl Shell for TerminalShell {
                 self.state.refresh_completion_preview();
             }
             Event::Resize(_, _) => {
-                self.state.display.renderer.resize()?;
+                self.state.view.renderer.resize()?;
             }
             Event::FocusGained => self.state.set_focus(true),
             Event::FocusLost => self.state.set_focus(false),
@@ -218,11 +225,11 @@ impl Shell for TerminalShell {
     fn finish(&mut self) -> Result<(), ShellError> {
         self.state.flush_notices()?;
         self.state.refresh_bound_title()?;
-        let remaining = self.state.display.stream.finish();
+        let remaining = self.state.view.stream.finish();
         if !remaining.is_empty() {
-            self.state.display.renderer.push_history(&remaining)?;
+            self.state.view.renderer.push_history(&remaining)?;
         }
-        self.state.display.renderer.clear_live()?;
+        self.state.view.renderer.clear_live()?;
         let mut out = io::stdout();
         out.write_all(b"\r\n")?;
         out.flush()?;

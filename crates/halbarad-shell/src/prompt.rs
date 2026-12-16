@@ -41,6 +41,11 @@ impl PromptTracker {
         self.live = None;
     }
 
+    pub(super) fn reset(&mut self) {
+        self.live = None;
+        self.committed = None;
+    }
+
     pub(super) fn text(&self) -> Option<&str> {
         self.live.as_ref().map(|prompt| prompt.text.as_str())
     }

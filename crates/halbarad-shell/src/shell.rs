@@ -17,11 +17,14 @@ pub trait Shell: ContextAware {
     fn open(
         endpoint: &str,
         config: ShellConfig,
-        preserve_screen: bool,
         user_state: Option<UserStateHandle>,
     ) -> Result<Self, ShellError>
     where
         Self: Sized;
+
+    fn apply_config(&mut self, config: ShellConfig) -> Result<(), ShellError>;
+
+    fn reset_session(&mut self, endpoint: &str) -> Result<(), ShellError>;
 
     fn next_input(&mut self) -> impl Future<Output = Option<io::Result<Self::InputEvent>>> + Send;
 

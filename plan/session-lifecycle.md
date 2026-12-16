@@ -3,7 +3,7 @@
 **Status:** implemented; open follow-ups are B-066/B-067/B-068
 **Last updated:** 2026-12-14
 **Related:** `plan/scripting-design-v1.md`, `plan/shell-variables.md`,
-`plan/backlog.md` B-065/B-066/B-067/B-068
+`plan/persistent-shell.md`, `plan/backlog.md` B-065/B-066/B-067/B-068
 
 ## Goal
 
@@ -215,6 +215,11 @@ Scripts that cache connection-specific state should clear it in
 `gmcp.on_ready`.
 
 ## Shell recreation
+
+> Current implementation behavior. The target design keeps one persistent
+> shell and makes config/session updates explicit; see
+> [`persistent-shell.md`](persistent-shell.md). Until that lands, the current
+> recreation rules below apply.
 
 - Shell recreation happens for `/config`, `/connect`, and `/disconnect`.
 - The visible screen is preserved; existing rows are treated as history and

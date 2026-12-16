@@ -416,6 +416,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn protocol_emitter_tracks_journaling_enabled() {
+        let disabled = Diagnostics::start(DiagnosticsConfig::disabled()).unwrap();
+        assert!(disabled.protocol_emitter().is_none());
+
+        let enabled = Diagnostics::start(config()).unwrap();
+        assert!(enabled.protocol_emitter().is_some());
+        enabled.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn disabled_config_is_a_noop() {
         let diagnostics = Diagnostics::open(DiagnosticsConfig::disabled())
             .await

@@ -442,6 +442,44 @@ fn diagnostics_retains_raw_lines_when_scripts_mutate_server_output() -> termlens
 }
 
 #[test]
+fn diagnostics_journals_connection_started_without_initial_endpoint() -> termlens::Result<()> {
+    let diagnostics_dir = tempfile::tempdir().unwrap();
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = config_dir.path().join("shell.toml");
+    std::fs::write(
+        &config,
+        format!("endpoint = \"{}\"\n", common::echo_endpoint()),
+    )
+    .unwrap();
+
+    let mut terminal = builder()
+        .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir.path())
+        .env("HALBARAD_DIAGNOSTICS", "1")
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+    terminal.send_str(&format!("/config {}", config.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| {
+        screen.contains(&format!("Connection: {}", common::echo_endpoint()))
+    })?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+
+    let db_path = diagnostics_dir.path().join("halbarad-diagnostics.db");
+    let db_path = db_path.to_string_lossy().into_owned();
+    let sessions = block_on(async {
+        let store = halbarad_diagnostics::SessionStore::open_read_only(&db_path)
+            .await
+            .unwrap();
+        store.list_sessions(10).await.unwrap()
+    });
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].endpoint, common::echo_endpoint());
+    Ok(())
+}
+
+#[test]
 fn alt_backspace_deletes_a_word() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
@@ -1483,6 +1521,150 @@ fn config_endpoint_connects_after_disconnect() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
     release.send(()).unwrap();
+    server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn disconnect_while_disconnected_is_noop_and_notice_only() -> termlens::Result<()> {
+    let mut terminal =
+        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+
+    terminal.send_str("/disconnect")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("not connected"))?;
+    let text = terminal.screen().full_text();
+    assert_eq!(text.matches("Halbarad shell").count(), 1);
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn config_endpoint_mismatch_reports_without_switching_connection() -> termlens::Result<()> {
+    let active = common::echo_endpoint().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let matching = dir.path().join("matching.toml");
+    std::fs::write(&matching, format!("endpoint = \"{active}\"\n")).unwrap();
+    let other = dir.path().join("other.toml");
+    std::fs::write(&other, "endpoint = \"other.example:4242\"\n").unwrap();
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {active}")))?;
+
+    terminal.send_str(&format!("/config {}", matching.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
+    assert!(!terminal.screen().contains("already connected to"));
+    terminal.send_str("before mismatch")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: before mismatch"))?;
+
+    terminal.send_str(&format!("/config {}", other.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| {
+        screen.contains(&format!(
+            "already connected to {active}; this config references other.example:4242"
+        ))
+    })?;
+    terminal.send_str("after mismatch")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: after mismatch"))?;
+    assert_eq!(
+        terminal
+            .screen()
+            .full_text()
+            .matches("Halbarad shell")
+            .count(),
+        1
+    );
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn failed_config_endpoint_keeps_scripts_for_prepared_connect() -> termlens::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::{Duration as StdDuration, Instant};
+
+    let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = reserved.local_addr().unwrap();
+    drop(reserved);
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gmcp.luau");
+    std::fs::write(
+        &script,
+        r#"
+            send_gmcp("Char.Vitals {}")
+            gmcp.on_ready(function()
+                echo("prepared gmcp ready")
+            end)
+        "#,
+    )
+    .unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(
+        &config,
+        format!("endpoint = \"{endpoint}\"\nscripts = [\"gmcp.luau\"]\n"),
+    )
+    .unwrap();
+
+    let mut terminal =
+        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+
+    terminal.send_str(&format!("/config {}", config.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("connect failed:"))?;
+    terminal.wait_until(|screen| {
+        screen.contains("script gmcp ignored during config load: Char.Vitals {}")
+    })?;
+    terminal.wait_until(|screen| screen.contains("Loaded: gmcp.luau"))?;
+    assert_eq!(
+        terminal
+            .screen()
+            .full_text()
+            .matches("Halbarad shell")
+            .count(),
+        1
+    );
+
+    let listener = TcpListener::bind(endpoint).unwrap();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(&[255, 251, 201]).unwrap(); // WILL GMCP
+        socket
+            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .unwrap();
+        let deadline = Instant::now() + StdDuration::from_secs(10);
+        let mut buffer = [0u8; 64];
+        while Instant::now() < deadline {
+            match socket.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+    });
+
+    terminal.send_str(&format!("/connect {endpoint}"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+    terminal.wait_until(|screen| screen.contains("prepared gmcp ready"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
     server.join().unwrap();
     Ok(())
 }

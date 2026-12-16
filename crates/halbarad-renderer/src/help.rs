@@ -17,6 +17,15 @@ impl HelpPane {
         }
     }
 
+    /// Replace help content while preserving open state and clamping scroll.
+    pub fn set_lines(&mut self, lines: Vec<String>) {
+        if self.lines == lines {
+            return;
+        }
+        self.lines = lines;
+        self.scroll = self.scroll.min(self.lines.len().saturating_sub(1));
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }

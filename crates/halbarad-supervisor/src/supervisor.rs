@@ -48,30 +48,118 @@ pub fn load_config(
     Ok((config, endpoint))
 }
 
-struct Supervisor {
+pub struct Supervisor {
     config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     engine: ScriptedEngine<TelnetEngine>,
     connection: ConnectionSlot,
-    // Endpoint associated with the current engine; retained while disconnected
-    // so reconnecting to the same endpoint preserves script state.
+    // Endpoint associated with the current/prepared engine; retained while
+    // disconnected so reconnecting preserves script state.
     engine_endpoint: Option<String>,
-    shell_endpoint: String,
+    session_endpoint: String,
     context: ContextTracker,
     epoch: Instant,
     pending_notices: Vec<Notice>,
-    first_shell: bool,
     user_state: UserStateService,
 }
 
+pub struct SupervisorBuilder {
+    config: SupervisorConfig,
+    initial_endpoint: Option<String>,
+    emitter: Option<Arc<dyn ProtocolEmitter>>,
+}
+
+impl SupervisorBuilder {
+    pub fn with_initial_endpoint(mut self, endpoint: Option<String>) -> Self {
+        self.initial_endpoint = endpoint;
+        self
+    }
+
+    pub fn with_emitter(mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) -> Self {
+        self.emitter = emitter;
+        self
+    }
+
+    pub async fn build(self) -> anyhow::Result<Supervisor> {
+        let Self {
+            mut config,
+            initial_endpoint,
+            emitter,
+        } = self;
+        let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
+        engine.set_script_root(config.script_root.clone());
+
+        let endpoint = initial_endpoint.map(|endpoint| normalize_endpoint(&endpoint));
+        let epoch = Instant::now();
+        let mut connection = ConnectionSlot::disconnected();
+        help::apply(&mut config.shell);
+        let mut pending_notices = Vec::new();
+        if let Some(path) = &config.config_path {
+            pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
+        }
+        load_config_scripts(
+            &mut engine,
+            &mut connection,
+            &config.scripts,
+            false,
+            &mut pending_notices,
+        )
+        .await;
+        if let Some(endpoint) = &endpoint {
+            connection
+                .connect_initial(endpoint, emitter.as_ref(), config.gmcp_packages.as_deref())
+                .await?;
+        }
+        let (session_endpoint, context) = match &endpoint {
+            Some(endpoint) => (endpoint.clone(), ContextTracker::new(endpoint)),
+            None => ("disconnected".to_owned(), ContextTracker::disconnected()),
+        };
+
+        Ok(Supervisor {
+            config,
+            emitter,
+            engine,
+            connection,
+            session_endpoint,
+            context,
+            engine_endpoint: endpoint,
+            epoch,
+            pending_notices,
+            user_state: UserStateService::spawn(),
+        })
+    }
+}
+
 impl Supervisor {
-    async fn switch_endpoint(&mut self, new_endpoint: &str) -> Option<Notice> {
-        let new_endpoint = normalize_endpoint(new_endpoint);
-        if self.engine_endpoint.as_deref() == Some(new_endpoint.as_str()) {
+    pub fn builder(config: SupervisorConfig) -> SupervisorBuilder {
+        SupervisorBuilder {
+            config,
+            initial_endpoint: None,
+            emitter: None,
+        }
+    }
+
+    pub async fn run<S: Shell>(mut self) -> anyhow::Result<()> {
+        let result = self.run_loop::<S>().await;
+        self.user_state.shutdown().await;
+        result
+    }
+
+    fn repoll_shell_vars<S: Shell>(&self, ui: &mut S) {
+        let names = ui.shell_var_names();
+        if names.is_empty() {
+            return;
+        }
+        let values = self.engine.shell_vars(names);
+        ui.set_shell_vars(values);
+    }
+
+    async fn connect_endpoint(&mut self, new_endpoint: &str) -> Result<Option<Notice>, Notice> {
+        if self.engine_endpoint.as_deref() == Some(new_endpoint) {
             return match self
                 .connection
                 .switch(
-                    &new_endpoint,
+                    new_endpoint,
                     self.emitter.as_ref(),
                     self.config.gmcp_packages.as_deref(),
                 )
@@ -79,199 +167,691 @@ impl Supervisor {
             {
                 Ok(notice) => {
                     self.engine.reset_connection();
-                    self.shell_endpoint = new_endpoint.clone();
-                    self.context.set_endpoint(&new_endpoint);
-                    self.epoch = Instant::now();
-                    notice
+                    self.session_endpoint = new_endpoint.to_owned();
+                    self.context.set_endpoint(new_endpoint);
+                    Ok(notice)
                 }
-                Err(notice) => Some(notice),
+                Err(notice) => Err(notice),
             };
         }
 
-        match ScriptedEngine::new(TelnetEngine::new()) {
-            Ok(mut new_engine) => {
-                new_engine.set_script_root(self.config.script_root.clone());
-                match self
-                    .connection
-                    .switch(
-                        &new_endpoint,
-                        self.emitter.as_ref(),
-                        self.config.gmcp_packages.as_deref(),
-                    )
-                    .await
-                {
-                    Ok(notice) => {
-                        self.engine = new_engine;
-                        self.engine_endpoint = Some(new_endpoint.clone());
-                        self.shell_endpoint = new_endpoint.clone();
-                        self.context.set_endpoint(&new_endpoint);
-                        self.epoch = Instant::now();
-                        notice
-                    }
-                    Err(notice) => Some(notice),
-                }
+        let mut new_engine = ScriptedEngine::new(TelnetEngine::new())
+            .map_err(|error| Notice::error(format!("engine failed: {error}")))?;
+        new_engine.set_script_root(self.config.script_root.clone());
+        match self
+            .connection
+            .switch(
+                new_endpoint,
+                self.emitter.as_ref(),
+                self.config.gmcp_packages.as_deref(),
+            )
+            .await
+        {
+            Ok(notice) => {
+                self.engine = new_engine;
+                self.engine_endpoint = Some(new_endpoint.to_owned());
+                self.session_endpoint = new_endpoint.to_owned();
+                self.context.set_endpoint(new_endpoint);
+                self.epoch = Instant::now();
+                Ok(notice)
             }
-            Err(error) => Some(Notice::error(format!("engine failed: {error}"))),
+            Err(notice) => Err(notice),
         }
     }
 
-    async fn run<S: Shell>(&mut self) -> anyhow::Result<()> {
-        let run_result: anyhow::Result<()> = loop {
-            let preserve_screen = !self.first_shell;
-            self.first_shell = false;
-            let notices = std::mem::take(&mut self.pending_notices);
-            let outcome = {
-                let mut ui = S::open(
-                    &self.shell_endpoint,
-                    self.config.shell.clone(),
-                    preserve_screen,
-                    Some(self.user_state.handle()),
-                )
-                .map_err(boxed_error)?;
+    async fn handle_reload_config<S: Shell>(
+        &mut self,
+        ui: &mut S,
+        requested: Option<PathBuf>,
+    ) -> anyhow::Result<()> {
+        let path = requested.or_else(|| self.config.config_path.clone());
+        let Some(path) = path else {
+            self.pending_notices.push(Notice::warning(format!(
+                "no config loaded; {}",
+                usage_text(Command::Config)
+            )));
+            return Ok(());
+        };
+        let document = match ConfigDocument::from_file(&path) {
+            Ok(document) => document,
+            Err(error) => {
+                self.pending_notices
+                    .push(Notice::error(format!("config failed: {error}")));
+                return Ok(());
+            }
+        };
+
+        let configured_endpoint = document
+            .endpoint
+            .map(|endpoint| normalize_endpoint(&endpoint));
+        self.config.shell = document.shell;
+        help::apply(&mut self.config.shell);
+        self.config.scripts = document.scripts;
+        self.config.script_root = path.parent().map(|parent| parent.to_path_buf());
+        self.config.gmcp_packages = document.gmcp_packages;
+        self.config.config_path = Some(path.clone());
+        self.engine.set_script_root(self.config.script_root.clone());
+
+        ui.apply_config(self.config.shell.clone())
+            .map_err(boxed_error)?;
+        self.pending_notices
+            .push(Notice::info(format!("Reloaded: {}", path.display())));
+
+        if self.connection.is_connected() {
+            let active = self
+                .engine_endpoint
+                .clone()
+                .unwrap_or_else(|| self.session_endpoint.clone());
+            if let Some(configured_endpoint) = configured_endpoint.as_deref()
+                && configured_endpoint != active
+            {
+                self.pending_notices.push(Notice::info(format!(
+                    "already connected to {active}; this config references {configured_endpoint}"
+                )));
+            }
+            load_config_scripts(
+                &mut self.engine,
+                &mut self.connection,
+                &self.config.scripts,
+                true,
+                &mut self.pending_notices,
+            )
+            .await;
+            self.repoll_shell_vars(ui);
+            return Ok(());
+        }
+
+        let Some(configured_endpoint) = configured_endpoint else {
+            load_config_scripts(
+                &mut self.engine,
+                &mut self.connection,
+                &self.config.scripts,
+                true,
+                &mut self.pending_notices,
+            )
+            .await;
+            self.repoll_shell_vars(ui);
+            return Ok(());
+        };
+
+        let same_engine = self.engine_endpoint.as_deref() == Some(configured_endpoint.as_str());
+        if !same_engine {
+            match ScriptedEngine::new(TelnetEngine::new()) {
+                Ok(mut new_engine) => {
+                    new_engine.set_script_root(self.config.script_root.clone());
+                    self.engine = new_engine;
+                    self.engine_endpoint = Some(configured_endpoint.clone());
+                    self.epoch = Instant::now();
+                }
+                Err(error) => {
+                    self.pending_notices
+                        .push(Notice::error(format!("engine failed: {error}")));
+                    return Ok(());
+                }
+            }
+        }
+
+        load_config_scripts(
+            &mut self.engine,
+            &mut self.connection,
+            &self.config.scripts,
+            same_engine,
+            &mut self.pending_notices,
+        )
+        .await;
+        self.repoll_shell_vars(ui);
+
+        match self
+            .connection
+            .switch(
+                &configured_endpoint,
+                self.emitter.as_ref(),
+                self.config.gmcp_packages.as_deref(),
+            )
+            .await
+        {
+            Ok(close_notice) => {
+                if same_engine {
+                    self.engine.reset_connection();
+                }
+                self.session_endpoint = configured_endpoint.clone();
+                self.context.set_endpoint(&configured_endpoint);
+                ui.reset_session(&configured_endpoint)
+                    .map_err(boxed_error)?;
                 ui.context_changed(self.context.current());
+                if let Some(notice) = close_notice {
+                    self.pending_notices.push(notice);
+                }
+            }
+            Err(notice) => {
+                self.pending_notices.push(notice);
+            }
+        }
+        Ok(())
+    }
+
+    async fn run_loop<S: Shell>(&mut self) -> anyhow::Result<()> {
+        let mut ui = match S::open(
+            &self.session_endpoint,
+            self.config.shell.clone(),
+            Some(self.user_state.handle()),
+        ) {
+            Ok(ui) => ui,
+            Err(error) => {
+                if let Err(close_error) = self.connection.close().await {
+                    tracing::warn!(
+                        error = %close_error,
+                        "connection close failed after shell open error"
+                    );
+                }
+                return Err(boxed_error(error));
+            }
+        };
+
+        let lifecycle_result: anyhow::Result<()> = async {
+            ui.context_changed(self.context.current());
+            self.repoll_shell_vars(&mut ui);
+            loop {
+                let notices = std::mem::take(&mut self.pending_notices);
                 for notice in notices {
                     apply_notice(&mut ui, notice)?;
                 }
-                let result = event_loop::run(
+                let outcome = event_loop::run(
                     &mut ui,
                     &mut self.engine,
                     &mut self.connection,
                     &mut self.context,
-                    &self.shell_endpoint,
+                    &self.session_endpoint,
                     self.epoch,
                 )
-                .await;
-                let finish = ui.finish();
-                let outcome = result?;
-                finish.map_err(boxed_error)?;
-                outcome
-            };
-            match outcome {
-                ShellOutcome::Quit => break Ok(()),
-                ShellOutcome::ReloadConfig(requested) => {
-                    let path = requested.or_else(|| self.config.config_path.clone());
-                    let Some(path) = path else {
-                        self.pending_notices.push(Notice::warning(format!(
-                            "no config loaded; {}",
-                            usage_text(Command::Config)
-                        )));
-                        continue;
-                    };
-                    match ConfigDocument::from_file(&path) {
-                        Ok(document) => {
-                            self.config.shell = document.shell;
-                            help::apply(&mut self.config.shell);
-                            self.config.scripts = document.scripts;
-                            self.config.script_root =
-                                path.parent().map(|parent| parent.to_path_buf());
-                            self.config.gmcp_packages = document.gmcp_packages;
-                            self.engine.set_script_root(self.config.script_root.clone());
+                .await?;
+                match outcome {
+                    ShellOutcome::Quit => break Ok(()),
+                    ShellOutcome::ReloadConfig(requested) => {
+                        self.handle_reload_config(&mut ui, requested).await?;
+                    }
+                    ShellOutcome::Connect(new_endpoint) => {
+                        let new_endpoint = normalize_endpoint(&new_endpoint);
+                        if self.connection.is_connected()
+                            && self.engine_endpoint.as_deref() == Some(new_endpoint.as_str())
+                        {
                             self.pending_notices
-                                .push(Notice::info(format!("Reloaded: {}", path.display())));
-                            self.config.config_path = Some(path);
-
-                            // A connected session keeps its transport. A disconnected
-                            // session may reconnect from the config document.
-                            if !self.connection.is_connected()
-                                && let Some(new_endpoint) = document.endpoint
-                                && let Some(notice) = self.switch_endpoint(&new_endpoint).await
-                            {
-                                self.pending_notices.push(notice);
+                                .push(Notice::info(format!("already connected to {new_endpoint}")));
+                        } else {
+                            match self.connect_endpoint(&new_endpoint).await {
+                                Ok(close_notice) => {
+                                    ui.reset_session(&new_endpoint).map_err(boxed_error)?;
+                                    ui.context_changed(self.context.current());
+                                    if let Some(notice) = close_notice {
+                                        self.pending_notices.push(notice);
+                                    }
+                                }
+                                Err(notice) => self.pending_notices.push(notice),
                             }
-
-                            load_config_scripts(
-                                &mut self.engine,
-                                &mut self.connection,
-                                &self.config.scripts,
-                                true,
-                                &mut self.pending_notices,
-                            )
-                            .await;
                         }
-                        Err(error) => self
-                            .pending_notices
-                            .push(Notice::error(format!("config failed: {error}"))),
                     }
-                }
-                ShellOutcome::Connect(new_endpoint) => {
-                    let new_endpoint = normalize_endpoint(&new_endpoint);
-                    if self.connection.is_connected()
-                        && self.engine_endpoint.as_deref() == Some(new_endpoint.as_str())
-                    {
-                        self.pending_notices.push(Notice::info(format!(
-                            "already connected to {}",
-                            new_endpoint
-                        )));
-                    } else if let Some(notice) = self.switch_endpoint(&new_endpoint).await {
-                        self.pending_notices.push(notice);
+                    ShellOutcome::Disconnect => {
+                        if !self.connection.is_connected() {
+                            self.pending_notices.push(Notice::info("not connected"));
+                        } else {
+                            if let Err(error) = self.connection.close().await {
+                                self.pending_notices
+                                    .push(Notice::error(format!("disconnect failed: {error}")));
+                            }
+                            self.engine.reset_connection();
+                            self.session_endpoint = "disconnected".to_owned();
+                            self.context.disconnect();
+                            ui.reset_session("disconnected").map_err(boxed_error)?;
+                            ui.context_changed(self.context.current());
+                        }
                     }
-                }
-                ShellOutcome::Disconnect => {
-                    if let Err(error) = self.connection.close().await {
-                        self.pending_notices
-                            .push(Notice::error(format!("disconnect failed: {error}")));
-                    }
-                    self.engine.reset_connection();
-                    self.shell_endpoint = "disconnected".to_owned();
-                    self.context.disconnect();
                 }
             }
-        };
+        }
+        .await;
 
-        let close_result = self.connection.close().await;
-        run_result?;
-        close_result?;
-        Ok(())
+        match lifecycle_result {
+            Ok(()) => {
+                let finish_result = ui.finish().map_err(boxed_error);
+                let close_result = self.connection.close().await;
+                match (finish_result, close_result) {
+                    (Err(error), Err(close_error)) => {
+                        tracing::warn!(
+                            error = %close_error,
+                            "connection close failed after shell finish error"
+                        );
+                        Err(error)
+                    }
+                    (Err(error), Ok(())) => Err(error),
+                    (Ok(()), Err(error)) => Err(error.into()),
+                    (Ok(()), Ok(())) => Ok(()),
+                }
+            }
+            Err(error) => {
+                if let Err(finish_error) = ui.finish() {
+                    tracing::warn!(
+                        error = %finish_error,
+                        "shell finish failed after lifecycle error"
+                    );
+                }
+                if let Err(close_error) = self.connection.close().await {
+                    tracing::warn!(
+                        error = %close_error,
+                        "connection close failed after lifecycle error"
+                    );
+                }
+                Err(error)
+            }
+        }
     }
 }
 
-pub async fn run_supervisor<S: Shell>(
-    endpoint: Option<String>,
-    mut config: SupervisorConfig,
-    emitter: Option<Arc<dyn ProtocolEmitter>>,
-) -> anyhow::Result<()> {
-    let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
-    engine.set_script_root(config.script_root.clone());
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::io;
+    use std::sync::{Arc, Mutex};
 
-    let endpoint = endpoint.map(|endpoint| normalize_endpoint(&endpoint));
-    let mut connection = ConnectionSlot::disconnected();
-    if let Some(endpoint) = &endpoint {
-        connection
-            .connect_initial(endpoint, emitter.as_ref(), config.gmcp_packages.as_deref())
-            .await?;
-    }
-    let (shell_endpoint, context) = match &endpoint {
-        Some(endpoint) => (endpoint.clone(), ContextTracker::new(endpoint)),
-        None => ("disconnected".to_owned(), ContextTracker::disconnected()),
-    };
+    use halbarad_connection::TerminalSize;
+    use halbarad_shell::{InputLine, InputLineFragment, PromptEchoPolicy, ShellAction, ShellInput};
+    use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
 
-    help::apply(&mut config.shell);
-    let mut pending_notices = Vec::new();
-    if let Some(path) = &config.config_path {
-        pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
+    use super::*;
+
+    #[derive(Default)]
+    struct Recorder {
+        events: Mutex<Vec<String>>,
+        inputs: Mutex<VecDeque<String>>,
     }
-    load_config_scripts(
-        &mut engine,
-        &mut connection,
-        &config.scripts,
-        false,
-        &mut pending_notices,
-    )
-    .await;
-    let mut supervisor = Supervisor {
-        config,
-        emitter,
-        engine,
-        connection,
-        shell_endpoint,
-        context,
-        engine_endpoint: endpoint,
-        epoch: Instant::now(),
-        pending_notices,
-        first_shell: true,
-        user_state: UserStateService::spawn(),
-    };
-    let result = supervisor.run::<S>().await;
-    supervisor.user_state.shutdown().await;
-    result
+
+    impl Recorder {
+        fn push(&self, event: impl Into<String>) {
+            self.events.lock().unwrap().push(event.into());
+        }
+
+        fn events(&self) -> Vec<String> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    thread_local! {
+        static TEST_RECORDER: RefCell<Option<Arc<Recorder>>> = const { RefCell::new(None) };
+    }
+
+    fn install_recorder(inputs: impl IntoIterator<Item = String>) -> Arc<Recorder> {
+        let recorder = Arc::new(Recorder::default());
+        recorder.inputs.lock().unwrap().extend(inputs);
+        TEST_RECORDER.with(|cell| *cell.borrow_mut() = Some(Arc::clone(&recorder)));
+        recorder
+    }
+
+    struct RecordingShell {
+        recorder: Arc<Recorder>,
+    }
+
+    impl Shell for RecordingShell {
+        type InputEvent = String;
+
+        fn open(
+            endpoint: &str,
+            _config: ShellConfig,
+            _user_state: Option<UserStateHandle>,
+        ) -> Result<Self, halbarad_shell::ShellError> {
+            let recorder = TEST_RECORDER
+                .with(|cell| cell.borrow_mut().take())
+                .expect("recorder installed before run");
+            recorder.push(format!("open:{endpoint}"));
+            Ok(Self { recorder })
+        }
+
+        fn apply_config(&mut self, config: ShellConfig) -> Result<(), halbarad_shell::ShellError> {
+            self.recorder
+                .push(format!("apply_config:{}", config.banner));
+            Ok(())
+        }
+
+        fn reset_session(&mut self, endpoint: &str) -> Result<(), halbarad_shell::ShellError> {
+            self.recorder.push(format!("reset_session:{endpoint}"));
+            Ok(())
+        }
+
+        async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
+            self.recorder.inputs.lock().unwrap().pop_front().map(Ok)
+        }
+
+        fn apply_action(&mut self, action: ShellAction) -> Result<(), halbarad_shell::ShellError> {
+            if let ShellAction::Notice(notice) = action {
+                self.recorder.push(format!("notice:{}", notice.text));
+            }
+            Ok(())
+        }
+
+        fn render(&mut self) -> Result<(usize, TerminalSize), halbarad_shell::ShellError> {
+            Ok((0, TerminalSize { cols: 80, rows: 24 }))
+        }
+
+        fn handle_input(
+            &mut self,
+            event: Self::InputEvent,
+        ) -> Result<ShellInput, halbarad_shell::ShellError> {
+            Ok(ShellInput::Line(InputLine {
+                raw_input: event.clone(),
+                recalled_history: false,
+                repeat_count: 1,
+                fragments: vec![InputLineFragment {
+                    fragment: event,
+                    repeat_count: 1,
+                }],
+            }))
+        }
+
+        fn finish(&mut self) -> Result<(), halbarad_shell::ShellError> {
+            self.recorder.push("finish");
+            Ok(())
+        }
+
+        fn set_prompt_echo(&mut self, _policy: PromptEchoPolicy) {}
+
+        fn shell_var_names(&self) -> &[String] {
+            &[]
+        }
+
+        fn set_shell_vars(&mut self, _values: std::collections::BTreeMap<String, String>) -> bool {
+            false
+        }
+
+        fn tick_busy(&mut self) -> bool {
+            false
+        }
+
+        fn finish_submit(&mut self, _input_submitted: bool) {}
+
+        fn record_submitted_line(
+            &self,
+            _submitted_line: SubmittedLine,
+        ) -> Result<(), halbarad_shell::ShellError> {
+            Ok(())
+        }
+
+        fn drain_persistence_warning(&mut self) -> Result<bool, halbarad_shell::ShellError> {
+            Ok(false)
+        }
+    }
+
+    impl ContextAware for RecordingShell {
+        fn context_changed(&mut self, context: Option<&UserContext>) {
+            self.recorder.push(format!(
+                "context_changed:{}",
+                context.map(UserContext::endpoint).unwrap_or("none")
+            ));
+        }
+    }
+
+    fn run_with_inputs<S: Shell>(inputs: impl IntoIterator<Item = String>) -> Vec<String> {
+        let recorder = install_recorder(inputs);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            Supervisor::builder(SupervisorConfig::default())
+                .build()
+                .await
+                .unwrap()
+                .run::<S>()
+                .await
+                .unwrap();
+        });
+        TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
+        recorder.events()
+    }
+
+    #[test]
+    fn supervisor_drives_one_recording_shell_through_config_and_disconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("shell.toml");
+        std::fs::write(&config, "[shell]\nbanner = \"B ${endpoint}\"\n").unwrap();
+        let events = run_with_inputs::<RecordingShell>([
+            format!("/config {}", config.display()),
+            "/disconnect".to_owned(),
+            "/quit".to_owned(),
+        ]);
+
+        assert_eq!(
+            events,
+            [
+                "open:disconnected".to_owned(),
+                "context_changed:none".to_owned(),
+                "apply_config:B ${endpoint}".to_owned(),
+                format!("notice:Reloaded: {}", config.display()),
+                "notice:not connected".to_owned(),
+                "finish".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_config_endpoint_orders_notices_and_skips_reset() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("script.luau");
+        std::fs::write(&script, r#"echo("script output")"#).unwrap();
+        let config = dir.path().join("shell.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "endpoint = \"{endpoint}\"\nscripts = [\"script.luau\"]\n[shell]\nbanner = \"B ${{endpoint}}\"\n"
+            ),
+        )
+        .unwrap();
+        let events = run_with_inputs::<RecordingShell>([
+            format!("/config {}", config.display()),
+            "/quit".to_owned(),
+        ]);
+
+        assert_eq!(
+            &events[..3],
+            [
+                "open:disconnected",
+                "context_changed:none",
+                "apply_config:B ${endpoint}"
+            ]
+        );
+        let reloaded = events
+            .iter()
+            .position(|event| event.starts_with("notice:Reloaded: "))
+            .expect("Reloaded notice");
+        let script_output = events
+            .iter()
+            .position(|event| event == "notice:script output")
+            .expect("script output notice");
+        let loaded = events
+            .iter()
+            .position(|event| event == "notice:Loaded: script.luau")
+            .expect("script loaded notice");
+        let failed = events
+            .iter()
+            .position(|event| event.starts_with("notice:connect failed: "))
+            .expect("connect failed notice");
+        assert!(reloaded < script_output && script_output < loaded && loaded < failed);
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.starts_with("reset_session:"))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.starts_with("context_changed:")
+                    && event != "context_changed:none")
+        );
+        assert_eq!(events.last().map(String::as_str), Some("finish"));
+    }
+
+    #[tokio::test]
+    async fn connect_reuses_prepared_engine_and_updates_epoch_only_on_new_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("marker.luau");
+        std::fs::write(&script, "marker = \"kept\"").unwrap();
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine.load_script(&script).unwrap();
+
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let unreachable = closed.local_addr().unwrap().to_string();
+        drop(closed);
+
+        let first_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_endpoint = first_listener.local_addr().unwrap().to_string();
+        let first_accept = tokio::spawn(async move {
+            let _ = first_listener.accept().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        let second_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second_endpoint = second_listener.local_addr().unwrap().to_string();
+        let second_accept = tokio::spawn(async move {
+            let _ = second_listener.accept().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+
+        let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
+        let mut supervisor = Supervisor {
+            config: SupervisorConfig::default(),
+            emitter: None,
+            engine,
+            connection: ConnectionSlot::disconnected(),
+            engine_endpoint: Some(first_endpoint.clone()),
+            session_endpoint: "disconnected".to_owned(),
+            context: ContextTracker::disconnected(),
+            epoch: old_epoch,
+            pending_notices: Vec::new(),
+            user_state: UserStateService::spawn(),
+        };
+
+        assert!(supervisor.connect_endpoint(&unreachable).await.is_err());
+        assert_eq!(
+            supervisor.engine_endpoint.as_deref(),
+            Some(first_endpoint.as_str())
+        );
+        assert_eq!(supervisor.epoch, old_epoch);
+        assert!(!supervisor.connection.is_connected());
+        assert_eq!(
+            supervisor
+                .engine
+                .shell_vars(&["marker".to_owned()])
+                .get("marker")
+                .map(String::as_str),
+            Some("kept")
+        );
+
+        supervisor.connect_endpoint(&first_endpoint).await.unwrap();
+        assert!(supervisor.connection.is_connected());
+        assert_eq!(supervisor.epoch, old_epoch);
+        assert_eq!(supervisor.session_endpoint, first_endpoint);
+        assert_eq!(
+            supervisor
+                .engine
+                .shell_vars(&["marker".to_owned()])
+                .get("marker")
+                .map(String::as_str),
+            Some("kept")
+        );
+
+        supervisor.connect_endpoint(&second_endpoint).await.unwrap();
+        assert_ne!(supervisor.epoch, old_epoch);
+        assert_eq!(
+            supervisor.engine_endpoint.as_deref(),
+            Some(second_endpoint.as_str())
+        );
+        assert_eq!(supervisor.session_endpoint, second_endpoint);
+        assert_eq!(
+            supervisor
+                .engine
+                .shell_vars(&["marker".to_owned()])
+                .get("marker")
+                .map(String::as_str),
+            None
+        );
+        assert_eq!(
+            supervisor
+                .context
+                .current()
+                .map(|context| context.endpoint()),
+            Some(supervisor.session_endpoint.as_str())
+        );
+
+        supervisor.connection.close().await.unwrap();
+        first_accept.abort();
+        second_accept.abort();
+        supervisor.user_state.shutdown().await;
+    }
+
+    #[test]
+    fn config_endpoint_success_resets_session_before_context_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("script.luau");
+        std::fs::write(&script, r#"echo("script output")"#).unwrap();
+        let config = dir.path().join("shell.toml");
+        let recorder =
+            install_recorder([format!("/config {}", config.display()), "/quit".to_owned()]);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let endpoint = runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = listener.local_addr().unwrap().to_string();
+            std::fs::write(
+                &config,
+                format!(
+                    "endpoint = \"{endpoint}\"\nscripts = [\"script.luau\"]\n[shell]\nbanner = \"B ${{endpoint}}\"\n"
+                ),
+            )
+            .unwrap();
+            let accept = tokio::spawn(async move {
+                let _ = listener.accept().await;
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            });
+            Supervisor::builder(SupervisorConfig::default())
+                .build()
+                .await
+                .unwrap()
+                .run::<RecordingShell>()
+                .await
+                .unwrap();
+            accept.abort();
+            endpoint
+        });
+        TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
+
+        let events = recorder.events();
+        let apply = events
+            .iter()
+            .position(|event| event == "apply_config:B ${endpoint}")
+            .expect("apply_config");
+        let reset = events
+            .iter()
+            .position(|event| event == &format!("reset_session:{endpoint}"))
+            .expect("reset_session");
+        let context = events
+            .iter()
+            .position(|event| event == &format!("context_changed:{endpoint}"))
+            .expect("context_changed");
+        assert!(apply < reset && reset < context);
+        let reloaded = events
+            .iter()
+            .position(|event| event.starts_with("notice:Reloaded: "))
+            .expect("Reloaded notice");
+        assert!(context < reloaded);
+        assert_eq!(events.iter().filter(|event| *event == "finish").count(), 1);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.starts_with("open:"))
+                .count(),
+            1
+        );
+    }
 }
