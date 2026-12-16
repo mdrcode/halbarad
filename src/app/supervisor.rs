@@ -29,7 +29,7 @@ struct Supervisor {
     epoch: Instant,
     pending_notices: Vec<Notice>,
     first_shell: bool,
-    user_state: Option<UserStateService>,
+    user_state: UserStateService,
 }
 
 impl Supervisor {
@@ -89,7 +89,7 @@ impl Supervisor {
                     &self.shell_endpoint,
                     self.config.shell.clone(),
                     preserve_screen,
-                    self.user_state.as_ref().map(UserStateService::handle),
+                    Some(self.user_state.handle()),
                 )?;
                 ui.context_changed(self.context.current());
                 for notice in notices {
@@ -211,21 +211,6 @@ pub(super) async fn run_supervisor(
         &mut pending_notices,
     )
     .await;
-    let (user_state, persistence_notice) = match UserStateService::open_default().await {
-        Ok(service) => (Some(service), None),
-        Err(error) => {
-            tracing::warn!(%error, "user-state persistence disabled");
-            (
-                None,
-                Some(Notice::warning(
-                    "input history persistence disabled (see diagnostics log)",
-                )),
-            )
-        }
-    };
-    if let Some(notice) = persistence_notice {
-        pending_notices.push(notice);
-    }
     let shell_endpoint = endpoint.clone();
     let context = ContextTracker::new(&endpoint);
     let mut supervisor = Supervisor {
@@ -239,11 +224,9 @@ pub(super) async fn run_supervisor(
         epoch: Instant::now(),
         pending_notices,
         first_shell: true,
-        user_state,
+        user_state: UserStateService::spawn(),
     };
     let result = supervisor.run().await;
-    if let Some(service) = supervisor.user_state.take() {
-        service.shutdown().await;
-    }
+    supervisor.user_state.shutdown().await;
     result
 }

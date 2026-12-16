@@ -373,6 +373,6 @@ mod tests {
         input.replace_history(Vec::new());
         assert!(input.history.is_empty());
         assert!(!input.history.is_navigating());
-        assert_eq!(input.history.previous_entry(&input.composer.text()), None);
+        assert_eq!(input.history.previous_entry(input.composer.text()), None);
     }
 }

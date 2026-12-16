@@ -16,6 +16,7 @@ const READ_WARNING: &str =
     "input history could not be loaded; history may be missing (see diagnostics log)";
 const WRITE_WARNING: &str =
     "input history persistence failed; recent input may not be saved (see diagnostics log)";
+const STARTUP_WARNING: &str = "input history persistence disabled (see diagnostics log)";
 
 /// Why a submission could not be queued for persistence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,22 +135,21 @@ pub struct UserStateService {
 }
 
 impl UserStateService {
-    pub async fn open_default() -> anyhow::Result<Self> {
-        let config = UserStateConfig::from_env()?;
-        let store = Arc::new(UserState::open(config).await?);
-        Ok(Self::start(store))
-    }
-
-    pub fn start(store: Arc<UserState>) -> Self {
-        Self::start_with_capacity(store, COMMAND_QUEUE_CAPACITY)
-    }
-
-    fn start_with_capacity(store: Arc<UserState>, capacity: usize) -> Self {
-        let (sender, receiver) = mpsc::channel(capacity);
+    /// Spawn the default service immediately; environment resolution, database
+    /// open, and migrations run on the background worker.
+    pub fn spawn() -> Self {
+        let (sender, receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let warning = Arc::new(Mutex::new(None));
         let worker_warning = Arc::clone(&warning);
         let worker = tokio::spawn(async move {
-            service_loop(store, receiver, worker_warning).await;
+            let config = match UserStateConfig::from_env() {
+                Ok(config) => config,
+                Err(error) => {
+                    report_startup_failure(error, &worker_warning);
+                    return;
+                }
+            };
+            open_and_serve(config, receiver, worker_warning).await;
         });
         Self {
             handle: UserStateHandle { sender, warning },
@@ -197,12 +197,53 @@ impl UserStateService {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl UserStateService {
+    /// Test/library seam: spawn using an already-open store.
+    pub fn spawn_with_store(store: Arc<UserState>) -> Self {
+        Self::spawn_with_store_and_capacity(store, COMMAND_QUEUE_CAPACITY)
+    }
+
+    fn spawn_with_store_and_capacity(store: Arc<UserState>, capacity: usize) -> Self {
+        let (sender, receiver) = mpsc::channel(capacity);
+        let warning = Arc::new(Mutex::new(None));
+        let worker_warning = Arc::clone(&warning);
+        let worker = tokio::spawn(async move {
+            service_loop(store, receiver, worker_warning).await;
+        });
+        Self {
+            handle: UserStateHandle { sender, warning },
+            worker,
+        }
+    }
+}
+
 fn set_warning(warning: &Mutex<Option<String>>, message: &str) {
     if let Ok(mut warning) = warning.lock()
         && warning.is_none()
     {
         *warning = Some(message.to_owned());
     }
+}
+
+fn report_startup_failure(error: anyhow::Error, warning: &Mutex<Option<String>>) {
+    tracing::warn!(%error, "user-state persistence disabled");
+    set_warning(warning, STARTUP_WARNING);
+}
+
+async fn open_and_serve(
+    config: UserStateConfig,
+    receiver: mpsc::Receiver<UserStateCommand>,
+    warning: Arc<Mutex<Option<String>>>,
+) {
+    let store = match UserState::open(config).await {
+        Ok(store) => Arc::new(store),
+        Err(error) => {
+            report_startup_failure(error, &warning);
+            return;
+        }
+    };
+    service_loop(store, receiver, warning).await;
 }
 
 async fn service_loop(
@@ -281,7 +322,7 @@ mod tests {
     #[tokio::test]
     async fn service_persists_queued_submissions_and_shutdown_drains() {
         let store = in_memory_store().await;
-        let service = UserStateService::start(Arc::clone(&store));
+        let service = UserStateService::spawn_with_store(Arc::clone(&store));
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
         handle
@@ -311,7 +352,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn command_queue_full_drops_record_and_warns() {
         let store = in_memory_store().await;
-        let service = UserStateService::start_with_capacity(Arc::clone(&store), 1);
+        let service = UserStateService::spawn_with_store_and_capacity(Arc::clone(&store), 1);
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
         assert!(
@@ -339,7 +380,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_stops_worker_even_with_live_handle() {
         let store = in_memory_store().await;
-        let service = UserStateService::start(store);
+        let service = UserStateService::spawn_with_store(store);
         let handle = service.handle();
 
         service.shutdown().await;
@@ -356,7 +397,7 @@ mod tests {
     #[tokio::test]
     async fn service_continues_after_failed_record_and_reports_warning() {
         let store = in_memory_store().await;
-        let service = UserStateService::start(Arc::clone(&store));
+        let service = UserStateService::spawn_with_store(Arc::clone(&store));
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
         handle
@@ -394,7 +435,7 @@ mod tests {
     #[tokio::test]
     async fn history_load_observes_earlier_queued_record() {
         let store = in_memory_store().await;
-        let service = UserStateService::start(Arc::clone(&store));
+        let service = UserStateService::spawn_with_store(Arc::clone(&store));
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
         handle
@@ -410,12 +451,40 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let config = UserStateConfig::from_path(directory.path().join("halbarad.db"));
         let store = Arc::new(UserState::open_reader(config).await.unwrap());
-        let service = UserStateService::start(store);
+        let service = UserStateService::spawn_with_store(store);
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
 
         assert!(handle.recent_raw_history(&context).await.is_err());
         assert_eq!(handle.take_warning().as_deref(), Some(READ_WARNING));
+        service.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn startup_open_failure_warns_and_rejects_commands() {
+        let directory = tempfile::tempdir().unwrap();
+        let blocking_home = directory.path().join("not-a-directory");
+        std::fs::write(&blocking_home, "not a directory").unwrap();
+        let config = UserStateConfig::from_path(blocking_home.join("halbarad.db"));
+        let (sender, receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
+        let warning = Arc::new(Mutex::new(None));
+        let worker_warning = Arc::clone(&warning);
+        let worker = tokio::spawn(async move {
+            open_and_serve(config, receiver, worker_warning).await;
+        });
+        let service = UserStateService {
+            handle: UserStateHandle { sender, warning },
+            worker,
+        };
+        let handle = service.handle();
+        let context = UserContext::endpoint_only("mume.org:4242");
+
+        assert!(handle.recent_raw_history(&context).await.is_err());
+        assert_eq!(handle.take_warning().as_deref(), Some(STARTUP_WARNING));
+        assert_eq!(
+            handle.record_submission(context, record("look")),
+            Err(RecordError::ServiceClosed)
+        );
         service.shutdown().await;
     }
 
@@ -435,7 +504,7 @@ mod tests {
             .await
             .unwrap();
 
-        let service = UserStateService::start(store);
+        let service = UserStateService::spawn_with_store(store);
         let handle = service.handle();
         assert_eq!(
             handle.recent_raw_history(&caster).await.unwrap(),

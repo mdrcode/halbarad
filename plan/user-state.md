@@ -2,9 +2,9 @@
 
 **Status:** input-history schema, store APIs, runtime wiring, shell/app capture,
 background single-connection service with ordered reads/writes, bounded queue,
-fail-open warnings, async shell history loading, and context-scoped recall
-implemented; repeat parsing, permission hardening, history retention, and the
-deferred items below remain future work
+fail-open warnings, async startup and shell history loading, and context-scoped
+recall implemented; repeat parsing, permission hardening, history retention,
+and the deferred items below remain future work
 **Last updated:** 2026-12-15
 **Related:** `plan/backlog.md` B-048, B-086, `plan/input-completion.md`,
 `helpdocs/files-and-directories.md`
@@ -290,19 +290,21 @@ automation sends, not direct expansions of the raw input.
   earlier accepted submissions. History loads do not block input handling:
   context switches clear history and schedule a pending load that `next_input`
   applies when ready, with generation checks and local-submission merging.
-  Startup still opens and migrates the database before the first shell render
-  (B-091).
+  Startup configuration resolution, database open, and migrations run on the
+  background worker after the handle is returned, so the first shell render
+  does not wait for the database; queued commands run once open succeeds.
 - **Flush on shutdown:** stop accepting submissions and drain queued commands
   with a bounded 6s timeout (longer than SQLite's 5s busy timeout), then abort
   and await the worker if the timeout expires.
-- **Fail-open:** user-state persistence must not make the client unusable. Open
-  failure logs a warning, disables persistence for the run, and queues one
-  user-facing warning notice. Write failures are logged and skipped, not fatal;
-  rate-limit repeated write warnings and surface one user-facing warning notice
-  on the first failure. History load failures are logged, leave the recalled
-  list empty for the target context (never showing another context's history),
-  and surface one user-facing warning notice. The shell drains the warning slot
-  before rendering.
+- **Fail-open:** user-state persistence must not make the client unusable.
+  Startup/open failure logs a warning, disables persistence for the run, sets
+  one user-facing warning notice, and exits the worker; queued and later
+  commands fail without replacing that notice. Write failures are logged and
+  skipped, not fatal; rate-limit repeated write warnings and surface one
+  user-facing warning notice on the first failure. History load failures are
+  logged, leave the recalled list empty for the target context (never showing
+  another context's history), and surface one user-facing warning notice. The
+  shell drains the warning slot before rendering.
 - **No partial dirty state:** trigger/timer sends are never inserted as
   expansions; secret input never reaches the service.
 
