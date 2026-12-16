@@ -8,7 +8,7 @@ end
 
 refresh_target_status()
 
-script_banner("t <name>; t0 clear; k/2 kill; xx exa; sh shoot")
+script_banner("t <name>; t0 clear; k/2 kill; bs backstab; xx exa; sh shoot")
 
 alias_literal("t", function(matches)
     local name = table.concat(matches, " ")
@@ -51,6 +51,9 @@ end
 
 alias_literal("k", kill)
 alias_literal("2", kill)
+alias_literal("bs", function(matches)
+    send_command("backstab", matches)
+end)
 alias_literal("xx", function(matches)
     send_command("exa", matches)
 end)

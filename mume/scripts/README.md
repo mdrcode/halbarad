@@ -25,7 +25,7 @@ directory; config script paths are resolved relative to the config file.
 
 | Script | What it does | Try |
 | --- | --- | --- |
-| `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `t0` clears; `xx` examines; `sh` shoots |
+| `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `bs` backstabs; `t0` clears; `xx` examines; `sh` shoots |
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
 | `combat.luau` | Notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |

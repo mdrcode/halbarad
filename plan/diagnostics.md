@@ -3,7 +3,7 @@
 **Status:** B-044 and B-047 implemented; logical protocol journal and headless
 replay
 **Last updated:** 2026-12-14
-**Related:** `plan/backlog.md` B-044/B-045/B-047/B-055/B-056/B-057, `plan/diagnostics-performance.md`, `plan/seams.md`
+**Related:** `plan/backlog.md` B-044/B-045/B-047/B-055/B-056/B-057, `plan/archive/diagnostics-performance.md`, `plan/seams.md`
 **Crate:** `crates/halbarad-diagnostics`
 **Environment:** `crates/halbarad-environment` (`HalbaradDirectories`, `HalbaradEnvironment`)
 **User docs:** `helpdocs/files-and-directories.md`

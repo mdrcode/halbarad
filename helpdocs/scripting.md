@@ -1,0 +1,195 @@
+# Scripting
+
+Halbarad scripts are written in [Luau](https://luau.org/). A script is a single
+`.luau` file that can react to server output, define local aliases, run timers,
+handle GMCP, and publish values for shell templates.
+
+This guide covers the scripting basics. For complete working examples, see the
+scripts in `mume/scripts/` and their configuration in `mume/mume.toml`.
+
+## Loading scripts
+
+Config files can load scripts automatically:
+
+```toml
+scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
+```
+
+Script paths in config are resolved relative to the config file. `/load` paths
+are absolute or relative to the client process's working directory.
+
+| Command | Effect |
+|---|---|
+| `/load <path>` | Load a new script; error if that path is already loaded |
+| `/reload <path>` | Replace a loaded script; a failed reload leaves the old script active |
+| `/unload <path>` | Remove a script's triggers, aliases, timers, and GMCP callbacks |
+| `/scripts` | List loaded scripts and their registration counts |
+
+`/config` loads newly listed scripts and reloads already-loaded listed scripts.
+It does not unload scripts that were removed from the config file; use
+`/unload` for that. Scripts loaded with `/load` are not part of `config.scripts`.
+
+Scripts do not have a package manager, module system, or `require`.
+
+## A first script
+
+```lua
+-- A small greeting script.
+script_banner("greet trigger; g <name> alias")
+
+trigger_literal("You feel hungry", function()
+    echo("You should find some food.")
+end)
+
+alias_literal("g", function(matches)
+    local name = table.concat(matches, " ")
+    if name == "" then
+        echo("usage: g <name>")
+        return
+    end
+    send("greet " .. name)
+end)
+```
+
+When loaded, this script displays a banner in its lifecycle notice, watches
+server lines for the literal text `You feel hungry`, and turns local input
+`g Bob` into the outbound command `greet Bob`.
+
+## Registrations and callbacks
+
+| Function | Callback |
+|---|---|
+| `trigger_literal(pattern, fn)` | `fn(matches, line, out)` |
+| `trigger_glob(pattern, fn)` | `fn(matches, line, out)` |
+| `trigger(pattern, fn)` | `fn(matches, line, out)` — regular expression |
+| `alias_literal(pattern, fn)` | `fn(matches, line, out)` |
+| `alias_glob(pattern, fn)` | `fn(matches, line, out)` |
+| `alias(pattern, fn)` | `fn(matches, line, out)` — regular expression |
+| `after(ms, fn)` | `fn()` — one-shot timer |
+| `every(ms, fn)` | `fn()` — repeating timer |
+| `gmcp.receive(module, fn)` | `fn(data, raw)` |
+| `gmcp.on_ready(fn)` | `fn()` |
+
+Triggers run for every matching registration in registration order. Literal
+triggers match anywhere in the line; glob and regex triggers follow their
+respective pattern rules. Regex capture groups are passed in `matches`; literal
+and glob triggers do not create captures for triggers.
+
+Aliases use the first matching registration in registration order. A literal
+alias matches its pattern as a prefix followed by whitespace or end-of-line,
+and passes the trailing whitespace-separated arguments in `matches`:
+
+```lua
+alias_literal("t", function(matches)
+    local name = table.concat(matches, " ")
+    -- "t huge orc" -> matches = { "huge", "orc" }, name = "huge orc"
+end)
+```
+
+Registrations belong to the script that created them. Reloading or unloading a
+script removes its old registrations.
+
+### Changing output lines
+
+Trigger callbacks receive `out`, which can rewrite the line being processed:
+
+```lua
+trigger_literal("You are poisoned.", function(_, _, out)
+    out:replace("You feel sick.")
+end)
+```
+
+`out` provides `gag()`, `replace(text)`, `append(text)`, `style(style)`,
+`style_match(style)`, and `is_prompt()`. Prompt lines cannot be mutated. When
+multiple triggers mutate the same line, rewrites use the last value and appends
+accumulate.
+
+## Host actions
+
+| Function | Effect |
+|---|---|
+| `echo(text)` | Print text locally; does not feed triggers |
+| `send(text)` | Submit a line to the server; does not run local aliases |
+| `send_gmcp(text)` | Send a GMCP message to the server |
+| `notify(message)` / `notify(title, message)` | Send a desktop notification at runtime |
+| `script_banner(text)` | Set the one-line summary shown in load/reload notices |
+
+`script_banner` may only be called while the script is loading. The last call
+wins; an empty string clears the banner.
+
+Config-loaded scripts cannot call `send` while loading; that action is ignored
+with a notice. Send from a trigger, alias, timer, or other runtime callback
+instead.
+
+## GMCP
+
+Incoming GMCP data is available as decoded Lua values under the `gmcp` global:
+
+```lua
+gmcp.Char.Vitals.hp
+gmcp.Room.Info.name
+```
+
+Module names are split on `.` into nested tables. Each module update replaces
+that module's subtree; partial updates are not deep-merged automatically.
+
+```lua
+gmcp.on_ready(function()
+    gmcp.register("Char.Vitals")
+end)
+
+gmcp.receive("Char.Vitals", function(data, raw)
+    if data ~= nil then
+        echo("HP: " .. tostring(data.hp))
+    end
+end)
+
+local raw = gmcp.get_raw("Char.Vitals")
+```
+
+`gmcp.register(module)` and `gmcp.unregister(module)` send wire-level
+`Core.Supports.Add` and `Core.Supports.Remove` messages. They require GMCP to be
+ready, so call them inside `gmcp.on_ready`. If GMCP is already ready when a
+script loads, the `on_ready` callback runs immediately. Otherwise it runs on the
+next GMCP-ready event.
+
+## Globals and communication between scripts
+
+All loaded scripts share one Luau VM, so globals are shared. Locals are private
+to one script execution and reset when the script is reloaded.
+
+- Use locals for callback implementation details and other scratch state that
+  does not need to survive reload.
+- Use globals for anything another script reads or anything that must survive
+  `/reload` and `/config` within the same session.
+- A script reload re-executes the file from scratch. Rebuild visible outputs
+  from durable globals or cached GMCP data during load; do not rely on the next
+  server event to restore them.
+- `/unload` removes registrations but does not erase globals.
+- Switching endpoints starts a fresh VM with no script globals.
+- String, number, and boolean globals can be read by shell templates as
+  `${name}` variables.
+
+Use these naming conventions for shared globals:
+
+| Global | Purpose |
+|---|---|
+| `mume_<script>_state` | Durable state owned by one script; validate a `version` field on load |
+| `mume_<script>_api` | Interface published by one script and read by other scripts |
+| `mume_<name>` | Shell-facing string, number, or boolean value |
+
+Keep one owner per global: the owning script replaces its state or API, and
+other scripts read it from the global when needed instead of caching references
+across reloads. If a script needs to notify another script about changes, expose
+a listener interface from the owner rather than storing callbacks in another
+script's private state.
+
+## Runtime limits and errors
+
+Scripts run in a sandbox without filesystem, network, process, or module-loading
+APIs (`io`, `os`, `package`, `require`, and similar globals are unavailable).
+Callbacks are synchronous and timers are driven by the client tick clock.
+
+A script error is reported without stopping the client or other scripts.
+Actions already emitted by the callback remain in effect. Compile or load
+errors do not partially register the failed script.

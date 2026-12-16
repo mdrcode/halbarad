@@ -2,6 +2,9 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Last-line-of-defense limit for lines composed for display after mutation.
+const MAX_MUTATED_LINE_GRAPHEMES: usize = 4096;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LineMutation {
     pub(crate) gag: bool,
@@ -91,10 +94,17 @@ impl StyledLine {
     }
 
     pub(crate) fn to_ansi(&self) -> String {
+        if self.cells.len() > MAX_MUTATED_LINE_GRAPHEMES {
+            tracing::warn!(
+                graphemes = self.cells.len(),
+                limit = MAX_MUTATED_LINE_GRAPHEMES,
+                "mutated line truncated for display"
+            );
+        }
         let mut output = String::new();
         let mut active_style = String::new();
 
-        for cell in &self.cells {
+        for cell in self.cells.iter().take(MAX_MUTATED_LINE_GRAPHEMES) {
             if cell.style != active_style {
                 if !active_style.is_empty() {
                     output.push_str("\x1b[0m");
@@ -307,6 +317,24 @@ mod tests {
             panic!("expected a replacement");
         };
         assert_eq!(rendered, "\x1b[35mpink suffix\x1b[0m");
+    }
+
+    #[test]
+    fn composed_lines_are_truncated_at_the_display_limit() {
+        let oversized = format!(
+            "\x1b[31m{}\x1b[0m",
+            "x".repeat(MAX_MUTATED_LINE_GRAPHEMES + 17)
+        );
+        let line = StyledLine::parse_ansi("ignored", false);
+        let mutation = LineMutation {
+            rewrite: Some(oversized),
+            ..LineMutation::default()
+        };
+        let LineOutcome::Replace(rendered) = mutation.apply(line) else {
+            panic!("expected a replacement");
+        };
+        assert_eq!(rendered.matches('x').count(), MAX_MUTATED_LINE_GRAPHEMES);
+        assert!(rendered.ends_with("\x1b[0m"));
     }
 
     #[test]

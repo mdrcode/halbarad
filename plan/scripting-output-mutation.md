@@ -1,7 +1,7 @@
 # Scripting: Output Mutation
 
-**Status:** implemented (v1); limits open (unscheduled)
-**Last updated:** 2026-12-14
+**Status:** implemented (v1); display-composition length cap in place
+**Last updated:** 2026-12-15
 **Related:** `scripting-design-v1.md`, `archive/scripting-semantics-research.md`,
 `session-lifecycle.md`, `../crates/halbarad-script`, `../crates/halbarad-shell`
 **Backlog:** B-063
@@ -19,6 +19,9 @@
   discarded.
 - Mutated text flows through the existing `Print` / `ServerLine` actions. The
   transcript log records post-mutation text; diagnostics record the raw line.
+- Composed display lines are capped at 4096 visible graphemes as a
+  last-line-of-defense sanity limit; truncation logs a warning with the original
+  and allowed lengths.
 
 ## Goal
 
@@ -231,15 +234,10 @@ Current coverage:
   composition;
 - `engine.rs` tests cover rewrite, gag, append+style, `style_match`, and prompt
   mutation rejection;
-- `tests/tui_pty.rs` covers trigger append, gag, and rewrite on the rendered
-  screen;
-- diagnostics remains at the raw protocol boundary by design; add an explicit
-  assertion if this path changes.
-
-Not yet covered:
-
-- PTY coverage for `style_match`, prompt mutation rejection, and diagnostics
-  raw-line retention.
+- `line.rs` covers truncation at the display-composition sanity limit;
+- `tests/tui_pty.rs` covers trigger append, gag, rewrite, and `style_match` on
+  the rendered screen, prompt mutation rejection, and diagnostics raw-line
+  retention for mutated/gagged server lines.
 
 ## Implementation slices
 
@@ -250,9 +248,10 @@ Not yet covered:
 3. [x] Materialize gag and rewrite; verify log behavior.
 4. [x] Add append and style spans; verify style/suffix ordering.
 5. [x] Add prompt mutation rejection.
-6. [ ] Add limits: maximum replacement length, suffix count, total suffix
-   length, and style-span count.
-7. [ ] Add remaining PTY/diagnostics coverage listed above.
+6. [x] Add a single last-line-of-defense length cap when composing display
+   lines (4096 visible graphemes); no per-field caps.
+7. [x] Add PTY coverage for `style_match`, prompt mutation rejection, and
+   diagnostics raw-line retention.
 
 The trigger matching loop does not need to change: it already matches all
 triggers against the original line and runs them in registration order.
@@ -266,6 +265,6 @@ triggers against the original line and runs them in registration order.
 - Style runs are parsed from ANSI at the script boundary into cells. This is
   intentionally v1; revisit when the shell has a native style layer.
 - Mutation metadata is not a separate diagnostics event in v1.
-- Limits remain open and are not yet assigned a backlog ID. Add replacement
-  length, suffix count, total suffix length, and style-span caps before treating
-  scripts as untrusted input.
+- There are no per-field caps on replacements, suffixes, or style spans; the
+  single composition cap is the display boundary. Revisit per-field limits only
+  if scripts become untrusted input.

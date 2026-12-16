@@ -226,6 +226,211 @@ fn triggers_mutate_server_output() -> termlens::Result<()> {
 }
 
 #[test]
+fn trigger_style_match_styles_only_the_matched_span_on_screen() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("highlight.luau");
+    std::fs::write(
+        &path,
+        r##"
+            trigger_literal("highlight", function(_, _, out)
+                out:style_match({ fg = "#ff0000", bold = true })
+            end)
+        "##,
+    )
+    .unwrap();
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+
+    terminal.send_str("highlight")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: highlight"))?;
+
+    let screen = terminal.screen();
+    let (row, col) = screen.find("echo: highlight").unwrap();
+    let highlight_col = col + "echo: ".len() as u16;
+    for offset in 0.."highlight".len() {
+        let cell = screen.cell(row, highlight_col + offset as u16).unwrap();
+        assert!(cell.style().bold, "highlight should be bold at {offset}");
+        assert_eq!(cell.style().fg, termlens::Color::Rgb(255, 0, 0));
+    }
+    let prefix = screen.cell(row, col).unwrap();
+    assert!(!prefix.style().bold);
+    assert_eq!(prefix.style().fg, termlens::Color::Default);
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn prompt_mutations_are_rejected_on_rendered_screen() -> termlens::Result<()> {
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration as StdDuration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (accepted_tx, accepted_rx) = mpsc::channel();
+    let (advance_tx, advance_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        accepted_tx.send(()).unwrap();
+        let _ = advance_rx.recv_timeout(StdDuration::from_secs(5));
+        socket.write_all(b"HP: 100> ").unwrap();
+        socket.write_all(&[255, 249]).unwrap(); // IAC GA
+        thread::sleep(StdDuration::from_millis(300));
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prompt.luau");
+    std::fs::write(
+        &path,
+        r#"
+            trigger_literal("HP:", function(_, _, out)
+                echo("prompt results "
+                    .. tostring(out:is_prompt())
+                    .. tostring(out:gag())
+                    .. tostring(out:append("!"))
+                    .. tostring(out:replace("MUTATED"))
+                    .. tostring(out:style({ bold = true }))
+                    .. tostring(out:style_match({ bold = true })))
+            end)
+        "#,
+    )
+    .unwrap();
+
+    let endpoint = address.to_string();
+    let mut terminal = builder()
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    accepted_rx.recv_timeout(StdDuration::from_secs(5)).unwrap();
+
+    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+    advance_tx.send(()).unwrap();
+
+    terminal.wait_until(|screen| {
+        screen.contains("HP: 100>")
+            && screen.contains("prompt results truefalsefalsefalsefalsefalse")
+    })?;
+    let screen = terminal.screen();
+    assert!(!screen.contains("MUTATED"));
+    assert!(!screen.contains("HP: 100> !"));
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    let _ = server.join();
+    Ok(())
+}
+
+#[test]
+fn diagnostics_retains_raw_lines_when_scripts_mutate_server_output() -> termlens::Result<()> {
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration as StdDuration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (accepted_tx, accepted_rx) = mpsc::channel();
+    let (send_tx, send_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        accepted_tx.send(()).unwrap();
+        let _ = send_rx.recv_timeout(StdDuration::from_secs(5));
+        socket.write_all(b"RAW-VISIBLE\r\nRAW-HIDDEN\r\n").unwrap();
+        let _ = release_rx.recv_timeout(StdDuration::from_secs(5));
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mutate.luau");
+    std::fs::write(
+        &path,
+        r#"
+            trigger_literal("RAW-VISIBLE", function(_, _, out)
+                out:replace("SHOWN-MUTATED")
+            end)
+            trigger_literal("RAW-HIDDEN", function(_, _, out)
+                out:gag()
+                echo("hidden-gagged")
+            end)
+        "#,
+    )
+    .unwrap();
+
+    let home = tempfile::tempdir().unwrap();
+    let diagnostics_dir = tempfile::tempdir().unwrap();
+    let endpoint = address.to_string();
+    let mut terminal = builder_with_home(home.path())
+        .size(80, 24)
+        .env("TERM", "xterm-256color")
+        .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir.path())
+        .env("HALBARAD_DIAGNOSTICS", "1")
+        .timeout(Duration::from_secs(10))
+        .args([endpoint])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    accepted_rx.recv_timeout(StdDuration::from_secs(5)).unwrap();
+
+    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+    send_tx.send(()).unwrap();
+
+    terminal.wait_until(|screen| {
+        screen.contains("SHOWN-MUTATED") && screen.contains("hidden-gagged")
+    })?;
+    let screen = terminal.screen();
+    assert!(!screen.contains("RAW-VISIBLE"));
+    assert!(!screen.contains("RAW-HIDDEN"));
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    release_tx.send(()).unwrap();
+    let _ = server.join();
+
+    let db_path = diagnostics_dir.path().join("halbarad-diagnostics.db");
+    let db_path = db_path.to_string_lossy().into_owned();
+    let events = block_on(async {
+        let store = halbarad_diagnostics::SessionStore::open_read_only(&db_path)
+            .await
+            .unwrap();
+        let summary = store.list_sessions(1).await.unwrap().pop().unwrap();
+        store
+            .load_session(&summary.uuid)
+            .await
+            .unwrap()
+            .unwrap()
+            .events
+    });
+    let raw: String = events
+        .iter()
+        .filter(|event| event.kind == "application_data")
+        .filter_map(|event| event.payload.as_deref())
+        .map(|payload| String::from_utf8_lossy(payload).into_owned())
+        .collect();
+    assert!(raw.contains("RAW-VISIBLE"));
+    assert!(raw.contains("RAW-HIDDEN"));
+    Ok(())
+}
+
+#[test]
 fn alt_backspace_deletes_a_word() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

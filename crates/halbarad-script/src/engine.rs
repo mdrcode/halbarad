@@ -565,6 +565,49 @@ mod tests {
     }
 
     #[test]
+    fn mume_shell_vars_state_survives_reload() {
+        let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
+        load_shell_vars(&mut engine);
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let gmcp = |payload: &str| {
+            EngineEvent::Connection(ConnectionEvent::Subnegotiation {
+                option: halbarad_connection::telnet::TelnetOption::Gmcp,
+                payload: payload.as_bytes().to_vec(),
+            })
+        };
+        engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+        engine.apply(gmcp(
+            "Char.Vitals {\"hp-string\":\"Fine\",\"hp\":71,\"maxhp\":100,\"mood\":\"wimpy\",\"position\":\"standing\"}",
+        ));
+        engine.apply(gmcp("Char.Vitals {\"position\":\"stunned\"}"));
+        let names = ["mume_char_status".to_owned(), "mume_app_title".to_owned()];
+        assert_eq!(
+            engine.shell_vars(&names)["mume_char_status"],
+            "wimpy stunned"
+        );
+        assert_eq!(
+            engine.shell_vars(&names)["mume_app_title"],
+            "Halbarad - MUME - Helfric [Fine]"
+        );
+
+        engine
+            .reload_script(script_path("room_chars.luau"))
+            .unwrap();
+        engine
+            .reload_script(script_path("shell_vars.luau"))
+            .unwrap();
+        assert_eq!(
+            engine.shell_vars(&names)["mume_char_status"],
+            "wimpy stunned"
+        );
+        assert_eq!(
+            engine.shell_vars(&names)["mume_app_title"],
+            "Halbarad - MUME - Helfric [Fine]"
+        );
+    }
+
+    #[test]
     fn mume_shell_vars_provider_enables_channels_once() {
         let mut engine = ScriptedEngine::new(SessionEngine::new()).unwrap();
         load_shell_vars(&mut engine);
@@ -599,6 +642,12 @@ mod tests {
             engine.shell_vars(&names)["mume_target_status"],
             "target: goblin"
         );
+        let actions = engine.apply(EngineEvent::Input("bs".to_owned()));
+        assert!(actions.contains(&EngineAction::Print("> backstab goblin".to_owned())));
+        assert!(actions.contains(&EngineAction::SubmitInput("backstab goblin".to_owned())));
+        let actions = engine.apply(EngineEvent::Input("bs orc extra".to_owned()));
+        assert!(actions.contains(&EngineAction::Print("> backstab orc extra".to_owned())));
+        assert!(actions.contains(&EngineAction::SubmitInput("backstab orc extra".to_owned())));
         let actions = engine.apply(EngineEvent::Input("t0".to_owned()));
         assert!(actions.contains(&EngineAction::Print("🎯 Target cleared.".to_owned())));
         assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");

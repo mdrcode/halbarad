@@ -10,10 +10,43 @@
 -- Duplicate tokens are removed.
 
 local CROSS = string.char(0xE2, 0x9A, 0x94)
+local STATE_VERSION = 1
 
-local name = ""
-local vitals = {}
-local enabled_channels = {}
+-- Durable state survives /reload and /config. A fresh load seeds from cached
+-- GMCP values so it can render before the next update arrives.
+local state = mume_shell_vars_state
+local fresh = type(state) ~= "table" or state.version ~= STATE_VERSION
+if fresh then
+    state = {
+        version = STATE_VERSION,
+        name = "",
+        vitals = {},
+        enabled_channels = {},
+    }
+    mume_shell_vars_state = state
+end
+state.name = type(state.name) == "string" and state.name or ""
+state.vitals = type(state.vitals) == "table" and state.vitals or {}
+state.enabled_channels = type(state.enabled_channels) == "table" and state.enabled_channels or {}
+
+local vitals = state.vitals
+local enabled_channels = state.enabled_channels
+
+if fresh and type(gmcp) == "table" and type(gmcp.Char) == "table" then
+    local cached_name = gmcp.Char.Name
+    if type(cached_name) == "table" then
+        local value = cached_name.name or cached_name.fullname
+        if type(value) == "string" then
+            state.name = value
+        end
+    end
+    local cached_vitals = gmcp.Char.Vitals
+    if type(cached_vitals) == "table" then
+        for key, value in pairs(cached_vitals) do
+            vitals[key] = value
+        end
+    end
+end
 
 local function merge(target, data)
     if type(data) ~= "table" then
@@ -131,8 +164,8 @@ local function refresh()
         threat = "[" .. table.concat(attackers, ", ") .. " " .. CROSS .. "YOU] "
     end
     local title_parts = { "Halbarad - MUME" }
-    if name ~= "" then
-        title_parts[1] = title_parts[1] .. " - " .. name
+    if state.name ~= "" then
+        title_parts[1] = title_parts[1] .. " - " .. state.name
     end
     local vital_parts = {}
     local hp = vital("HP", vitals["hp-string"], vitals.hp, vitals.maxhp)
@@ -174,7 +207,7 @@ end
 if gmcp and gmcp.receive then
     gmcp.receive("Char.Name", function(data)
         if type(data) == "table" then
-            name = data.name or data.fullname or name
+            state.name = data.name or data.fullname or state.name
         end
         refresh()
     end)

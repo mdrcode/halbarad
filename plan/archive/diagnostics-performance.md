@@ -1,9 +1,10 @@
 # Diagnostics Performance and Overhead
 
-**Status:** historical baseline; active benchmark results live in
-[`runbook/perf-testing.md`](../runbook/perf-testing.md)
-**Last updated:** 2026-12-14
-**Related:** `plan/diagnostics.md`, `runbook/perf-testing.md`, backlog B-049–B-053
+**Status:** archived · historical baseline; all mapped backlog items done;
+active benchmark results live in
+[`runbook/perf-testing.md`](../../runbook/perf-testing.md)
+**Last updated:** 2026-12-15
+**Related:** `../diagnostics.md`, `../../runbook/perf-testing.md`, backlog B-049–B-053
 
 ## Summary
 
@@ -123,7 +124,7 @@ watch.
 
 - Keypress tail under sustained server flood.
 - Periodic retention is intentionally not implemented; completed-session prune
-  runs once, 30 seconds after startup (`plan/diagnostics.md`).
+  runs once, 30 seconds after startup (`../diagnostics.md`).
 - Worker exits after draining when the last handle is dropped; explicit
   `shutdown` still closes open sessions and waits for the queue.
 - The benchmark tables above are historical baselines; use
