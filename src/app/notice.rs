@@ -1,10 +1,12 @@
-use std::error::Error;
-
 use halbarad_command::Command;
 use halbarad_shell::{Notice, ShellAction, TerminalShell};
 
-pub(super) fn apply_notice(ui: &mut TerminalShell, notice: Notice) -> Result<(), Box<dyn Error>> {
+use super::boxed_error;
+
+pub(super) fn apply_notice(ui: &mut TerminalShell, notice: Notice) -> anyhow::Result<()> {
     ui.apply_action(ShellAction::Notice(notice))
+        .map_err(boxed_error)?;
+    Ok(())
 }
 
 pub(super) fn usage_text(command: Command) -> String {

@@ -1,6 +1,6 @@
-use std::error::Error;
-
 use halbarad_engine::EngineAction;
+
+use super::boxed_error;
 use halbarad_shell::{Notice, ShellAction, TerminalShell};
 use halbarad_user_state::{ContextAware, ContextTracker};
 
@@ -23,7 +23,7 @@ pub(super) fn apply_engine_action(
     context: &mut ContextTracker,
     action: EngineAction,
     outbound: &mut Outbound,
-) -> Result<ActionOutcome, Box<dyn Error>> {
+) -> anyhow::Result<ActionOutcome> {
     match action {
         EngineAction::Print(text) => present(ui, ShellAction::Print(text))?,
         EngineAction::ServerPrompt(prompt) => present(ui, ShellAction::ServerPrompt(prompt))?,
@@ -57,6 +57,7 @@ pub(super) fn apply_engine_action(
     Ok(ActionOutcome::Continue)
 }
 
-fn present(ui: &mut TerminalShell, action: ShellAction) -> Result<(), Box<dyn Error>> {
-    ui.apply_action(action)
+fn present(ui: &mut TerminalShell, action: ShellAction) -> anyhow::Result<()> {
+    ui.apply_action(action).map_err(boxed_error)?;
+    Ok(())
 }

@@ -37,7 +37,7 @@ impl ShellState {
         endpoint: &str,
         config: ShellConfig,
         preserve_screen: bool,
-    ) -> Result<Self, Box<dyn Error>> {
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let shell_vars = ShellVars::new(&config);
         let mut state = Self {
             endpoint: endpoint.to_owned(),
@@ -53,7 +53,10 @@ impl ShellState {
         Ok(state)
     }
 
-    pub(super) fn apply(&mut self, action: ShellAction) -> Result<(), Box<dyn Error>> {
+    pub(super) fn apply(
+        &mut self,
+        action: ShellAction,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         tracing::trace!(?action, "shell action");
         match action {
             ShellAction::Print(text) => self.push_text(&text)?,
@@ -269,7 +272,7 @@ impl ShellState {
         self.notices.push(notice);
     }
 
-    pub(super) fn flush_notices(&mut self) -> Result<(), Box<dyn Error>> {
+    pub(super) fn flush_notices(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
         let lines = self.take_notice_lines();
         self.push_history_lines_raw(lines)
     }
@@ -297,7 +300,10 @@ impl ShellState {
         self.notification.note_keypress();
     }
 
-    pub(super) fn apply_stream_chunk(&mut self, chunk: &str) -> Result<(), Box<dyn Error>> {
+    pub(super) fn apply_stream_chunk(
+        &mut self,
+        chunk: &str,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         self.display.stream.push_chunk(chunk);
         let complete = self.display.stream.take_complete();
         if !complete.is_empty() {
@@ -306,7 +312,7 @@ impl ShellState {
         Ok(())
     }
 
-    pub(super) fn push_text(&mut self, text: &str) -> Result<(), Box<dyn Error>> {
+    pub(super) fn push_text(&mut self, text: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
         let lines = text
             .split('\n')
             .map(|line| line.trim_end_matches('\r').to_owned())
@@ -315,13 +321,19 @@ impl ShellState {
         Ok(())
     }
 
-    fn push_history_lines(&mut self, lines: Vec<String>) -> Result<(), Box<dyn Error>> {
+    fn push_history_lines(
+        &mut self,
+        lines: Vec<String>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let mut all_lines = self.take_notice_lines();
         all_lines.extend(lines);
         self.push_history_lines_raw(all_lines)
     }
 
-    fn push_history_lines_raw(&mut self, lines: Vec<String>) -> Result<(), Box<dyn Error>> {
+    fn push_history_lines_raw(
+        &mut self,
+        lines: Vec<String>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         if lines.is_empty() {
             return Ok(());
         }
@@ -353,14 +365,17 @@ impl ShellState {
         self.pending_prompt = prompt;
     }
 
-    pub(super) fn echo_prompt(&mut self, prompt: &LivePrompt) -> Result<(), Box<dyn Error>> {
+    pub(super) fn echo_prompt(
+        &mut self,
+        prompt: &LivePrompt,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         if self.input.prompt_echo != PromptEchoPolicy::Off {
             self.push_text(&prompt.text)?;
         }
         Ok(())
     }
 
-    pub(super) fn refresh_title(&mut self) -> Result<(), Box<dyn Error>> {
+    pub(super) fn refresh_title(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
         self.display.refresh_title(
             &self.config,
             &self.endpoint,
@@ -369,7 +384,7 @@ impl ShellState {
         )
     }
 
-    pub(super) fn refresh_bound_title(&mut self) -> Result<(), Box<dyn Error>> {
+    pub(super) fn refresh_bound_title(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
         if self.config.bindings.title.is_empty() {
             return Ok(());
         }

@@ -1,7 +1,6 @@
 use std::io::Write;
 use std::time::Duration;
 
-use anyhow::Result;
 use halbarad_connection::telnet::{CharacterEncoding, TelnetOption, prompt::ServerOutputBuffer};
 use halbarad_connection::{ConnectionEvent, ServerLine, ServerPrompt};
 use halbarad_diagnostics::ReplaySession;
@@ -14,7 +13,7 @@ pub(super) async fn render_transcript(
     out: &mut impl Write,
     session: &ReplaySession,
     args: &ReplayArgs,
-) -> Result<()> {
+) -> anyhow::Result<()> {
     print_header(out, session)?;
     let mut output = ServerOutputBuffer::new();
     let mut encoding = CharacterEncoding::Utf8;
@@ -222,7 +221,7 @@ pub(super) fn render_engine(
     out: &mut impl Write,
     session: &ReplaySession,
     format: SimulateFormat,
-) -> Result<()> {
+) -> anyhow::Result<()> {
     print_header(out, session)?;
     let mut source = ReplaySource::new();
     let mut engine = TelnetEngine::new();
@@ -325,7 +324,7 @@ pub(super) fn print_events(
     out: &mut impl Write,
     session: &ReplaySession,
     args: &ReplayArgs,
-) -> Result<()> {
+) -> anyhow::Result<()> {
     print_header(out, session)?;
     for event in &session.events {
         if !args.client && event.origin == "client" {
@@ -360,7 +359,7 @@ pub(super) fn print_json(
     out: &mut impl Write,
     session: &ReplaySession,
     args: &ReplayArgs,
-) -> Result<()> {
+) -> anyhow::Result<()> {
     for event in &session.events {
         if !args.client && event.origin == "client" {
             continue;
@@ -386,7 +385,7 @@ pub(super) fn print_json(
     Ok(())
 }
 
-fn print_header(out: &mut impl Write, session: &ReplaySession) -> Result<()> {
+fn print_header(out: &mut impl Write, session: &ReplaySession) -> anyhow::Result<()> {
     let row = &session.session;
     writeln!(out, "session {}", row.uuid)?;
     writeln!(out, "endpoint {}", row.endpoint)?;

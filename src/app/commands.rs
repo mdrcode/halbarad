@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::path::PathBuf;
 
 use halbarad_command::{Command, CommandOwner};
@@ -45,7 +44,7 @@ pub(super) fn handle_submit(
     endpoint: &str,
     input_line: InputLine,
     outbound: &mut Outbound,
-) -> Result<(Option<ShellOutcome>, SubmittedLine), Box<dyn Error>> {
+) -> anyhow::Result<(Option<ShellOutcome>, SubmittedLine)> {
     let mut submitted_line = submitted_line_from_input_line(input_line);
     for index in 0..submitted_line.fragments.len() {
         let line = submitted_line.fragments[index].fragment.clone();

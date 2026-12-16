@@ -39,7 +39,7 @@ impl TerminalShell {
         config: ShellConfig,
         preserve_screen: bool,
         user_state: Option<UserStateHandle>,
-    ) -> Result<Self, Box<dyn Error>> {
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let guard = TerminalGuard::enter()?;
         let mut state = ShellState::new(endpoint, config, preserve_screen)?;
@@ -92,7 +92,10 @@ impl TerminalShell {
         }
     }
 
-    pub fn apply_action(&mut self, action: ShellAction) -> Result<(), Box<dyn Error>> {
+    pub fn apply_action(
+        &mut self,
+        action: ShellAction,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         self.state.apply(action)
     }
 
@@ -100,7 +103,7 @@ impl TerminalShell {
         self.state.set_prompt_echo(policy);
     }
 
-    pub fn render(&mut self) -> Result<(usize, TerminalSize), Box<dyn Error>> {
+    pub fn render(&mut self) -> Result<(usize, TerminalSize), Box<dyn Error + Send + Sync>> {
         self.state.flush_notices()?;
         self.state.refresh_bound_title()?;
         let dock = self.state.compose();
@@ -129,7 +132,10 @@ impl TerminalShell {
         self.state.tick_busy()
     }
 
-    pub fn handle_input(&mut self, event: Event) -> Result<ShellInput, Box<dyn Error>> {
+    pub fn handle_input(
+        &mut self,
+        event: Event,
+    ) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 self.state.note_keypress();
@@ -193,7 +199,7 @@ impl TerminalShell {
     pub fn record_submitted_line(
         &self,
         submitted_line: SubmittedLine,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         if let Some(handle) = &self.user_state
             && let Some(context) = &self.context
         {
@@ -202,7 +208,7 @@ impl TerminalShell {
         Ok(())
     }
 
-    pub fn drain_persistence_warning(&mut self) -> Result<bool, Box<dyn Error>> {
+    pub fn drain_persistence_warning(&mut self) -> Result<bool, Box<dyn Error + Send + Sync>> {
         let Some(warning) = self
             .user_state
             .as_ref()
@@ -215,7 +221,7 @@ impl TerminalShell {
         Ok(true)
     }
 
-    pub fn finish(&mut self) -> Result<(), Box<dyn Error>> {
+    pub fn finish(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
         self.state.flush_notices()?;
         self.state.refresh_bound_title()?;
         let remaining = self.state.display.stream.finish();

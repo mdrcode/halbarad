@@ -13,12 +13,12 @@
 //! Logging is file-only: the terminal UI must never receive diagnostic output
 //! on stdout or stderr while raw mode is active.
 
-use anyhow::{Context, Result};
+use anyhow::Context;
 use halbarad_environment::{HalbaradEnvironment, create_private_dir_all, open_private_append};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
-pub(super) fn init() -> Result<Option<WorkerGuard>> {
+pub(super) fn init() -> anyhow::Result<Option<WorkerGuard>> {
     let environment = HalbaradEnvironment::from_env();
     let Some(path) = environment.directories.diagnostics_log_path() else {
         return Ok(None);

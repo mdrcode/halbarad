@@ -123,7 +123,7 @@ async fn connect_transport(
     endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
     gmcp_packages: Option<&[String]>,
-) -> Result<AppConnection, Box<dyn std::error::Error>> {
+) -> anyhow::Result<AppConnection> {
     let mut connection = TelnetConnection::new();
     if let Some(packages) = gmcp_packages {
         connection = connection.with_gmcp_packages(packages.to_vec());

@@ -34,7 +34,7 @@ impl DisplayState {
         endpoint: &str,
         config: &ShellConfig,
         preserve_screen: bool,
-    ) -> Result<Self, Box<dyn Error>> {
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let renderer = if preserve_screen {
             PinnedRenderer::new_preserving_screen(CrosstermTerminal::new())?
         } else {
@@ -82,7 +82,7 @@ impl DisplayState {
         endpoint: &str,
         input: &InputState,
         shell_vars: &BTreeMap<String, String>,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let title = self.title_text(config, endpoint, input, shell_vars);
         if self.title.as_deref() != Some(title.as_str()) {
             self.renderer.set_title(&title)?;

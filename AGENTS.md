@@ -34,4 +34,9 @@ model of our architecture as a whole.
 - Rust
 - Tokio
 - SeaORM
-- anyhow
+
+# Coding Convention
+
+- **Errors:** workspace crates return `Box<dyn Error + Send + Sync>` at their
+  boundaries; the binary CLI app (`main.rs`, `src/app/`) uses qualified
+  `anyhow::Result` throughout.

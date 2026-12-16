@@ -38,14 +38,14 @@ pub enum ShellInput {
     Interrupted,
 }
 
-pub(super) fn submit(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
+pub(super) fn submit(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
     if state.input.secret {
         return submit_secret(state);
     }
     submit_line(state)
 }
 
-fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
+fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
     let password = state.input.composer.take();
     state.end_secret_input();
 
@@ -55,7 +55,7 @@ fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
     Ok(ShellInput::Secret(password))
 }
 
-fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error>> {
+fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
     let recalled_history = state.input.take_history_recalled();
     let transcript_leader = state.transcript_leader();
     let line = state.input.composer.take();

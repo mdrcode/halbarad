@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -12,6 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::AppEngine;
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
+use super::boxed_error;
 use super::commands::{discard_unflushed_expansions, handle_submit};
 use super::connection::AppConnection;
 use super::latency::LatencyProbe;
@@ -30,7 +30,7 @@ pub(super) async fn run(
     context: &mut ContextTracker,
     endpoint: &str,
     started: Instant,
-) -> Result<ShellOutcome, Box<dyn Error>> {
+) -> anyhow::Result<ShellOutcome> {
     let mut probe = LatencyProbe::default();
     let mut outbound = Outbound::default();
     let mut dirty = true;
@@ -41,12 +41,12 @@ pub(super) async fn run(
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     while running {
-        if ui.drain_persistence_warning()? {
+        if ui.drain_persistence_warning().map_err(boxed_error)? {
             dirty = true;
         }
         if dirty {
             probe.begin_frame();
-            let (rows, content_size) = ui.render()?;
+            let (rows, content_size) = ui.render().map_err(boxed_error)?;
             if reported_size != Some(content_size) {
                 connection.resize(content_size).await?;
                 reported_size = Some(content_size);
@@ -117,7 +117,7 @@ pub(super) async fn run(
                 }
             }
             Wake::Input(Some(Ok(event))) => {
-                let input = ui.handle_input(event)?;
+                let input = ui.handle_input(event).map_err(boxed_error)?;
                 dirty = true;
                 let mut secret_input = false;
                 let mut pending_submitted_line = None;
@@ -151,7 +151,8 @@ pub(super) async fn run(
                             }
                         }
                         if running && send_secret {
-                            ui.apply_action(ShellAction::Notice(Notice::info("password sent")))?;
+                            ui.apply_action(ShellAction::Notice(Notice::info("password sent")))
+                                .map_err(boxed_error)?;
                             connection.send_secret(password.as_str()).await?;
                             secret_input = true;
                         }
@@ -217,7 +218,7 @@ fn apply_actions(
     actions: impl IntoIterator<Item = EngineAction>,
     outbound: &mut Outbound,
     dirty: &mut bool,
-) -> Result<ActionOutcome, Box<dyn Error>> {
+) -> anyhow::Result<ActionOutcome> {
     for action in actions {
         if matches!(
             apply_engine_action(ui, context, action, outbound)?,
@@ -233,7 +234,7 @@ fn apply_actions(
 async fn flush_input(
     outbound: &mut Outbound,
     connection: &mut AppConnection,
-) -> Result<usize, Box<dyn Error>> {
+) -> anyhow::Result<usize> {
     let lines = std::mem::take(&mut outbound.inputs);
     let count = lines.len();
     for mut line in lines {
@@ -244,10 +245,7 @@ async fn flush_input(
     Ok(count)
 }
 
-async fn flush_gmcp(
-    outbound: &mut Outbound,
-    connection: &mut AppConnection,
-) -> Result<(), Box<dyn Error>> {
+async fn flush_gmcp(outbound: &mut Outbound, connection: &mut AppConnection) -> anyhow::Result<()> {
     for message in std::mem::take(&mut outbound.gmcp) {
         connection.send_gmcp(&message).await?;
     }

@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,7 +15,7 @@ use super::help;
 use super::notice::{apply_notice, usage_text};
 use super::outcome::ShellOutcome;
 use super::scripts::load_config_scripts;
-use super::{AppEngine, scripted};
+use super::{AppEngine, boxed_error, scripted};
 
 #[derive(Default)]
 pub(crate) struct SupervisorConfig {
@@ -88,8 +87,8 @@ impl Supervisor {
         }
     }
 
-    async fn run(&mut self) -> Result<(), Box<dyn Error>> {
-        let run_result: Result<(), Box<dyn Error>> = loop {
+    async fn run(&mut self) -> anyhow::Result<()> {
+        let run_result: anyhow::Result<()> = loop {
             let preserve_screen = !self.first_shell;
             self.first_shell = false;
             let notices = std::mem::take(&mut self.pending_notices);
@@ -99,7 +98,8 @@ impl Supervisor {
                     self.config.shell.clone(),
                     preserve_screen,
                     Some(self.user_state.handle()),
-                )?;
+                )
+                .map_err(boxed_error)?;
                 ui.context_changed(self.context.current());
                 for notice in notices {
                     apply_notice(&mut ui, notice)?;
@@ -115,7 +115,7 @@ impl Supervisor {
                 .await;
                 let finish = ui.finish();
                 let outcome = result?;
-                finish?;
+                finish.map_err(boxed_error)?;
                 outcome
             };
             match outcome {
@@ -203,7 +203,7 @@ pub(crate) async fn run_supervisor(
     mut connection: AppConnection,
     mut config: SupervisorConfig,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
-) -> Result<(), Box<dyn Error>> {
+) -> anyhow::Result<()> {
     connection.set_protocol_emitter(emitter.clone());
     if let Some(endpoint) = &endpoint {
         let dial_endpoint = normalize_endpoint(endpoint);

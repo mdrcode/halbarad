@@ -1,12 +1,12 @@
 use std::io;
 
-use anyhow::{Context, Result};
+use anyhow::Context;
 use halbarad_diagnostics::{ReplaySession, SessionStore};
 
 use super::cli::{DiagnosticsCli, DiagnosticsCommand, Format, print_help};
 use super::list::{print_session_list, print_session_list_json};
 use super::replay::{print_events, print_json, render_engine, render_transcript};
-pub async fn run(args: &[String]) -> Result<()> {
+pub async fn run(args: &[String]) -> anyhow::Result<()> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print_help();
         return Ok(());
@@ -47,7 +47,7 @@ async fn load_selected(
     store: &SessionStore,
     latest: bool,
     session: Option<&str>,
-) -> Result<ReplaySession> {
+) -> anyhow::Result<ReplaySession> {
     if latest {
         let sessions = store.list_sessions(1).await?;
         let latest = sessions

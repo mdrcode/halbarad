@@ -1,7 +1,5 @@
 //! Application wiring: lifecycle supervision and interactive shell loop.
 
-use std::error::Error;
-
 use halbarad_engine::TelnetEngine;
 use halbarad_script::ScriptedEngine;
 
@@ -21,7 +19,10 @@ pub(crate) use supervisor::{SupervisorConfig, run_supervisor};
 
 pub(crate) type AppEngine = ScriptedEngine<TelnetEngine>;
 
-pub(crate) fn scripted<E>(engine: E) -> Result<ScriptedEngine<E>, Box<dyn Error>> {
+pub(crate) fn scripted<E>(engine: E) -> anyhow::Result<ScriptedEngine<E>> {
     ScriptedEngine::new(engine)
-        .map_err(|error| Box::new(std::io::Error::other(error.to_string())) as Box<dyn Error>)
+}
+
+pub(super) fn boxed_error(error: Box<dyn std::error::Error + Send + Sync>) -> anyhow::Error {
+    anyhow::Error::from_boxed(error)
 }

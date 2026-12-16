@@ -1,6 +1,5 @@
 use std::io::Write;
 
-use anyhow::Result;
 use halbarad_diagnostics::SessionSummary;
 use serde_json::{Value, json};
 
@@ -8,7 +7,7 @@ use super::format::format_epoch;
 pub(super) fn print_session_list_json(
     out: &mut impl Write,
     sessions: &[SessionSummary],
-) -> Result<()> {
+) -> anyhow::Result<()> {
     let values: Vec<Value> = sessions
         .iter()
         .map(|session| {
@@ -26,7 +25,10 @@ pub(super) fn print_session_list_json(
     Ok(())
 }
 
-pub(super) fn print_session_list(out: &mut impl Write, sessions: &[SessionSummary]) -> Result<()> {
+pub(super) fn print_session_list(
+    out: &mut impl Write,
+    sessions: &[SessionSummary],
+) -> anyhow::Result<()> {
     if sessions.is_empty() {
         writeln!(out, "no sessions")?;
         return Ok(());

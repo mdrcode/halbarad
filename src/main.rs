@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,33 +13,31 @@ mod diagnostics;
 mod in_memory;
 mod telemetry;
 
-use in_memory::InMemoryConnection;
-
 #[derive(Debug, PartialEq, Eq)]
 enum Invocation {
-    Run(LaunchOptions),
     Diagnostics(Vec<String>),
+    Run(RunOptions),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RunOptions {
+    config_path: Option<PathBuf>,
+    endpoint: Option<String>,
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> anyhow::Result<()> {
     let _telemetry = telemetry::init()?;
     telemetry::install_panic_hook();
 
-    match parse_args(std::env::args().skip(1)).map_err(std::io::Error::other)? {
+    match parse_args(std::env::args().skip(1))? {
         Invocation::Diagnostics(args) => diagnostics::run(&args).await?,
         Invocation::Run(options) => run(options).await?,
     }
     Ok(())
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct LaunchOptions {
-    config_path: Option<PathBuf>,
-    endpoint: Option<String>,
-}
-
-fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Invocation, String> {
+fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocation> {
     let mut args = args.into_iter().peekable();
     if args.peek().is_some_and(|arg| arg == "diagnostics") {
         args.next();
@@ -51,26 +48,24 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Invocation, Stri
     let mut endpoint = None;
     while let Some(arg) = args.next() {
         if arg == "--config" {
-            config_path = Some(PathBuf::from(
-                args.next()
-                    .ok_or_else(|| "--config requires a path".to_owned())?,
-            ));
+            config_path =
+                Some(PathBuf::from(args.next().ok_or_else(|| {
+                    anyhow::anyhow!("--config requires a path")
+                })?));
         } else if endpoint.is_none() {
             endpoint = Some(arg);
         } else {
-            return Err(format!("unexpected argument: {arg}"));
+            anyhow::bail!("unexpected argument: {arg}");
         }
     }
-    Ok(Invocation::Run(LaunchOptions {
+    Ok(Invocation::Run(RunOptions {
         config_path,
         endpoint,
     }))
 }
 
-fn load_config(
-    options: LaunchOptions,
-) -> Result<(SupervisorConfig, Option<String>), Box<dyn Error>> {
-    let LaunchOptions {
+fn load_config(options: RunOptions) -> anyhow::Result<(SupervisorConfig, Option<String>)> {
+    let RunOptions {
         config_path,
         endpoint,
     } = options;
@@ -78,7 +73,7 @@ fn load_config(
         return Ok((SupervisorConfig::default(), endpoint));
     };
 
-    let document = ConfigDocument::from_file(&path).map_err(std::io::Error::other)?;
+    let document = ConfigDocument::from_file(&path).map_err(anyhow::Error::msg)?;
     let script_root = path.parent().map(|parent| parent.to_path_buf());
     let endpoint = endpoint.or(document.endpoint);
     let config = SupervisorConfig {
@@ -91,14 +86,14 @@ fn load_config(
     Ok((config, endpoint))
 }
 
-async fn run(options: LaunchOptions) -> Result<(), Box<dyn Error>> {
+async fn run(options: RunOptions) -> anyhow::Result<()> {
     let (config, endpoint) = load_config(options)?;
 
     if endpoint.is_none() && test_in_memory_fixture_enabled() {
         return run_supervisor(
             Some("in-memory".to_owned()),
             scripted(TelnetEngine::new())?,
-            AppConnection::InMemory(InMemoryConnection::new()),
+            AppConnection::InMemory(in_memory::InMemoryConnection::new()),
             config,
             None,
         )
@@ -154,7 +149,7 @@ fn test_in_memory_fixture_enabled() -> bool {
 mod tests {
     use super::*;
 
-    fn parse(values: &[&str]) -> Result<Invocation, String> {
+    fn parse(values: &[&str]) -> anyhow::Result<Invocation> {
         parse_args(values.iter().map(|value| (*value).to_owned()))
     }
 
@@ -162,7 +157,7 @@ mod tests {
     fn parses_config_and_endpoint() {
         assert_eq!(
             parse(&["--config", "shell.toml", "host:1"]).unwrap(),
-            Invocation::Run(LaunchOptions {
+            Invocation::Run(RunOptions {
                 config_path: Some(PathBuf::from("shell.toml")),
                 endpoint: Some("host:1".to_owned()),
             })

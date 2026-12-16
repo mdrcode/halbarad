@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, bail};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Format {
@@ -48,7 +48,7 @@ pub(super) struct SimulateArgs {
 }
 
 impl DiagnosticsCli {
-    pub(super) fn parse(args: &[String]) -> Result<Self> {
+    pub(super) fn parse(args: &[String]) -> anyhow::Result<Self> {
         let mut db = None;
         let mut rest = Vec::new();
         let mut index = 0;
@@ -78,7 +78,7 @@ impl DiagnosticsCli {
 }
 
 impl ListArgs {
-    fn parse(args: &[String]) -> Result<Self> {
+    fn parse(args: &[String]) -> anyhow::Result<Self> {
         let mut parsed = Self {
             limit: 20,
             json: false,
@@ -107,7 +107,7 @@ impl ListArgs {
 }
 
 impl ReplayArgs {
-    fn parse(args: &[String]) -> Result<Self> {
+    fn parse(args: &[String]) -> anyhow::Result<Self> {
         let mut parsed = Self {
             latest: false,
             format: Format::Transcript,
@@ -169,7 +169,7 @@ impl ReplayArgs {
 }
 
 impl SimulateArgs {
-    fn parse(args: &[String]) -> Result<Self> {
+    fn parse(args: &[String]) -> anyhow::Result<Self> {
         let mut parsed = Self {
             latest: false,
             format: SimulateFormat::State,
@@ -204,7 +204,7 @@ impl SimulateArgs {
     }
 }
 
-fn validate_selection(latest: bool, session: Option<&str>) -> Result<()> {
+fn validate_selection(latest: bool, session: Option<&str>) -> anyhow::Result<()> {
     if latest && session.is_some() {
         bail!("--latest cannot be combined with a session UUID");
     }
