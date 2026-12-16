@@ -162,7 +162,10 @@ mod tests {
 
     #[test]
     fn mume_profile_parses_with_packages_and_relative_scripts() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
         let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
         assert_eq!(document.gmcp_packages.as_ref().map(Vec::len), Some(6));
         assert_eq!(

@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::config::ConfigDocument;
 use halbarad_command::Command;
-use halbarad_connection::{MudConnection, ProtocolEmitter};
+use halbarad_connection::{MudConnection, ProtocolEmitter, TelnetConnection};
 use halbarad_engine::{MudEngine, TelnetEngine};
 use halbarad_shell::{Notice, ShellConfig, TerminalShell};
 use halbarad_user_state::{ContextAware, ContextTracker, UserStateService};
@@ -18,12 +18,43 @@ use super::scripts::load_config_scripts;
 use super::{AppEngine, boxed_error, scripted};
 
 #[derive(Default)]
-pub(crate) struct SupervisorConfig {
+pub struct SupervisorConfig {
     pub(crate) shell: ShellConfig,
     pub(crate) scripts: Vec<PathBuf>,
     pub(crate) script_root: Option<PathBuf>,
     pub(crate) gmcp_packages: Option<Vec<String>>,
     pub(crate) config_path: Option<PathBuf>,
+}
+
+impl SupervisorConfig {
+    pub fn telnet_connection(&self) -> TelnetConnection {
+        let connection = TelnetConnection::new();
+        match &self.gmcp_packages {
+            Some(packages) => connection.with_gmcp_packages(packages.clone()),
+            None => connection,
+        }
+    }
+}
+
+pub fn load_config(
+    config_path: Option<PathBuf>,
+    endpoint: Option<String>,
+) -> Result<(SupervisorConfig, Option<String>), Box<dyn std::error::Error + Send + Sync>> {
+    let Some(path) = config_path else {
+        return Ok((SupervisorConfig::default(), endpoint));
+    };
+
+    let document = ConfigDocument::from_file(&path).map_err(std::io::Error::other)?;
+    let script_root = path.parent().map(|parent| parent.to_path_buf());
+    let endpoint = endpoint.or(document.endpoint);
+    let config = SupervisorConfig {
+        shell: document.shell,
+        scripts: document.scripts,
+        script_root,
+        gmcp_packages: document.gmcp_packages,
+        config_path: Some(path),
+    };
+    Ok((config, endpoint))
 }
 
 struct Supervisor {
@@ -182,7 +213,7 @@ impl Supervisor {
                         self.pending_notices
                             .push(Notice::error(format!("disconnect failed: {error}")));
                     }
-                    self.connection = AppConnection::Disconnected;
+                    self.connection = AppConnection::disconnected();
                     self.engine.reset_connection();
                     self.shell_endpoint = "disconnected".to_owned();
                     self.context.disconnect();
@@ -197,7 +228,19 @@ impl Supervisor {
     }
 }
 
-pub(crate) async fn run_supervisor(
+pub async fn run_supervisor(
+    endpoint: Option<String>,
+    engine: AppEngine,
+    connection: AppConnection,
+    config: SupervisorConfig,
+    emitter: Option<Arc<dyn ProtocolEmitter>>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_supervisor_inner(endpoint, engine, connection, config, emitter)
+        .await
+        .map_err(|error| error.into_boxed_dyn_error())
+}
+
+async fn run_supervisor_inner(
     endpoint: Option<String>,
     mut engine: AppEngine,
     mut connection: AppConnection,

@@ -783,15 +783,12 @@ name = "halbarad"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "crossterm",
- "halbarad-command",
  "halbarad-connection",
  "halbarad-diagnostics",
  "halbarad-engine",
  "halbarad-environment",
- "halbarad-renderer",
  "halbarad-script",
- "halbarad-shell",
+ "halbarad-supervisor",
  "halbarad-user-state",
  "sea-orm",
  "serde_json",
@@ -800,11 +797,9 @@ dependencies = [
  "tempfile",
  "termlens",
  "tokio",
- "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
- "zeroize",
 ]
 
 [[package]]
@@ -901,6 +896,25 @@ dependencies = [
  "halbarad-input",
  "halbarad-renderer",
  "halbarad-user-state",
+ "tokio",
+ "toml",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "halbarad-supervisor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "halbarad-command",
+ "halbarad-connection",
+ "halbarad-engine",
+ "halbarad-script",
+ "halbarad-shell",
+ "halbarad-user-state",
+ "tempfile",
  "tokio",
  "toml",
  "tracing",

@@ -1,16 +1,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use app::{AppConnection, SupervisorConfig, run_supervisor, scripted};
-use config::ConfigDocument;
-use halbarad_connection::{ProtocolEmitter, TelnetConnection};
+use halbarad_connection::ProtocolEmitter;
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_engine::TelnetEngine;
+use halbarad_script::ScriptedEngine;
+use halbarad_supervisor::{AppConnection, load_config, run_supervisor};
 
-mod app;
-mod config;
 mod diagnostics;
-mod in_memory;
 mod telemetry;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,51 +61,32 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
     }))
 }
 
-fn load_config(options: RunOptions) -> anyhow::Result<(SupervisorConfig, Option<String>)> {
-    let RunOptions {
-        config_path,
-        endpoint,
-    } = options;
-    let Some(path) = config_path else {
-        return Ok((SupervisorConfig::default(), endpoint));
-    };
-
-    let document = ConfigDocument::from_file(&path).map_err(anyhow::Error::msg)?;
-    let script_root = path.parent().map(|parent| parent.to_path_buf());
-    let endpoint = endpoint.or(document.endpoint);
-    let config = SupervisorConfig {
-        shell: document.shell,
-        scripts: document.scripts,
-        script_root,
-        gmcp_packages: document.gmcp_packages,
-        config_path: Some(path),
-    };
-    Ok((config, endpoint))
-}
-
 async fn run(options: RunOptions) -> anyhow::Result<()> {
-    let (config, endpoint) = load_config(options)?;
+    let (config, endpoint) =
+        load_config(options.config_path, options.endpoint).map_err(boxed_error)?;
 
     if endpoint.is_none() && test_in_memory_fixture_enabled() {
         return run_supervisor(
             Some("in-memory".to_owned()),
-            scripted(TelnetEngine::new())?,
-            AppConnection::InMemory(in_memory::InMemoryConnection::new()),
+            ScriptedEngine::new(TelnetEngine::new())?,
+            AppConnection::in_memory(),
             config,
             None,
         )
-        .await;
+        .await
+        .map_err(boxed_error);
     }
 
     let Some(endpoint) = endpoint else {
         return run_supervisor(
             None,
-            scripted(TelnetEngine::new())?,
-            AppConnection::Disconnected,
+            ScriptedEngine::new(TelnetEngine::new())?,
+            AppConnection::disconnected(),
             config,
             None,
         )
-        .await;
+        .await
+        .map_err(boxed_error);
     };
 
     let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
@@ -123,14 +101,11 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
         .filter(|diagnostics| diagnostics.is_enabled())
         .map(|diagnostics| Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>);
 
-    let mut connection = TelnetConnection::new();
-    if let Some(packages) = &config.gmcp_packages {
-        connection = connection.with_gmcp_packages(packages.clone());
-    }
+    let connection = AppConnection::telnet(config.telnet_connection());
     let result = run_supervisor(
         Some(endpoint),
-        scripted(TelnetEngine::new())?,
-        AppConnection::Telnet(Box::new(connection)),
+        ScriptedEngine::new(TelnetEngine::new())?,
+        connection,
         config,
         emitter,
     )
@@ -138,7 +113,11 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
     if let Some(diagnostics) = diagnostics {
         diagnostics.shutdown().await;
     }
-    result
+    result.map_err(boxed_error)
+}
+
+fn boxed_error(error: Box<dyn std::error::Error + Send + Sync>) -> anyhow::Error {
+    anyhow::Error::from_boxed(error)
 }
 
 fn test_in_memory_fixture_enabled() -> bool {

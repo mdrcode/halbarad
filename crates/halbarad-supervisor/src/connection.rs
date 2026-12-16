@@ -8,15 +8,37 @@ use halbarad_connection::{
 };
 use halbarad_shell::Notice;
 
-pub(crate) enum AppConnection {
+pub struct AppConnection {
+    inner: AppConnectionInner,
+}
+
+enum AppConnectionInner {
     InMemory(InMemoryConnection),
     Telnet(Box<TelnetConnection>),
     Disconnected,
 }
 
 impl AppConnection {
-    pub(super) fn is_connected(&self) -> bool {
-        !matches!(self, Self::Disconnected)
+    pub fn in_memory() -> Self {
+        Self {
+            inner: AppConnectionInner::InMemory(InMemoryConnection::new()),
+        }
+    }
+
+    pub fn telnet(connection: TelnetConnection) -> Self {
+        Self {
+            inner: AppConnectionInner::Telnet(Box::new(connection)),
+        }
+    }
+
+    pub fn disconnected() -> Self {
+        Self {
+            inner: AppConnectionInner::Disconnected,
+        }
+    }
+
+    pub(crate) fn is_connected(&self) -> bool {
+        !matches!(self.inner, AppConnectionInner::Disconnected)
     }
 }
 
@@ -29,83 +51,87 @@ impl MudConnection for AppConnection {
     type Error = io::Error;
 
     async fn connect(&mut self, endpoint: &str) -> io::Result<()> {
-        match self {
-            Self::InMemory(connection) => {
+        match &mut self.inner {
+            AppConnectionInner::InMemory(connection) => {
                 connection.connect(endpoint).await.map_err(infallible_to_io)
             }
-            Self::Telnet(connection) => connection.connect(endpoint).await,
-            Self::Disconnected => Err(io::Error::other("not connected")),
+            AppConnectionInner::Telnet(connection) => connection.connect(endpoint).await,
+            AppConnectionInner::Disconnected => Err(io::Error::other("not connected")),
         }
     }
 
     async fn send_line(&mut self, line: &str) -> io::Result<()> {
-        match self {
-            Self::InMemory(connection) => {
+        match &mut self.inner {
+            AppConnectionInner::InMemory(connection) => {
                 connection.send_line(line).await.map_err(infallible_to_io)
             }
-            Self::Telnet(connection) => connection.send_line(line).await,
-            Self::Disconnected => Ok(()),
+            AppConnectionInner::Telnet(connection) => connection.send_line(line).await,
+            AppConnectionInner::Disconnected => Ok(()),
         }
     }
 
     async fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
-        match self {
-            Self::InMemory(connection) => {
+        match &mut self.inner {
+            AppConnectionInner::InMemory(connection) => {
                 connection.send_bytes(bytes).await.map_err(infallible_to_io)
             }
-            Self::Telnet(connection) => connection.send_bytes(bytes).await,
-            Self::Disconnected => Ok(()),
+            AppConnectionInner::Telnet(connection) => connection.send_bytes(bytes).await,
+            AppConnectionInner::Disconnected => Ok(()),
         }
     }
 
     async fn send_gmcp(&mut self, message: &str) -> io::Result<()> {
-        match self {
-            Self::InMemory(connection) => connection
+        match &mut self.inner {
+            AppConnectionInner::InMemory(connection) => connection
                 .send_gmcp(message)
                 .await
                 .map_err(infallible_to_io),
-            Self::Telnet(connection) => connection.send_gmcp(message).await,
-            Self::Disconnected => Ok(()),
+            AppConnectionInner::Telnet(connection) => connection.send_gmcp(message).await,
+            AppConnectionInner::Disconnected => Ok(()),
         }
     }
 
     async fn send_secret(&mut self, line: &str) -> io::Result<()> {
-        match self {
-            Self::InMemory(connection) => {
+        match &mut self.inner {
+            AppConnectionInner::InMemory(connection) => {
                 connection.send_secret(line).await.map_err(infallible_to_io)
             }
-            Self::Telnet(connection) => connection.send_secret(line).await,
-            Self::Disconnected => Ok(()),
+            AppConnectionInner::Telnet(connection) => connection.send_secret(line).await,
+            AppConnectionInner::Disconnected => Ok(()),
         }
     }
 
     async fn next_event(&mut self) -> Option<ConnectionEvent> {
-        match self {
-            Self::InMemory(connection) => connection.next_event().await,
-            Self::Telnet(connection) => connection.next_event().await,
-            Self::Disconnected => std::future::pending().await,
+        match &mut self.inner {
+            AppConnectionInner::InMemory(connection) => connection.next_event().await,
+            AppConnectionInner::Telnet(connection) => connection.next_event().await,
+            AppConnectionInner::Disconnected => std::future::pending().await,
         }
     }
 
     async fn resize(&mut self, size: TerminalSize) -> io::Result<()> {
-        match self {
-            Self::InMemory(connection) => connection.resize(size).await.map_err(infallible_to_io),
-            Self::Telnet(connection) => connection.resize(size).await,
-            Self::Disconnected => Ok(()),
+        match &mut self.inner {
+            AppConnectionInner::InMemory(connection) => {
+                connection.resize(size).await.map_err(infallible_to_io)
+            }
+            AppConnectionInner::Telnet(connection) => connection.resize(size).await,
+            AppConnectionInner::Disconnected => Ok(()),
         }
     }
 
     async fn close(&mut self) -> io::Result<()> {
         // The supervisor owns the transition to `Disconnected`.
-        match self {
-            Self::InMemory(connection) => connection.close().await.map_err(infallible_to_io),
-            Self::Telnet(connection) => connection.close().await,
-            Self::Disconnected => Ok(()),
+        match &mut self.inner {
+            AppConnectionInner::InMemory(connection) => {
+                connection.close().await.map_err(infallible_to_io)
+            }
+            AppConnectionInner::Telnet(connection) => connection.close().await,
+            AppConnectionInner::Disconnected => Ok(()),
         }
     }
 
     fn set_protocol_emitter(&mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) {
-        if let Self::Telnet(connection) = self {
+        if let AppConnectionInner::Telnet(connection) = &mut self.inner {
             connection.set_protocol_emitter(emitter);
         }
     }
@@ -132,7 +158,7 @@ async fn connect_transport(
         connection.set_protocol_emitter(Some(Arc::clone(emitter)));
     }
     connection.connect(endpoint).await?;
-    Ok(AppConnection::Telnet(Box::new(connection)))
+    Ok(AppConnection::telnet(connection))
 }
 
 pub(super) async fn switch_transport(
@@ -158,8 +184,8 @@ mod tests {
 
     #[test]
     fn disconnected_connection_reports_not_connected() {
-        assert!(AppConnection::InMemory(InMemoryConnection::new()).is_connected());
-        assert!(!AppConnection::Disconnected.is_connected());
+        assert!(AppConnection::in_memory().is_connected());
+        assert!(!AppConnection::disconnected().is_connected());
     }
 
     #[test]

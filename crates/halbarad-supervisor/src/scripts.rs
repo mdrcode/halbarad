@@ -58,7 +58,6 @@ pub(super) async fn load_config_scripts(
 mod tests {
     use super::super::scripted;
     use super::*;
-    use crate::in_memory::InMemoryConnection;
     use halbarad_engine::TelnetEngine;
 
     #[tokio::test]
@@ -68,7 +67,7 @@ mod tests {
         std::fs::write(&path, r#"send("look")"#).unwrap();
 
         let mut engine = scripted(TelnetEngine::new()).unwrap();
-        let mut connection = AppConnection::InMemory(InMemoryConnection::new());
+        let mut connection = AppConnection::in_memory();
         let mut notices = Vec::new();
 
         load_config_scripts(&mut engine, &mut connection, &[path], false, &mut notices).await;

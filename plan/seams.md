@@ -2,7 +2,8 @@
 
 **Status:** design accepted; main-screen shell boundaries implemented
 **Last updated:** 2026-12-14
-**Implementation:** `src/app`, `crates/halbarad-shell`, `crates/halbarad-engine`,
+**Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-shell`,
+`crates/halbarad-engine`,
 `crates/halbarad-renderer`, `crates/halbarad-input`, `crates/halbarad-telnet`,
 `crates/halbarad-connection`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
@@ -176,10 +177,12 @@ The two are related, not identical.
   character-mode encoding, submission policy, `StreamBuffer`, and presentation
   actions (`ShellAction`, `Notice`). It does not depend on `halbarad-engine`;
   the app translates engine actions into shell actions (B-083).
-- `src/app` owns composition and lifecycle: `run.rs` bootstrap, `supervisor.rs`
-  outer shell lifecycle, `event_loop.rs` inner input/tick/connection loop,
-  `actions.rs` translation, and `connection.rs` transport switching. The app
-  event loop drives `EngineEvent::Tick` and shell-variable polling.
+- `halbarad-supervisor` owns composition and lifecycle: `supervisor.rs` outer
+  shell lifecycle, `event_loop.rs` inner input/tick/connection loop,
+  `actions.rs` translation, `connection.rs` transport switching, and
+  `config.rs` config document parsing. The binary `src/main.rs` owns CLI
+  bootstrap and diagnostics dispatch. The supervisor event loop drives
+  `EngineEvent::Tick` and shell-variable polling.
 - `halbarad-engine` owns `TelnetEngine`, readiness, ECHO/SGA, password/secret
   policy, GMCP framing/Core lifecycle/MSDP/MSSP state, and local command policy.
   Shared command metadata lives in `halbarad-command` (for example `/gmcp`,
@@ -190,9 +193,9 @@ The two are related, not identical.
   `TelnetConnection`, and typed `ConnectionEvent`s (`Line`, `Chunk`,
   `ServerPrompt`, `ServerLine`, `Charset`, `Ready`, `Echo`, `GmcpReady`,
   `GmcpDisabled`, `Subnegotiation`, `Status`).
-- `src/in_memory.rs` provides the explicit in-memory fixture transport; normal
-  no-endpoint startup is disconnected and the shell does not advertise fixture
-  commands.
+- `halbarad-supervisor`'s in-memory fixture provides the explicit test transport;
+  normal no-endpoint startup is disconnected and the shell does not advertise
+  fixture commands.
 - `ServerOutputBuffer` owns prompt replacement, cursor/cell grid handling,
   grapheme width, and prompt generations; the shell applies `/prompt-echo
   inline|separate|off` and commits live prompts by generation.

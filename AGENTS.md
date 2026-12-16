@@ -38,5 +38,5 @@ model of our architecture as a whole.
 # Coding Convention
 
 - **Errors:** workspace crates return `Box<dyn Error + Send + Sync>` at their
-  boundaries; the binary CLI app (`main.rs`, `src/app/`) uses qualified
-  `anyhow::Result` throughout.
+  boundaries; the binary CLI (`main.rs`) uses qualified `anyhow::Result`
+  throughout.

@@ -7,23 +7,17 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-crossterm = { workspace = true, features = ["events"] }
-halbarad-command = { path = "crates/halbarad-command" }
-halbarad-engine = { path = "crates/halbarad-engine" }
-halbarad-environment = { path = "crates/halbarad-environment" }
-halbarad-renderer = { path = "crates/halbarad-renderer" }
 halbarad-connection = { path = "crates/halbarad-connection" }
 halbarad-diagnostics = { path = "crates/halbarad-diagnostics" }
+halbarad-engine = { path = "crates/halbarad-engine" }
+halbarad-environment = { path = "crates/halbarad-environment" }
 halbarad-script = { path = "crates/halbarad-script" }
-halbarad-shell = { path = "crates/halbarad-shell" }
-halbarad-user-state = { path = "crates/halbarad-user-state" }
+halbarad-supervisor = { path = "crates/halbarad-supervisor" }
 tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util"] }
 serde_json.workspace = true
-toml.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
-zeroize.workspace = true
 
 [dev-dependencies]
 halbarad-user-state = { path = "crates/halbarad-user-state", features = ["test-support"] }
@@ -35,7 +29,7 @@ termlens = "0.11"
 tokio = { version = "1", features = ["rt", "macros"] }
 
 [workspace]
-members = ["crates/halbarad-command", "crates/halbarad-connection", "crates/halbarad-engine", "crates/halbarad-environment", "crates/halbarad-input", "crates/halbarad-diagnostics", "crates/halbarad-renderer", "crates/halbarad-script", "crates/halbarad-shell", "crates/halbarad-telnet", "crates/halbarad-user-state"]
+members = ["crates/halbarad-command", "crates/halbarad-connection", "crates/halbarad-engine", "crates/halbarad-environment", "crates/halbarad-input", "crates/halbarad-diagnostics", "crates/halbarad-renderer", "crates/halbarad-script", "crates/halbarad-shell", "crates/halbarad-supervisor", "crates/halbarad-telnet", "crates/halbarad-user-state"]
 resolver = "3"
 
 [workspace.package]

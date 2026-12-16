@@ -25,7 +25,7 @@ acceptable for v1.
 - shell-variable polling
 
 It does **not** imply a render. The shell renders only when `dirty` is set.
-The ticker lives in `src/app/event_loop.rs`; `halbarad-shell` has no engine
+The ticker lives in `crates/halbarad-supervisor/src/event_loop.rs`; `halbarad-shell` has no engine
 dependency after B-083.
 
 ## Why 25 ms
