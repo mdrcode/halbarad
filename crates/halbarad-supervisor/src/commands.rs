@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use halbarad_command::{Command, CommandOwner};
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine, TelnetEngine};
 use halbarad_script::ScriptedMudEngine;
-use halbarad_shell::{InputLine, Notice, PromptEchoPolicy, TerminalShell};
+use halbarad_shell::{InputLine, MudShell, Notice, PromptEchoPolicy};
 use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
 };
@@ -36,8 +36,8 @@ pub(super) fn discard_unflushed_expansions(submitted_line: &mut SubmittedLine) {
     }
 }
 
-pub(super) fn handle_submit(
-    ui: &mut TerminalShell,
+pub(super) fn handle_submit<S: MudShell>(
+    ui: &mut S,
     context: &mut ContextTracker,
     engine: &mut ScriptedMudEngine<TelnetEngine>,
     connection: &AppConnection,

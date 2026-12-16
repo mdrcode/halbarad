@@ -12,6 +12,7 @@ halbarad-diagnostics = { path = "crates/halbarad-diagnostics" }
 halbarad-engine = { path = "crates/halbarad-engine" }
 halbarad-environment = { path = "crates/halbarad-environment" }
 halbarad-script = { path = "crates/halbarad-script" }
+halbarad-shell = { path = "crates/halbarad-shell" }
 halbarad-supervisor = { path = "crates/halbarad-supervisor" }
 tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util"] }
 serde_json.workspace = true

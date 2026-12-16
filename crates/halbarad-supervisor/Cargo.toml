@@ -7,7 +7,6 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-crossterm = { workspace = true, features = ["events"] }
 halbarad-command = { path = "../halbarad-command" }
 halbarad-connection = { path = "../halbarad-connection" }
 halbarad-engine = { path = "../halbarad-engine" }

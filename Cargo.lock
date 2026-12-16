@@ -788,6 +788,7 @@ dependencies = [
  "halbarad-engine",
  "halbarad-environment",
  "halbarad-script",
+ "halbarad-shell",
  "halbarad-supervisor",
  "halbarad-user-state",
  "sea-orm",
@@ -907,7 +908,6 @@ name = "halbarad-supervisor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "crossterm",
  "halbarad-command",
  "halbarad-connection",
  "halbarad-engine",

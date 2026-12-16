@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::error::Error;
 use std::future::Future;
 use std::io::{self, Write};
 use std::pin::Pin;
@@ -9,6 +8,8 @@ use futures_util::StreamExt;
 use halbarad_connection::TerminalSize;
 use halbarad_renderer::TerminalGuard;
 use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
+
+use crate::{MudShell, ShellError};
 
 use super::actions::ShellAction;
 
@@ -33,13 +34,15 @@ pub struct TerminalShell {
     _guard: TerminalGuard,
 }
 
-impl TerminalShell {
-    pub fn open(
+impl MudShell for TerminalShell {
+    type InputEvent = Event;
+
+    fn open(
         endpoint: &str,
         config: ShellConfig,
         preserve_screen: bool,
         user_state: Option<UserStateHandle>,
-    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+    ) -> Result<Self, ShellError> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let guard = TerminalGuard::enter()?;
         let mut state = ShellState::new(endpoint, config, preserve_screen)?;
@@ -56,7 +59,7 @@ impl TerminalShell {
         })
     }
 
-    pub async fn next_input(&mut self) -> Option<io::Result<Event>> {
+    async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
         let Self {
             state,
             inputs,
@@ -92,18 +95,15 @@ impl TerminalShell {
         }
     }
 
-    pub fn apply_action(
-        &mut self,
-        action: ShellAction,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    fn apply_action(&mut self, action: ShellAction) -> Result<(), ShellError> {
         self.state.apply(action)
     }
 
-    pub fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
+    fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
         self.state.set_prompt_echo(policy);
     }
 
-    pub fn render(&mut self) -> Result<(usize, TerminalSize), Box<dyn Error + Send + Sync>> {
+    fn render(&mut self) -> Result<(usize, TerminalSize), ShellError> {
         self.state.flush_notices()?;
         self.state.refresh_bound_title()?;
         let dock = self.state.compose();
@@ -120,22 +120,19 @@ impl TerminalShell {
         Ok((rows, content_size))
     }
 
-    pub fn shell_var_names(&self) -> &[String] {
+    fn shell_var_names(&self) -> &[String] {
         self.state.shell_var_names()
     }
 
-    pub fn set_shell_vars(&mut self, values: BTreeMap<String, String>) -> bool {
+    fn set_shell_vars(&mut self, values: BTreeMap<String, String>) -> bool {
         self.state.set_shell_vars(values)
     }
 
-    pub fn tick_busy(&mut self) -> bool {
+    fn tick_busy(&mut self) -> bool {
         self.state.tick_busy()
     }
 
-    pub fn handle_input(
-        &mut self,
-        event: Event,
-    ) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
+    fn handle_input(&mut self, event: Self::InputEvent) -> Result<ShellInput, ShellError> {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 self.state.note_keypress();
@@ -192,14 +189,11 @@ impl TerminalShell {
         Ok(ShellInput::Internal)
     }
 
-    pub fn finish_submit(&mut self, input_submitted: bool) {
+    fn finish_submit(&mut self, input_submitted: bool) {
         self.state.finish_submit(input_submitted);
     }
 
-    pub fn record_submitted_line(
-        &self,
-        submitted_line: SubmittedLine,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    fn record_submitted_line(&self, submitted_line: SubmittedLine) -> Result<(), ShellError> {
         if let Some(handle) = &self.user_state
             && let Some(context) = &self.context
         {
@@ -208,7 +202,7 @@ impl TerminalShell {
         Ok(())
     }
 
-    pub fn drain_persistence_warning(&mut self) -> Result<bool, Box<dyn Error + Send + Sync>> {
+    fn drain_persistence_warning(&mut self) -> Result<bool, ShellError> {
         let Some(warning) = self
             .user_state
             .as_ref()
@@ -221,7 +215,7 @@ impl TerminalShell {
         Ok(true)
     }
 
-    pub fn finish(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
+    fn finish(&mut self) -> Result<(), ShellError> {
         self.state.flush_notices()?;
         self.state.refresh_bound_title()?;
         let remaining = self.state.display.stream.finish();

@@ -7,8 +7,8 @@ use halbarad_command::Command;
 use halbarad_connection::{MudConnection, ProtocolEmitter, TelnetConnection};
 use halbarad_engine::{MudEngine, TelnetEngine};
 use halbarad_script::ScriptedMudEngine;
-use halbarad_shell::{Notice, ShellConfig, TerminalShell};
-use halbarad_user_state::{ContextAware, ContextTracker, UserStateService};
+use halbarad_shell::{MudShell, Notice, ShellConfig};
+use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
 use super::connection::{AppConnection, normalize_endpoint, switch_transport};
@@ -119,13 +119,13 @@ impl Supervisor {
         }
     }
 
-    async fn run(&mut self) -> anyhow::Result<()> {
+    async fn run<S: MudShell>(&mut self) -> anyhow::Result<()> {
         let run_result: anyhow::Result<()> = loop {
             let preserve_screen = !self.first_shell;
             self.first_shell = false;
             let notices = std::mem::take(&mut self.pending_notices);
             let outcome = {
-                let mut ui = TerminalShell::open(
+                let mut ui = S::open(
                     &self.shell_endpoint,
                     self.config.shell.clone(),
                     preserve_screen,
@@ -229,7 +229,7 @@ impl Supervisor {
     }
 }
 
-pub async fn run_supervisor(
+pub async fn run_supervisor<S: MudShell>(
     endpoint: Option<String>,
     mut engine: ScriptedMudEngine<TelnetEngine>,
     mut connection: AppConnection,
@@ -273,7 +273,7 @@ pub async fn run_supervisor(
         first_shell: true,
         user_state: UserStateService::spawn(),
     };
-    let result = supervisor.run().await;
+    let result = supervisor.run::<S>().await;
     supervisor.user_state.shutdown().await;
     result
 }

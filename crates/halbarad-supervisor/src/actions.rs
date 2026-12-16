@@ -1,8 +1,8 @@
 use halbarad_engine::EngineAction;
 
 use super::boxed_error;
-use halbarad_shell::{Notice, ShellAction, TerminalShell};
-use halbarad_user_state::{ContextAware, ContextTracker};
+use halbarad_shell::{MudShell, Notice, ShellAction};
+use halbarad_user_state::ContextTracker;
 
 use super::notice::{apply_notice, usage_notice};
 
@@ -18,8 +18,8 @@ pub(super) enum ActionOutcome {
     Quit,
 }
 
-pub(super) fn apply_engine_action(
-    ui: &mut TerminalShell,
+pub(super) fn apply_engine_action<S: MudShell>(
+    ui: &mut S,
     context: &mut ContextTracker,
     action: EngineAction,
     outbound: &mut Outbound,
@@ -57,7 +57,7 @@ pub(super) fn apply_engine_action(
     Ok(ActionOutcome::Continue)
 }
 
-fn present(ui: &mut TerminalShell, action: ShellAction) -> anyhow::Result<()> {
+fn present<S: MudShell>(ui: &mut S, action: ShellAction) -> anyhow::Result<()> {
     ui.apply_action(action).map_err(boxed_error)?;
     Ok(())
 }

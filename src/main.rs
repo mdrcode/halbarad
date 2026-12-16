@@ -5,6 +5,7 @@ use halbarad_connection::ProtocolEmitter;
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_engine::TelnetEngine;
 use halbarad_script::ScriptedMudEngine;
+use halbarad_shell::TerminalShell;
 use halbarad_supervisor::{AppConnection, load_config, run_supervisor};
 
 mod diagnostics;
@@ -71,7 +72,7 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
         } else {
             (None, AppConnection::disconnected())
         };
-        return run_supervisor(endpoint, engine, connection, config, None).await;
+        return run_supervisor::<TerminalShell>(endpoint, engine, connection, config, None).await;
     };
 
     let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
@@ -87,7 +88,8 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
         .map(|diagnostics| Arc::new(diagnostics.logical_journal()) as Arc<dyn ProtocolEmitter>);
 
     let connection = AppConnection::telnet(config.telnet_connection());
-    let result = run_supervisor(Some(endpoint), engine, connection, config, emitter).await;
+    let result =
+        run_supervisor::<TerminalShell>(Some(endpoint), engine, connection, config, emitter).await;
     if let Some(diagnostics) = diagnostics {
         diagnostics.shutdown().await;
     }
