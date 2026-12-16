@@ -13,7 +13,19 @@ pub fn handshake(version: &str, registry: &super::Registry) -> [String; 2] {
 }
 
 pub fn goodbye_reason(json: &str) -> Option<String> {
-    super::parse_json_string(json)
+    if json.trim().is_empty() {
+        return None;
+    }
+    match super::parse_json(GOODBYE, json)? {
+        serde_json::Value::String(reason) => Some(reason),
+        _ => {
+            tracing::warn!(
+                package = GOODBYE,
+                "gmcp Core.Goodbye payload is not a string"
+            );
+            None
+        }
+    }
 }
 
 pub fn keepalive() -> String {

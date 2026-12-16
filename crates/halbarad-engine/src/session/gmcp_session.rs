@@ -91,17 +91,22 @@ impl GmcpSession {
             let message = gmcp::parse(payload)?;
             tracing::trace!(package = %message.package, "gmcp message");
             self.package = Some(message.package.to_owned());
+            let mut actions = Vec::new();
+            if message.package.eq_ignore_ascii_case(gmcp::char::NAME)
+                && let Some(name) = gmcp::char::decode(message.json)
+            {
+                actions.push(EngineAction::GmcpCharName(name));
+            }
             if message.package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
                 let reason = gmcp::core::goodbye_reason(message.json)
                     .unwrap_or_else(|| message.json.trim_matches('"').to_owned());
-                let mut actions = Vec::new();
                 if !reason.is_empty() {
                     actions.push(EngineAction::Print(reason));
                 }
                 actions.push(EngineAction::Status(StatusEvent::ServerClosing));
                 return Some(actions);
             }
-            return Some(Vec::new());
+            return Some(actions);
         }
         if option == TelnetOption::Msdp {
             if let Some(message) = msdp::parse(payload) {

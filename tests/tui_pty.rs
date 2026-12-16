@@ -1469,6 +1469,7 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
 #[test]
 fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()> {
     use std::io::{ErrorKind, Read, Write};
+    use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration as StdDuration, Instant};
 
@@ -1496,6 +1497,7 @@ fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()>
             .unwrap();
     });
 
+    let (clear_context_tx, clear_context_rx) = mpsc::channel::<()>();
     let server = thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         socket.write_all(&[255, 251, 201]).unwrap(); // WILL GMCP
@@ -1504,11 +1506,19 @@ fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()>
             .unwrap();
         socket.write_all(b"context switched\n").unwrap();
         socket
-            .set_read_timeout(Some(StdDuration::from_millis(100)))
+            .set_read_timeout(Some(StdDuration::from_millis(50)))
             .unwrap();
+        let mut clear_context = false;
         let mut buffer = [0u8; 64];
-        let deadline = Instant::now() + StdDuration::from_secs(5);
+        let deadline = Instant::now() + StdDuration::from_secs(10);
         while Instant::now() < deadline {
+            if !clear_context && clear_context_rx.try_recv().is_ok() {
+                socket
+                    .write_all(b"\xff\xfa\xc9Char.Name {\"name\":\"\"}\xff\xf0")
+                    .unwrap();
+                socket.write_all(b"context cleared\n").unwrap();
+                clear_context = true;
+            }
             match socket.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(_) => {}
@@ -1526,6 +1536,11 @@ fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()>
     terminal.wait_until(|screen| screen.contains("context switched"))?;
     wait_for_recalled_composer(&mut terminal, "helfric-entry")?;
     assert!(!terminal.screen().contains("endpoint-only-entry"));
+
+    clear_context_tx.send(()).unwrap();
+    terminal.wait_until(|screen| screen.contains("context cleared"))?;
+    wait_for_recalled_composer(&mut terminal, "endpoint-only-entry")?;
+    assert!(!terminal.screen().row_text(20).contains("helfric-entry"));
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());

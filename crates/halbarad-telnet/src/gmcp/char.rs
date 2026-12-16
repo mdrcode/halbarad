@@ -2,28 +2,31 @@
 
 pub const NAME: &str = "Char.Name";
 
-/// Extract a character name from a GMCP `Char.Name` payload.
-pub fn name(payload: &[u8]) -> Option<String> {
-    let message = super::parse(payload)?;
-    if !message.package.eq_ignore_ascii_case(NAME) {
-        return None;
+/// Decode a GMCP `Char.Name` JSON payload.
+///
+/// `Some(Some(name))` identifies the active character, `Some(None)` means
+/// the payload explicitly cleared the character, and `None` means malformed
+/// JSON (which is logged) or a non-object payload.
+pub fn decode(json: &str) -> Option<Option<String>> {
+    if json.trim().is_empty() {
+        return Some(None);
     }
-    name_from_json(message.json)
-}
-
-fn name_from_json(json: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let value = super::parse_json(NAME, json)?;
+    let Some(object) = value.as_object() else {
+        tracing::warn!(package = NAME, "gmcp Char.Name payload is not an object");
+        return None;
+    };
     for key in ["name", "fullname"] {
-        if let Some(name) = value
+        if let Some(name) = object
             .get(key)
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|name| !name.is_empty())
         {
-            return Some(name.to_owned());
+            return Some(Some(name.to_owned()));
         }
     }
-    None
+    Some(None)
 }
 
 #[cfg(test)]
@@ -31,21 +34,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn identifies_character_from_char_name_gmcp() {
+    fn identifies_character_from_char_name_json() {
         assert_eq!(
-            name(br#"Char.Name {"name":"Helfric"}"#),
-            Some("Helfric".to_owned())
+            decode(r#"{"name":"Helfric"}"#),
+            Some(Some("Helfric".to_owned()))
         );
         assert_eq!(
-            name(br#"Char.Name {"fullname":"Helfric the Man"}"#),
-            Some("Helfric the Man".to_owned())
+            decode(r#"{"fullname":"Helfric the Man"}"#),
+            Some(Some("Helfric the Man".to_owned()))
         );
     }
 
     #[test]
-    fn ignores_unrelated_or_malformed_gmcp() {
-        assert_eq!(name(br#"Char.Vitals {"name":"Wrong"}"#), None);
-        assert_eq!(name(b"Char.Name {not json"), None);
-        assert_eq!(name(br#"Char.Name {"name":"  "}"#), None);
+    fn decodes_cleared_character_and_rejects_malformed_json() {
+        assert_eq!(decode(r#"{"name":"  "}"#), Some(None));
+        assert_eq!(decode("{}"), Some(None));
+        assert_eq!(decode(""), Some(None));
+        assert_eq!(decode("{not json"), None);
+        assert_eq!(decode("[]"), None);
     }
 }

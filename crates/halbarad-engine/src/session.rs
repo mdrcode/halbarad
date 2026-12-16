@@ -410,6 +410,36 @@ mod tests {
     }
 
     #[test]
+    fn gmcp_char_name_maps_to_character_identity_action() {
+        let mut engine = SessionEngine::new();
+        let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Char.Name {"name":"Helfric"}"#.to_vec(),
+        });
+        assert_eq!(
+            actions,
+            [EngineAction::GmcpCharName(Some("Helfric".to_owned()))]
+        );
+        assert_eq!(engine.gmcp_package(), Some("Char.Name"));
+    }
+
+    #[test]
+    fn gmcp_char_name_clear_and_malformed_payloads() {
+        let mut engine = SessionEngine::new();
+        let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: br#"Char.Name {"name":""}"#.to_vec(),
+        });
+        assert_eq!(actions, [EngineAction::GmcpCharName(None)]);
+
+        let actions = engine.apply_connection(ConnectionEvent::Subnegotiation {
+            option: TelnetOption::Gmcp,
+            payload: b"Char.Name {not json".to_vec(),
+        });
+        assert!(actions.is_empty());
+    }
+
+    #[test]
     fn toggles_gmcp_module_support() {
         let mut engine = SessionEngine::new();
         let actions = engine.apply(EngineEvent::Input("/gmcp Room.Chars off".to_owned()));

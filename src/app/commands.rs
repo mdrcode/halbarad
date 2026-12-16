@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use halbarad_command::{Command, CommandOwner};
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 use halbarad_shell::{InputLine, Notice, PromptEchoPolicy, TerminalShell};
-use halbarad_user_state::{SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment};
+use halbarad_user_state::{
+    ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
+};
 
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
 use super::connection::AppConnection;
@@ -37,6 +39,7 @@ pub(super) fn discard_unflushed_expansions(submitted_line: &mut SubmittedLine) {
 
 pub(super) fn handle_submit(
     ui: &mut TerminalShell,
+    context: &mut ContextTracker,
     engine: &mut AppEngine,
     connection: &AppConnection,
     endpoint: &str,
@@ -108,7 +111,7 @@ pub(super) fn handle_submit(
                     });
             }
             if matches!(
-                apply_engine_action(ui, action, outbound)?,
+                apply_engine_action(ui, context, action, outbound)?,
                 ActionOutcome::Quit
             ) {
                 return Ok((Some(ShellOutcome::Quit), submitted_line));

@@ -42,9 +42,12 @@ impl ContextTracker {
     }
 
     /// Keep the current endpoint but forget the character identity.
-    pub fn clear_character(&mut self) {
+    /// Returns whether the active context changed.
+    pub fn clear_character(&mut self) -> bool {
+        let changed = self.current.character().is_some();
         let endpoint = self.current.endpoint().to_owned();
         self.current = UserContext::endpoint_only(endpoint);
+        changed
     }
 }
 
@@ -87,7 +90,8 @@ mod tests {
         );
 
         assert!(tracker.observe_character("Grom"));
-        tracker.clear_character();
+        assert!(tracker.clear_character());
+        assert!(!tracker.clear_character());
         assert_eq!(
             tracker.current,
             UserContext::endpoint_only("other.example:4000")

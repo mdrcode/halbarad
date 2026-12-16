@@ -61,6 +61,11 @@ names are retained.
 - **No silent migration between contexts:** if character identity arrives
   after endpoint-only input, previously stored endpoint-only rows stay
   endpoint-only.
+- **Character identity lifecycle:** `Char.Name` is parsed by the engine and
+  reaches the app as a typed character-identity action. A non-empty name sets
+  the active character; an empty or missing name clears it while keeping the
+  endpoint context. Malformed GMCP JSON is logged and ignored rather than
+  clearing the active identity.
 - **Context switch:** whenever the active context changes, immediately clear
   the recalled-entry list, reset history navigation, and leave the composer's
   current draft text untouched. Start an asynchronous load of the most recent

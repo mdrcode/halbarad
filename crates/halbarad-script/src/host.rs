@@ -465,13 +465,7 @@ impl ScriptHost {
             );
             return None;
         }
-        let parsed: JsonValue = match serde_json::from_str(payload) {
-            Ok(parsed) => parsed,
-            Err(error) => {
-                tracing::warn!(module = %module, %error, "gmcp json decode failed");
-                return None;
-            }
-        };
+        let parsed: JsonValue = gmcp_protocol::parse_json(module, payload)?;
         match json_to_lua(&self.lua, &parsed, 0) {
             Ok(value) => Some(value),
             Err(error) => {

@@ -3,11 +3,10 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
-use halbarad_connection::telnet::{TelnetOption, gmcp};
 use halbarad_connection::{ConnectionEvent, MudConnection};
 use halbarad_engine::{EngineAction, EngineEvent, MudEngine};
 use halbarad_shell::{Notice, ShellAction, ShellInput, TerminalShell};
-use halbarad_user_state::{ContextAware, ContextTracker};
+use halbarad_user_state::ContextTracker;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -65,19 +64,10 @@ pub(super) async fn run(
         match wake {
             Wake::Connection(Some(event)) => {
                 probe.begin_server_event(&event);
-                let mut context_changed = false;
-                if let ConnectionEvent::Subnegotiation { option, payload } = &event
-                    && *option == TelnetOption::Gmcp
-                    && let Some(character) = gmcp::char::name(payload)
-                {
-                    context_changed = context.observe_character(&character);
-                }
-                if context_changed {
-                    ui.context_changed(context.current());
-                }
                 if matches!(
                     apply_actions(
                         ui,
+                        context,
                         engine.apply(EngineEvent::Connection(event)),
                         &mut outbound,
                         &mut dirty,
@@ -100,6 +90,7 @@ pub(super) async fn run(
                 if matches!(
                     apply_actions(
                         ui,
+                        context,
                         engine.apply(EngineEvent::Tick(elapsed_ms)),
                         &mut outbound,
                         &mut dirty,
@@ -150,7 +141,7 @@ pub(super) async fn run(
                                 EngineAction::SubmitInput(_) => {}
                                 other => {
                                     if matches!(
-                                        apply_engine_action(ui, other, &mut outbound)?,
+                                        apply_engine_action(ui, context, other, &mut outbound)?,
                                         ActionOutcome::Quit
                                     ) {
                                         running = false;
@@ -169,6 +160,7 @@ pub(super) async fn run(
                         probe.begin_submit();
                         match handle_submit(
                             ui,
+                            context,
                             engine,
                             connection,
                             endpoint,
@@ -221,13 +213,14 @@ pub(super) async fn run(
 
 fn apply_actions(
     ui: &mut TerminalShell,
+    context: &mut ContextTracker,
     actions: impl IntoIterator<Item = EngineAction>,
     outbound: &mut Outbound,
     dirty: &mut bool,
 ) -> Result<ActionOutcome, Box<dyn Error>> {
     for action in actions {
         if matches!(
-            apply_engine_action(ui, action, outbound)?,
+            apply_engine_action(ui, context, action, outbound)?,
             ActionOutcome::Quit
         ) {
             return Ok(ActionOutcome::Quit);

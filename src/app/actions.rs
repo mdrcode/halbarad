@@ -2,6 +2,7 @@ use std::error::Error;
 
 use halbarad_engine::EngineAction;
 use halbarad_shell::{Notice, ShellAction, TerminalShell};
+use halbarad_user_state::{ContextAware, ContextTracker};
 
 use super::notice::{apply_notice, usage_notice};
 
@@ -19,6 +20,7 @@ pub(super) enum ActionOutcome {
 
 pub(super) fn apply_engine_action(
     ui: &mut TerminalShell,
+    context: &mut ContextTracker,
     action: EngineAction,
     outbound: &mut Outbound,
 ) -> Result<ActionOutcome, Box<dyn Error>> {
@@ -30,6 +32,15 @@ pub(super) fn apply_engine_action(
         EngineAction::Readiness(ready) => present(ui, ShellAction::Readiness(ready))?,
         EngineAction::Secret(enabled) => present(ui, ShellAction::Secret(enabled))?,
         EngineAction::CharacterMode(enabled) => present(ui, ShellAction::CharacterMode(enabled))?,
+        EngineAction::GmcpCharName(name) => {
+            let changed = match name {
+                Some(name) => context.observe_character(&name),
+                None => context.clear_character(),
+            };
+            if changed {
+                ui.context_changed(context.current());
+            }
+        }
         EngineAction::StreamChunk(chunk) => present(ui, ShellAction::StreamChunk(chunk))?,
         EngineAction::EndStream => present(ui, ShellAction::EndStream)?,
         EngineAction::Notify { title, body } => present(ui, ShellAction::Notify { title, body })?,

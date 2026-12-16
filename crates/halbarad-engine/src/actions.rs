@@ -17,6 +17,9 @@ pub enum EngineAction {
     Secret(bool),
     /// Hide the composer and send input one keystroke at a time.
     CharacterMode(bool),
+    /// GMCP `Char.Name` update: `Some(name)` identifies the character,
+    /// `None` explicitly clears the active character.
+    GmcpCharName(Option<String>),
     StreamChunk(String),
     EndStream,
     /// Send the supplied normal input line.

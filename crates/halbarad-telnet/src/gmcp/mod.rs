@@ -90,32 +90,15 @@ pub fn parse(payload: &[u8]) -> Option<GmcpMessage<'_>> {
     Some(GmcpMessage { package, json })
 }
 
-/// Decode the JSON string body used by messages such as `Core.Goodbye`.
-pub fn parse_json_string(json: &str) -> Option<String> {
-    let mut chars = json.trim().strip_prefix('"')?.strip_suffix('"')?.chars();
-    let mut output = String::new();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            output.push(ch);
-            continue;
-        }
-        match chars.next()? {
-            '"' => output.push('"'),
-            '\\' => output.push('\\'),
-            '/' => output.push('/'),
-            'b' => output.push('\u{0008}'),
-            'f' => output.push('\u{000c}'),
-            'n' => output.push('\n'),
-            'r' => output.push('\r'),
-            't' => output.push('\t'),
-            'u' => {
-                let hex = chars.by_ref().take(4).collect::<String>();
-                output.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
-            }
-            _ => return None,
+/// Parse a GMCP JSON payload, warning on malformed JSON.
+pub fn parse_json(package: &str, json: &str) -> Option<serde_json::Value> {
+    match serde_json::from_str(json) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            tracing::warn!(package = %package, %error, "malformed gmcp json");
+            None
         }
     }
-    Some(output)
 }
 
 #[cfg(test)]
@@ -130,15 +113,15 @@ mod tests {
     }
 
     #[test]
-    fn decodes_json_strings() {
+    fn parses_json_and_rejects_malformed_payloads() {
         assert_eq!(
-            parse_json_string("\"Goodbye, adventurer\""),
-            Some("Goodbye, adventurer".to_owned())
+            parse_json("Core.Goodbye", "\"Goodbye, adventurer\""),
+            Some(serde_json::json!("Goodbye, adventurer"))
         );
         assert_eq!(
-            parse_json_string("\"quote: \\\" and newline: \\n\""),
-            Some("quote: \" and newline: \n".to_owned())
+            parse_json("Char.Name", r#"{"name":"Helfric"}"#),
+            Some(serde_json::json!({ "name": "Helfric" }))
         );
-        assert_eq!(parse_json_string("not a string"), None);
+        assert!(parse_json("Char.Name", "{not json").is_none());
     }
 }
