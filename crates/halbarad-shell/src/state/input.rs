@@ -1,6 +1,6 @@
 //! Shell input state: input model plus prompt and terminal-mode ownership.
 
-use halbarad_input::InputModel;
+use halbarad_input::{InputModel, InputSyntax};
 
 use crate::prompt::PromptTracker;
 use crate::prompt_echo::PromptEchoPolicy;
@@ -40,13 +40,13 @@ impl InputState {
 
     pub(super) fn refresh_preview(
         &mut self,
-        completions: &[String],
-        delimiter: char,
+        syntax: &InputSyntax,
         min_chars: usize,
+        limit_per_set: usize,
     ) {
         let enabled = !self.secret && !self.character_mode;
         self.model
-            .refresh_preview(completions, delimiter, min_chars, enabled);
+            .refresh_preview(syntax, min_chars, limit_per_set, enabled);
     }
 
     pub(super) fn mode(&self) -> &'static str {
@@ -73,16 +73,17 @@ mod tests {
     #[test]
     fn preview_is_disabled_in_secret_and_character_modes() {
         let mut input = InputState::new();
-        input.model.record_history("north");
+        let syntax = InputSyntax::new(';');
+        input.model.record_history("north", &syntax);
         input.model.set_text("nort");
 
         input.secret = true;
-        input.refresh_preview(&[], ';', 4);
+        input.refresh_preview(&syntax, 4, 8);
         assert!(input.model.completion().is_none());
 
         input.secret = false;
         input.character_mode = true;
-        input.refresh_preview(&[], ';', 4);
+        input.refresh_preview(&syntax, 4, 8);
         assert!(input.model.completion().is_none());
     }
 }

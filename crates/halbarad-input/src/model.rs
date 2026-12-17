@@ -2,14 +2,19 @@
 
 use std::mem;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::search::HistorySearch;
-use crate::{Completion, Composer, ComposerView, InputHistory};
+use crate::{
+    Completer, Completion, CompletionRequest, Composer, ComposerView, InputHistory, InputSyntax,
+};
 
 /// Editable input session shared by the shell and its future input surfaces.
 #[derive(Debug, Default)]
 pub struct InputModel {
     composer: Composer,
     history: InputHistory,
+    completer: Completer,
     completion: Option<Completion>,
     history_recalled: bool,
     history_draft_recalled: bool,
@@ -154,16 +159,38 @@ impl InputModel {
         mem::replace(&mut self.history_recalled, false)
     }
 
-    pub fn record_history(&mut self, entry: &str) {
+    pub fn record_history(&mut self, entry: &str, syntax: &InputSyntax) {
         self.history.record(entry);
+        self.completer.learn_input(entry, syntax);
     }
 
-    /// Replace persisted history while preserving recall provenance for the current composer.
-    pub fn replace_history(&mut self, entries: impl IntoIterator<Item = String>) {
+    /// Replace persisted history and rebuild completion vocabulary from it.
+    pub fn replace_history<'a>(
+        &mut self,
+        entries: impl IntoIterator<Item = String>,
+        syntax: &InputSyntax,
+        seed_words: impl IntoIterator<Item = &'a str>,
+    ) {
         let recalled = self.history_recalled;
         self.history.replace_entries(entries);
         self.reset_transient();
+        self.reload_completion(syntax, seed_words);
         self.history_recalled = recalled;
+    }
+
+    /// Reset learned completion state, seed explicit words, then learn history.
+    pub fn reload_completion<'a>(
+        &mut self,
+        syntax: &InputSyntax,
+        seed_words: impl IntoIterator<Item = &'a str>,
+    ) {
+        self.completion = None;
+        self.preview_suppressed = None;
+        self.completer.reset();
+        for word in seed_words {
+            self.completer.learn_word(word);
+        }
+        self.completer.learn_history(self.history.entries(), syntax);
     }
 
     pub fn recall_previous(&mut self) {
@@ -213,7 +240,7 @@ impl InputModel {
         }
     }
 
-    pub fn tab(&mut self, completions: &[String], delimiter: char) {
+    pub fn tab(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
         self.search = None;
         if self.composer.is_empty() {
             self.completion = None;
@@ -222,7 +249,7 @@ impl InputModel {
             return;
         }
         if self.completion.is_some() {
-            self.complete(completions, delimiter);
+            self.complete(syntax, limit_per_set);
             return;
         }
         if self.history.is_navigating() {
@@ -230,66 +257,50 @@ impl InputModel {
             return;
         }
         self.preview_suppressed = None;
-        self.complete(completions, delimiter);
+        self.complete(syntax, limit_per_set);
     }
 
     pub fn refresh_preview(
         &mut self,
-        completions: &[String],
-        delimiter: char,
+        syntax: &InputSyntax,
         min_chars: usize,
+        limit_per_set: usize,
         enabled: bool,
     ) {
         if !enabled || min_chars == 0 || self.history.is_navigating() || self.search.is_some() {
             self.completion = None;
             return;
         }
-        let Some(token) =
-            Completion::token(self.composer.text(), self.composer.cursor(), delimiter)
-        else {
+        let Some(range) = syntax.token_range(self.composer.text(), self.composer.cursor()) else {
             self.completion = None;
             self.preview_suppressed = None;
             return;
         };
+        let token = &self.composer.text()[range];
         let key = token.to_lowercase();
         if self.preview_suppressed.as_deref() == Some(key.as_str()) {
             self.completion = None;
             return;
         }
         self.preview_suppressed = None;
-        if Completion::token_graphemes(self.composer.text(), self.composer.cursor(), delimiter)
-            .unwrap_or_default()
-            < min_chars
-        {
+        if token.graphemes(true).count() < min_chars {
             self.completion = None;
             return;
         }
         if self.completion.is_some() {
             return;
         }
-        self.completion = Completion::from_sources(
-            self.composer.text(),
-            self.composer.cursor(),
-            delimiter,
-            completions.iter().map(String::as_str),
-            self.history.entries(),
-        );
+        self.completion = self.active_completion(syntax, limit_per_set);
     }
 
-    fn complete(&mut self, completions: &[String], delimiter: char) {
+    fn complete(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
         if let Some(completion) = self.completion.as_mut() {
             let (range, candidate) = completion.select_next();
             self.composer.replace_range(range, &candidate);
             return;
         }
 
-        let Some(mut completion) = Completion::from_sources(
-            self.composer.text(),
-            self.composer.cursor(),
-            delimiter,
-            completions.iter().map(String::as_str),
-            self.history.entries(),
-        ) else {
+        let Some(mut completion) = self.active_completion(syntax, limit_per_set) else {
             return;
         };
         if completion.candidates().len() == 1 {
@@ -304,6 +315,24 @@ impl InputModel {
             self.composer.replace_range(range, &text);
         }
         self.completion = Some(completion);
+    }
+
+    fn active_completion(&self, syntax: &InputSyntax, limit_per_set: usize) -> Option<Completion> {
+        let text = self.composer.text();
+        let cursor = self.composer.cursor();
+        let candidates = self
+            .completer
+            .complete(CompletionRequest {
+                text,
+                cursor,
+                syntax,
+                limit_per_set,
+            })
+            .words;
+        let range = candidates.first()?.range.clone();
+        let query = text.get(range)?;
+        let case_sensitive = self.completer.case_sensitive_for(query);
+        Completion::new(candidates, text, case_sensitive)
     }
 
     pub fn start_history_search(&mut self) {
@@ -353,15 +382,17 @@ impl InputModel {
         self.search = None;
     }
 
-    pub fn cancel_completion(&mut self, delimiter: char) -> bool {
+    pub fn cancel_completion(&mut self, syntax: &InputSyntax) -> bool {
         let Some(completion) = self.completion.take() else {
             return false;
         };
         let (range, original) = completion.cancel();
         self.composer.replace_range(range, &original);
-        self.preview_suppressed =
-            Completion::token(self.composer.text(), self.composer.cursor(), delimiter)
-                .map(str::to_lowercase);
+        let text = self.composer.text();
+        let cursor = self.composer.cursor();
+        self.preview_suppressed = syntax
+            .token_range(text, cursor)
+            .map(|range| text[range].to_lowercase());
         true
     }
 
@@ -374,16 +405,21 @@ impl InputModel {
 mod tests {
     use super::*;
 
+    fn syntax() -> InputSyntax {
+        InputSyntax::new(';')
+    }
+
     #[test]
     fn tab_on_empty_line_uses_history_only() {
         let mut input = InputModel::new();
-        input.record_history("look");
-        input.record_history("loot");
+        let syntax = syntax();
+        input.record_history("look", &syntax);
+        input.record_history("loot", &syntax);
 
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), "loot");
         assert!(input.completion.is_none());
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), "look");
         assert!(input.completion.is_none());
     }
@@ -391,10 +427,11 @@ mod tests {
     #[test]
     fn tab_on_nonempty_line_never_falls_back_to_history() {
         let mut input = InputModel::new();
-        input.record_history("look");
+        let syntax = syntax();
+        input.record_history("look", &syntax);
         input.set_text("zzz");
 
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), "zzz");
         assert!(input.completion.is_none());
     }
@@ -402,13 +439,14 @@ mod tests {
     #[test]
     fn empty_line_clears_stale_completion_and_uses_history() {
         let mut input = InputModel::new();
-        input.record_history("look");
+        let syntax = syntax();
+        input.record_history("look", &syntax);
         input.set_text("lo");
-        input.tab(&["look".to_owned()], ';');
+        input.tab(&syntax, 8);
         assert!(input.completion.is_some());
 
         input.clear();
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert!(input.completion.is_none());
         assert_eq!(input.text(), "look");
     }
@@ -416,25 +454,39 @@ mod tests {
     #[test]
     fn whitespace_only_line_does_not_complete() {
         let mut input = InputModel::new();
-        input.record_history("look");
+        let syntax = syntax();
+        input.record_history("look", &syntax);
         input.set_text(" ");
 
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), " ");
+        assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn line_candidates_are_ignored_by_input_model() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("go north", &syntax);
+        input.set_text("go ");
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "go ");
         assert!(input.completion.is_none());
     }
 
     #[test]
     fn preview_requires_threshold_and_candidates() {
         let mut input = InputModel::new();
-        input.record_history("north");
+        let syntax = syntax();
+        input.record_history("north", &syntax);
 
         input.set_text("nor");
-        input.refresh_preview(&[], ';', 4, true);
+        input.refresh_preview(&syntax, 4, 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nort");
-        input.refresh_preview(&[], ';', 4, true);
+        input.refresh_preview(&syntax, 4, 8, true);
         assert!(input.completion.is_some());
         assert_eq!(input.text(), "nort");
     }
@@ -442,62 +494,66 @@ mod tests {
     #[test]
     fn preview_is_suppressed_until_the_token_changes() {
         let mut input = InputModel::new();
-        input.record_history("north");
+        let syntax = syntax();
+        input.record_history("north", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&[], ';', 4, true);
-        assert!(input.cancel_completion(';'));
+        input.refresh_preview(&syntax, 4, 8, true);
+        assert!(input.cancel_completion(&syntax));
 
-        input.refresh_preview(&[], ';', 4, true);
+        input.refresh_preview(&syntax, 4, 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nortx");
-        input.refresh_preview(&[], ';', 4, true);
+        input.refresh_preview(&syntax, 4, 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nort");
-        input.refresh_preview(&[], ';', 4, true);
+        input.refresh_preview(&syntax, 4, 8, true);
         assert!(input.completion.is_some());
     }
 
     #[test]
     fn preview_is_disabled_when_completion_is_off() {
         let mut input = InputModel::new();
-        input.record_history("north");
+        let syntax = syntax();
+        input.record_history("north", &syntax);
         input.set_text("nort");
 
-        input.refresh_preview(&[], ';', 4, false);
+        input.refresh_preview(&syntax, 4, 8, false);
         assert!(input.completion.is_none());
     }
 
     #[test]
     fn tab_accepts_a_preview_without_prior_insertion() {
         let mut input = InputModel::new();
-        input.record_history("north");
+        let syntax = syntax();
+        input.record_history("north", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&[], ';', 4, true);
+        input.refresh_preview(&syntax, 4, 8, true);
         assert_eq!(input.text(), "nort");
 
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), "north");
     }
 
     #[test]
     fn tab_extends_common_prefix_then_cycles_and_cancels() {
         let mut input = InputModel::new();
-        input.record_history("hello");
-        input.record_history("help");
+        let syntax = syntax();
+        input.record_history("hello", &syntax);
+        input.record_history("help", &syntax);
         input.set_text("he");
 
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), "hel");
         assert!(input.completion.is_some());
 
-        input.tab(&[], ';');
-        assert_eq!(input.text(), "hello");
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), "help");
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "hello");
 
-        assert!(input.cancel_completion(';'));
+        assert!(input.cancel_completion(&syntax));
         assert_eq!(input.text(), "he");
         assert!(input.completion.is_none());
     }
@@ -505,14 +561,19 @@ mod tests {
     #[test]
     fn history_tab_marks_recalled_history_and_replacement_resets_navigation() {
         let mut input = InputModel::new();
-        input.record_history("look");
+        let syntax = syntax();
+        input.record_history("look", &syntax);
 
-        input.tab(&[], ';');
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), "look");
         assert!(input.take_recalled_history());
         assert!(!input.take_recalled_history());
 
-        input.replace_history(vec!["north".to_owned(), "south".to_owned()]);
+        input.replace_history(
+            vec!["north".to_owned(), "south".to_owned()],
+            &syntax,
+            std::iter::empty(),
+        );
         assert_eq!(input.text(), "look");
         assert!(!input.is_history_navigating());
         assert_eq!(
@@ -524,11 +585,12 @@ mod tests {
     #[test]
     fn empty_history_replacement_clears_previous_navigation() {
         let mut input = InputModel::new();
-        input.record_history("look");
-        input.tab(&[], ';');
+        let syntax = syntax();
+        input.record_history("look", &syntax);
+        input.tab(&syntax, 8);
         assert_eq!(input.text(), "look");
 
-        input.replace_history(Vec::new());
+        input.replace_history(Vec::new(), &syntax, std::iter::empty());
         assert!(input.history.is_empty());
         assert!(!input.is_history_navigating());
         let text = input.text().to_owned();
@@ -538,22 +600,45 @@ mod tests {
     #[test]
     fn history_replacement_preserves_pending_recall_provenance() {
         let mut input = InputModel::new();
-        input.record_history("look");
+        let syntax = syntax();
+        input.record_history("look", &syntax);
         input.recall_previous();
         assert!(input.history_recalled);
 
-        input.replace_history(["north".to_owned()]);
+        input.replace_history(["north".to_owned()], &syntax, std::iter::empty());
         assert!(input.take_recalled_history());
         assert!(!input.is_history_navigating());
     }
 
     #[test]
+    fn replace_history_rebuilds_completion_and_seeds_explicit_words() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("look", &syntax);
+        input.replace_history(["north".to_owned()], &syntax, ["local"]);
+
+        input.set_text("loo");
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "loo");
+        assert!(input.completion.is_none());
+
+        input.set_text("lo");
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "local");
+    }
+
+    #[test]
     fn history_collapses_consecutive_duplicates_from_load_and_local_input() {
         let mut input = InputModel::new();
-        input.replace_history(["north", "north", "south"].map(str::to_owned));
-        input.record_history("south");
-        input.record_history("south");
-        input.record_history("north");
+        let syntax = syntax();
+        input.replace_history(
+            ["north", "north", "south"].map(str::to_owned),
+            &syntax,
+            std::iter::empty(),
+        );
+        input.record_history("south", &syntax);
+        input.record_history("south", &syntax);
+        input.record_history("north", &syntax);
 
         assert_eq!(
             input.history_entries().collect::<Vec<_>>(),
@@ -571,9 +656,10 @@ mod tests {
     #[test]
     fn reverse_search_narrows_cycles_and_accepts() {
         let mut input = InputModel::new();
-        input.record_history("look north");
-        input.record_history("score");
-        input.record_history("look south");
+        let syntax = syntax();
+        input.record_history("look north", &syntax);
+        input.record_history("score", &syntax);
+        input.record_history("look south", &syntax);
         input.set_text("draft");
 
         input.start_history_search();
@@ -606,7 +692,8 @@ mod tests {
     #[test]
     fn reverse_search_cancel_and_failed_query_preserve_draft_and_last_match() {
         let mut input = InputModel::new();
-        input.record_history("alpha");
+        let syntax = syntax();
+        input.record_history("alpha", &syntax);
         input.set_text("draft");
 
         input.start_history_search();
@@ -624,15 +711,16 @@ mod tests {
     #[test]
     fn reverse_search_backspace_and_paste_edit_query_only() {
         let mut input = InputModel::new();
-        input.record_history("look north");
-        input.record_history("look south");
+        let syntax = syntax();
+        input.record_history("look north", &syntax);
+        input.record_history("look south", &syntax);
 
         input.start_history_search();
         input.paste("L\nook n\t");
         assert_eq!(input.history_search_query(), Some("Look n"));
         assert_eq!(displayed(&input), Some("look north"));
         assert_eq!(input.text(), "");
-        input.refresh_preview(&[], ';', 1, true);
+        input.refresh_preview(&syntax, 1, 8, true);
         assert!(input.completion.is_none());
 
         input.search_backspace();

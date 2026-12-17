@@ -1,64 +1,299 @@
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
+use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-const MAX_CANDIDATES: usize = 8;
+use crate::InputSyntax;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaseMode {
+    #[default]
+    Smart,
+    Insensitive,
+    Sensitive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompletionConfig {
+    pub case_mode: CaseMode,
+    pub min_word_graphemes: usize,
+}
+
+impl Default for CompletionConfig {
+    fn default() -> Self {
+        Self {
+            case_mode: CaseMode::Smart,
+            min_word_graphemes: 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionCandidate {
+    /// Byte range in the original request text to replace.
+    pub range: Range<usize>,
+    /// Full replacement text for that range (the candidate spelling/line).
+    pub text: String,
+    /// Higher is better; only comparable within the same ranked set.
+    pub score: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompletionSet {
+    /// Word candidates ranked by score, highest first.
+    pub words: Vec<CompletionCandidate>,
+    /// Line candidates ranked by score, highest first.
+    pub lines: Vec<CompletionCandidate>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompletionRequest<'a> {
+    pub text: &'a str,
+    pub cursor: usize,
+    pub syntax: &'a InputSyntax,
+    /// Maximum candidates returned in each set.
+    pub limit_per_set: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Completer {
+    config: CompletionConfig,
+    words: LearnedStore,
+    lines: LearnedStore,
+    next_score: i64,
+}
+
+impl Completer {
+    pub fn new(config: CompletionConfig) -> Self {
+        Self {
+            config,
+            ..Self::default()
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.words = LearnedStore::default();
+        self.lines = LearnedStore::default();
+        self.next_score = 0;
+    }
+
+    pub fn learn_input(&mut self, input_line: &str, syntax: &InputSyntax) {
+        if input_line.trim().is_empty() {
+            return;
+        }
+        let score = self.bump_score();
+        self.lines.learn(input_line, score);
+        for word in syntax.words(input_line) {
+            let score = self.bump_score();
+            self.words.learn(word, score);
+        }
+    }
+
+    pub fn learn_word(&mut self, word: &str) {
+        if word.trim().is_empty() {
+            return;
+        }
+        let score = self.bump_score();
+        self.words.learn(word, score);
+    }
+
+    pub fn learn_history<I, S>(&mut self, lines: I, syntax: &InputSyntax)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for line in lines {
+            self.learn_input(line.as_ref(), syntax);
+        }
+    }
+
+    pub fn complete(&self, request: CompletionRequest<'_>) -> CompletionSet {
+        let mut set = CompletionSet::default();
+        if request.cursor > request.text.len() || !request.text.is_char_boundary(request.cursor) {
+            return set;
+        }
+
+        if let Some(range) = request.syntax.token_range(request.text, request.cursor) {
+            let query = &request.text[range.clone()];
+            let case_sensitive = self.case_sensitive_for(query);
+            set.words = self.words.matches(
+                query,
+                case_sensitive,
+                Some(self.config.min_word_graphemes),
+                range,
+                request.limit_per_set,
+            );
+        }
+
+        if request.cursor == request.text.len() && !request.text.trim().is_empty() {
+            let case_sensitive = self.case_sensitive_for(request.text);
+            set.lines = self.lines.matches(
+                request.text,
+                case_sensitive,
+                None,
+                0..request.text.len(),
+                request.limit_per_set,
+            );
+        }
+
+        set
+    }
+
+    pub(crate) fn case_sensitive_for(&self, query: &str) -> bool {
+        match self.config.case_mode {
+            CaseMode::Smart => query.chars().any(char::is_uppercase),
+            CaseMode::Insensitive => false,
+            CaseMode::Sensitive => true,
+        }
+    }
+
+    fn bump_score(&mut self) -> i64 {
+        self.next_score = self.next_score.saturating_add(1);
+        self.next_score
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct LearnedStore {
+    by_text: HashMap<Arc<str>, i64>,
+    by_score: BTreeMap<i64, Arc<str>>,
+}
+
+impl LearnedStore {
+    fn learn(&mut self, text: &str, score: i64) {
+        if let Some((key, old_score)) = self.by_text.get_key_value(text) {
+            let key = Arc::clone(key);
+            let old_score = *old_score;
+            self.by_text.insert(Arc::clone(&key), score);
+            self.by_score.remove(&old_score);
+            self.by_score.insert(score, key);
+            return;
+        }
+        let key: Arc<str> = Arc::from(text);
+        self.by_text.insert(Arc::clone(&key), score);
+        self.by_score.insert(score, key);
+    }
+
+    fn matches(
+        &self,
+        query: &str,
+        case_sensitive: bool,
+        min_graphemes: Option<usize>,
+        range: Range<usize>,
+        limit: usize,
+    ) -> Vec<CompletionCandidate> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let folded_query = (!case_sensitive).then(|| query.to_lowercase());
+        self.by_score
+            .iter()
+            .rev()
+            .filter(|(_, text)| {
+                min_graphemes.is_none_or(|minimum| text.graphemes(true).count() >= minimum)
+                    && is_strict_prefix(query, folded_query.as_deref(), text, case_sensitive)
+            })
+            .take(limit)
+            .map(|(score, text)| CompletionCandidate {
+                range: range.clone(),
+                text: text.to_string(),
+                score: *score,
+            })
+            .collect()
+    }
+}
+
+fn is_strict_prefix(
+    query: &str,
+    folded_query: Option<&str>,
+    candidate: &str,
+    case_sensitive: bool,
+) -> bool {
+    if case_sensitive {
+        candidate.starts_with(query) && candidate.len() > query.len()
+    } else {
+        let folded_candidate = candidate.to_lowercase();
+        let query = folded_query.unwrap_or(query);
+        folded_candidate.starts_with(query) && folded_candidate.len() > query.len()
+    }
+}
+
+fn common_prefix(candidates: &[CompletionCandidate], case_sensitive: bool) -> String {
+    let Some(first) = candidates.first() else {
+        return String::new();
+    };
+    if case_sensitive {
+        let mut prefix = String::new();
+        for (index, ch) in first.text.char_indices() {
+            let end = index + ch.len_utf8();
+            let candidate_prefix = &first.text[..end];
+            if candidates
+                .iter()
+                .all(|candidate| candidate.text.starts_with(candidate_prefix))
+            {
+                prefix = candidate_prefix.to_owned();
+            } else {
+                break;
+            }
+        }
+        prefix
+    } else {
+        let lowered = candidates
+            .iter()
+            .map(|candidate| candidate.text.to_lowercase())
+            .collect::<Vec<_>>();
+        let first = &lowered[0];
+        let mut prefix = String::new();
+        for (index, ch) in first.char_indices() {
+            let end = index + ch.len_utf8();
+            let candidate_prefix = &first[..end];
+            if lowered
+                .iter()
+                .all(|candidate| candidate.starts_with(candidate_prefix))
+            {
+                prefix = candidate_prefix.to_owned();
+            } else {
+                break;
+            }
+        }
+        prefix
+    }
+}
 
 /// Active completion candidates and the composer range they replace.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Completion {
-    candidates: Vec<String>,
+    candidates: Vec<CompletionCandidate>,
     selected: usize,
     range: Range<usize>,
     original: String,
     started: bool,
+    case_sensitive: bool,
 }
 
 impl Completion {
-    /// Build candidates for the token under the cursor.
-    ///
-    /// Tokens are bounded by whitespace and the configured compound delimiter.
-    /// Local commands and history words are available from the first typed
-    /// character, but candidate words shorter than three graphemes are ignored
-    /// so single-letter prefixes do not flood the list with tiny words. Matching
-    /// is case-insensitive, but candidate spelling is preserved. The current
-    /// token is excluded, duplicates are dropped, and the result is capped.
-    pub fn from_sources<'a>(
-        text: &str,
-        cursor: usize,
-        delimiter: char,
-        commands: impl IntoIterator<Item = &'a str>,
-        history: impl IntoIterator<Item = &'a str>,
+    pub(crate) fn new(
+        candidates: Vec<CompletionCandidate>,
+        source_text: &str,
+        case_sensitive: bool,
     ) -> Option<Self> {
-        let (start, end) = token_range(text, cursor, delimiter)?;
-        let token = &text[start..end];
-        if token.is_empty() {
+        let range = candidates.first()?.range.clone();
+        if candidates.iter().any(|candidate| candidate.range != range) {
             return None;
         }
-
-        let mut candidates = Vec::new();
-        collect_candidates(commands, token, 3, delimiter, &mut candidates);
-        collect_candidates(history, token, 3, delimiter, &mut candidates);
-
-        (!candidates.is_empty()).then_some(Self {
+        let original = source_text.get(range.clone())?.to_owned();
+        Some(Self {
             candidates,
             selected: 0,
-            range: start..end,
-            original: token.to_owned(),
+            range,
+            original,
             started: false,
+            case_sensitive,
         })
     }
 
-    pub fn token(text: &str, cursor: usize, delimiter: char) -> Option<&str> {
-        let (start, end) = token_range(text, cursor, delimiter)?;
-        Some(&text[start..end])
-    }
-
-    pub fn token_graphemes(text: &str, cursor: usize, delimiter: char) -> Option<usize> {
-        Self::token(text, cursor, delimiter).map(|token| token.graphemes(true).count())
-    }
-
-    pub fn candidates(&self) -> &[String] {
+    pub fn candidates(&self) -> &[CompletionCandidate] {
         &self.candidates
     }
 
@@ -71,25 +306,7 @@ impl Completion {
     }
 
     pub fn common_prefix(&self) -> String {
-        let Some(first) = self.candidates.first() else {
-            return String::new();
-        };
-        let mut prefix = String::new();
-        for (index, ch) in first.char_indices() {
-            let end = index + ch.len_utf8();
-            let candidate_prefix = &first[..end];
-            let lower = candidate_prefix.to_lowercase();
-            if self
-                .candidates
-                .iter()
-                .all(|candidate| candidate.to_lowercase().starts_with(&lower))
-            {
-                prefix = candidate_prefix.to_owned();
-            } else {
-                break;
-            }
-        }
-        prefix
+        common_prefix(&self.candidates, self.case_sensitive)
     }
 
     pub fn accept_prefix(&mut self, prefix: &str) -> (Range<usize>, String) {
@@ -103,10 +320,6 @@ impl Completion {
     }
 
     /// Select the next candidate, returning the range to replace and its text.
-    ///
-    /// The returned range covers the text currently in the composer. The
-    /// internal range then follows the selected candidate so the next cycle
-    /// replaces the previous completion rather than leaving its suffix behind.
     pub fn select_next(&mut self) -> (Range<usize>, String) {
         if self.started {
             self.selected = (self.selected + 1) % self.candidates.len();
@@ -115,175 +328,258 @@ impl Completion {
         }
 
         let replace = self.range.clone();
-        let candidate = self.candidates[self.selected].clone();
+        let candidate = self.candidates[self.selected].text.clone();
         self.range.end = self.range.start + candidate.len();
         (replace, candidate)
     }
-}
-
-fn is_word_boundary(ch: char, delimiter: char) -> bool {
-    ch.is_whitespace() || ch == delimiter
-}
-
-fn collect_candidates<'a>(
-    sources: impl IntoIterator<Item = &'a str>,
-    token: &str,
-    min_word_graphemes: usize,
-    delimiter: char,
-    candidates: &mut Vec<String>,
-) {
-    let token_lower = token.to_lowercase();
-    for source in sources {
-        for word in source
-            .split(|ch: char| is_word_boundary(ch, delimiter))
-            .filter(|word| !word.is_empty())
-        {
-            let word_lower = word.to_lowercase();
-            if word.graphemes(true).count() < min_word_graphemes
-                || word_lower == token_lower
-                || !word_lower.starts_with(&token_lower)
-                || candidates
-                    .iter()
-                    .any(|candidate| candidate.to_lowercase() == word_lower)
-            {
-                continue;
-            }
-            candidates.push(word.to_owned());
-            if candidates.len() == MAX_CANDIDATES {
-                return;
-            }
-        }
-    }
-}
-
-fn token_range(text: &str, cursor: usize, delimiter: char) -> Option<(usize, usize)> {
-    if cursor > text.len() || !text.is_char_boundary(cursor) {
-        return None;
-    }
-
-    let start = text[..cursor]
-        .rfind(|ch: char| is_word_boundary(ch, delimiter))
-        .map(|index| index + text[index..].chars().next().map_or(0, char::len_utf8))
-        .unwrap_or(0);
-    let end = text[cursor..]
-        .find(|ch: char| is_word_boundary(ch, delimiter))
-        .map(|index| cursor + index)
-        .unwrap_or(text.len());
-
-    (start < end).then_some((start, end))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn completes_token_prefix_from_sources() {
-        let commands = ["/password", "/prompt-echo", "/quit"];
-        let history = ["look"];
-        let completion = Completion::from_sources("/p", 2, ';', commands, history).unwrap();
-        assert_eq!(completion.candidates(), ["/password", "/prompt-echo"]);
-        assert_eq!(completion.selected(), 0);
+    fn syntax() -> InputSyntax {
+        InputSyntax::new(';')
+    }
+
+    fn complete<'a>(
+        completer: &Completer,
+        text: &'a str,
+        cursor: usize,
+        syntax: &'a InputSyntax,
+        limit_per_set: usize,
+    ) -> CompletionSet {
+        completer.complete(CompletionRequest {
+            text,
+            cursor,
+            syntax,
+            limit_per_set,
+        })
+    }
+
+    fn texts(candidates: &[CompletionCandidate]) -> Vec<&str> {
+        candidates
+            .iter()
+            .map(|candidate| candidate.text.as_str())
+            .collect()
     }
 
     #[test]
-    fn deduplicates_and_ignores_exact_tokens() {
-        let completion =
-            Completion::from_sources("lo", 2, ';', [], ["look", "loot", "look"]).unwrap();
-        assert_eq!(completion.candidates(), ["look", "loot"]);
-        assert!(Completion::from_sources("look", 4, ';', [], ["look"]).is_none());
-        assert!(Completion::from_sources("look ", 5, ';', [], ["look"]).is_none());
+    fn learns_words_and_lines_as_separate_ranked_sets() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["look", "loot"], &syntax);
+
+        let set = complete(&completer, "loo", 3, &syntax, 8);
+        assert_eq!(texts(&set.words), ["loot", "look"]);
+        assert_eq!(texts(&set.lines), ["loot", "look"]);
+        assert_eq!(set.words[0].range, 0..3);
+        assert_eq!(set.lines[0].range, 0..3);
+        assert!(set.words[0].score > set.words[1].score);
+        assert!(set.lines[0].score > set.lines[1].score);
     }
 
     #[test]
-    fn extends_common_prefix_and_cancels_to_original() {
-        let mut completion = Completion::from_sources("he", 2, ';', [], ["hello", "help"]).unwrap();
-        assert_eq!(completion.common_prefix(), "hel");
-        assert_eq!(completion.original(), "he");
-        assert_eq!(completion.accept_prefix("hel"), (0..2, "hel".to_owned()));
-        assert_eq!(completion.select_next(), (0..3, "hello".to_owned()));
-        assert_eq!(completion.cancel(), (0..5, "he".to_owned()));
-    }
-
-    #[test]
-    fn cycles_and_tracks_replaced_range() {
-        let mut completion = Completion::from_sources("he", 2, ';', [], ["hello", "help"]).unwrap();
-        assert_eq!(completion.select_next(), (0..2, "hello".to_owned()));
-        assert_eq!(completion.select_next(), (0..5, "help".to_owned()));
-        assert_eq!(completion.select_next(), (0..4, "hello".to_owned()));
-    }
-
-    #[test]
-    fn completes_the_word_around_the_cursor() {
-        let completion = Completion::from_sources("say he now", 6, ';', [], ["hello"]).unwrap();
-        let (range, candidate) = {
-            let mut completion = completion;
-            completion.select_next()
-        };
-        assert_eq!(range, 4..6);
-        assert_eq!(candidate, "hello");
-    }
-
-    #[test]
-    fn matches_case_insensitively_and_preserves_spelling() {
-        let mut completion =
-            Completion::from_sources("LOO", 3, ';', [], ["Look", "look", "loot"]).unwrap();
-        assert_eq!(completion.candidates(), ["Look", "loot"]);
-        assert_eq!(completion.select_next(), (0..3, "Look".to_owned()));
-        assert!(Completion::from_sources("Look", 4, ';', [], ["look"]).is_none());
+    fn reset_clears_all_vocabulary_and_learn_history_rebuilds() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("/quit");
         assert_eq!(
-            Completion::from_sources("l", 1, ';', [], ["Look", "Loot"])
-                .unwrap()
-                .common_prefix(),
-            "Loo"
+            texts(&complete(&completer, "/q", 2, &syntax, 8).words),
+            ["/quit"]
+        );
+
+        completer.reset();
+        assert!(complete(&completer, "/q", 2, &syntax, 8).words.is_empty());
+
+        completer.learn_word("/quit");
+        completer.learn_history(["look"], &syntax);
+        assert_eq!(
+            texts(&complete(&completer, "/q", 2, &syntax, 8).words),
+            ["/quit"]
+        );
+        assert_eq!(
+            texts(&complete(&completer, "lo", 2, &syntax, 8).words),
+            ["look"]
         );
     }
 
     #[test]
-    fn single_character_prefix_completes_long_words() {
-        assert!(Completion::from_sources("/", 1, ';', ["/quit"], []).is_some());
-        assert!(Completion::from_sources("l", 1, ';', [], ["look"]).is_some());
-        assert!(Completion::from_sources("h", 1, ';', [], ["hi"]).is_none());
+    fn learn_word_does_not_create_line_candidates() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("local");
+
+        let set = complete(&completer, "loc", 3, &syntax, 8);
+        assert_eq!(texts(&set.words), ["local"]);
+        assert!(set.lines.is_empty());
     }
 
     #[test]
-    fn rejects_cursor_outside_text_and_whitespace() {
-        assert!(Completion::from_sources("abc", 4, ';', [], ["abcd"]).is_none());
-        assert!(Completion::from_sources("abc ", 4, ';', [], ["abcd"]).is_none());
-        assert!(Completion::from_sources("a", 1, ';', [], ["abcd"]).is_some());
-        assert!(Completion::from_sources("ab", 2, ';', [], ["abcd"]).is_some());
+    fn learns_input_words_across_compounds_and_seeds_before_history_orders_recency() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("look");
+        completer.learn_history(["look", "looks"], &syntax);
+        let set = complete(&completer, "loo", 3, &syntax, 8);
+        assert_eq!(texts(&set.words), ["looks", "look"]);
+
+        let mut delimiter = Completer::default();
+        delimiter.learn_input("n;sh;flee", &syntax);
+        let set = complete(&delimiter, "fle", 3, &InputSyntax::new(';'), 8);
+        assert_eq!(texts(&set.words), ["flee"]);
     }
 
     #[test]
-    fn token_and_candidates_respect_compound_delimiter() {
-        assert_eq!(Completion::token("n;sh;fle", 8, ';'), Some("fle"));
-        assert_eq!(Completion::token("n;sh;flee;", 10, ';'), None);
-        assert_eq!(Completion::token("n;sh;flee", 4, ';'), Some("sh"));
-        assert_eq!(Completion::token("n;sh;flee", 5, ';'), Some("flee"));
+    fn duplicates_refresh_recency_and_short_words_are_filtered() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["look", "loot", "look"], &syntax);
+        assert_eq!(
+            texts(&complete(&completer, "loo", 3, &syntax, 8).words),
+            ["look", "loot"]
+        );
+        completer.learn_word("hi");
+        assert!(complete(&completer, "h", 1, &syntax, 8).words.is_empty());
+        completer.learn_word("hello");
+        assert_eq!(
+            texts(&complete(&completer, "h", 1, &syntax, 8).words),
+            ["hello"]
+        );
+    }
 
+    #[test]
+    fn smart_case_matches_lowercase_insensitively_and_uppercase_sensitively() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("Look");
+        completer.learn_word("loot");
+
+        assert_eq!(
+            texts(&complete(&completer, "lo", 2, &syntax, 8).words),
+            ["loot", "Look"]
+        );
+        assert_eq!(
+            texts(&complete(&completer, "Lo", 2, &syntax, 8).words),
+            ["Look"]
+        );
+        assert!(complete(&completer, "LO", 2, &syntax, 8).words.is_empty());
+
+        let mut insensitive = Completer::new(CompletionConfig {
+            case_mode: CaseMode::Insensitive,
+            ..CompletionConfig::default()
+        });
+        insensitive.learn_word("Look");
+        insensitive.learn_word("loot");
+        assert_eq!(
+            texts(&complete(&insensitive, "LO", 2, &syntax, 8).words),
+            ["loot", "Look"]
+        );
+
+        let mut sensitive = Completer::new(CompletionConfig {
+            case_mode: CaseMode::Sensitive,
+            ..CompletionConfig::default()
+        });
+        sensitive.learn_word("Look");
+        sensitive.learn_word("loot");
+        assert_eq!(
+            texts(&complete(&sensitive, "lo", 2, &syntax, 8).words),
+            ["loot"]
+        );
+    }
+
+    #[test]
+    fn exact_matches_and_whitespace_queries_are_excluded() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["look"], &syntax);
+
+        let set = complete(&completer, "look", 4, &syntax, 8);
+        assert!(set.words.is_empty());
+        assert!(set.lines.is_empty());
+
+        let set = complete(&completer, "look ", 5, &syntax, 8);
+        assert!(set.words.is_empty());
+        assert!(set.lines.is_empty());
+
+        let set = complete(&completer, " ", 1, &syntax, 8);
+        assert!(set.words.is_empty());
+        assert!(set.lines.is_empty());
+    }
+
+    #[test]
+    fn word_completion_uses_token_around_cursor_and_respects_delimiter() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["hello", "n;sh;flee"], &syntax);
+
+        let set = complete(&completer, "say he now", 6, &syntax, 8);
+        assert_eq!(texts(&set.words), ["hello"]);
+        assert_eq!(set.words[0].range, 4..6);
+
+        let set = complete(&completer, "n;sh;fle", 8, &syntax, 8);
+        assert_eq!(texts(&set.words), ["flee"]);
+        assert_eq!(set.words[0].range, 5..8);
+    }
+
+    #[test]
+    fn line_completion_only_applies_at_end_of_line() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["look north"], &syntax);
+
+        let set = complete(&completer, "lo", 2, &syntax, 8);
+        assert_eq!(texts(&set.lines), ["look north"]);
+
+        let set = complete(&completer, "lo now", 2, &syntax, 8);
+        assert!(set.lines.is_empty());
+    }
+
+    #[test]
+    fn limits_apply_independently_and_zero_returns_empty() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["look1", "look2", "look3"], &syntax);
+
+        let set = complete(&completer, "loo", 3, &syntax, 2);
+        assert_eq!(set.words.len(), 2);
+        assert_eq!(set.lines.len(), 2);
+
+        let set = complete(&completer, "loo", 3, &syntax, 0);
+        assert!(set.words.is_empty());
+        assert!(set.lines.is_empty());
+    }
+
+    #[test]
+    fn active_completion_extends_common_prefix_with_smart_case() {
+        let mut completer = Completer::default();
+        completer.learn_word("Loot");
+        completer.learn_word("Look");
+        completer.learn_word("loot");
+
+        let syntax = syntax();
+        let set = complete(&completer, "Lo", 2, &syntax, 8);
+        let case_sensitive = completer.case_sensitive_for("Lo");
+        let mut completion = Completion::new(set.words, "Lo", case_sensitive).unwrap();
+        assert_eq!(completion.common_prefix(), "Loo");
+        assert_eq!(completion.accept_prefix("Loo"), (0..2, "Loo".to_owned()));
+        assert_eq!(completion.select_next(), (0..3, "Look".to_owned()));
+        assert_eq!(completion.cancel(), (0..4, "Lo".to_owned()));
+
+        let set = complete(&completer, "lo", 2, &syntax, 8);
+        let case_sensitive = completer.case_sensitive_for("lo");
+        let completion = Completion::new(set.words, "lo", case_sensitive).unwrap();
+        assert_eq!(completion.common_prefix(), "loo");
+    }
+
+    #[test]
+    fn single_candidate_acceptance_preserves_spelling() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("Look");
+        let set = complete(&completer, "lo", 2, &syntax, 8);
         let mut completion =
-            Completion::from_sources("n;sh;fle", 8, ';', [], ["n;sh;flee"]).unwrap();
-        assert_eq!(completion.candidates(), ["flee"]);
-        assert_eq!(completion.original(), "fle");
-        assert_eq!(completion.select_next(), (5..8, "flee".to_owned()));
-    }
-
-    #[test]
-    fn commands_after_compound_delimiter_match_the_last_fragment() {
-        let mut completion = Completion::from_sources("n;/con", 6, ';', ["/config"], []).unwrap();
-        assert_eq!(completion.candidates(), ["/config"]);
-        assert_eq!(completion.select_next(), (2..6, "/config".to_owned()));
-    }
-
-    #[test]
-    fn splits_history_words_on_the_compound_delimiter() {
-        let completion = Completion::from_sources("fle", 3, ';', [], ["n;sh;flee"]).unwrap();
-        assert_eq!(completion.candidates(), ["flee"]);
-    }
-
-    #[test]
-    fn supports_custom_and_multibyte_delimiters() {
-        assert_eq!(Completion::token("n|sh|fle", 8, '|'), Some("fle"));
-        assert_eq!(Completion::token("n»sh»fle", 10, '»'), Some("fle"));
+            Completion::new(set.words, "lo", completer.case_sensitive_for("lo")).unwrap();
+        assert_eq!(completion.select_next(), (0..2, "Look".to_owned()));
     }
 }

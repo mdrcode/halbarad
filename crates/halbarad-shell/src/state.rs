@@ -5,6 +5,7 @@ mod view;
 use std::collections::BTreeMap;
 use std::error::Error;
 
+use halbarad_input::InputSyntax;
 use halbarad_renderer::DockView;
 
 use crate::actions::ShellAction;
@@ -20,6 +21,8 @@ use super::status::format_status;
 pub(super) use input::{InputOutcome, InputState};
 use vars::ShellVars;
 pub(super) use view::ViewState;
+
+const COMPLETION_LIMIT_PER_SET: usize = 8;
 
 pub(super) struct ShellState {
     endpoint: String,
@@ -48,6 +51,7 @@ impl ShellState {
             shell_vars,
             config,
         };
+        state.reload_completion();
         state.refresh_title()?;
         Ok(state)
     }
@@ -61,13 +65,28 @@ impl ShellState {
             self.view.help.set_lines(config.help.clone());
         }
         self.config = config;
-        if self.input.model.is_empty() {
-            self.input.model.clear_completion();
-        } else {
+        self.reload_completion();
+        if !self.input.model.is_empty() {
             self.refresh_completion_preview();
         }
         self.refresh_title()?;
         Ok(())
+    }
+
+    fn reload_completion(&mut self) {
+        let syntax = self.input_syntax();
+        self.input
+            .model
+            .reload_completion(&syntax, self.config.completions.iter().map(String::as_str));
+    }
+
+    pub(super) fn replace_history(&mut self, entries: Vec<String>) {
+        let syntax = self.input_syntax();
+        self.input.model.replace_history(
+            entries,
+            &syntax,
+            self.config.completions.iter().map(String::as_str),
+        );
     }
 
     pub(super) fn reset_session(
@@ -285,8 +304,8 @@ impl ShellState {
             HistoryNext => self.input.model.recall_next(),
             HistorySearch => self.input.model.start_history_search(),
             Tab => {
-                let delimiter = self.compound_delimiter();
-                self.input.model.tab(&self.config.completions, delimiter);
+                let syntax = self.input_syntax();
+                self.input.model.tab(&syntax, COMPLETION_LIMIT_PER_SET);
             }
             DeleteWordLeft => {
                 self.input
@@ -319,8 +338,8 @@ impl ShellState {
                 self.input.model.edit(|composer| composer.delete());
             }
             Escape => {
-                let delimiter = self.compound_delimiter();
-                if self.input.model.cancel_completion(delimiter) {
+                let syntax = self.input_syntax();
+                if self.input.model.cancel_completion(&syntax) {
                 } else if self.input.secret {
                     self.input.secret = false;
                     self.input.model.set_sensitive(false);
@@ -343,11 +362,11 @@ impl ShellState {
     }
 
     pub(super) fn refresh_completion_preview(&mut self) {
-        let delimiter = self.compound_delimiter();
+        let syntax = self.input_syntax();
         self.input.refresh_preview(
-            &self.config.completions,
-            delimiter,
+            &syntax,
             self.config.completion_preview_chars,
+            COMPLETION_LIMIT_PER_SET,
         );
     }
 
@@ -483,6 +502,10 @@ impl ShellState {
         self.config.compound_delimiter
     }
 
+    fn input_syntax(&self) -> InputSyntax {
+        InputSyntax::new(self.config.compound_delimiter)
+    }
+
     pub(super) fn transcript_leader(&self) -> String {
         self.view.transcript_leader(
             &self.endpoint,
@@ -542,7 +565,10 @@ mod tests {
             ("old".to_owned(), "1".to_owned()),
             ("keep".to_owned(), "2".to_owned()),
         ]));
-        state.input.model.record_history("earlier");
+        state
+            .input
+            .model
+            .record_history("earlier", &InputSyntax::new(';'));
         state.input.prompt_echo = PromptEchoPolicy::Off;
         state.input.prompt.receive(ServerPrompt {
             text: "HP>".to_owned(),
@@ -590,7 +616,10 @@ mod tests {
         state.input.model.set_text("draft");
         state.input.secret = true;
         state.input.character_mode = true;
-        state.input.model.record_history("earlier");
+        state
+            .input
+            .model
+            .record_history("earlier", &InputSyntax::new(';'));
         state.input.prompt.receive(ServerPrompt {
             text: "HP>".to_owned(),
             generation: 1,
@@ -628,11 +657,31 @@ mod tests {
     }
 
     #[test]
+    fn delimiter_change_relearns_history_with_new_syntax() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        state
+            .input
+            .model
+            .record_history("n|sh|flee", &InputSyntax::new(';'));
+
+        let mut config = ShellConfig::default();
+        config.compound_delimiter = '|';
+        state.apply_config(config).unwrap();
+
+        state.input.model.set_text("n|sh|fle");
+        state.apply_input_action(InputAction::Tab);
+        assert_eq!(state.input.model.text(), "n|sh|flee");
+    }
+
+    #[test]
     fn completion_uses_configured_compound_delimiter() {
         let mut config = ShellConfig::default();
         config.compound_delimiter = '|';
         let mut state = ShellState::new("a:1", config).unwrap();
-        state.input.model.record_history("n|sh|flee");
+        state
+            .input
+            .model
+            .record_history("n|sh|flee", &InputSyntax::new('|'));
         state.input.model.set_text("n|sh|fle");
 
         state.apply_input_action(InputAction::Tab);
@@ -643,8 +692,9 @@ mod tests {
     #[test]
     fn reverse_search_enter_accepts_without_submitting_and_escape_cancels() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
-        state.input.model.record_history("look north");
-        state.input.model.record_history("look south");
+        let syntax = InputSyntax::new(';');
+        state.input.model.record_history("look north", &syntax);
+        state.input.model.record_history("look south", &syntax);
         state.input.model.set_text("draft");
 
         assert_eq!(

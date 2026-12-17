@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use halbarad_input::{InputLine, InputLineFragment, split_compound_input};
+use halbarad_input::{InputLine, InputLineFragment, InputSyntax};
 
 use crate::prompt_echo::PromptEchoPolicy;
 
@@ -53,7 +53,8 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Sen
         return Ok(ShellInput::Empty);
     }
 
-    state.input.model.record_history(&line);
+    let syntax = InputSyntax::new(state.compound_delimiter());
+    state.input.model.record_history(&line, &syntax);
     let (prompt_echo, input_echo) = echo_plan(
         state.input.prompt_echo,
         prompt.as_ref(),
@@ -66,7 +67,8 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Sen
     state.push_text(&input_echo)?;
     state.stash_prompt(prompt);
 
-    let fragments = split_compound_input(&line, state.compound_delimiter())
+    let fragments = syntax
+        .split_commands(&line)
         .into_iter()
         .map(|fragment| InputLineFragment {
             fragment,
@@ -109,6 +111,10 @@ fn echo_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn syntax() -> InputSyntax {
+        InputSyntax::new(';')
+    }
 
     #[test]
     fn echo_policy_plans_inline_separate_and_off() {
@@ -182,7 +188,7 @@ mod tests {
     #[test]
     fn submit_carries_raw_fragments_and_recalled_history_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.model.record_history("look");
+        state.input.model.record_history("look", &syntax());
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
         state.input.model.edit(|composer| composer.insert_char('!'));
 
@@ -227,7 +233,7 @@ mod tests {
     #[test]
     fn clearing_recalled_composer_without_submitting_resets_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.model.record_history("look");
+        state.input.model.record_history("look", &syntax());
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
         assert_eq!(state.input.model.text(), "look");
 
@@ -239,7 +245,7 @@ mod tests {
     #[test]
     fn returning_to_unrecalled_draft_clears_recall_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.model.record_history("look");
+        state.input.model.record_history("look", &syntax());
         state.input.model.set_text("draft");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
         assert_eq!(state.input.model.text(), "look");
@@ -257,7 +263,7 @@ mod tests {
     #[test]
     fn returning_to_recalled_draft_preserves_recall_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.model.record_history("look");
+        state.input.model.record_history("look", &syntax());
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
         state.input.model.edit(|composer| composer.insert_char('!'));
 

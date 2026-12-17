@@ -97,7 +97,7 @@ impl Shell for TerminalShell {
                     .map(str::to_owned)
                     .collect::<Vec<_>>();
                 entries.extend(local);
-                state.input.model.replace_history(entries);
+                state.replace_history(entries);
             }
         }
     }
@@ -239,7 +239,7 @@ impl ContextAware for TerminalShell {
         }
         self.context = context.clone();
         self.context_initialized = true;
-        self.state.input.model.replace_history(Vec::new());
+        self.state.replace_history(Vec::new());
         self.history_generation = self.history_generation.wrapping_add(1);
         let generation = self.history_generation;
         if let Some(handle) = self.user_state.clone() {

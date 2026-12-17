@@ -34,7 +34,7 @@ fn help_lines() -> Vec<String> {
             "Ctrl-Z/Y        undo/redo",
             "Up/Down Ctrl-P/N input history",
             "Ctrl-R          reverse history search",
-            "Tab             empty/history: history; else complete",
+            "Tab             empty/history: history; else smart-case complete",
             "PageUp/PageDown scroll this pane",
             "F1              close help",
             "Ctrl-C          quit",

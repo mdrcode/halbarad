@@ -11,10 +11,10 @@ pub(super) fn completion_line(completion: &Completion) -> String {
         if index == completion.selected() {
             // Keep the muted carousel palette; underline only the selection.
             line.push_str("\x1b[4m");
-            line.push_str(candidate);
+            line.push_str(&candidate.text);
             line.push_str("\x1b[24m");
         } else {
-            line.push_str(candidate);
+            line.push_str(&candidate.text);
         }
     }
     line
@@ -42,8 +42,16 @@ mod tests {
 
     #[test]
     fn completion_selection_is_underlined() {
-        let completion = Completion::from_sources("lo", 2, ';', ["look", "loot"], []).unwrap();
-        assert_eq!(completion_line(&completion), "\x1b[4mlook\x1b[24m  loot");
+        let mut input = halbarad_input::InputModel::new();
+        let syntax = halbarad_input::InputSyntax::new(';');
+        input.record_history("loot", &syntax);
+        input.record_history("look", &syntax);
+        input.set_text("loo");
+        input.refresh_preview(&syntax, 3, 8, true);
+        assert_eq!(
+            completion_line(input.completion().unwrap()),
+            "\x1b[4mlook\x1b[24m  loot"
+        );
     }
 
     #[test]

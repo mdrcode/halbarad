@@ -584,10 +584,10 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
     assert!(terminal.screen().row_text(20).contains("loo"));
 
     terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(20).contains("look"))?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("loot"))?;
 
     terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(20).contains("loot"))?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("look"))?;
 
     terminal.send(Key::Esc)?;
     terminal.wait_until(|screen| !screen.row_text(19).contains("look"))?;
