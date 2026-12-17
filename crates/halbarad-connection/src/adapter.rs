@@ -287,7 +287,9 @@ impl Default for TelnetConnection {
 impl TelnetConnection {
     /// Establish and negotiate the connection.
     pub async fn connect(&mut self, endpoint: &str) -> io::Result<()> {
-        let stream = TcpStream::connect(endpoint).await?;
+        let stream = TcpStream::connect(endpoint)
+            .await
+            .map_err(|error| io::Error::new(error.kind(), format!("{endpoint}: {error}")))?;
         stream.set_nodelay(true)?;
         self.stream = Some(stream);
         self.session = TelnetSession::new(SessionConfig::default());
@@ -672,6 +674,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(decoded.windows(7).any(|window| window == b"hello\r\n"));
+    }
+
+    #[tokio::test]
+    async fn connect_error_includes_endpoint() {
+        let mut connection = TelnetConnection::new();
+        let error = connection.connect("not-an-endpoint").await.unwrap_err();
+        assert!(error.to_string().contains("not-an-endpoint"));
     }
 }
 
