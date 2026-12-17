@@ -361,10 +361,8 @@ impl InputModel {
                 limit_per_set,
             })
             .words;
-        let range = candidates.first()?.range.clone();
-        let query = text.get(range)?;
-        let case_sensitive = self.completer.case_sensitive_for(query);
-        Completion::new(candidates, text, case_sensitive)
+        let _ = candidates.first()?;
+        Completion::new(candidates, text)
     }
 
     pub fn start_history_search(&mut self) {

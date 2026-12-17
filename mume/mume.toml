@@ -10,7 +10,7 @@ scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars
 packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Channel 1"]
 
 [shell]
-completion_ghost_chars = 2
+completion_ghost_chars = 1
 completion_carousel_chars = 5
 
 [shell.notifications]

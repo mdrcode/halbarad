@@ -10,8 +10,7 @@ mod syntax;
 mod text;
 
 pub use completion::{
-    CaseMode, Completer, Completion, CompletionCandidate, CompletionConfig, CompletionRequest,
-    CompletionSet,
+    Completer, Completion, CompletionCandidate, CompletionConfig, CompletionRequest, CompletionSet,
 };
 pub use composer::{Composer, ComposerView};
 pub use history::InputHistory;

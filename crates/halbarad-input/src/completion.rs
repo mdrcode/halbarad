@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -6,25 +7,23 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::InputSyntax;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CaseMode {
-    #[default]
-    Smart,
-    Insensitive,
-    Sensitive,
-}
+const MEMORY_LOG_GROWTH_BYTES: usize = 64 * 1024;
+const MEMORY_LOG_INPUT_INTERVAL: usize = 256;
+const STORE_ENTRY_ESTIMATE: usize =
+    std::mem::size_of::<(Arc<str>, i64)>() + std::mem::size_of::<(i64, Arc<str>)>();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompletionConfig {
-    pub case_mode: CaseMode,
     pub min_word_graphemes: usize,
+    /// Maximum number of preceding words used for sequence ranking; 0 disables it.
+    pub max_sequence_words: usize,
 }
 
 impl Default for CompletionConfig {
     fn default() -> Self {
         Self {
-            case_mode: CaseMode::Smart,
             min_word_graphemes: 3,
+            max_sequence_words: 4,
         }
     }
 }
@@ -61,7 +60,10 @@ pub struct Completer {
     config: CompletionConfig,
     words: LearnedStore,
     lines: LearnedStore,
+    sequences: WordSequenceIndex,
     next_score: i64,
+    inputs_since_memory_log: usize,
+    unlogged_memory_growth: usize,
 }
 
 impl Completer {
@@ -73,21 +75,69 @@ impl Completer {
     }
 
     pub fn reset(&mut self) {
+        let previous = self.memory_stats();
         self.words = LearnedStore::default();
         self.lines = LearnedStore::default();
+        self.sequences = WordSequenceIndex::default();
         self.next_score = 0;
+        self.inputs_since_memory_log = 0;
+        self.unlogged_memory_growth = 0;
+        if previous.estimated_bytes > 0 {
+            emit_memory("reset", previous);
+        }
     }
 
     pub fn learn_input(&mut self, input_line: &str, syntax: &InputSyntax) {
-        if input_line.trim().is_empty() {
+        let growth = self.learn_input_inner(input_line, syntax);
+        if growth == 0 && input_line.trim().is_empty() {
             return;
         }
-        let score = self.bump_score();
-        self.lines.learn(input_line, score);
-        for word in syntax.words(input_line) {
-            let score = self.bump_score();
-            self.words.learn(word, score);
+        self.inputs_since_memory_log = self.inputs_since_memory_log.saturating_add(1);
+        self.unlogged_memory_growth = self.unlogged_memory_growth.saturating_add(growth);
+        if self.unlogged_memory_growth >= MEMORY_LOG_GROWTH_BYTES
+            || self.inputs_since_memory_log >= MEMORY_LOG_INPUT_INTERVAL
+        {
+            self.log_memory("incremental");
+            self.inputs_since_memory_log = 0;
+            self.unlogged_memory_growth = 0;
         }
+    }
+
+    fn learn_input_inner(&mut self, input_line: &str, syntax: &InputSyntax) -> usize {
+        if input_line.trim().is_empty() {
+            return 0;
+        }
+        let line_score = self.bump_score();
+        let (_, line_added) = self.lines.learn(input_line, line_score);
+        let mut growth = if line_added {
+            input_line.len().saturating_add(STORE_ENTRY_ESTIMATE)
+        } else {
+            0
+        };
+        let max_sequence_words = self.config.max_sequence_words;
+        for fragment in syntax.fragment_ranges(input_line) {
+            let fragment_text = &input_line[fragment];
+            let mut preceding: Vec<&str> = Vec::with_capacity(max_sequence_words);
+            for word in syntax.words(fragment_text) {
+                let score = self.bump_score();
+                let (word_key, word_added) = self.words.learn(word, score);
+                if word_added {
+                    growth = growth.saturating_add(word.len().saturating_add(STORE_ENTRY_ESTIMATE));
+                }
+                if max_sequence_words > 0 {
+                    growth = growth.saturating_add(learn_sequence_path(
+                        &mut self.sequences.root,
+                        &preceding,
+                        &word_key,
+                        score,
+                    ));
+                    if preceding.len() < max_sequence_words {
+                        preceding.push(word);
+                    }
+                }
+            }
+        }
+        growth
     }
 
     pub fn learn_word(&mut self, word: &str) {
@@ -95,7 +145,7 @@ impl Completer {
             return;
         }
         let score = self.bump_score();
-        self.words.learn(word, score);
+        let _ = self.words.learn(word, score);
     }
 
     pub fn learn_history<I, S>(&mut self, lines: I, syntax: &InputSyntax)
@@ -104,8 +154,11 @@ impl Completer {
         S: AsRef<str>,
     {
         for line in lines {
-            self.learn_input(line.as_ref(), syntax);
+            let _ = self.learn_input_inner(line.as_ref(), syntax);
         }
+        self.log_memory("history");
+        self.inputs_since_memory_log = 0;
+        self.unlogged_memory_growth = 0;
     }
 
     pub fn complete(&self, request: CompletionRequest<'_>) -> CompletionSet {
@@ -115,22 +168,19 @@ impl Completer {
         }
 
         if let Some(range) = request.syntax.token_range(request.text, request.cursor) {
-            let query = &request.text[range.clone()];
-            let case_sensitive = self.case_sensitive_for(query);
-            set.words = self.words.matches(
-                query,
-                case_sensitive,
-                Some(self.config.min_word_graphemes),
+            set.words = self.word_completions(
+                request.text,
+                request.cursor,
+                &request.text[range.clone()],
                 range,
+                request.syntax,
                 request.limit_per_set,
             );
         }
 
         if request.cursor == request.text.len() && !request.text.trim().is_empty() {
-            let case_sensitive = self.case_sensitive_for(request.text);
             set.lines = self.lines.matches(
                 request.text,
-                case_sensitive,
                 None,
                 0..request.text.len(),
                 request.limit_per_set,
@@ -140,11 +190,127 @@ impl Completer {
         set
     }
 
-    pub(crate) fn case_sensitive_for(&self, query: &str) -> bool {
-        match self.config.case_mode {
-            CaseMode::Smart => query.chars().any(char::is_uppercase),
-            CaseMode::Insensitive => false,
-            CaseMode::Sensitive => true,
+    fn word_completions(
+        &self,
+        text: &str,
+        cursor: usize,
+        query: &str,
+        range: Range<usize>,
+        syntax: &InputSyntax,
+        limit: usize,
+    ) -> Vec<CompletionCandidate> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let folded_query = query.to_lowercase();
+        let mut evidence: HashMap<String, WordEvidence> = HashMap::new();
+        let max_sequence_words = self.config.max_sequence_words;
+        if max_sequence_words > 0
+            && let Some(fragment) = syntax.fragment_range(text, cursor)
+            && let Some(before) = text.get(fragment.start..range.start)
+        {
+            let mut node = &self.sequences.root;
+            for (index, word) in syntax.words(before).take(max_sequence_words).enumerate() {
+                let Some(child) = node.child(word) else {
+                    break;
+                };
+                node = child;
+                let depth = index + 1;
+                for (score, candidate) in node.candidates.matching_entries(&folded_query, None) {
+                    let word_score = self.words.score_of(candidate).unwrap_or(0);
+                    let next = WordEvidence {
+                        sequence_length: depth,
+                        sequence_score: score,
+                        word_score,
+                    };
+                    evidence
+                        .entry(candidate.to_owned())
+                        .and_modify(|existing| {
+                            if depth > existing.sequence_length
+                                || (depth == existing.sequence_length
+                                    && score > existing.sequence_score)
+                            {
+                                *existing = next;
+                            }
+                        })
+                        .or_insert(next);
+                }
+            }
+        }
+
+        for candidate in self.words.matches(
+            query,
+            Some(self.config.min_word_graphemes),
+            range.clone(),
+            usize::MAX,
+        ) {
+            if let Some(existing) = evidence.get_mut(&candidate.text) {
+                existing.word_score = existing.word_score.max(candidate.score);
+            } else {
+                evidence.insert(
+                    candidate.text,
+                    WordEvidence {
+                        sequence_length: 0,
+                        sequence_score: 0,
+                        word_score: candidate.score,
+                    },
+                );
+            }
+        }
+
+        let mut ordered: Vec<(String, WordEvidence)> = evidence.into_iter().collect();
+        ordered.sort_by(|(left_text, left), (right_text, right)| {
+            right
+                .sequence_length
+                .cmp(&left.sequence_length)
+                .then_with(|| right.sequence_score.cmp(&left.sequence_score))
+                .then_with(|| right.word_score.cmp(&left.word_score))
+                .then_with(|| left_text.cmp(right_text))
+        });
+        let total = ordered.len().min(limit);
+        ordered
+            .into_iter()
+            .take(limit)
+            .enumerate()
+            .map(|(index, (text, _))| CompletionCandidate {
+                range: range.clone(),
+                text,
+                score: (total - index) as i64,
+            })
+            .collect()
+    }
+
+    fn memory_stats(&self) -> CompletionMemoryStats {
+        let word_entries = self.words.entries();
+        let word_text_bytes = self.words.text_bytes();
+        let line_entries = self.lines.entries();
+        let line_text_bytes = self.lines.text_bytes();
+        let (sequence_nodes, sequence_candidates, sequence_key_bytes) =
+            self.sequences.memory_counts();
+        let estimated_bytes = line_text_bytes
+            .saturating_add(line_entries.saturating_mul(STORE_ENTRY_ESTIMATE))
+            .saturating_add(word_text_bytes)
+            .saturating_add(word_entries.saturating_mul(STORE_ENTRY_ESTIMATE))
+            .saturating_add(sequence_nodes.saturating_mul(std::mem::size_of::<SequenceNode>()))
+            .saturating_add(sequence_candidates.saturating_mul(STORE_ENTRY_ESTIMATE))
+            .saturating_add(sequence_key_bytes);
+        CompletionMemoryStats {
+            estimated_bytes,
+            word_entries,
+            word_text_bytes,
+            line_entries,
+            line_text_bytes,
+            sequence_nodes,
+            sequence_candidates,
+            sequence_key_bytes,
+            max_sequence_words: self.config.max_sequence_words,
+        }
+    }
+
+    fn log_memory(&self, phase: &'static str) {
+        let stats = self.memory_stats();
+        if stats.estimated_bytes > 0 {
+            emit_memory(phase, stats);
         }
     }
 
@@ -161,24 +327,50 @@ struct LearnedStore {
 }
 
 impl LearnedStore {
-    fn learn(&mut self, text: &str, score: i64) {
+    fn learn(&mut self, text: &str, score: i64) -> (Arc<str>, bool) {
         if let Some((key, old_score)) = self.by_text.get_key_value(text) {
             let key = Arc::clone(key);
             let old_score = *old_score;
             self.by_text.insert(Arc::clone(&key), score);
             self.by_score.remove(&old_score);
-            self.by_score.insert(score, key);
-            return;
+            self.by_score.insert(score, Arc::clone(&key));
+            return (key, false);
         }
         let key: Arc<str> = Arc::from(text);
         self.by_text.insert(Arc::clone(&key), score);
+        self.by_score.insert(score, Arc::clone(&key));
+        (key, true)
+    }
+
+    fn learn_arc(&mut self, key: Arc<str>, score: i64) -> bool {
+        if let Some((existing, old_score)) = self.by_text.get_key_value(key.as_ref()) {
+            let existing = Arc::clone(existing);
+            let old_score = *old_score;
+            self.by_text.insert(Arc::clone(&existing), score);
+            self.by_score.remove(&old_score);
+            self.by_score.insert(score, existing);
+            return false;
+        }
+        self.by_text.insert(Arc::clone(&key), score);
         self.by_score.insert(score, key);
+        true
+    }
+
+    fn score_of(&self, text: &str) -> Option<i64> {
+        self.by_text.get(text).copied()
+    }
+
+    fn entries(&self) -> usize {
+        self.by_text.len()
+    }
+
+    fn text_bytes(&self) -> usize {
+        self.by_text.keys().map(|text| text.len()).sum()
     }
 
     fn matches(
         &self,
         query: &str,
-        case_sensitive: bool,
         min_graphemes: Option<usize>,
         range: Range<usize>,
         limit: usize,
@@ -186,37 +378,142 @@ impl LearnedStore {
         if limit == 0 {
             return Vec::new();
         }
-        let folded_query = (!case_sensitive).then(|| query.to_lowercase());
-        self.by_score
-            .iter()
-            .rev()
-            .filter(|(_, text)| {
-                min_graphemes.is_none_or(|minimum| text.graphemes(true).count() >= minimum)
-                    && is_strict_prefix(query, folded_query.as_deref(), text, case_sensitive)
-            })
+        let folded_query = query.to_lowercase();
+        self.matching_entries(&folded_query, min_graphemes)
             .take(limit)
             .map(|(score, text)| CompletionCandidate {
                 range: range.clone(),
                 text: text.to_string(),
-                score: *score,
+                score,
             })
             .collect()
     }
+
+    fn matching_entries<'a>(
+        &'a self,
+        folded_query: &'a str,
+        min_graphemes: Option<usize>,
+    ) -> impl Iterator<Item = (i64, &'a str)> + 'a {
+        self.by_score.iter().rev().filter_map(move |(score, text)| {
+            let matches = min_graphemes
+                .is_none_or(|minimum| text.graphemes(true).count() >= minimum)
+                && is_strict_prefix_insensitive(folded_query, text);
+            matches.then_some((*score, text.as_ref()))
+        })
+    }
 }
 
-fn is_strict_prefix(
-    query: &str,
-    folded_query: Option<&str>,
-    candidate: &str,
-    case_sensitive: bool,
-) -> bool {
-    if case_sensitive {
-        candidate.starts_with(query) && candidate.len() > query.len()
-    } else {
-        let folded_candidate = candidate.to_lowercase();
-        let query = folded_query.unwrap_or(query);
-        folded_candidate.starts_with(query) && folded_candidate.len() > query.len()
+fn is_strict_prefix_insensitive(folded_query: &str, candidate: &str) -> bool {
+    let folded_candidate = candidate.to_lowercase();
+    folded_candidate.starts_with(folded_query) && folded_candidate.len() > folded_query.len()
+}
+
+#[derive(Clone, Debug, Default)]
+struct WordSequenceIndex {
+    root: SequenceNode,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SequenceNode {
+    children: HashMap<String, SequenceNode>,
+    candidates: LearnedStore,
+}
+
+impl SequenceNode {
+    fn child(&self, word: &str) -> Option<&Self> {
+        let key = folded_word(word);
+        self.children.get(key.as_ref())
     }
+}
+
+impl WordSequenceIndex {
+    fn memory_counts(&self) -> (usize, usize, usize) {
+        let mut nodes = 0;
+        let mut candidates = 0;
+        let mut key_bytes = 0;
+        let mut stack = vec![&self.root];
+        while let Some(node) = stack.pop() {
+            for (key, child) in &node.children {
+                nodes += 1;
+                candidates += child.candidates.entries();
+                key_bytes += key.len();
+                stack.push(child);
+            }
+        }
+        (nodes, candidates, key_bytes)
+    }
+}
+
+fn folded_word(word: &str) -> Cow<'_, str> {
+    if word.chars().any(char::is_uppercase) {
+        Cow::Owned(word.to_lowercase())
+    } else {
+        Cow::Borrowed(word)
+    }
+}
+
+fn learn_sequence_path(
+    node: &mut SequenceNode,
+    preceding: &[&str],
+    word: &Arc<str>,
+    score: i64,
+) -> usize {
+    let Some((first, rest)) = preceding.split_first() else {
+        return 0;
+    };
+    let key = folded_word(first);
+    let mut growth: usize = 0;
+    if !node.children.contains_key(key.as_ref()) {
+        growth = growth
+            .saturating_add(std::mem::size_of::<SequenceNode>())
+            .saturating_add(key.len());
+        node.children
+            .insert(key.as_ref().to_owned(), SequenceNode::default());
+    }
+    let child = node
+        .children
+        .get_mut(key.as_ref())
+        .expect("sequence child inserted");
+    if child.candidates.learn_arc(Arc::clone(word), score) {
+        growth = growth.saturating_add(STORE_ENTRY_ESTIMATE);
+    }
+    growth.saturating_add(learn_sequence_path(child, rest, word, score))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WordEvidence {
+    sequence_length: usize,
+    sequence_score: i64,
+    word_score: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CompletionMemoryStats {
+    estimated_bytes: usize,
+    word_entries: usize,
+    word_text_bytes: usize,
+    line_entries: usize,
+    line_text_bytes: usize,
+    sequence_nodes: usize,
+    sequence_candidates: usize,
+    sequence_key_bytes: usize,
+    max_sequence_words: usize,
+}
+
+fn emit_memory(phase: &'static str, stats: CompletionMemoryStats) {
+    tracing::debug!(
+        phase,
+        estimated_bytes = stats.estimated_bytes,
+        word_entries = stats.word_entries,
+        word_text_bytes = stats.word_text_bytes,
+        line_entries = stats.line_entries,
+        line_text_bytes = stats.line_text_bytes,
+        sequence_nodes = stats.sequence_nodes,
+        sequence_candidates = stats.sequence_candidates,
+        sequence_key_bytes = stats.sequence_key_bytes,
+        max_sequence_words = stats.max_sequence_words,
+        "completion memory"
+    );
 }
 
 fn strip_prefix_case_insensitive<'a>(candidate: &'a str, query: &str) -> Option<&'a str> {
@@ -239,46 +536,29 @@ fn strip_prefix_case_insensitive<'a>(candidate: &'a str, query: &str) -> Option<
     (folded == query).then(|| &candidate[candidate.len()..])
 }
 
-fn common_prefix(candidates: &[CompletionCandidate], case_sensitive: bool) -> String {
-    let Some(first) = candidates.first() else {
+fn common_prefix(candidates: &[CompletionCandidate]) -> String {
+    if candidates.is_empty() {
         return String::new();
-    };
-    if case_sensitive {
-        let mut prefix = String::new();
-        for (index, ch) in first.text.char_indices() {
-            let end = index + ch.len_utf8();
-            let candidate_prefix = &first.text[..end];
-            if candidates
-                .iter()
-                .all(|candidate| candidate.text.starts_with(candidate_prefix))
-            {
-                prefix = candidate_prefix.to_owned();
-            } else {
-                break;
-            }
-        }
-        prefix
-    } else {
-        let lowered = candidates
-            .iter()
-            .map(|candidate| candidate.text.to_lowercase())
-            .collect::<Vec<_>>();
-        let first = &lowered[0];
-        let mut prefix = String::new();
-        for (index, ch) in first.char_indices() {
-            let end = index + ch.len_utf8();
-            let candidate_prefix = &first[..end];
-            if lowered
-                .iter()
-                .all(|candidate| candidate.starts_with(candidate_prefix))
-            {
-                prefix = candidate_prefix.to_owned();
-            } else {
-                break;
-            }
-        }
-        prefix
     }
+    let lowered = candidates
+        .iter()
+        .map(|candidate| candidate.text.to_lowercase())
+        .collect::<Vec<_>>();
+    let first = &lowered[0];
+    let mut prefix = String::new();
+    for (index, ch) in first.char_indices() {
+        let end = index + ch.len_utf8();
+        let candidate_prefix = &first[..end];
+        if lowered
+            .iter()
+            .all(|candidate| candidate.starts_with(candidate_prefix))
+        {
+            prefix = candidate_prefix.to_owned();
+        } else {
+            break;
+        }
+    }
+    prefix
 }
 
 /// Active completion candidates and the composer range they replace.
@@ -289,17 +569,12 @@ pub struct Completion {
     range: Range<usize>,
     original: String,
     started: bool,
-    case_sensitive: bool,
     show_ghost_preview: bool,
     show_carousel_preview: bool,
 }
 
 impl Completion {
-    pub(crate) fn new(
-        candidates: Vec<CompletionCandidate>,
-        source_text: &str,
-        case_sensitive: bool,
-    ) -> Option<Self> {
+    pub(crate) fn new(candidates: Vec<CompletionCandidate>, source_text: &str) -> Option<Self> {
         let range = candidates.first()?.range.clone();
         if candidates.iter().any(|candidate| candidate.range != range) {
             return None;
@@ -311,7 +586,6 @@ impl Completion {
             range,
             original,
             started: false,
-            case_sensitive,
             show_ghost_preview: true,
             show_carousel_preview: true,
         })
@@ -334,7 +608,7 @@ impl Completion {
     }
 
     pub fn common_prefix(&self) -> String {
-        common_prefix(&self.candidates, self.case_sensitive)
+        common_prefix(&self.candidates)
     }
 
     pub fn carousel_visible(&self) -> bool {
@@ -358,11 +632,7 @@ impl Completion {
         }
         let current = source_text.get(self.range.clone())?;
         let candidate = &self.candidates.get(self.selected)?.text;
-        let suffix = if self.case_sensitive {
-            candidate.strip_prefix(current)?
-        } else {
-            strip_prefix_case_insensitive(candidate, current)?
-        };
+        let suffix = strip_prefix_case_insensitive(candidate, current)?;
         (!suffix.is_empty()).then(|| suffix.to_owned())
     }
 
@@ -506,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn smart_case_matches_lowercase_insensitively_and_uppercase_sensitively() {
+    fn matching_is_case_insensitive_and_preserves_spelling() {
         let mut completer = Completer::default();
         let syntax = syntax();
         completer.learn_word("Look");
@@ -518,31 +788,139 @@ mod tests {
         );
         assert_eq!(
             texts(&complete(&completer, "Lo", 2, &syntax, 8).words),
-            ["Look"]
-        );
-        assert!(complete(&completer, "LO", 2, &syntax, 8).words.is_empty());
-
-        let mut insensitive = Completer::new(CompletionConfig {
-            case_mode: CaseMode::Insensitive,
-            ..CompletionConfig::default()
-        });
-        insensitive.learn_word("Look");
-        insensitive.learn_word("loot");
-        assert_eq!(
-            texts(&complete(&insensitive, "LO", 2, &syntax, 8).words),
             ["loot", "Look"]
         );
+        assert_eq!(
+            texts(&complete(&completer, "LO", 2, &syntax, 8).words),
+            ["loot", "Look"]
+        );
+    }
 
-        let mut sensitive = Completer::new(CompletionConfig {
-            case_mode: CaseMode::Sensitive,
+    #[test]
+    fn preceding_words_rank_candidates_ahead_of_word_store_fallback() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["k smuggler", "south", "samwise"], &syntax);
+
+        let set = complete(&completer, "k s", 3, &syntax, 8);
+        assert_eq!(texts(&set.words), ["smuggler", "samwise", "south"]);
+        assert_eq!(set.words[0].range, 2..3);
+        assert!(
+            set.words
+                .windows(2)
+                .all(|pair| pair[0].score > pair[1].score)
+        );
+
+        completer.learn_history(["open stonedoor", "say south"], &syntax);
+        let set = complete(&completer, "open s", 6, &syntax, 8);
+        assert_eq!(texts(&set.words).first(), Some(&"stonedoor"));
+    }
+
+    #[test]
+    fn longer_matched_sequence_outranks_shorter_and_exempts_short_candidates() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["tell samwise do", "tell frodo dart"], &syntax);
+
+        let set = complete(&completer, "tell samwise d", 14, &syntax, 8);
+        assert_eq!(texts(&set.words), ["do", "dart"]);
+
+        let set = complete(&completer, "tell frodo d", 12, &syntax, 8);
+        assert_eq!(texts(&set.words), ["dart", "do"]);
+    }
+
+    #[test]
+    fn unseen_word_stops_sequence_walk_at_longest_match() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["tell samwise do"], &syntax);
+
+        let set = complete(&completer, "tell frodo d", 12, &syntax, 8);
+        assert_eq!(texts(&set.words), ["do"]);
+    }
+
+    #[test]
+    fn compound_fragments_reset_preceding_words() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["k oops", "open stonedoor"], &syntax);
+
+        let set = complete(&completer, "k o", 3, &syntax, 8);
+        assert_eq!(texts(&set.words), ["oops", "open"]);
+
+        let set = complete(&completer, "k s; o", 6, &syntax, 8);
+        assert_eq!(texts(&set.words), ["open", "oops"]);
+    }
+
+    #[test]
+    fn long_fragment_uses_deepest_retained_sequence_for_short_tail() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["tell samwise do you want to xp"], &syntax);
+
+        let text = "tell samwise do you want to x";
+        let set = complete(&completer, text, text.len(), &syntax, 8);
+        assert_eq!(texts(&set.words), ["xp"]);
+    }
+
+    #[test]
+    fn case_insensitive_matching_applies_to_preceding_words_and_candidates() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["k Smuggler", "tell Samwise do"], &syntax);
+
+        let set = complete(&completer, "K s", 3, &syntax, 8);
+        assert_eq!(texts(&set.words).first(), Some(&"Smuggler"));
+
+        let set = complete(&completer, "TELL SAMWISE D", 14, &syntax, 8);
+        assert_eq!(texts(&set.words), ["do"]);
+    }
+
+    #[test]
+    fn learn_word_is_word_store_only_and_reset_clears_memory_stats() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("samwise");
+        completer.learn_history(["k smuggler"], &syntax);
+
+        let set = complete(&completer, "k s", 3, &syntax, 8);
+        assert_eq!(texts(&set.words), ["smuggler", "samwise"]);
+
+        let stats = completer.memory_stats();
+        assert!(stats.estimated_bytes > 0);
+        assert_eq!(stats.word_entries, 3);
+        assert_eq!(stats.line_entries, 1);
+        assert_eq!(stats.sequence_nodes, 1);
+        assert_eq!(stats.sequence_candidates, 1);
+        assert_eq!(stats.max_sequence_words, 4);
+
+        completer.reset();
+        let stats = completer.memory_stats();
+        assert_eq!(stats.estimated_bytes, 0);
+        assert_eq!(stats.word_entries, 0);
+        assert_eq!(stats.line_entries, 0);
+        assert_eq!(stats.sequence_nodes, 0);
+        assert_eq!(stats.sequence_candidates, 0);
+    }
+
+    #[test]
+    fn max_sequence_words_knob_defaults_to_four_and_zero_disables_sequence_ranking() {
+        assert_eq!(CompletionConfig::default().max_sequence_words, 4);
+
+        let mut completer = Completer::new(CompletionConfig {
+            max_sequence_words: 0,
             ..CompletionConfig::default()
         });
-        sensitive.learn_word("Look");
-        sensitive.learn_word("loot");
-        assert_eq!(
-            texts(&complete(&sensitive, "lo", 2, &syntax, 8).words),
-            ["loot"]
-        );
+        let syntax = syntax();
+        completer.learn_history(["tell samwise do"], &syntax);
+
+        let text = "tell samwise d";
+        let set = complete(&completer, text, text.len(), &syntax, 8);
+        assert!(set.words.is_empty());
+        let stats = completer.memory_stats();
+        assert_eq!(stats.sequence_nodes, 0);
+        assert_eq!(stats.sequence_candidates, 0);
+        assert_eq!(stats.max_sequence_words, 0);
     }
 
     #[test]
@@ -662,7 +1040,7 @@ mod tests {
     }
 
     #[test]
-    fn active_completion_extends_common_prefix_with_smart_case() {
+    fn active_completion_extends_lowercase_common_prefix_and_preserves_spelling() {
         let mut completer = Completer::default();
         completer.learn_word("Loot");
         completer.learn_word("Look");
@@ -670,16 +1048,14 @@ mod tests {
 
         let syntax = syntax();
         let set = complete(&completer, "Lo", 2, &syntax, 8);
-        let case_sensitive = completer.case_sensitive_for("Lo");
-        let mut completion = Completion::new(set.words, "Lo", case_sensitive).unwrap();
-        assert_eq!(completion.common_prefix(), "Loo");
-        assert_eq!(completion.accept_prefix("Loo"), (0..2, "Loo".to_owned()));
-        assert_eq!(completion.select_next(), (0..3, "Look".to_owned()));
+        let mut completion = Completion::new(set.words, "Lo").unwrap();
+        assert_eq!(completion.common_prefix(), "loo");
+        assert_eq!(completion.accept_prefix("loo"), (0..2, "loo".to_owned()));
+        assert_eq!(completion.select_next(), (0..3, "loot".to_owned()));
         assert_eq!(completion.cancel(), (0..4, "Lo".to_owned()));
 
         let set = complete(&completer, "lo", 2, &syntax, 8);
-        let case_sensitive = completer.case_sensitive_for("lo");
-        let completion = Completion::new(set.words, "lo", case_sensitive).unwrap();
+        let completion = Completion::new(set.words, "lo").unwrap();
         assert_eq!(completion.common_prefix(), "loo");
     }
 
@@ -689,27 +1065,24 @@ mod tests {
         let syntax = syntax();
         completer.learn_word("Look");
         let set = complete(&completer, "lo", 2, &syntax, 8);
-        let mut completion =
-            Completion::new(set.words, "lo", completer.case_sensitive_for("lo")).unwrap();
+        let mut completion = Completion::new(set.words, "lo").unwrap();
         assert_eq!(completion.select_next(), (0..2, "Look".to_owned()));
     }
 
     #[test]
-    fn preview_suffix_returns_candidate_remainder_under_case_mode() {
+    fn preview_suffix_returns_candidate_remainder_case_insensitively() {
         let mut completer = Completer::default();
         let syntax = syntax();
         completer.learn_word("Look");
 
         let set = complete(&completer, "lo", 2, &syntax, 8);
-        let mut completion =
-            Completion::new(set.words, "lo", completer.case_sensitive_for("lo")).unwrap();
+        let mut completion = Completion::new(set.words, "lo").unwrap();
         assert_eq!(completion.preview_suffix("lo"), Some("ok".to_owned()));
         let _ = completion.select_next();
         assert_eq!(completion.preview_suffix("Look"), None);
 
         let set = complete(&completer, "Lo", 2, &syntax, 8);
-        let completion =
-            Completion::new(set.words, "Lo", completer.case_sensitive_for("Lo")).unwrap();
+        let completion = Completion::new(set.words, "Lo").unwrap();
         assert_eq!(completion.preview_suffix("Lo"), Some("ok".to_owned()));
     }
 
@@ -721,8 +1094,7 @@ mod tests {
 
         let set = complete(&completer, "i", 1, &syntax, 8);
         assert_eq!(texts(&set.words), ["İxy"]);
-        let completion =
-            Completion::new(set.words, "i", completer.case_sensitive_for("i")).unwrap();
+        let completion = Completion::new(set.words, "i").unwrap();
         assert_eq!(completion.preview_suffix("i"), None);
     }
 }

@@ -1,8 +1,8 @@
 # Input Completion
 
-**Status:** implemented
+**Status:** implemented (v1, preceding-word completion, and completion memory tracing)
 **Last updated:** 2026-12-17
-**Related:** `plan/backlog.md` B-036, `plan/architecture.md`,
+**Related:** `plan/backlog.md` B-036, B-097–B-099, `plan/architecture.md`,
 `plan/session-lifecycle.md`, `plan/scripting-design-v1.md`,
 `ecosystem/mudlet.md`, `ecosystem/tintin-plus-plus.md`,
 `ecosystem/blightmud.md`, `ecosystem/powwow.md`
@@ -18,7 +18,7 @@ completion model behind one `Completer` facade:
 - return **both line and word completions** as disjoint, independently ranked
   sets in one compound result;
 - start with strict prefix -> suffix completion;
-- match with Vim-style smart-case;
+- match case-insensitively while preserving candidate spelling;
 - score and rank word and line completions separately; scores are not compared
   across sets;
 - keep the door open for user-scripted completers without putting Luau into the
@@ -99,10 +99,10 @@ impl Completer {
 }
 ```
 
-`CompletionConfig` carries matching policy only: case mode and minimum word
-length. Proposed defaults: smart-case and candidate words at least 3 graphemes.
-Result count is caller-owned through `CompletionRequest::limit_per_set`, not
-stored in config.
+`CompletionConfig` carries matching and sequence-index policy: minimum word
+length and `max_sequence_words`. Defaults: candidate words at least 3 graphemes
+for word-store fallback, and `max_sequence_words = 4`. Result count is
+caller-owned through `CompletionRequest::limit_per_set`, not stored in config.
 
 The facade internally composes a line completer and a word completer. Each
 fills its own ranked set in `CompletionSet`; callers choose which set to
@@ -138,11 +138,17 @@ from the shell's one `ShellConfig.compound_delimiter`. The existing
 it. There is no `Completer::set_delimiter` and no delimiter copy cached inside
 the completer.
 
-A closure over `split_compound_input` is not enough: command splitting only
+A closure over `split_compound_input` is not enough: fragment splitting only
 separates compound fragments (for example `"say hi"` stays one fragment), while
 word completion also needs word tokenization and the token range under the
 cursor. Sharing one typed syntax object covers all three without drift. Future
 script completers consume candidates/request data, not delimiter policy.
+
+`split_commands` returns trimmed owned strings and drops empty segments, which
+is sufficient for submission but not for completion: completion needs the byte
+ranges of the current fragment and its words. `InputSyntax` will grow
+span-aware fragment and word views using the same boundary rules; submitted
+`InputLineFragment` entries remain trimmed and non-empty.
 
 If `compound_delimiter` config changes, the shell constructs a new
 `InputSyntax`, calls `reset()`, re-seeds explicit words, and calls
@@ -176,8 +182,8 @@ must not silently survive.
 - Only non-secret user submissions are learned. Secret input, script-generated
   `send`, and server output never enter the completer.
 - History persistence remains owned by `halbarad-user-state`; completion has no
-  new database. On startup, context switch, config delimiter change, history
-  replacement, or script reload, the shell calls `reset()`, re-seeds app
+  new database. On startup, `UserContext` switch, config delimiter change,
+  history replacement, or script reload, the shell calls `reset()`, re-seeds app
   vocabulary through `learn_word`, then calls `learn_history` with the current
   entries. Seeding happens before `learn_history` so historical entries have
   fresher recency than freshly seeded built-ins.
@@ -191,10 +197,10 @@ vocabulary from it.
 
 ## Matching semantics
 
-Every completion is **prefix -> suffix**: the current input segment must be a
-prefix of the candidate under the active case mode. The candidate edit may
-replace the whole word or line range, but no fuzzy or mid-word matching is
-offered.
+Every completion is **prefix -> suffix**: the current query text (word token or
+full line) must be a prefix of the candidate under the active case mode. The
+candidate edit may replace the whole word or line range, but no fuzzy or
+mid-word matching is offered.
 
 ### Word completion
 
@@ -219,27 +225,19 @@ offered.
 - The replacement range is the full input text and the candidate text is the
   full line.
 
-### Smart-case
+### Case matching
 
-`CaseMode` starts as `Smart` by default:
+Completion matching is always case-insensitive for word, line, and sequence
+lookup. V1 used smart-case detection; B-097 removed `CaseMode` and smart-case
+auto-detection from the completion path so candidate matching and sequence keys
+have one consistent policy.
 
-- if the query segment contains **no uppercase character**, matching is
-  case-insensitive;
-- if the query segment contains **one or more uppercase characters**, matching
-  is case-sensitive.
-
-The query segment is the word token for word completion and the full current
-line for line completion. Casing detection is Unicode-aware, candidate spelling
-is preserved, and common-prefix/case folding must not assume one character maps
-to one lowercase byte or scalar. `CaseMode` stays internal to `CompletionConfig`
-in v1; no shell config knob is exposed, though `Insensitive` and `Sensitive`
-remain selectable in Rust without changing the matcher API.
-
-When smart-case resolves to case-insensitive matching, common-prefix extension
-uses the lowercase-folded common prefix so a lowercase query cannot gain
-uppercase characters from extension (for example `lo` stays lowercase with
-candidates `Look` and `look`). Accepting a single candidate still writes its
-preserved spelling.
+Candidate spelling is preserved: accepting `Look` from `lo` writes `Look`, and a
+single candidate accepts its stored spelling. Common-prefix extension uses the
+lowercase-folded common prefix so a lowercase query cannot gain uppercase
+characters from extension (for example `lo` stays lowercase with candidates
+`Look` and `look`). Case folding is Unicode-aware and does not assume one
+character maps to one lowercase byte or scalar.
 
 ## Compound result behavior
 
@@ -298,6 +296,160 @@ Active-session tracking still records the original replacement range so
 enabling line completion from `CompletionSet.lines` later does not require a
 model redesign.
 
+## Preceding-word completion
+
+### Terminology
+
+The repository already owns the terms this design must not overload:
+
+- **fragment** — a trimmed, non-empty shell compound segment
+  (`InputLineFragment`, `SubmittedLineFragment`); completion's **current
+  fragment** is the fragment containing the cursor. Because composing input is
+  not yet a submitted line, the current fragment can be empty or partially
+  typed; completion and submission must still use the same compound-delimiter
+  boundaries from `InputSyntax`.
+- **command** — reserved for `halbarad-command` slash/local commands. Words
+  such as `k`, `open`, and `tell` in a fragment are server-submitted words, not
+  `Command` variants. Use **first word of a fragment** rather than "command
+  position" unless the feature is specifically slash-command completion.
+- **context** — reserved for `UserContext` (endpoint/character history scope)
+  and keymap `KeyContext`. Do not introduce a completion context type or use
+  "context" for the words before the cursor.
+- **prefix** — reserved for the character prefix in prefix -> suffix matching.
+  Do not call a sequence of preceding words a prefix.
+- **candidate** — existing `CompletionCandidate`; candidates stored by the new
+  index are candidate words, not "postings".
+- **word store** — existing `Completer.words` store of words learned from input
+  history plus `learn_word` seeds, independent of preceding words. Its matching
+  candidates are **word-store candidates** (fallback). Avoid calling this
+  "global": it is not global state, `UserContext`, or Lua globals.
+
+New terms limited to this feature:
+
+- **preceding words** — normalized words before the current word token within
+  the current fragment. They stop at the fragment boundary.
+- **word token** — the word containing the cursor, matching
+  `InputSyntax::token_range`.
+- **word-sequence index** — the internal learned index keyed by words in a
+  fragment; trie/node details are implementation-local.
+
+### Learned index and query
+
+Keep the existing word store unchanged. Add an internal word-sequence index.
+
+`learn_input` and `learn_history` already tokenize each line through
+`InputSyntax`; extend that path to split the line into fragments and tokenize
+each fragment into words. For a word at position `i` with preceding words
+`w0 .. w(i-1)`, record it as a candidate on the sequence node for every leading
+sequence `w0 .. w(j-1)` with `1 <= j <= min(i, max_sequence_words)`. A sequence
+node therefore holds candidate words observed after that word sequence in any
+later position of a fragment. Longer matched sequences are more specific.
+
+`learn_word` continues to seed only the word store. `reset()` clears both the
+word store and the word-sequence index. Reloading history, changing
+`compound_delimiter`, or switching `UserContext` rebuilds both through the
+existing reset/reseed/relearn path.
+
+On `Completer::complete`, derive once from the current request and `InputSyntax`:
+
+- the **current fragment** containing the cursor,
+- the **current word token** range and query text,
+- the **preceding words** before that word token within the current fragment.
+
+Walk the word-sequence index from the start of the current fragment along the
+preceding words, up to `max_sequence_words`, collecting candidate words from
+every matched sequence node. If an unseen word breaks the path, shorter matched
+sequences remain available. For example:
+
+- `k s`: preceding words `[k]`; `smuggler` learned after `[k]` outranks
+  fallback `south` from the word store.
+- `open s`: preceding words `[open]`; `stonedoor` outranks word-store
+  candidates.
+- `tell samwise d`: preceding words `[tell, samwise]`; `do` learned after both
+  words outranks candidates learned only after `[tell]`.
+- `tell frodo d`: the walk stops after `[tell]`; candidates learned after
+  `[tell]` remain available.
+- `k s; o`: `o` is in a new fragment, so its preceding words are empty and `k`
+  does not influence it.
+
+Merge the sequence candidates with word-store candidates. Preceding-word
+evidence is a primary ranking signal, not a hard filter: the existing word store
+remains fallback when no sequence candidate matches. Initially, a matched
+sequence always outranks word-store candidates; whether a stale sequence should
+yield to vocabulary from the current session is a B-098 fast follow. Rank within
+`CompletionSet.words` by:
+
+1. longer matched sequence of preceding words,
+2. recency within that matched sequence,
+3. word-store recency,
+4. deterministic tie-break.
+
+Deduplicate by candidate spelling, keeping the strongest match. Candidates keep
+the current word token as their replacement range, so the existing ghost,
+carousel, common-prefix, and cycling behavior needs no redesign. Matching
+remains strict prefix -> suffix and uses the case-insensitive policy above. The
+`min_word_graphemes` filter applies to word-store candidates; candidates
+supported by matched preceding words are exempt so sequence-specific short
+completions such as `do` or `xp` can appear.
+
+`max_sequence_words` and the word-sequence index are internal. The initial
+default is 4, wired as a Rust-level `CompletionConfig` knob for tuning and
+debugging; B-097 does not expose a shell config key. Completion after a trailing
+space (an empty word token) is out of scope for this slice and is tracked as
+B-099.
+
+### Efficiency and invariants
+
+- Learning is one pass over each fragment's words; each word adds at most
+  `max_sequence_words` candidate entries.
+- Token text is shared/referenced rather than cloned per sequence node.
+- Completion walks at most `max_sequence_words` nodes and scans candidates on
+  matched nodes; it never scans history or re-tokenizes per candidate.
+- `InputSyntax` remains the single authority for fragment and word boundaries;
+  span-aware fragment views plus the existing word tokenization replace the
+  need for completion to reimplement splitting.
+- The existing shell consumes only `CompletionSet.words`; no interaction changes
+  are required.
+
+### Memory tracing
+
+Completion uses a deterministic footprint proxy to catch index growth and tune
+`max_sequence_words`:
+
+- Tracks approximate owned bytes for the word store, line store, shared word
+  text, sequence nodes, and sequence candidate entries. Reports
+  `estimated_bytes` with component counts (`word_entries`, `line_entries`,
+  `sequence_nodes`, `sequence_candidates`, `max_sequence_words`). This is an
+  accounted-size proxy, not allocator-exact RSS.
+- Emits `tracing::debug!` after bulk rebuilds (`learn_history`, and reset with a
+  non-zero previous footprint) and during incremental `learn_input` when
+  estimated bytes grow by a threshold (64 KiB) or input count (every 256
+  inputs), so the diagnostics log shows growth without per-keystroke noise.
+- `halbarad-input` uses the existing workspace `tracing` dependency. The default
+  diagnostics filter (`halbarad=debug`) captures `halbarad_input` events.
+- Accounting is internal and testable; no secrets or full history text are
+  logged. Tests assert stats grow on sequence learning and return to zero on
+  reset.
+- Whole-process RSS is out of scope for B-097; if needed later, add a separate
+  process memory trace rather than coupling platform APIs into `halbarad-input`.
+
+### Settled decisions
+
+- Preceding-word candidates initially rank ahead of word-store candidates.
+  Whether stale sequences should yield to current-session vocabulary is tracked
+  as **B-098**.
+- Completion matching is always case-insensitive; smart-case detection and
+  `CaseMode` are removed, simplifying both candidate matching and sequence keys.
+- `min_word_graphemes` is waived for candidates supported by matched preceding
+  words, allowing sequence-specific short completions such as `do` or `xp`.
+- Ranking within a matched sequence uses recency only; frequency/count is not
+  part of the initial slice.
+- Completion after a trailing space (empty word token) is out of scope for this
+  slice. Whether it evolves from line completion is tracked as **B-099**.
+- `max_sequence_words` is 4, exposed as a Rust-level `CompletionConfig` knob for
+  tuning and debugging. It is not a shell config key; promote it to shell config
+  only if evidence shows per-user tuning matters.
+
 ## Luau completers (future, not v1)
 
 Do not put Lua types in `halbarad-input`. Keep the candidate/request model
@@ -306,8 +458,9 @@ adapter can add a script completion source without rewriting the facade.
 
 A likely v2 shape, inspired by BlightMud:
 
-- a Luau callback receives the full line, cursor, current token, and requested
-  set or both sets;
+- a Luau callback receives the full line, cursor, current fragment, preceding
+  words before the current word token, current word token, and requested set or
+  both sets;
 - it returns structured candidates (replacement range or full line/word text),
   optionally a `lock`/priority flag to suppress lower-priority sources;
 - callbacks are synchronous at completion time, bounded by the existing script
@@ -315,31 +468,31 @@ A likely v2 shape, inspired by BlightMud:
 - script state is read through the existing script host/app boundary; no Lua
   handles or callbacks leak into `halbarad-input`.
 
-This is deliberately excluded from v1 until the core learning, compound-result,
-and smart-case behavior is proven.
+This is deliberately excluded until the core learning, compound-result, and
+case-insensitive matching behavior is proven.
 
-### Future built-in command completer
+### Future slash-command source
 
-Eventually, built-in command completion should be its own completer/source that
-hooks on the beginning of the sentence (command position) rather than remaining
-app vocabulary seeded through `learn_word`. It contributes word completions
-only when the cursor is in a command position, and composes with the learned
-word/line completers through the facade. V1 keeps the simple seeded-vocabulary
-approach until that source seam exists.
+Eventually, built-in slash-command completion should be its own source that
+runs when the current word token is the first word of a fragment, rather than
+remaining app vocabulary seeded through `learn_word`. It contributes word
+completions only in that position and composes with the learned word/line
+sources through the facade. V1 keeps the simple seeded-vocabulary approach
+until that source seam exists.
 
-## V1 settled defaults
+## Settled defaults
 
-- Smart-case is the default; `CaseMode` stays internal to `CompletionConfig`
-  with no shell config knob in v1.
-- Insensitive common-prefix extension adds lowercase folded characters; single
+- Completion matching is case-insensitive; smart-case/`CaseMode` were removed
+  in B-097. Common-prefix extension adds lowercase folded characters; single
   candidate acceptance preserves candidate spelling.
-- Minimum word length is 3 graphemes; ranking is per-set recency;
+- Minimum word length is 3 graphemes for word-store candidates; sequence-matched
+  candidates are exempt. `max_sequence_words` defaults to 4. Ranking is per-set;
   `limit_per_set` is caller-owned and the shell passes 8.
-- `learn_word` vocabulary is app-internal and non-persistent in v1; script
-  access and persistence are deferred to Luau completion work.
-- Reload/config/context changes clear active completion via `reset()`, reseed
-  built-ins with `learn_word` before `learn_history`, and discard completion
-  session state.
+- `learn_word` vocabulary is app-internal and non-persistent; script access and
+  persistence are deferred to Luau completion work.
+- Reload, config, or `UserContext` changes clear active completion via
+  `reset()`, reseed built-ins with `learn_word` before `learn_history`, and
+  discard completion session state.
 
 ## Implementation slices
 
@@ -357,3 +510,21 @@ approach until that source seam exists.
    are returned/ranked but ignored by the shell.
 5. Document final defaults in help/backlog and keep scripted completion as a
    separate future backlog item.
+
+### Preceding-word completion implementation slices
+
+1. Extended `InputSyntax` with span-aware fragment ranges sharing the existing
+   boundary rules; covers cursor at delimiters/whitespace and empty fragments.
+2. Made completion matching case-insensitive and removed smart-case/`CaseMode`.
+   Added the internal word-sequence index, learning from submitted/loaded
+   history, reset/rebuild semantics, and merge/rank sequence candidates with
+   word-store candidates in `Completer::complete`. Added
+   `CompletionConfig::max_sequence_words` with default 4. Kept `CompletionSet`
+   and candidate ranges unchanged.
+3. Added completion footprint accounting and throttled `tracing::debug!`
+   logging; tests cover stats growth/reset and knob default/override.
+4. Added unit tests for `k s`, `open s`, `tell samwise d`, unseen-word backoff
+   (`tell frodo d`), compound fragment reset, short completions, case-insensitive
+   matching, and score ordering.
+5. Added shell/PTY coverage for preceding-word ranking and compound fragment
+   reset; updated docs/backlog.

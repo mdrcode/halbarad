@@ -617,6 +617,41 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
 }
 
 #[test]
+fn tab_completes_using_preceding_words_and_resets_after_compound() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("k smuggler")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: k smuggler"))?;
+    terminal.send_str("x smuggler")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: x smuggler"))?;
+    terminal.send_str("south")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: south"))?;
+
+    terminal.send_str("k s")?;
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| screen.row_text(19).contains("smuggler"))?;
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("k smuggler"))?;
+
+    terminal.send(Key::Ctrl('u'))?;
+    terminal.send_str("x s; s")?;
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| screen.row_text(19).contains("south"))?;
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("x s; south") && !screen.row_text(20).contains("x s; smuggler")
+    })?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn tab_completes_after_history_navigation_with_input() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

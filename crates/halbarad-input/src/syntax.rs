@@ -25,6 +25,43 @@ impl InputSyntax {
             .collect()
     }
 
+    /// Byte ranges of trimmed, non-empty fragments of a compound input line.
+    pub fn fragment_ranges<'a>(&self, line: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+        let delimiter = self.compound_delimiter;
+        let mut position = 0;
+        let mut finished = false;
+        std::iter::from_fn(move || {
+            while !finished {
+                let segment_start = position;
+                let relative_end = line[segment_start..]
+                    .find(delimiter)
+                    .map(|index| segment_start + index);
+                let segment_end = relative_end.unwrap_or(line.len());
+                if let Some(end) = relative_end {
+                    position = end + delimiter.len_utf8();
+                } else {
+                    finished = true;
+                }
+                let raw = &line[segment_start..segment_end];
+                let leading = raw.len() - raw.trim_start().len();
+                let trailing = raw.trim_end().len();
+                if leading < trailing {
+                    return Some(segment_start + leading..segment_start + trailing);
+                }
+            }
+            None
+        })
+    }
+
+    /// Byte range of the trimmed fragment containing the cursor.
+    pub fn fragment_range(&self, text: &str, cursor: usize) -> Option<Range<usize>> {
+        if cursor > text.len() || !text.is_char_boundary(cursor) {
+            return None;
+        }
+        self.fragment_ranges(text)
+            .find(|range| range.start <= cursor && cursor <= range.end)
+    }
+
     /// Split text into non-empty lexical words on whitespace and the delimiter.
     ///
     /// Terminal sentence punctuation and matching edge wrappers are trimmed so
@@ -130,6 +167,29 @@ mod tests {
         );
         assert_eq!(syntax.split_commands("say hi"), ["say hi"]);
         assert!(syntax.split_commands(" ; ").is_empty());
+    }
+
+    #[test]
+    fn fragment_ranges_preserve_trimmed_byte_spans() {
+        let syntax = InputSyntax::new(';');
+        assert_eq!(
+            syntax
+                .fragment_ranges("look; score ; ;say hi")
+                .collect::<Vec<_>>(),
+            [0..4, 6..11, 15..21]
+        );
+        assert_eq!(syntax.fragment_ranges("  ").collect::<Vec<_>>(), []);
+        assert_eq!(syntax.fragment_range("k s; o", 2), Some(0..3));
+        assert_eq!(syntax.fragment_range("k s; o", 6), Some(5..6));
+        assert_eq!(syntax.fragment_range("k s; o", 4), None);
+        assert_eq!(syntax.fragment_range("k s;", 4), None);
+
+        let unicode = InputSyntax::new('»');
+        assert_eq!(
+            unicode.fragment_ranges("n»sh»fle").collect::<Vec<_>>(),
+            [0..1, 3..5, 7..10]
+        );
+        assert_eq!(unicode.fragment_range("n»sh»fle", 9), Some(7..10));
     }
 
     #[test]
