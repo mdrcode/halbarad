@@ -278,11 +278,13 @@ model beneath it:
   semantics stay unchanged.
 - Automatic ghost and carousel display use independent token-length thresholds
   (`completion_ghost_chars` and `completion_carousel_chars`; zero disables that
-  automatic surface). Explicit Tab/cycling always exposes the carousel. The
-  legacy `completion_preview_chars` sets both when the newer keys are absent.
+  automatic surface). Accepting the candidate already presented by automatic
+  ghost preview does not reveal the carousel; explicit cycling or a fresh Tab
+  with no active completion exposes it. The legacy `completion_preview_chars`
+  sets both when the newer keys are absent.
 - empty composer Tab recalls previous history;
 - active completion Tab cycles candidates; preview-visible first Tab accepts the
-  selected candidate;
+  selected candidate without changing preview visibility;
 - one candidate accepts directly; multiple same-range candidates extend to a
   longer common prefix when possible, otherwise open the carousel;
 - Escape restores the original text and suppresses preview until the query

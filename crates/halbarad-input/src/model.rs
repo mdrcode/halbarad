@@ -321,7 +321,12 @@ impl InputModel {
 
     fn complete(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
         if let Some(completion) = self.completion.as_mut() {
-            completion.show_all_preview();
+            // The first Tab accepts the candidate already presented by auto-preview
+            // without changing which preview surfaces are visible. Subsequent Tab
+            // presses are explicit cycling, which reveals the carousel.
+            if completion.started() {
+                completion.show_all_preview();
+            }
             let (range, candidate) = completion.select_next();
             self.composer.replace_range(range, &candidate);
             return;
@@ -644,6 +649,29 @@ mod tests {
         input.reset_transient();
         input.set_text("nort");
         input.refresh_preview(&syntax, 3, 5, 8, true);
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "northern");
+        assert!(!input.completion().unwrap().carousel_visible());
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "northern");
+        assert!(input.completion().unwrap().carousel_visible());
+    }
+
+    #[test]
+    fn accepting_ghost_preview_keeps_carousel_hidden_until_cycling() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("northern", &syntax);
+        input.record_history("northward", &syntax);
+        input.set_text("nort");
+        input.refresh_preview(&syntax, 3, 5, 8, true);
+        assert!(!input.completion().unwrap().carousel_visible());
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "northward");
+        assert!(!input.completion().unwrap().carousel_visible());
+
         input.tab(&syntax, 8);
         assert_eq!(input.text(), "northern");
         assert!(input.completion().unwrap().carousel_visible());

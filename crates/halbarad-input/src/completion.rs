@@ -325,6 +325,10 @@ impl Completion {
         self.selected
     }
 
+    pub(crate) fn started(&self) -> bool {
+        self.started
+    }
+
     pub fn original(&self) -> &str {
         &self.original
     }

@@ -712,6 +712,55 @@ fn editing_a_recalled_history_entry_disables_tab_history_mode() -> termlens::Res
 }
 
 #[test]
+fn accepting_ghost_preview_does_not_open_carousel_until_cycling() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(
+        &config,
+        "[shell]\ncompletion_ghost_chars = 2\ncompletion_carousel_chars = 5\n",
+    )
+    .unwrap();
+    let mut terminal = plain_builder_with_home(&fresh_home_dir())
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            common::echo_endpoint(),
+        ])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("northern")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: northern"))?;
+    terminal.send_str("northward")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: northward"))?;
+
+    terminal.send_str("nort")?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("northward")
+            && !screen.row_text(19).contains("northward")
+            && !screen.row_text(19).contains("northern")
+    })?;
+
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("northward")
+            && !screen.row_text(19).contains("northward")
+            && !screen.row_text(19).contains("northern")
+    })?;
+
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("northern") && screen.row_text(19).contains("northern")
+    })?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn auto_preview_appears_after_four_characters() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
