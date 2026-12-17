@@ -41,8 +41,8 @@
   `halbarad-diagnostics.log`. Defaults are `$XDG_CACHE_HOME/halbarad` or
   `~/.cache/halbarad` on Unix and `%LOCALAPPDATA%\halbarad\diagnostics` on
   Windows. User-facing storage docs live in `helpdocs/`.
-- Bare `/config` reloads the current config, and runtime config reloads now
-  print `Reloaded: <path>`.
+- Bare `/config` reloads the current config; reloads now print
+  `Reloaded: <path>`.
 - Combat-start detection now only sends a notification; it no longer echoes
   `Combat started` into the transcript or scrollback.
 - `/connect` without an endpoint now reports the current connection in the

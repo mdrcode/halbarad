@@ -798,6 +798,7 @@ dependencies = [
  "tempfile",
  "termlens",
  "tokio",
+ "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -918,7 +919,6 @@ dependencies = [
  "halbarad-user-state",
  "tempfile",
  "tokio",
- "toml",
  "tracing",
  "zeroize",
 ]

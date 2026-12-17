@@ -1,9 +1,12 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_shell::TerminalShell;
-use halbarad_supervisor::{Supervisor, load_config};
+use halbarad_supervisor::Supervisor;
 
+use config::ConfigDocument;
+
+mod config;
 mod diagnostics;
 mod telemetry;
 
@@ -59,7 +62,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
 }
 
 async fn run(options: RunOptions) -> anyhow::Result<()> {
-    let (config, endpoint) = load_config(options.config_path, options.endpoint)?;
+    let config_doc = match options.config_path {
+        Some(path) => ConfigDocument::from_file(&path)?,
+        None => ConfigDocument::default(),
+    };
+    let mut supervisor_config = config::make_supervisor_config(&config_doc);
+    supervisor_config.endpoint = options.endpoint.or(supervisor_config.endpoint);
+
     let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
         Ok(diagnostics) => Some(diagnostics),
         Err(error) => {
@@ -68,15 +77,20 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
         }
     };
     let emitter = diagnostics.as_ref().and_then(Diagnostics::protocol_emitter);
+    
     let result = async {
-        let supervisor = Supervisor::builder(config)
-            .with_initial_endpoint(endpoint)
+        let supervisor = Supervisor::builder(supervisor_config)
+            .with_config_loader(|path: &Path| {
+                let config_doc = ConfigDocument::from_file(path)?;
+                Ok(config::make_supervisor_config(&config_doc))
+            })
             .with_emitter(emitter)
             .build()
             .await?;
         supervisor.run::<TerminalShell>().await
     }
     .await;
+
     if let Some(diagnostics) = diagnostics {
         diagnostics.shutdown().await;
     }

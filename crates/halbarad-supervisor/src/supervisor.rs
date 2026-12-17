@@ -1,8 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::config::ConfigDocument;
 use halbarad_command::Command;
 use halbarad_connection::ProtocolEmitter;
 use halbarad_engine::{Engine, TelnetEngine};
@@ -20,36 +19,19 @@ use super::scripts::load_config_scripts;
 
 #[derive(Default)]
 pub struct SupervisorConfig {
-    pub(crate) shell: ShellConfig,
-    pub(crate) scripts: Vec<PathBuf>,
-    pub(crate) script_root: Option<PathBuf>,
-    pub(crate) gmcp_packages: Option<Vec<String>>,
-    pub(crate) config_path: Option<PathBuf>,
+    pub shell: ShellConfig,
+    pub scripts: Vec<PathBuf>,
+    pub script_root: Option<PathBuf>,
+    pub gmcp_packages: Option<Vec<String>>,
+    pub config_path: Option<PathBuf>,
+    pub endpoint: Option<String>,
 }
 
-pub fn load_config(
-    config_path: Option<PathBuf>,
-    endpoint: Option<String>,
-) -> anyhow::Result<(SupervisorConfig, Option<String>)> {
-    let Some(path) = config_path else {
-        return Ok((SupervisorConfig::default(), endpoint));
-    };
-
-    let document = ConfigDocument::from_file(&path).map_err(std::io::Error::other)?;
-    let script_root = path.parent().map(|parent| parent.to_path_buf());
-    let endpoint = endpoint.or(document.endpoint);
-    let config = SupervisorConfig {
-        shell: document.shell,
-        scripts: document.scripts,
-        script_root,
-        gmcp_packages: document.gmcp_packages,
-        config_path: Some(path),
-    };
-    Ok((config, endpoint))
-}
+type ConfigLoader = Arc<dyn Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync>;
 
 pub struct Supervisor {
     config: SupervisorConfig,
+    config_loader: Option<ConfigLoader>,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     engine: ScriptedEngine<TelnetEngine>,
     connection: ConnectionSlot,
@@ -65,31 +47,34 @@ pub struct Supervisor {
 
 pub struct SupervisorBuilder {
     config: SupervisorConfig,
-    initial_endpoint: Option<String>,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
+    config_loader: Option<ConfigLoader>,
 }
 
 impl SupervisorBuilder {
-    pub fn with_initial_endpoint(mut self, endpoint: Option<String>) -> Self {
-        self.initial_endpoint = endpoint;
+    pub fn with_emitter(mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) -> Self {
+        self.emitter = emitter;
         self
     }
 
-    pub fn with_emitter(mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) -> Self {
-        self.emitter = emitter;
+    pub fn with_config_loader<L>(mut self, loader: L) -> Self
+    where
+        L: Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync + 'static,
+    {
+        self.config_loader = Some(Arc::new(loader));
         self
     }
 
     pub async fn build(self) -> anyhow::Result<Supervisor> {
         let Self {
             mut config,
-            initial_endpoint,
             emitter,
+            config_loader,
         } = self;
         let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
         engine.set_script_root(config.script_root.clone());
 
-        let endpoint = initial_endpoint.map(|endpoint| normalize_endpoint(&endpoint));
+        let endpoint = config.endpoint.as_deref().map(normalize_endpoint);
         let epoch = Instant::now();
         let mut connection = ConnectionSlot::disconnected();
         help::apply(&mut config.shell);
@@ -117,6 +102,7 @@ impl SupervisorBuilder {
 
         Ok(Supervisor {
             config,
+            config_loader,
             emitter,
             engine,
             connection,
@@ -134,8 +120,8 @@ impl Supervisor {
     pub fn builder(config: SupervisorConfig) -> SupervisorBuilder {
         SupervisorBuilder {
             config,
-            initial_endpoint: None,
             emitter: None,
+            config_loader: None,
         }
     }
 
@@ -212,24 +198,22 @@ impl Supervisor {
             )));
             return Ok(());
         };
-        let document = match ConfigDocument::from_file(&path) {
-            Ok(document) => document,
+        let loaded = match self.config_loader.as_ref() {
+            Some(loader) => loader(&path),
+            None => Err(anyhow::anyhow!("config loader is not configured")),
+        };
+        let new_config = match loaded {
+            Ok(config) => config,
             Err(error) => {
                 self.pending_notices
-                    .push(Notice::error(format!("config failed: {error}")));
+                    .push(Notice::error(format!("config failed: {error:#}")));
                 return Ok(());
             }
         };
 
-        let configured_endpoint = document
-            .endpoint
-            .map(|endpoint| normalize_endpoint(&endpoint));
-        self.config.shell = document.shell;
+        let configured_endpoint = new_config.endpoint.as_deref().map(normalize_endpoint);
+        self.config = new_config;
         help::apply(&mut self.config.shell);
-        self.config.scripts = document.scripts;
-        self.config.script_root = path.parent().map(|parent| parent.to_path_buf());
-        self.config.gmcp_packages = document.gmcp_packages;
-        self.config.config_path = Some(path.clone());
         self.engine.set_script_root(self.config.script_root.clone());
 
         ui.apply_config(self.config.shell.clone())
@@ -588,7 +572,29 @@ mod tests {
         }
     }
 
-    fn run_with_inputs<S: Shell>(inputs: impl IntoIterator<Item = String>) -> Vec<String> {
+    fn test_config(
+        config_path: &Path,
+        endpoint: Option<String>,
+        banner: &str,
+        scripts: Vec<PathBuf>,
+        gmcp_packages: Option<Vec<String>>,
+    ) -> SupervisorConfig {
+        let mut shell = ShellConfig::default();
+        shell.banner = banner.to_owned();
+        SupervisorConfig {
+            shell,
+            scripts,
+            script_root: config_path.parent().map(Path::to_path_buf),
+            gmcp_packages,
+            config_path: Some(config_path.to_path_buf()),
+            endpoint,
+        }
+    }
+
+    fn run_with_inputs<S: Shell>(
+        inputs: impl IntoIterator<Item = String>,
+        loader: impl Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync + 'static,
+    ) -> Vec<String> {
         let recorder = install_recorder(inputs);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -596,6 +602,7 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             Supervisor::builder(SupervisorConfig::default())
+                .with_config_loader(loader)
                 .build()
                 .await
                 .unwrap()
@@ -611,12 +618,25 @@ mod tests {
     fn supervisor_drives_one_recording_shell_through_config_and_disconnect() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("shell.toml");
-        std::fs::write(&config, "[shell]\nbanner = \"B ${endpoint}\"\n").unwrap();
-        let events = run_with_inputs::<RecordingShell>([
-            format!("/config {}", config.display()),
-            "/disconnect".to_owned(),
-            "/quit".to_owned(),
-        ]);
+        let loader_config = config.clone();
+        let loader = move |requested: &Path| {
+            assert_eq!(requested, loader_config.as_path());
+            Ok(test_config(
+                &loader_config,
+                None,
+                "B ${endpoint}",
+                Vec::new(),
+                None,
+            ))
+        };
+        let events = run_with_inputs::<RecordingShell>(
+            [
+                format!("/config {}", config.display()),
+                "/disconnect".to_owned(),
+                "/quit".to_owned(),
+            ],
+            loader,
+        );
 
         assert_eq!(
             events,
@@ -640,17 +660,23 @@ mod tests {
         let script = dir.path().join("script.luau");
         std::fs::write(&script, r#"echo("script output")"#).unwrap();
         let config = dir.path().join("shell.toml");
-        std::fs::write(
-            &config,
-            format!(
-                "endpoint = \"{endpoint}\"\nscripts = [\"script.luau\"]\n[shell]\nbanner = \"B ${{endpoint}}\"\n"
-            ),
-        )
-        .unwrap();
-        let events = run_with_inputs::<RecordingShell>([
-            format!("/config {}", config.display()),
-            "/quit".to_owned(),
-        ]);
+        let loader_config = config.clone();
+        let loader_script = script.clone();
+        let loader_endpoint = endpoint.clone();
+        let loader = move |requested: &Path| {
+            assert_eq!(requested, loader_config.as_path());
+            Ok(test_config(
+                &loader_config,
+                Some(loader_endpoint.clone()),
+                "B ${endpoint}",
+                vec![loader_script.clone()],
+                None,
+            ))
+        };
+        let events = run_with_inputs::<RecordingShell>(
+            [format!("/config {}", config.display()), "/quit".to_owned()],
+            loader,
+        );
 
         assert_eq!(
             &events[..3],
@@ -719,6 +745,7 @@ mod tests {
         let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
+            config_loader: None,
             emitter: None,
             engine,
             connection: ConnectionSlot::disconnected(),
@@ -803,18 +830,25 @@ mod tests {
         let endpoint = runtime.block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let endpoint = listener.local_addr().unwrap().to_string();
-            std::fs::write(
-                &config,
-                format!(
-                    "endpoint = \"{endpoint}\"\nscripts = [\"script.luau\"]\n[shell]\nbanner = \"B ${{endpoint}}\"\n"
-                ),
-            )
-            .unwrap();
+            let loader_config = config.clone();
+            let loader_script = script.clone();
+            let loader_endpoint = endpoint.clone();
+            let loader = move |requested: &Path| {
+                assert_eq!(requested, loader_config.as_path());
+                Ok(test_config(
+                    &loader_config,
+                    Some(loader_endpoint.clone()),
+                    "B ${endpoint}",
+                    vec![loader_script.clone()],
+                    None,
+                ))
+            };
             let accept = tokio::spawn(async move {
                 let _ = listener.accept().await;
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             });
             Supervisor::builder(SupervisorConfig::default())
+                .with_config_loader(loader)
                 .build()
                 .await
                 .unwrap()

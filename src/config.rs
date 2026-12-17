@@ -2,11 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use halbarad_shell::ShellConfig;
+use halbarad_supervisor::SupervisorConfig;
 
 /// Parsed config document. Unknown sections and keys are ignored.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigDocument {
+    pub source_path: Option<PathBuf>,
     pub endpoint: Option<String>,
     pub shell: ShellConfig,
     pub scripts: Vec<PathBuf>,
@@ -14,10 +17,14 @@ pub struct ConfigDocument {
 }
 
 impl ConfigDocument {
-    pub fn from_file(path: impl AsRef<Path>) -> Result<Self, String> {
+    pub fn from_file(path: impl AsRef<Path>) -> anyhow::Result<Self> {
         let path = path.as_ref();
-        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-        let mut document = Self::from_toml(&text)?;
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("load config {}", path.display()))?;
+        let mut document = Self::from_toml(&text)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("load config {}", path.display()))?;
+        document.source_path = Some(path.to_path_buf());
         if let Some(parent) = path.parent() {
             document.scripts = document
                 .scripts
@@ -76,11 +83,28 @@ impl ConfigDocument {
             None => None,
         };
         Ok(Self {
+            source_path: None,
             endpoint,
             shell: ShellConfig::from_value(&value)?,
             scripts,
             gmcp_packages,
         })
+    }
+}
+
+pub fn make_supervisor_config(document: &ConfigDocument) -> SupervisorConfig {
+    let script_root = document
+        .source_path
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    SupervisorConfig {
+        shell: document.shell.clone(),
+        scripts: document.scripts.clone(),
+        script_root,
+        gmcp_packages: document.gmcp_packages.clone(),
+        config_path: document.source_path.clone(),
+        endpoint: document.endpoint.clone(),
     }
 }
 
@@ -163,7 +187,6 @@ mod tests {
     #[test]
     fn mume_profile_parses_with_packages_and_relative_scripts() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
             .canonicalize()
             .unwrap();
         let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
@@ -196,6 +219,39 @@ mod tests {
             document.shell.notifications.when,
             halbarad_shell::NotificationWhen::Background
         );
+    }
+
+    #[test]
+    fn make_supervisor_config_keeps_source_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("shell.toml");
+        std::fs::write(
+            &config_path,
+            "endpoint = \"telnet://host:1\"\nscripts = [\"script.luau\"]\n",
+        )
+        .unwrap();
+
+        let document = ConfigDocument::from_file(&config_path).unwrap();
+        assert_eq!(document.endpoint.as_deref(), Some("telnet://host:1"));
+        let supervisor_config = make_supervisor_config(&document);
+        assert_eq!(
+            supervisor_config.endpoint.as_deref(),
+            Some("telnet://host:1")
+        );
+        assert_eq!(supervisor_config.script_root.as_deref(), Some(dir.path()));
+        assert_eq!(
+            supervisor_config.scripts,
+            vec![dir.path().join("script.luau")]
+        );
+        assert_eq!(supervisor_config.config_path, Some(config_path));
+    }
+
+    #[test]
+    fn missing_file_error_includes_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.toml");
+        let error = ConfigDocument::from_file(&missing).unwrap_err();
+        assert!(format!("{error:#}").contains(&missing.display().to_string()));
     }
 
     #[test]
