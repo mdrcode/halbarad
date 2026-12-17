@@ -284,7 +284,10 @@ impl ShellState {
             HistoryPrevious => self.input.model.recall_previous(),
             HistoryNext => self.input.model.recall_next(),
             HistorySearch => self.input.model.start_history_search(),
-            Tab => self.input.model.tab(&self.config.completions),
+            Tab => {
+                let delimiter = self.compound_delimiter();
+                self.input.model.tab(&self.config.completions, delimiter);
+            }
             DeleteWordLeft => {
                 self.input
                     .model
@@ -316,7 +319,8 @@ impl ShellState {
                 self.input.model.edit(|composer| composer.delete());
             }
             Escape => {
-                if self.input.model.cancel_completion() {
+                let delimiter = self.compound_delimiter();
+                if self.input.model.cancel_completion(delimiter) {
                 } else if self.input.secret {
                     self.input.secret = false;
                     self.input.model.set_sensitive(false);
@@ -339,8 +343,10 @@ impl ShellState {
     }
 
     pub(super) fn refresh_completion_preview(&mut self) {
+        let delimiter = self.compound_delimiter();
         self.input.refresh_preview(
             &self.config.completions,
+            delimiter,
             self.config.completion_preview_chars,
         );
     }
@@ -619,6 +625,19 @@ mod tests {
         );
         assert!(!state.input.model.is_history_navigating());
         assert!(state.view.last_transcript_blank);
+    }
+
+    #[test]
+    fn completion_uses_configured_compound_delimiter() {
+        let mut config = ShellConfig::default();
+        config.compound_delimiter = '|';
+        let mut state = ShellState::new("a:1", config).unwrap();
+        state.input.model.record_history("n|sh|flee");
+        state.input.model.set_text("n|sh|fle");
+
+        state.apply_input_action(InputAction::Tab);
+
+        assert_eq!(state.input.model.text(), "n|sh|flee");
     }
 
     #[test]

@@ -38,9 +38,15 @@ impl InputState {
         self.prompt.reset();
     }
 
-    pub(super) fn refresh_preview(&mut self, completions: &[String], min_chars: usize) {
+    pub(super) fn refresh_preview(
+        &mut self,
+        completions: &[String],
+        delimiter: char,
+        min_chars: usize,
+    ) {
         let enabled = !self.secret && !self.character_mode;
-        self.model.refresh_preview(completions, min_chars, enabled);
+        self.model
+            .refresh_preview(completions, delimiter, min_chars, enabled);
     }
 
     pub(super) fn mode(&self) -> &'static str {
@@ -71,12 +77,12 @@ mod tests {
         input.model.set_text("nort");
 
         input.secret = true;
-        input.refresh_preview(&[], 4);
+        input.refresh_preview(&[], ';', 4);
         assert!(input.model.completion().is_none());
 
         input.secret = false;
         input.character_mode = true;
-        input.refresh_preview(&[], 4);
+        input.refresh_preview(&[], ';', 4);
         assert!(input.model.completion().is_none());
     }
 }

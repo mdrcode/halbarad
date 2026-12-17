@@ -213,7 +213,7 @@ impl InputModel {
         }
     }
 
-    pub fn tab(&mut self, completions: &[String]) {
+    pub fn tab(&mut self, completions: &[String], delimiter: char) {
         self.search = None;
         if self.composer.is_empty() {
             self.completion = None;
@@ -222,7 +222,7 @@ impl InputModel {
             return;
         }
         if self.completion.is_some() {
-            self.complete(completions);
+            self.complete(completions, delimiter);
             return;
         }
         if self.history.is_navigating() {
@@ -230,15 +230,23 @@ impl InputModel {
             return;
         }
         self.preview_suppressed = None;
-        self.complete(completions);
+        self.complete(completions, delimiter);
     }
 
-    pub fn refresh_preview(&mut self, completions: &[String], min_chars: usize, enabled: bool) {
+    pub fn refresh_preview(
+        &mut self,
+        completions: &[String],
+        delimiter: char,
+        min_chars: usize,
+        enabled: bool,
+    ) {
         if !enabled || min_chars == 0 || self.history.is_navigating() || self.search.is_some() {
             self.completion = None;
             return;
         }
-        let Some(token) = Completion::token(self.composer.text(), self.composer.cursor()) else {
+        let Some(token) =
+            Completion::token(self.composer.text(), self.composer.cursor(), delimiter)
+        else {
             self.completion = None;
             self.preview_suppressed = None;
             return;
@@ -249,7 +257,7 @@ impl InputModel {
             return;
         }
         self.preview_suppressed = None;
-        if Completion::token_graphemes(self.composer.text(), self.composer.cursor())
+        if Completion::token_graphemes(self.composer.text(), self.composer.cursor(), delimiter)
             .unwrap_or_default()
             < min_chars
         {
@@ -262,12 +270,13 @@ impl InputModel {
         self.completion = Completion::from_sources(
             self.composer.text(),
             self.composer.cursor(),
+            delimiter,
             completions.iter().map(String::as_str),
             self.history.entries(),
         );
     }
 
-    fn complete(&mut self, completions: &[String]) {
+    fn complete(&mut self, completions: &[String], delimiter: char) {
         if let Some(completion) = self.completion.as_mut() {
             let (range, candidate) = completion.select_next();
             self.composer.replace_range(range, &candidate);
@@ -277,6 +286,7 @@ impl InputModel {
         let Some(mut completion) = Completion::from_sources(
             self.composer.text(),
             self.composer.cursor(),
+            delimiter,
             completions.iter().map(String::as_str),
             self.history.entries(),
         ) else {
@@ -343,14 +353,15 @@ impl InputModel {
         self.search = None;
     }
 
-    pub fn cancel_completion(&mut self) -> bool {
+    pub fn cancel_completion(&mut self, delimiter: char) -> bool {
         let Some(completion) = self.completion.take() else {
             return false;
         };
         let (range, original) = completion.cancel();
         self.composer.replace_range(range, &original);
         self.preview_suppressed =
-            Completion::token(self.composer.text(), self.composer.cursor()).map(str::to_lowercase);
+            Completion::token(self.composer.text(), self.composer.cursor(), delimiter)
+                .map(str::to_lowercase);
         true
     }
 
@@ -369,10 +380,10 @@ mod tests {
         input.record_history("look");
         input.record_history("loot");
 
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "loot");
         assert!(input.completion.is_none());
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "look");
         assert!(input.completion.is_none());
     }
@@ -383,7 +394,7 @@ mod tests {
         input.record_history("look");
         input.set_text("zzz");
 
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "zzz");
         assert!(input.completion.is_none());
     }
@@ -393,11 +404,11 @@ mod tests {
         let mut input = InputModel::new();
         input.record_history("look");
         input.set_text("lo");
-        input.tab(&["look".to_owned()]);
+        input.tab(&["look".to_owned()], ';');
         assert!(input.completion.is_some());
 
         input.clear();
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert!(input.completion.is_none());
         assert_eq!(input.text(), "look");
     }
@@ -408,7 +419,7 @@ mod tests {
         input.record_history("look");
         input.set_text(" ");
 
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), " ");
         assert!(input.completion.is_none());
     }
@@ -419,11 +430,11 @@ mod tests {
         input.record_history("north");
 
         input.set_text("nor");
-        input.refresh_preview(&[], 4, true);
+        input.refresh_preview(&[], ';', 4, true);
         assert!(input.completion.is_none());
 
         input.set_text("nort");
-        input.refresh_preview(&[], 4, true);
+        input.refresh_preview(&[], ';', 4, true);
         assert!(input.completion.is_some());
         assert_eq!(input.text(), "nort");
     }
@@ -433,18 +444,18 @@ mod tests {
         let mut input = InputModel::new();
         input.record_history("north");
         input.set_text("nort");
-        input.refresh_preview(&[], 4, true);
-        assert!(input.cancel_completion());
+        input.refresh_preview(&[], ';', 4, true);
+        assert!(input.cancel_completion(';'));
 
-        input.refresh_preview(&[], 4, true);
+        input.refresh_preview(&[], ';', 4, true);
         assert!(input.completion.is_none());
 
         input.set_text("nortx");
-        input.refresh_preview(&[], 4, true);
+        input.refresh_preview(&[], ';', 4, true);
         assert!(input.completion.is_none());
 
         input.set_text("nort");
-        input.refresh_preview(&[], 4, true);
+        input.refresh_preview(&[], ';', 4, true);
         assert!(input.completion.is_some());
     }
 
@@ -454,7 +465,7 @@ mod tests {
         input.record_history("north");
         input.set_text("nort");
 
-        input.refresh_preview(&[], 4, false);
+        input.refresh_preview(&[], ';', 4, false);
         assert!(input.completion.is_none());
     }
 
@@ -463,10 +474,10 @@ mod tests {
         let mut input = InputModel::new();
         input.record_history("north");
         input.set_text("nort");
-        input.refresh_preview(&[], 4, true);
+        input.refresh_preview(&[], ';', 4, true);
         assert_eq!(input.text(), "nort");
 
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "north");
     }
 
@@ -477,16 +488,16 @@ mod tests {
         input.record_history("help");
         input.set_text("he");
 
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "hel");
         assert!(input.completion.is_some());
 
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "hello");
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "help");
 
-        assert!(input.cancel_completion());
+        assert!(input.cancel_completion(';'));
         assert_eq!(input.text(), "he");
         assert!(input.completion.is_none());
     }
@@ -496,7 +507,7 @@ mod tests {
         let mut input = InputModel::new();
         input.record_history("look");
 
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "look");
         assert!(input.take_recalled_history());
         assert!(!input.take_recalled_history());
@@ -514,7 +525,7 @@ mod tests {
     fn empty_history_replacement_clears_previous_navigation() {
         let mut input = InputModel::new();
         input.record_history("look");
-        input.tab(&[]);
+        input.tab(&[], ';');
         assert_eq!(input.text(), "look");
 
         input.replace_history(Vec::new());
@@ -621,7 +632,7 @@ mod tests {
         assert_eq!(input.history_search_query(), Some("Look n"));
         assert_eq!(displayed(&input), Some("look north"));
         assert_eq!(input.text(), "");
-        input.refresh_preview(&[], 1, true);
+        input.refresh_preview(&[], ';', 1, true);
         assert!(input.completion.is_none());
 
         input.search_backspace();

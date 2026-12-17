@@ -52,6 +52,9 @@ ordered `content1` through `content4` rows and the `input` row. Each content row
 has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
 `base_style` is an ANSI SGR prefix applied to the whole row; individual slots
 carry their own ANSI and must cancel the base style when they need to.
+`[shell]` accepts `compound_delimiter` (one character, default `;`) and
+`completion_preview_chars` (the grapheme threshold for automatic completion
+preview, default `4`; `0` disables it).
 `mume/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
 
 ```text

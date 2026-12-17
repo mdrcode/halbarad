@@ -42,7 +42,7 @@ mod tests {
 
     #[test]
     fn completion_selection_is_underlined() {
-        let completion = Completion::from_sources("lo", 2, ["look", "loot"], []).unwrap();
+        let completion = Completion::from_sources("lo", 2, ';', ["look", "loot"], []).unwrap();
         assert_eq!(completion_line(&completion), "\x1b[4mlook\x1b[24m  loot");
     }
 

@@ -15,8 +15,9 @@ pub struct Completion {
 }
 
 impl Completion {
-    /// Build candidates for the whitespace-delimited token under the cursor.
+    /// Build candidates for the token under the cursor.
     ///
+    /// Tokens are bounded by whitespace and the configured compound delimiter.
     /// Local commands and history words are available from the first typed
     /// character, but candidate words shorter than three graphemes are ignored
     /// so single-letter prefixes do not flood the list with tiny words. Matching
@@ -25,18 +26,19 @@ impl Completion {
     pub fn from_sources<'a>(
         text: &str,
         cursor: usize,
+        delimiter: char,
         commands: impl IntoIterator<Item = &'a str>,
         history: impl IntoIterator<Item = &'a str>,
     ) -> Option<Self> {
-        let (start, end) = token_range(text, cursor)?;
+        let (start, end) = token_range(text, cursor, delimiter)?;
         let token = &text[start..end];
         if token.is_empty() {
             return None;
         }
 
         let mut candidates = Vec::new();
-        collect_candidates(commands, token, 3, &mut candidates);
-        collect_candidates(history, token, 3, &mut candidates);
+        collect_candidates(commands, token, 3, delimiter, &mut candidates);
+        collect_candidates(history, token, 3, delimiter, &mut candidates);
 
         (!candidates.is_empty()).then_some(Self {
             candidates,
@@ -47,13 +49,13 @@ impl Completion {
         })
     }
 
-    pub fn token(text: &str, cursor: usize) -> Option<&str> {
-        let (start, end) = token_range(text, cursor)?;
+    pub fn token(text: &str, cursor: usize, delimiter: char) -> Option<&str> {
+        let (start, end) = token_range(text, cursor, delimiter)?;
         Some(&text[start..end])
     }
 
-    pub fn token_graphemes(text: &str, cursor: usize) -> Option<usize> {
-        Self::token(text, cursor).map(|token| token.graphemes(true).count())
+    pub fn token_graphemes(text: &str, cursor: usize, delimiter: char) -> Option<usize> {
+        Self::token(text, cursor, delimiter).map(|token| token.graphemes(true).count())
     }
 
     pub fn candidates(&self) -> &[String] {
@@ -119,15 +121,23 @@ impl Completion {
     }
 }
 
+fn is_word_boundary(ch: char, delimiter: char) -> bool {
+    ch.is_whitespace() || ch == delimiter
+}
+
 fn collect_candidates<'a>(
     sources: impl IntoIterator<Item = &'a str>,
     token: &str,
     min_word_graphemes: usize,
+    delimiter: char,
     candidates: &mut Vec<String>,
 ) {
     let token_lower = token.to_lowercase();
     for source in sources {
-        for word in source.split_whitespace() {
+        for word in source
+            .split(|ch: char| is_word_boundary(ch, delimiter))
+            .filter(|word| !word.is_empty())
+        {
             let word_lower = word.to_lowercase();
             if word.graphemes(true).count() < min_word_graphemes
                 || word_lower == token_lower
@@ -146,17 +156,17 @@ fn collect_candidates<'a>(
     }
 }
 
-fn token_range(text: &str, cursor: usize) -> Option<(usize, usize)> {
+fn token_range(text: &str, cursor: usize, delimiter: char) -> Option<(usize, usize)> {
     if cursor > text.len() || !text.is_char_boundary(cursor) {
         return None;
     }
 
     let start = text[..cursor]
-        .rfind(char::is_whitespace)
-        .map(|index| index + 1)
+        .rfind(|ch: char| is_word_boundary(ch, delimiter))
+        .map(|index| index + text[index..].chars().next().map_or(0, char::len_utf8))
         .unwrap_or(0);
     let end = text[cursor..]
-        .find(char::is_whitespace)
+        .find(|ch: char| is_word_boundary(ch, delimiter))
         .map(|index| cursor + index)
         .unwrap_or(text.len());
 
@@ -171,17 +181,18 @@ mod tests {
     fn completes_token_prefix_from_sources() {
         let commands = ["/password", "/prompt-echo", "/quit"];
         let history = ["look"];
-        let completion = Completion::from_sources("/p", 2, commands, history).unwrap();
+        let completion = Completion::from_sources("/p", 2, ';', commands, history).unwrap();
         assert_eq!(completion.candidates(), ["/password", "/prompt-echo"]);
         assert_eq!(completion.selected(), 0);
     }
 
     #[test]
     fn deduplicates_and_ignores_exact_tokens() {
-        let completion = Completion::from_sources("lo", 2, [], ["look", "loot", "look"]).unwrap();
+        let completion =
+            Completion::from_sources("lo", 2, ';', [], ["look", "loot", "look"]).unwrap();
         assert_eq!(completion.candidates(), ["look", "loot"]);
-        assert!(Completion::from_sources("look", 4, [], ["look"]).is_none());
-        assert!(Completion::from_sources("look ", 5, [], ["look"]).is_none());
+        assert!(Completion::from_sources("look", 4, ';', [], ["look"]).is_none());
+        assert!(Completion::from_sources("look ", 5, ';', [], ["look"]).is_none());
     }
 
     #[test]
@@ -204,7 +215,7 @@ mod tests {
 
     #[test]
     fn completes_the_word_around_the_cursor() {
-        let completion = Completion::from_sources("say he now", 6, [], ["hello"]).unwrap();
+        let completion = Completion::from_sources("say he now", 6, ';', [], ["hello"]).unwrap();
         let (range, candidate) = {
             let mut completion = completion;
             completion.select_next()
@@ -216,12 +227,12 @@ mod tests {
     #[test]
     fn matches_case_insensitively_and_preserves_spelling() {
         let mut completion =
-            Completion::from_sources("LOO", 3, [], ["Look", "look", "loot"]).unwrap();
+            Completion::from_sources("LOO", 3, ';', [], ["Look", "look", "loot"]).unwrap();
         assert_eq!(completion.candidates(), ["Look", "loot"]);
         assert_eq!(completion.select_next(), (0..3, "Look".to_owned()));
-        assert!(Completion::from_sources("Look", 4, [], ["look"]).is_none());
+        assert!(Completion::from_sources("Look", 4, ';', [], ["look"]).is_none());
         assert_eq!(
-            Completion::from_sources("l", 1, [], ["Look", "Loot"])
+            Completion::from_sources("l", 1, ';', [], ["Look", "Loot"])
                 .unwrap()
                 .common_prefix(),
             "Loo"
@@ -230,16 +241,16 @@ mod tests {
 
     #[test]
     fn single_character_prefix_completes_long_words() {
-        assert!(Completion::from_sources("/", 1, ["/quit"], []).is_some());
-        assert!(Completion::from_sources("l", 1, [], ["look"]).is_some());
-        assert!(Completion::from_sources("h", 1, [], ["hi"]).is_none());
+        assert!(Completion::from_sources("/", 1, ';', ["/quit"], []).is_some());
+        assert!(Completion::from_sources("l", 1, ';', [], ["look"]).is_some());
+        assert!(Completion::from_sources("h", 1, ';', [], ["hi"]).is_none());
     }
 
     #[test]
     fn rejects_cursor_outside_text_and_whitespace() {
-        assert!(Completion::from_sources("abc", 4, [], ["abcd"]).is_none());
-        assert!(Completion::from_sources("abc ", 4, [], ["abcd"]).is_none());
-        assert!(Completion::from_sources("a", 1, [], ["abcd"]).is_some());
-        assert!(Completion::from_sources("ab", 2, [], ["abcd"]).is_some());
+        assert!(Completion::from_sources("abc", 4, ';', [], ["abcd"]).is_none());
+        assert!(Completion::from_sources("abc ", 4, ';', [], ["abcd"]).is_none());
+        assert!(Completion::from_sources("a", 1, ';', [], ["abcd"]).is_some());
+        assert!(Completion::from_sources("ab", 2, ';', [], ["abcd"]).is_some());
     }
 }
