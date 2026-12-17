@@ -25,11 +25,15 @@ impl InputSyntax {
             .collect()
     }
 
-    /// Split text into non-empty word tokens on whitespace and the delimiter.
+    /// Split text into non-empty lexical words on whitespace and the delimiter.
+    ///
+    /// Terminal sentence punctuation and matching edge wrappers are trimmed so
+    /// completion vocabulary does not retain sentence furniture. Leading
+    /// sigils and internal punctuation are preserved.
     pub fn words<'a>(&self, line: &'a str) -> impl Iterator<Item = &'a str> {
         let delimiter = self.compound_delimiter;
         line.split(move |ch: char| ch.is_whitespace() || ch == delimiter)
-            .filter(|word| !word.is_empty())
+            .filter_map(lexical_word)
     }
 
     /// Byte range of the word token containing the cursor.
@@ -53,6 +57,64 @@ impl InputSyntax {
     fn is_word_boundary(self, ch: char) -> bool {
         ch.is_whitespace() || ch == self.compound_delimiter
     }
+}
+
+fn lexical_word(token: &str) -> Option<&str> {
+    let mut word = token;
+    loop {
+        let before = word;
+        word = word.trim_end_matches(is_terminal_punctuation);
+        word = trim_matching_wrapper(word);
+        if word.len() == before.len() {
+            break;
+        }
+    }
+    (!word.is_empty()).then_some(word)
+}
+
+fn trim_matching_wrapper(word: &str) -> &str {
+    let Some(first) = word.chars().next() else {
+        return word;
+    };
+    let Some(last) = word.chars().next_back() else {
+        return word;
+    };
+    if !is_wrapper_pair(first, last) {
+        return word;
+    }
+    let start = first.len_utf8();
+    let end = word.len() - last.len_utf8();
+    if start > end {
+        return word;
+    }
+    &word[start..end]
+}
+
+fn is_terminal_punctuation(ch: char) -> bool {
+    matches!(
+        ch,
+        '.' | ',' | '!' | '?' | ';' | ':' | '…' | '。' | '！' | '？' | '，' | '；' | '：'
+    )
+}
+
+fn is_wrapper_pair(first: char, last: char) -> bool {
+    matches!(
+        (first, last),
+        ('(', ')')
+            | ('[', ']')
+            | ('{', '}')
+            | ('"', '"')
+            | ('\'', '\'')
+            | ('“', '”')
+            | ('‘', '’')
+            | ('«', '»')
+            | ('‹', '›')
+            | ('「', '」')
+            | ('『', '』')
+            | ('（', '）')
+            | ('【', '】')
+            | ('〔', '〕')
+    )
 }
 
 #[cfg(test)]
@@ -80,6 +142,21 @@ mod tests {
         assert_eq!(
             InputSyntax::new('|').words("n|sh|flee").collect::<Vec<_>>(),
             ["n", "sh", "flee"]
+        );
+    }
+
+    #[test]
+    fn words_trim_terminal_punctuation_and_matching_wrappers() {
+        let syntax = InputSyntax::new(';');
+        assert_eq!(
+            syntax
+                .words("you. you! (you) \"quoted.\" #alias don't a/b ...")
+                .collect::<Vec<_>>(),
+            ["you", "you", "you", "quoted", "#alias", "don't", "a/b"]
+        );
+        assert_eq!(
+            InputSyntax::new(';').words("«salut!»").collect::<Vec<_>>(),
+            ["salut"]
         );
     }
 

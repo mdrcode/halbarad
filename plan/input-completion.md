@@ -155,7 +155,12 @@ must not silently survive.
   config remains unchanged. Callers that need preserved vocabulary re-seed it
   explicitly.
 - `learn_input(line, syntax)` records a full submitted line for line completion
-  and tokenizes it into words via the shared syntax for word completion.
+  and tokenizes it into lexical words via the shared syntax for word completion.
+  Word extraction trims terminal sentence punctuation (`. , ! ? ; : …` and
+  common full-width equivalents) plus matching quote/bracket wrappers, and drops
+  tokens that become empty. Leading sigils and internal punctuation stay
+  (`/quit`, `#alias`, `don't`, `foo-bar`, `a/b`, `2.gold`). Full lines remain
+  verbatim.
 - `learn_history(lines, syntax)` learns each non-empty line through the same
   path as `learn_input`, in iteration order, so later entries have fresher
   recency.
@@ -163,7 +168,9 @@ must not silently survive.
   seeds slash-command names through this path; future callers can add
   MUD-specific vocabulary without pretending it is a submitted input line. V1
   keeps explicit vocabulary app-internal and non-persistent; script access and
-  persistence are deferred to future Luau completion work.
+  persistence are deferred to future Luau completion work. Explicit spelling is
+  preserved verbatim; edge-punctuation trimming applies only to history-derived
+  words.
 - Empty/whitespace-only inputs are ignored. Duplicate lines/words collapse and
   refresh recency/order; candidate spelling is preserved.
 - Only non-secret user submissions are learned. Secret input, script-generated
@@ -198,6 +205,9 @@ offered.
 - The whole token range is replaced; candidates must be longer than the typed
   token and are limited by `limit_per_set`.
 - Empty/whitespace-only tokens produce no word candidates.
+- Learned words are normalized only during extraction from input lines; the
+  query token is compared as typed. Typing terminal punctuation therefore ends
+  word completion rather than matching the trimmed form.
 
 ### Line completion
 

@@ -523,6 +523,60 @@ mod tests {
     }
 
     #[test]
+    fn history_words_trim_terminal_punctuation_and_collapse_variants() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["you.", "you!", "your"], &syntax);
+
+        let set = complete(&completer, "you", 3, &syntax, 8);
+        assert_eq!(texts(&set.words), ["your"]);
+
+        let set = complete(&completer, "you.", 4, &syntax, 8);
+        assert!(set.words.is_empty());
+
+        let set = complete(&completer, "yo", 2, &syntax, 8);
+        assert_eq!(texts(&set.words), ["your", "you"]);
+    }
+
+    #[test]
+    fn learned_words_preserve_sigils_internal_punctuation_and_explicit_spelling() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["don't foo-bar a/b 2.gold #alias /quit"], &syntax);
+
+        assert_eq!(
+            texts(&complete(&completer, "don", 3, &syntax, 8).words),
+            ["don't"]
+        );
+        assert_eq!(
+            texts(&complete(&completer, "foo-", 4, &syntax, 8).words),
+            ["foo-bar"]
+        );
+        assert_eq!(
+            texts(&complete(&completer, "a/", 2, &syntax, 8).words),
+            ["a/b"]
+        );
+        assert_eq!(
+            texts(&complete(&completer, "2.", 2, &syntax, 8).words),
+            ["2.gold"]
+        );
+        assert_eq!(
+            texts(&complete(&completer, "#a", 2, &syntax, 8).words),
+            ["#alias"]
+        );
+        assert_eq!(
+            texts(&complete(&completer, "/q", 2, &syntax, 8).words),
+            ["/quit"]
+        );
+
+        completer.learn_word("you!");
+        assert_eq!(
+            texts(&complete(&completer, "you", 3, &syntax, 8).words),
+            ["you!"]
+        );
+    }
+
+    #[test]
     fn line_completion_only_applies_at_end_of_line() {
         let mut completer = Completer::default();
         let syntax = syntax();
