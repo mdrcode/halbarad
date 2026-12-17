@@ -3,7 +3,7 @@
 **Status:** all review items resolved; AR-1, AR-4, AR-5, and AR-6 implemented, AR-2/AR-3 closed as documentation/boundary decisions
 **Baseline:** `c8a1bdf`  
 **Last updated:** 2026-12-08  
-**Related:** `plan/seams.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
+**Related:** `plan/architecture.md`, `plan/backlog.md`, `plan/archive/architecture-iter1.md`,
 `plan/archive/gmcp-dock.md`
 
 ## Verdict

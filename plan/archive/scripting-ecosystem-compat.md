@@ -10,7 +10,7 @@
 **Last updated:** 2026-12-14
 **Priority:** P0 language performance and power; P1 mechanical/AI-assisted
 portability
-**Related:** `plan/archive/scripting-tech-stack.md`, `plan/seams.md`,
+**Related:** `plan/archive/scripting-tech-stack.md`, `plan/architecture.md`,
 `plan/backlog.md` B-058/B-059/B-060/B-064, `crates/halbarad-engine`,
 `crates/halbarad-shell`, `crates/halbarad-renderer`
 

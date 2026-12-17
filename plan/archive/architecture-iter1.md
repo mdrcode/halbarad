@@ -10,7 +10,7 @@ is the clean rebuild.
 
 This is the retained decision space for iteration 1. It records the archived v1
 execution model, provisional decisions, and deferred questions for future
-iterations. Current implementation boundaries live in `plan/seams.md`;
+iterations. Current implementation boundaries live in `plan/architecture.md`;
 current priority and status live in `plan/backlog.md`.
 
 > Behaviour described below refers to the v1 implementation archived on
@@ -311,7 +311,7 @@ with a live dock, implemented directly on crossterm in
 screen is reserved for temporary fullscreen overlays.
 
 Full research, terminology, architecture, options, invariants, and spike plan:
-`plan/seams.md`.
+`plan/architecture.md`.
 
 Remaining decision: resize policy and the exact diff/history protocol after the
 renderer spike.
@@ -329,7 +329,7 @@ These actions belonged to the v1 implementation. New work is tracked in
 4. Add redraw coalescing only if measured streaming frames cause pressure.
 5. Spike the main-screen crossterm renderer: native scrollback, dynamic dock,
    help pane, streaming live tail, and resize behavior. See
-   `plan/seams.md`. No alternate screen for normal play.
+   `plan/architecture.md`. No alternate screen for normal play.
 6. Keep AI/model work and world identity out of v0.1.0; see the deferred AQs and
    `plan/ai-model-thinking.md`.
 
@@ -350,5 +350,5 @@ These actions belonged to the v1 implementation. New work is tracked in
   Active register is now AQ-1, AQ-3, AQ-4, AQ-6, AQ-9, and AQ-11.
 - **2026-12-06** — AQ-11 revised after pi/oh-my-pi research: main screen with
   native scrollback and a live dock, custom crossterm renderer, ratatui not
-  primary. Detailed research moved to `plan/seams.md`; renderer crate
+  primary. Detailed research moved to `plan/architecture.md`; renderer crate
   scaffolded at `crates/halbarad-renderer`.

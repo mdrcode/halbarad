@@ -2,7 +2,7 @@
 
 **Status:** archived; implemented
 **Last updated:** 2026-12-16
-**Related:** `plan/session-lifecycle.md`, `plan/seams.md`, `plan/shell-tick.md`,
+**Related:** `plan/session-lifecycle.md`, `plan/architecture.md`, `plan/shell-tick.md`,
 `plan/backlog.md`
 
 ## Goal

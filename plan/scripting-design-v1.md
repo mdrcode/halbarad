@@ -6,7 +6,7 @@
 **Related:** `plan/archive/scripting-ecosystem-compat.md`,
 `plan/archive/scripting-tech-stack.md`, `plan/archive/scripting-semantics-research.md`,
 `plan/session-lifecycle.md`, `plan/shell-tick.md`,
-`plan/seams.md`, `plan/backlog.md` B-058–B-082
+`plan/architecture.md`, `plan/backlog.md` B-058–B-082
 
 ## Decision
 

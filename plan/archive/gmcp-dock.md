@@ -3,7 +3,7 @@
 **Status:** archived; historical typed-dock plan. Typed GMCP state was removed
 in MUME-GMCP-01 and formatting was removed in B-069.
 **Last updated:** 2026-12-12
-**Related:** `plan/backlog.md` B-029/B-069/B-073/B-074, `plan/seams.md`,
+**Related:** `plan/backlog.md` B-029/B-069/B-073/B-074, `plan/architecture.md`,
 `plan/archive/shell-variables.md`
 **Direction:** MUD-specific live dock data now comes from Lua-published shell
 variables. The engine only frames raw GMCP and owns Core lifecycle, keepalive,

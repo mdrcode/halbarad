@@ -1,7 +1,7 @@
 # Performance Testing
 
 **Status:** active
-**Related:** `../plan/backlog.md`, `../plan/seams.md`, `headless-harness.md`
+**Related:** `../plan/backlog.md`, `../plan/architecture.md`, `headless-harness.md`
 
 ## Purpose
 

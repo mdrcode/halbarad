@@ -1,4 +1,4 @@
-# Seams
+# Architecture
 
 **Status:** design accepted; main-screen shell boundaries implemented
 **Last updated:** 2026-12-17

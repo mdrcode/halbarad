@@ -2,8 +2,9 @@
 
 **Status:** active source of truth for planned implementation work
 **Last updated:** 2026-12-17
-**Related:** `plan/archive/the-spine.md`, `plan/seams.md`,
-`plan/archive/architecture-iter1.md`, `plan/archive/architecture-iter2.md`,
+**Related:** `plan/archive/the-spine.md`, `plan/architecture.md`,
+`plan/input-completion.md`, `plan/archive/architecture-iter1.md`,
+`plan/archive/architecture-iter2.md`,
 `plan/archive/gmcp-dock.md`, `plan/diagnostics.md`,
 `plan/session-lifecycle.md`, `plan/scripting-design-v1.md`,
 `plan/archive/scripting-output-mutation.md`, `plan/archive/shell-variables.md`,
