@@ -97,9 +97,12 @@ pub struct ShellConfig {
     pub compound_delimiter: char,
     /// App-supplied command names offered as local completion candidates.
     pub completions: Vec<String>,
+    /// Show inline ghost text automatically once the token reaches this many
+    /// graphemes. Zero disables automatic ghost text.
+    pub completion_ghost_chars: usize,
     /// Show the completion carousel automatically once the token reaches this
-    /// many graphemes. Zero disables automatic preview.
-    pub completion_preview_chars: usize,
+    /// many graphemes. Zero disables the automatic carousel.
+    pub completion_carousel_chars: usize,
     pub banner: String,
     /// App-supplied help pane lines.
     pub help: Vec<String>,
@@ -116,7 +119,8 @@ impl Default for ShellConfig {
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
             completions: Vec::new(),
-            completion_preview_chars: 4,
+            completion_ghost_chars: 4,
+            completion_carousel_chars: 4,
             banner: "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.\n".to_owned(),
             help: Vec::new(),
             keymap: Keymap::default(),
@@ -143,13 +147,18 @@ impl ShellConfig {
                 _ => return Err("shell.compound_delimiter must be one character".to_owned()),
             };
         }
-        if let Some(value) = shell.get("completion_preview_chars") {
-            let count = value
-                .as_integer()
-                .ok_or_else(|| "shell.completion_preview_chars must be an integer".to_owned())?;
-            config.completion_preview_chars = usize::try_from(count)
-                .map_err(|_| "shell.completion_preview_chars must be non-negative".to_owned())?;
-        }
+        let legacy_preview_chars = shell
+            .get("completion_preview_chars")
+            .map(|value| preview_count(value, "shell.completion_preview_chars"))
+            .transpose()?;
+        config.completion_ghost_chars = match shell.get("completion_ghost_chars") {
+            Some(value) => preview_count(value, "shell.completion_ghost_chars")?,
+            None => legacy_preview_chars.unwrap_or(config.completion_ghost_chars),
+        };
+        config.completion_carousel_chars = match shell.get("completion_carousel_chars") {
+            Some(value) => preview_count(value, "shell.completion_carousel_chars")?,
+            None => legacy_preview_chars.unwrap_or(config.completion_carousel_chars),
+        };
         if let Some(value) = shell.get("banner") {
             config.banner = string_field(value, "shell.banner")?.to_owned();
         }
@@ -297,6 +306,13 @@ fn input_row(value: &toml::Value, mut row: InputRow) -> Result<InputRow, String>
         row.busy_leader = string_array(value, "shell.dock.input.busy_leader")?;
     }
     Ok(row)
+}
+
+fn preview_count(value: &toml::Value, name: &str) -> Result<usize, String> {
+    let count = value
+        .as_integer()
+        .ok_or_else(|| format!("{name} must be an integer"))?;
+    usize::try_from(count).map_err(|_| format!("{name} must be non-negative"))
 }
 
 fn string_field<'a>(value: &'a toml::Value, name: &str) -> Result<&'a str, String> {
@@ -563,12 +579,27 @@ mod tests {
 
     #[test]
     fn parses_shell_completion_preview_chars_and_compound_delimiter() {
-        let value: toml::Value =
+        let legacy: toml::Value =
             toml::from_str("[shell]\ncompound_delimiter = \"|\"\ncompletion_preview_chars = 2\n")
                 .unwrap();
-        let config = ShellConfig::from_value(&value).unwrap();
+        let config = ShellConfig::from_value(&legacy).unwrap();
         assert_eq!(config.compound_delimiter, '|');
-        assert_eq!(config.completion_preview_chars, 2);
+        assert_eq!(config.completion_ghost_chars, 2);
+        assert_eq!(config.completion_carousel_chars, 2);
+
+        let partial: toml::Value =
+            toml::from_str("[shell]\ncompletion_preview_chars = 2\ncompletion_ghost_chars = 1\n")
+                .unwrap();
+        let config = ShellConfig::from_value(&partial).unwrap();
+        assert_eq!(config.completion_ghost_chars, 1);
+        assert_eq!(config.completion_carousel_chars, 2);
+
+        let explicit: toml::Value =
+            toml::from_str("[shell]\ncompletion_ghost_chars = 1\ncompletion_carousel_chars = 5\n")
+                .unwrap();
+        let config = ShellConfig::from_value(&explicit).unwrap();
+        assert_eq!(config.completion_ghost_chars, 1);
+        assert_eq!(config.completion_carousel_chars, 5);
     }
 
     #[test]
@@ -583,7 +614,8 @@ mod tests {
         assert!(config.dock.rows[2].right.contains("${app_status}"));
         assert!(config.input.leader.contains('\u{276f}'));
         assert!(config.banner.contains("${endpoint}"));
-        assert_eq!(config.completion_preview_chars, 4);
+        assert_eq!(config.completion_ghost_chars, 4);
+        assert_eq!(config.completion_carousel_chars, 4);
         assert!(config.completions.is_empty());
         assert!(config.help.is_empty());
     }

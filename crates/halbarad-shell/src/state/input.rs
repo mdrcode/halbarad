@@ -41,12 +41,13 @@ impl InputState {
     pub(super) fn refresh_preview(
         &mut self,
         syntax: &InputSyntax,
-        min_chars: usize,
+        ghost_chars: usize,
+        carousel_chars: usize,
         limit_per_set: usize,
     ) {
         let enabled = !self.secret && !self.character_mode;
         self.model
-            .refresh_preview(syntax, min_chars, limit_per_set, enabled);
+            .refresh_preview(syntax, ghost_chars, carousel_chars, limit_per_set, enabled);
     }
 
     pub(super) fn mode(&self) -> &'static str {
@@ -78,12 +79,12 @@ mod tests {
         input.model.set_text("nort");
 
         input.secret = true;
-        input.refresh_preview(&syntax, 4, 8);
+        input.refresh_preview(&syntax, 4, 4, 8);
         assert!(input.model.completion().is_none());
 
         input.secret = false;
         input.character_mode = true;
-        input.refresh_preview(&syntax, 4, 8);
+        input.refresh_preview(&syntax, 4, 4, 8);
         assert!(input.model.completion().is_none());
     }
 }

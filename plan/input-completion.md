@@ -270,6 +270,16 @@ model beneath it:
   still returned and ranked, but the shell ignores it before
   preview/Tab/common-prefix/cycling. Its initial request passes the existing
   8-candidate cap as `limit_per_set`.
+- When a preview is active at the end of the composer (no selection, search, or
+  sensitive mode), the selected word candidate renders inline as a dimmed ghost
+  suffix after the typed token. Ghost text is derived at render time, wraps like
+  composer text, never moves the cursor, and is never stored in composer state;
+  the carousel remains responsible for showing alternatives and Tab/Escape
+  semantics stay unchanged.
+- Automatic ghost and carousel display use independent token-length thresholds
+  (`completion_ghost_chars` and `completion_carousel_chars`; zero disables that
+  automatic surface). Explicit Tab/cycling always exposes the carousel. The
+  legacy `completion_preview_chars` sets both when the newer keys are absent.
 - empty composer Tab recalls previous history;
 - active completion Tab cycles candidates; preview-visible first Tab accepts the
   selected candidate;

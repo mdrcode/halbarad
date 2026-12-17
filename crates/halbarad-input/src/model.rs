@@ -70,7 +70,10 @@ impl InputModel {
     /// Render the active search match, or the composer when not searching.
     pub fn render(&self, leader: &str, width: usize) -> ComposerView {
         let Some(search) = &self.search else {
-            return self.composer.render(leader, width);
+            let ghost = self.ghost_suffix();
+            return self
+                .composer
+                .render_with_ghost(leader, width, ghost.as_deref());
         };
         let Some(text) = search.displayed_entry(&self.history) else {
             return Composer::render_text(leader, width, "", 0, None);
@@ -78,6 +81,18 @@ impl InputModel {
         let highlight = search.highlight();
         let cursor = highlight.as_ref().map_or(0, |range| range.start);
         Composer::render_text(leader, width, text, cursor, highlight)
+    }
+
+    fn ghost_suffix(&self) -> Option<String> {
+        if self.composer.is_sensitive()
+            || self.has_selection()
+            || self.composer.cursor() != self.composer.text().len()
+        {
+            return None;
+        }
+        self.completion
+            .as_ref()?
+            .preview_suffix(self.composer.text())
     }
 
     pub fn set_text(&mut self, text: &str) {
@@ -263,11 +278,16 @@ impl InputModel {
     pub fn refresh_preview(
         &mut self,
         syntax: &InputSyntax,
-        min_chars: usize,
+        ghost_chars: usize,
+        carousel_chars: usize,
         limit_per_set: usize,
         enabled: bool,
     ) {
-        if !enabled || min_chars == 0 || self.history.is_navigating() || self.search.is_some() {
+        if !enabled
+            || (ghost_chars == 0 && carousel_chars == 0)
+            || self.history.is_navigating()
+            || self.search.is_some()
+        {
             self.completion = None;
             return;
         }
@@ -283,7 +303,10 @@ impl InputModel {
             return;
         }
         self.preview_suppressed = None;
-        if token.graphemes(true).count() < min_chars {
+        let graphemes = token.graphemes(true).count();
+        let show_ghost = ghost_chars > 0 && graphemes >= ghost_chars;
+        let show_carousel = carousel_chars > 0 && graphemes >= carousel_chars;
+        if !show_ghost && !show_carousel {
             self.completion = None;
             return;
         }
@@ -291,10 +314,14 @@ impl InputModel {
             return;
         }
         self.completion = self.active_completion(syntax, limit_per_set);
+        if let Some(completion) = self.completion.as_mut() {
+            completion.set_auto_preview(show_ghost, show_carousel);
+        }
     }
 
     fn complete(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
         if let Some(completion) = self.completion.as_mut() {
+            completion.show_all_preview();
             let (range, candidate) = completion.select_next();
             self.composer.replace_range(range, &candidate);
             return;
@@ -482,11 +509,11 @@ mod tests {
         input.record_history("north", &syntax);
 
         input.set_text("nor");
-        input.refresh_preview(&syntax, 4, 8, true);
+        input.refresh_preview(&syntax, 4, 4, 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nort");
-        input.refresh_preview(&syntax, 4, 8, true);
+        input.refresh_preview(&syntax, 4, 4, 8, true);
         assert!(input.completion.is_some());
         assert_eq!(input.text(), "nort");
     }
@@ -497,18 +524,18 @@ mod tests {
         let syntax = syntax();
         input.record_history("north", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&syntax, 4, 8, true);
+        input.refresh_preview(&syntax, 4, 4, 8, true);
         assert!(input.cancel_completion(&syntax));
 
-        input.refresh_preview(&syntax, 4, 8, true);
+        input.refresh_preview(&syntax, 4, 4, 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nortx");
-        input.refresh_preview(&syntax, 4, 8, true);
+        input.refresh_preview(&syntax, 4, 4, 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nort");
-        input.refresh_preview(&syntax, 4, 8, true);
+        input.refresh_preview(&syntax, 4, 4, 8, true);
         assert!(input.completion.is_some());
     }
 
@@ -519,7 +546,7 @@ mod tests {
         input.record_history("north", &syntax);
         input.set_text("nort");
 
-        input.refresh_preview(&syntax, 4, 8, false);
+        input.refresh_preview(&syntax, 4, 4, 8, false);
         assert!(input.completion.is_none());
     }
 
@@ -529,11 +556,97 @@ mod tests {
         let syntax = syntax();
         input.record_history("north", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&syntax, 4, 8, true);
+        input.refresh_preview(&syntax, 4, 4, 8, true);
         assert_eq!(input.text(), "nort");
 
         input.tab(&syntax, 8);
         assert_eq!(input.text(), "north");
+    }
+
+    #[test]
+    fn ghost_preview_renders_at_end_and_hides_when_unavailable() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("your", &syntax);
+        input.set_text("you");
+        input.refresh_preview(&syntax, 3, 3, 8, true);
+
+        let view = input.render("> ", 20);
+        assert_eq!(view.lines, ["> you\x1b[2mr\x1b[0m"]);
+        assert_eq!(view.cursor.col, 5);
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "your");
+        let view = input.render("> ", 20);
+        assert_eq!(view.lines, ["> your"]);
+
+        input.reset_transient();
+        input.set_text("you");
+        input.edit(|composer| composer.select_all());
+        input.refresh_preview(&syntax, 3, 3, 8, true);
+        let view = input.render("> ", 20);
+        assert!(!view.lines.iter().any(|line| line.contains("\x1b[2m")));
+
+        input.reset_transient();
+        input.set_text("you");
+        input.refresh_preview(&syntax, 3, 3, 8, true);
+        input.start_history_search();
+        let view = input.render("> ", 20);
+        assert!(!view.lines.iter().any(|line| line.contains("\x1b[2m")));
+    }
+
+    #[test]
+    fn ghost_preview_wraps_rows_without_moving_cursor() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("yourlongword", &syntax);
+        input.set_text("you");
+        input.refresh_preview(&syntax, 3, 3, 8, true);
+
+        let view = input.render("> ", 6);
+        assert_eq!(
+            view.lines,
+            [
+                "> you\x1b[2mr\x1b[0m",
+                "\x1b[2mlongwo\x1b[0m",
+                "\x1b[2mrd\x1b[0m"
+            ]
+        );
+        assert_eq!(view.cursor.row, 0);
+        assert_eq!(view.cursor.col, 5);
+    }
+
+    #[test]
+    fn ghost_and_carousel_thresholds_are_independent() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("northern", &syntax);
+        input.set_text("nort");
+        input.refresh_preview(&syntax, 3, 5, 8, true);
+        assert!(input.completion().is_some());
+        assert!(!input.completion().unwrap().carousel_visible());
+        let view = input.render("> ", 20);
+        assert_eq!(view.lines, ["> nort\x1b[2mhern\x1b[0m"]);
+        assert_eq!(view.cursor.col, 6);
+
+        input.reset_transient();
+        input.set_text("no");
+        input.refresh_preview(&syntax, 0, 2, 8, true);
+        assert!(input.completion().unwrap().carousel_visible());
+        let view = input.render("> ", 20);
+        assert_eq!(view.lines, ["> no"]);
+
+        input.reset_transient();
+        input.set_text("nort");
+        input.refresh_preview(&syntax, 0, 0, 8, true);
+        assert!(input.completion().is_none());
+
+        input.reset_transient();
+        input.set_text("nort");
+        input.refresh_preview(&syntax, 3, 5, 8, true);
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "northern");
+        assert!(input.completion().unwrap().carousel_visible());
     }
 
     #[test]
@@ -720,7 +833,7 @@ mod tests {
         assert_eq!(input.history_search_query(), Some("Look n"));
         assert_eq!(displayed(&input), Some("look north"));
         assert_eq!(input.text(), "");
-        input.refresh_preview(&syntax, 1, 8, true);
+        input.refresh_preview(&syntax, 1, 1, 8, true);
         assert!(input.completion.is_none());
 
         input.search_backspace();

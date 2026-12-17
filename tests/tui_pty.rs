@@ -96,6 +96,23 @@ fn interactive_smoke_uses_the_rendered_screen() -> termlens::Result<()> {
 }
 
 #[test]
+fn completion_ghost_preview_renders_inline() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("yourlong")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: yourlong"))?;
+
+    terminal.send_str("your")?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("yourlong"))?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn no_endpoint_startup_persists_disconnected_history_without_mixing_endpoint_history()
 -> termlens::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

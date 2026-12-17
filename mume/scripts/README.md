@@ -52,9 +52,12 @@ ordered `content1` through `content4` rows and the `input` row. Each content row
 has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
 `base_style` is an ANSI SGR prefix applied to the whole row; individual slots
 carry their own ANSI and must cancel the base style when they need to.
-`[shell]` accepts `compound_delimiter` (one character, default `;`) and
-`completion_preview_chars` (the grapheme threshold for automatic completion
-preview, default `4`; `0` disables it).
+`[shell]` accepts `compound_delimiter` (one character, default `;`),
+`completion_ghost_chars` (the grapheme threshold for automatic inline ghost
+preview, default `4`; `0` disables it), and `completion_carousel_chars`
+(the grapheme threshold for automatic carousel display, default `4`; `0`
+disables automatic display while explicit Tab still shows it). The legacy
+`completion_preview_chars` key sets both when the newer keys are absent.
 `mume/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
 
 ```text

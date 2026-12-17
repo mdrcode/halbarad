@@ -9,6 +9,10 @@ packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Chann
 # Unknown sections/keys are ignored. Shell templates are expanded from Lua globals
 # at the next 25ms tick. A missing variable expands to an empty string. The
 # scripts list loads targeting, GMCP, combat, herb labels, and kill XP.
+[shell]
+completion_ghost_chars = 2
+completion_carousel_chars = 5
+
 [shell.dock]
 order = ["content1", "input", "content2", "content3", "content4"]
 blank_before = false

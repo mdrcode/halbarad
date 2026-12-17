@@ -219,6 +219,26 @@ fn is_strict_prefix(
     }
 }
 
+fn strip_prefix_case_insensitive<'a>(candidate: &'a str, query: &str) -> Option<&'a str> {
+    let query = query.to_lowercase();
+    let mut folded = String::new();
+    for (index, ch) in candidate.char_indices() {
+        if folded.len() == query.len() {
+            return (folded == query).then_some(&candidate[index..]);
+        }
+        if folded.len() > query.len() {
+            return None;
+        }
+        for lower in ch.to_lowercase() {
+            folded.push(lower);
+            if folded.len() > query.len() || !query.starts_with(&folded) {
+                return None;
+            }
+        }
+    }
+    (folded == query).then(|| &candidate[candidate.len()..])
+}
+
 fn common_prefix(candidates: &[CompletionCandidate], case_sensitive: bool) -> String {
     let Some(first) = candidates.first() else {
         return String::new();
@@ -270,6 +290,8 @@ pub struct Completion {
     original: String,
     started: bool,
     case_sensitive: bool,
+    show_ghost_preview: bool,
+    show_carousel_preview: bool,
 }
 
 impl Completion {
@@ -290,6 +312,8 @@ impl Completion {
             original,
             started: false,
             case_sensitive,
+            show_ghost_preview: true,
+            show_carousel_preview: true,
         })
     }
 
@@ -307,6 +331,35 @@ impl Completion {
 
     pub fn common_prefix(&self) -> String {
         common_prefix(&self.candidates, self.case_sensitive)
+    }
+
+    pub fn carousel_visible(&self) -> bool {
+        self.show_carousel_preview
+    }
+
+    pub(crate) fn set_auto_preview(&mut self, show_ghost: bool, show_carousel: bool) {
+        self.show_ghost_preview = show_ghost;
+        self.show_carousel_preview = show_carousel;
+    }
+
+    pub(crate) fn show_all_preview(&mut self) {
+        self.show_ghost_preview = true;
+        self.show_carousel_preview = true;
+    }
+
+    /// Candidate remainder beyond the currently typed replacement range.
+    pub fn preview_suffix(&self, source_text: &str) -> Option<String> {
+        if !self.show_ghost_preview {
+            return None;
+        }
+        let current = source_text.get(self.range.clone())?;
+        let candidate = &self.candidates.get(self.selected)?.text;
+        let suffix = if self.case_sensitive {
+            candidate.strip_prefix(current)?
+        } else {
+            strip_prefix_case_insensitive(candidate, current)?
+        };
+        (!suffix.is_empty()).then(|| suffix.to_owned())
     }
 
     pub fn accept_prefix(&mut self, prefix: &str) -> (Range<usize>, String) {
@@ -635,5 +688,37 @@ mod tests {
         let mut completion =
             Completion::new(set.words, "lo", completer.case_sensitive_for("lo")).unwrap();
         assert_eq!(completion.select_next(), (0..2, "Look".to_owned()));
+    }
+
+    #[test]
+    fn preview_suffix_returns_candidate_remainder_under_case_mode() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("Look");
+
+        let set = complete(&completer, "lo", 2, &syntax, 8);
+        let mut completion =
+            Completion::new(set.words, "lo", completer.case_sensitive_for("lo")).unwrap();
+        assert_eq!(completion.preview_suffix("lo"), Some("ok".to_owned()));
+        let _ = completion.select_next();
+        assert_eq!(completion.preview_suffix("Look"), None);
+
+        let set = complete(&completer, "Lo", 2, &syntax, 8);
+        let completion =
+            Completion::new(set.words, "Lo", completer.case_sensitive_for("Lo")).unwrap();
+        assert_eq!(completion.preview_suffix("Lo"), Some("ok".to_owned()));
+    }
+
+    #[test]
+    fn preview_suffix_hides_boundary_inside_case_expansion() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("İxy");
+
+        let set = complete(&completer, "i", 1, &syntax, 8);
+        assert_eq!(texts(&set.words), ["İxy"]);
+        let completion =
+            Completion::new(set.words, "i", completer.case_sensitive_for("i")).unwrap();
+        assert_eq!(completion.preview_suffix("i"), None);
     }
 }

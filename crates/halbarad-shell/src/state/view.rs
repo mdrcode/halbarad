@@ -215,6 +215,7 @@ impl ViewState {
         let completion = input
             .model
             .completion()
+            .filter(|completion| completion.carousel_visible())
             .map(completion_line)
             .filter(|line| !line.is_empty());
         let completion_extra = completion.as_deref().map(|value| [("completion", value)]);

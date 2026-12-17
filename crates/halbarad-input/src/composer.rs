@@ -5,7 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroize;
 
 use crate::LiveCursor;
-use crate::text::{display_width, wrap_to_width};
+use crate::text::{display_width, truncate_to_width, wrap_to_width};
 
 const UNDO_LIMIT: usize = 100;
 const REVERSE_ON: &str = "\x1b[7m";
@@ -498,6 +498,19 @@ impl Composer {
         )
     }
 
+    pub(crate) fn render_with_ghost(
+        &self,
+        leader: &str,
+        width: usize,
+        ghost: Option<&str>,
+    ) -> ComposerView {
+        let mut view = self.render(leader, width);
+        if let Some(ghost) = ghost {
+            append_ghost(&mut view.lines, width, ghost);
+        }
+        view
+    }
+
     /// Render a masked version without exposing the underlying text.
     pub fn render_masked(&self, leader: &str, width: usize, mask: char) -> ComposerView {
         let visible = self
@@ -655,6 +668,32 @@ impl Composer {
 
 fn grapheme_is_whitespace(grapheme: &str) -> bool {
     grapheme.chars().all(char::is_whitespace)
+}
+
+const GHOST_STYLE: &str = "\x1b[2m";
+const GHOST_STYLE_RESET: &str = "\x1b[0m";
+
+fn append_ghost(lines: &mut Vec<String>, width: usize, ghost: &str) {
+    if width == 0 || ghost.is_empty() || ghost.chars().any(char::is_control) {
+        return;
+    }
+    let mut remaining = ghost;
+    let last = lines.last_mut().expect("render_text always produces a row");
+    let room = width.saturating_sub(display_width(last));
+    if room > 0 {
+        let chunk = truncate_to_width(remaining, room);
+        if !chunk.is_empty() {
+            last.push_str(GHOST_STYLE);
+            last.push_str(chunk);
+            last.push_str(GHOST_STYLE_RESET);
+            remaining = &remaining[chunk.len()..];
+        }
+    }
+    for row in wrap_to_width(remaining, width) {
+        if !row.is_empty() {
+            lines.push(format!("{GHOST_STYLE}{row}{GHOST_STYLE_RESET}"));
+        }
+    }
 }
 
 impl Drop for Composer {
