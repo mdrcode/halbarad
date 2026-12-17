@@ -80,6 +80,10 @@ impl InputHistory {
         self.entries.iter().map(String::as_str)
     }
 
+    pub(crate) fn entry(&self, index: usize) -> Option<&str> {
+        self.entries.get(index).map(String::as_str)
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

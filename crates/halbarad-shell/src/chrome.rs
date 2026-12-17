@@ -20,6 +20,14 @@ pub(super) fn completion_line(completion: &Completion) -> String {
     line
 }
 
+pub(super) fn reverse_search_leader(query: &str, failed: bool) -> String {
+    if failed {
+        format!("(failed reverse-i-search) '{query}': ")
+    } else {
+        format!("(reverse-i-search) '{query}': ")
+    }
+}
+
 pub(super) fn blank_leader(configured: bool, transcript_ends_blank: bool) -> bool {
     configured && !transcript_ends_blank
 }
@@ -36,6 +44,18 @@ mod tests {
     fn completion_selection_is_underlined() {
         let completion = Completion::from_sources("lo", 2, ["look", "loot"], []).unwrap();
         assert_eq!(completion_line(&completion), "\x1b[4mlook\x1b[24m  loot");
+    }
+
+    #[test]
+    fn reverse_search_leader_marks_failure() {
+        assert_eq!(
+            reverse_search_leader("look", false),
+            "(reverse-i-search) 'look': "
+        );
+        assert_eq!(
+            reverse_search_leader("zzz", true),
+            "(failed reverse-i-search) 'zzz': "
+        );
     }
 
     #[test]

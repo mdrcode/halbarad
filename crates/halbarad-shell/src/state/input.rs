@@ -48,6 +48,8 @@ impl InputState {
             "character"
         } else if self.secret {
             "secret"
+        } else if self.model.is_history_searching() {
+            "search"
         } else {
             "line"
         }

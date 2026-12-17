@@ -11,6 +11,9 @@
 
 ### Added
 
+- Ctrl-R opens readline-style incremental reverse history search over submitted
+  input. The match is highlighted, Ctrl-R steps to older matches, Enter accepts
+  the match into the composer, and Escape restores the draft.
 - Input history now persists per endpoint/character in the user-state
   database, recalls on startup and context switches, and records attributable
   fragment/expansion metadata without storing secret input. Persistence failures

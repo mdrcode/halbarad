@@ -25,6 +25,7 @@ pub(super) enum InputAction {
     MoveDownSelecting,
     HistoryPrevious,
     HistoryNext,
+    HistorySearch,
     Tab,
     DeleteWordLeft,
     DeleteWordRight,
@@ -65,6 +66,7 @@ impl InputAction {
             "move_down_selecting" => Self::MoveDownSelecting,
             "history_previous" => Self::HistoryPrevious,
             "history_next" => Self::HistoryNext,
+            "history_search" => Self::HistorySearch,
             "tab" => Self::Tab,
             "delete_word_left" => Self::DeleteWordLeft,
             "delete_word_right" => Self::DeleteWordRight,
@@ -256,6 +258,7 @@ fn default_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(KeyCode::Char('d'), alt, DeleteWordRight, Any),
         KeyBinding::new(KeyCode::Char('p'), control, HistoryPrevious, NotSecret),
         KeyBinding::new(KeyCode::Char('n'), control, HistoryNext, NotSecret),
+        KeyBinding::new(KeyCode::Char('r'), control, HistorySearch, NotSecret),
         KeyBinding::new(KeyCode::Tab, none, Tab, NotSecret),
         KeyBinding::new(KeyCode::Char('\n'), none, InsertNewline, Any),
         KeyBinding::new(KeyCode::Enter, shift, InsertNewline, Any),
@@ -389,6 +392,10 @@ mod tests {
             Some(InputAction::HistoryNext)
         );
         assert_eq!(
+            action(KeyCode::Char('r'), KeyModifiers::CONTROL),
+            Some(InputAction::HistorySearch)
+        );
+        assert_eq!(
             action(KeyCode::Tab, KeyModifiers::NONE),
             Some(InputAction::Tab)
         );
@@ -406,6 +413,10 @@ mod tests {
         );
         assert_eq!(
             Keymap::default().input_action(KeyCode::Char('p'), KeyModifiers::CONTROL, secret),
+            None
+        );
+        assert_eq!(
+            Keymap::default().input_action(KeyCode::Char('r'), KeyModifiers::CONTROL, secret),
             None
         );
         assert_eq!(

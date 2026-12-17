@@ -2,7 +2,8 @@
 
 use std::mem;
 
-use crate::{Completion, Composer, InputHistory};
+use crate::search::HistorySearch;
+use crate::{Completion, Composer, ComposerView, InputHistory};
 
 /// Editable input session shared by the shell and its future input surfaces.
 #[derive(Debug, Default)]
@@ -13,6 +14,7 @@ pub struct InputModel {
     history_recalled: bool,
     history_draft_recalled: bool,
     preview_suppressed: Option<String>,
+    search: Option<HistorySearch>,
 }
 
 impl InputModel {
@@ -48,11 +50,38 @@ impl InputModel {
         self.history.is_navigating()
     }
 
+    pub fn is_history_searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    pub fn history_search_query(&self) -> Option<&str> {
+        self.search.as_ref().map(HistorySearch::query)
+    }
+
+    pub fn history_search_failed(&self) -> bool {
+        self.search.as_ref().is_some_and(HistorySearch::is_failed)
+    }
+
+    /// Render the active search match, or the composer when not searching.
+    pub fn render(&self, leader: &str, width: usize) -> ComposerView {
+        let Some(search) = &self.search else {
+            return self.composer.render(leader, width);
+        };
+        let Some(text) = search.displayed_entry(&self.history) else {
+            return Composer::render_text(leader, width, "", 0, None);
+        };
+        let highlight = search.highlight();
+        let cursor = highlight.as_ref().map_or(0, |range| range.start);
+        Composer::render_text(leader, width, text, cursor, highlight)
+    }
+
     pub fn set_text(&mut self, text: &str) {
+        self.search = None;
         self.composer.set_text(text);
     }
 
     pub fn clear(&mut self) {
+        self.search = None;
         self.composer.clear();
     }
 
@@ -65,18 +94,24 @@ impl InputModel {
     }
 
     pub fn take(&mut self) -> String {
+        self.search = None;
         self.composer.take()
     }
 
     /// Run a composer edit, ending completion and history navigation first.
     pub fn edit<R>(&mut self, edit: impl FnOnce(&mut Composer) -> R) -> R {
         self.completion = None;
+        self.search = None;
         self.history.reset_navigation();
         edit(&mut self.composer)
     }
 
     /// Insert pasted text without letting stale completion or history state survive.
     pub fn paste(&mut self, text: &str) {
+        if let Some(search) = self.search.as_mut() {
+            search.push_str(text, &self.history);
+            return;
+        }
         self.completion = None;
         self.history.reset_navigation();
         self.composer.insert_paste(text);
@@ -85,12 +120,14 @@ impl InputModel {
     /// Prepare the current composer line for submission without losing recall provenance.
     pub fn prepare_submit(&mut self) {
         self.completion = None;
+        self.search = None;
         self.history.reset_navigation();
         self.clear_preview_suppression();
     }
 
     pub fn reset_transient(&mut self) {
         self.completion = None;
+        self.search = None;
         self.history.reset_navigation();
         self.preview_suppressed = None;
         self.history_recalled = false;
@@ -131,6 +168,7 @@ impl InputModel {
 
     pub fn recall_previous(&mut self) {
         self.completion = None;
+        self.search = None;
         let was_navigating = self.history.is_navigating();
         let draft_recalled = self.history_recalled;
         if let Some(text) = self.history.previous_entry(self.composer.text()) {
@@ -144,6 +182,7 @@ impl InputModel {
 
     pub fn recall_next(&mut self) {
         self.completion = None;
+        self.search = None;
         if let Some(text) = self.history.next_entry() {
             self.history_recalled = if self.history.is_navigating() {
                 true
@@ -156,6 +195,7 @@ impl InputModel {
 
     pub fn move_up(&mut self) {
         self.completion = None;
+        self.search = None;
         if self.composer.move_up() {
             self.history.reset_navigation();
         } else {
@@ -165,6 +205,7 @@ impl InputModel {
 
     pub fn move_down(&mut self) {
         self.completion = None;
+        self.search = None;
         if self.composer.move_down() {
             self.history.reset_navigation();
         } else {
@@ -173,6 +214,7 @@ impl InputModel {
     }
 
     pub fn tab(&mut self, completions: &[String]) {
+        self.search = None;
         if self.composer.is_empty() {
             self.completion = None;
             self.preview_suppressed = None;
@@ -192,7 +234,7 @@ impl InputModel {
     }
 
     pub fn refresh_preview(&mut self, completions: &[String], min_chars: usize, enabled: bool) {
-        if !enabled || min_chars == 0 || self.history.is_navigating() {
+        if !enabled || min_chars == 0 || self.history.is_navigating() || self.search.is_some() {
             self.completion = None;
             return;
         }
@@ -252,6 +294,53 @@ impl InputModel {
             self.composer.replace_range(range, &text);
         }
         self.completion = Some(completion);
+    }
+
+    pub fn start_history_search(&mut self) {
+        if self.composer.is_sensitive() {
+            return;
+        }
+        self.completion = None;
+        self.preview_suppressed = None;
+        self.history.reset_navigation();
+        self.search = Some(HistorySearch::begin(&self.history));
+    }
+
+    /// Move to the next older match while reverse search is active.
+    pub fn search_next(&mut self) {
+        if let Some(search) = self.search.as_mut() {
+            search.older(&self.history);
+        }
+    }
+
+    pub fn search_push(&mut self, ch: char) {
+        if let Some(search) = self.search.as_mut() {
+            search.push(ch, &self.history);
+        }
+    }
+
+    pub fn search_backspace(&mut self) {
+        if let Some(search) = self.search.as_mut() {
+            search.backspace(&self.history);
+        }
+    }
+
+    /// Put the displayed match into the composer and end search.
+    pub fn accept_history_search(&mut self) {
+        let Some(search) = self.search.take() else {
+            return;
+        };
+        if let Some(entry) = search.displayed_entry(&self.history).map(str::to_owned) {
+            self.completion = None;
+            self.history.reset_navigation();
+            self.composer.set_text(&entry);
+            self.history_recalled = true;
+        }
+    }
+
+    /// Leave search with the composer draft untouched.
+    pub fn cancel_history_search(&mut self) {
+        self.search = None;
     }
 
     pub fn cancel_completion(&mut self) -> bool {
@@ -459,5 +548,100 @@ mod tests {
             input.history_entries().collect::<Vec<_>>(),
             ["north", "south", "north"]
         );
+    }
+
+    fn displayed(input: &InputModel) -> Option<&str> {
+        input
+            .search
+            .as_ref()
+            .and_then(|search| search.displayed_entry(&input.history))
+    }
+
+    #[test]
+    fn reverse_search_narrows_cycles_and_accepts() {
+        let mut input = InputModel::new();
+        input.record_history("look north");
+        input.record_history("score");
+        input.record_history("look south");
+        input.set_text("draft");
+
+        input.start_history_search();
+        assert!(input.is_history_searching());
+        assert_eq!(input.history_search_query(), Some(""));
+        assert!(!input.history_search_failed());
+        assert_eq!(displayed(&input), Some("look south"));
+        assert_eq!(input.text(), "draft");
+
+        for ch in "LOO".chars() {
+            input.search_push(ch);
+        }
+        assert_eq!(input.history_search_query(), Some("LOO"));
+        assert_eq!(displayed(&input), Some("look south"));
+        assert_eq!(input.search.as_ref().unwrap().highlight(), Some(0..3));
+        let rendered = input.render("", 80);
+        assert!(rendered.lines[0].contains("\x1b[7mloo\x1b[27mk south"));
+
+        input.search_next();
+        assert_eq!(displayed(&input), Some("look north"));
+        input.search_next();
+        assert_eq!(displayed(&input), Some("look north"));
+
+        input.accept_history_search();
+        assert!(!input.is_history_searching());
+        assert_eq!(input.text(), "look north");
+        assert!(input.take_recalled_history());
+    }
+
+    #[test]
+    fn reverse_search_cancel_and_failed_query_preserve_draft_and_last_match() {
+        let mut input = InputModel::new();
+        input.record_history("alpha");
+        input.set_text("draft");
+
+        input.start_history_search();
+        input.search_push('z');
+        assert!(input.history_search_failed());
+        assert_eq!(displayed(&input), Some("alpha"));
+        assert_eq!(input.search.as_ref().unwrap().highlight(), None);
+
+        input.cancel_history_search();
+        assert!(!input.is_history_searching());
+        assert_eq!(input.text(), "draft");
+        assert!(!input.take_recalled_history());
+    }
+
+    #[test]
+    fn reverse_search_backspace_and_paste_edit_query_only() {
+        let mut input = InputModel::new();
+        input.record_history("look north");
+        input.record_history("look south");
+
+        input.start_history_search();
+        input.paste("L\nook n\t");
+        assert_eq!(input.history_search_query(), Some("Look n"));
+        assert_eq!(displayed(&input), Some("look north"));
+        assert_eq!(input.text(), "");
+        input.refresh_preview(&[], 1, true);
+        assert!(input.completion.is_none());
+
+        input.search_backspace();
+        assert_eq!(input.history_search_query(), Some("Look "));
+        assert_eq!(displayed(&input), Some("look south"));
+
+        input.edit(|composer| composer.insert_char('x'));
+        assert!(!input.is_history_searching());
+        assert_eq!(input.text(), "x");
+    }
+
+    #[test]
+    fn reverse_search_with_empty_history_stays_failed() {
+        let mut input = InputModel::new();
+        input.set_text("draft");
+        input.start_history_search();
+        assert!(input.history_search_failed());
+        assert_eq!(displayed(&input), None);
+        input.accept_history_search();
+        assert!(!input.is_history_searching());
+        assert_eq!(input.text(), "draft");
     }
 }

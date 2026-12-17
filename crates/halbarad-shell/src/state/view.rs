@@ -9,7 +9,7 @@ use halbarad_renderer::{
     render_dock,
 };
 
-use crate::chrome::{blank_leader, completion_line};
+use crate::chrome::{blank_leader, completion_line, reverse_search_leader};
 use crate::config::{ShellConfig, expand_template};
 use crate::stream::StreamBuffer;
 
@@ -203,8 +203,14 @@ impl ViewState {
             }
         } else if input.secret {
             input.model.composer().render_masked(&leader, width, '*')
+        } else if input.model.is_history_searching() {
+            let leader = reverse_search_leader(
+                input.model.history_search_query().unwrap_or(""),
+                input.model.history_search_failed(),
+            );
+            input.model.render(&leader, width)
         } else {
-            input.model.composer().render(&leader, width)
+            input.model.render(&leader, width)
         };
         let completion = input
             .model

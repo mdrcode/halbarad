@@ -179,6 +179,47 @@ impl ShellState {
     pub(super) fn apply_input_action(&mut self, action: InputAction) -> InputOutcome {
         use InputAction::*;
 
+        if self.input.model.is_history_searching() {
+            match action {
+                Quit => return InputOutcome::Quit,
+                Submit | InsertNewline => {
+                    self.input.model.accept_history_search();
+                    return InputOutcome::Continue;
+                }
+                Escape => {
+                    self.input.model.cancel_history_search();
+                    return InputOutcome::Continue;
+                }
+                HistorySearch => {
+                    self.input.model.search_next();
+                    return InputOutcome::Continue;
+                }
+                InsertChar(ch) => {
+                    self.input.model.search_push(ch);
+                    return InputOutcome::Continue;
+                }
+                Backspace => {
+                    self.input.model.search_backspace();
+                    return InputOutcome::Continue;
+                }
+                ToggleHelp => {
+                    self.view.help.toggle();
+                    return InputOutcome::Continue;
+                }
+                HelpPageUp => {
+                    self.view.help.scroll_up(5);
+                    return InputOutcome::Continue;
+                }
+                HelpPageDown => {
+                    self.view.help.scroll_down(5);
+                    return InputOutcome::Continue;
+                }
+                _ => {
+                    self.input.model.accept_history_search();
+                }
+            }
+        }
+
         if !matches!(action, Tab | Escape) {
             self.input.model.clear_completion();
         }
@@ -242,6 +283,7 @@ impl ShellState {
             }
             HistoryPrevious => self.input.model.recall_previous(),
             HistoryNext => self.input.model.recall_next(),
+            HistorySearch => self.input.model.start_history_search(),
             Tab => self.input.model.tab(&self.config.completions),
             DeleteWordLeft => {
                 self.input
@@ -577,5 +619,38 @@ mod tests {
         );
         assert!(!state.input.model.is_history_navigating());
         assert!(state.view.last_transcript_blank);
+    }
+
+    #[test]
+    fn reverse_search_enter_accepts_without_submitting_and_escape_cancels() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        state.input.model.record_history("look north");
+        state.input.model.record_history("look south");
+        state.input.model.set_text("draft");
+
+        assert_eq!(
+            state.apply_input_action(InputAction::HistorySearch),
+            InputOutcome::Continue
+        );
+        assert!(state.input.model.is_history_searching());
+        state.apply_input_action(InputAction::InsertChar('n'));
+        assert_eq!(state.input.model.history_search_query(), Some("n"));
+        assert_eq!(state.input.mode(), "search");
+        assert_eq!(
+            state.apply_input_action(InputAction::Escape),
+            InputOutcome::Continue
+        );
+        assert!(!state.input.model.is_history_searching());
+        assert_eq!(state.input.model.text(), "draft");
+        assert_eq!(state.input.mode(), "line");
+
+        state.apply_input_action(InputAction::HistorySearch);
+        state.apply_input_action(InputAction::InsertChar('n'));
+        assert_eq!(
+            state.apply_input_action(InputAction::Submit),
+            InputOutcome::Continue
+        );
+        assert!(!state.input.model.is_history_searching());
+        assert_eq!(state.input.model.text(), "look north");
     }
 }

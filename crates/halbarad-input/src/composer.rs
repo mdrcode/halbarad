@@ -489,7 +489,13 @@ impl Composer {
     /// Render the input leader and composer text, returning wrapped lines and
     /// the cursor relative to those lines.
     pub fn render(&self, leader: &str, width: usize) -> ComposerView {
-        self.render_text(leader, width, &self.text, self.cursor)
+        Self::render_text(
+            leader,
+            width,
+            &self.text,
+            self.cursor,
+            self.selection_range(),
+        )
     }
 
     /// Render a masked version without exposing the underlying text.
@@ -511,11 +517,16 @@ impl Composer {
             .nth(cursor_graphemes)
             .map(|(index, _)| index)
             .unwrap_or(visible.len());
-        self.render_text(leader, width, &visible, cursor)
+        Self::render_text(leader, width, &visible, cursor, self.selection_range())
     }
 
-    fn render_text(&self, leader: &str, width: usize, text: &str, cursor: usize) -> ComposerView {
-        let selection = self.selection_range();
+    pub(crate) fn render_text(
+        leader: &str,
+        width: usize,
+        text: &str,
+        cursor: usize,
+        highlight: Option<Range<usize>>,
+    ) -> ComposerView {
         let mut lines = Vec::new();
         let mut cursor_row = 0;
         let mut cursor_col = 0;
@@ -524,7 +535,7 @@ impl Composer {
         for (index, line) in text.split('\n').enumerate() {
             let line_end = line_start + line.len();
             let prefix = if index == 0 { leader } else { "" };
-            let display = self.decorate_line(line, line_start, selection.as_ref());
+            let display = Self::decorate_line(line, line_start, highlight.as_ref());
             let full = format!("{prefix}{display}");
             let base_row = lines.len();
             let rows = wrap_to_width(&full, width);
@@ -559,18 +570,13 @@ impl Composer {
         }
     }
 
-    fn decorate_line(
-        &self,
-        line: &str,
-        line_start: usize,
-        selection: Option<&Range<usize>>,
-    ) -> String {
-        let Some(selection) = selection else {
+    fn decorate_line(line: &str, line_start: usize, highlight: Option<&Range<usize>>) -> String {
+        let Some(highlight) = highlight else {
             return line.to_owned();
         };
         let line_end = line_start + line.len();
-        let start = selection.start.max(line_start);
-        let end = selection.end.min(line_end);
+        let start = highlight.start.max(line_start);
+        let end = highlight.end.min(line_end);
         if start >= end {
             return line.to_owned();
         }

@@ -5,6 +5,7 @@ mod composer;
 mod history;
 mod line;
 mod model;
+mod search;
 mod text;
 
 pub use completion::Completion;

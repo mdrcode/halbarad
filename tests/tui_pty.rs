@@ -571,6 +571,59 @@ fn tab_completes_after_history_navigation_with_input() -> termlens::Result<()> {
 }
 
 #[test]
+fn reverse_history_search_renders_matches_and_accepts_or_cancels() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("alpha north")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: alpha north"))?;
+    terminal.send_str("alpha south")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: alpha south"))?;
+
+    terminal.send_str("draft")?;
+    terminal.send(Key::Ctrl('r'))?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("(reverse-i-search)")
+            && screen.row_text(20).contains("alpha south")
+    })?;
+
+    terminal.send_str("alpha")?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("'alpha'"))?;
+    terminal.send(Key::Ctrl('r'))?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("alpha north"))?;
+
+    terminal.send(Key::Esc)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).trim() == "❯ draft" && !screen.row_text(20).contains("reverse")
+    })?;
+
+    terminal.send(Key::Ctrl('r'))?;
+    terminal.send_str("north")?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("alpha north"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).trim() == "❯ alpha north" && !screen.row_text(20).contains("reverse")
+    })?;
+    assert_eq!(
+        terminal
+            .screen()
+            .full_text()
+            .matches("echo: alpha north")
+            .count(),
+        1
+    );
+
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.full_text().matches("echo: alpha north").count() >= 2)?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn editing_a_recalled_history_entry_disables_tab_history_mode() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

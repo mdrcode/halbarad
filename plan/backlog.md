@@ -64,7 +64,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-035 | Compound input and history recall | done | P2 | B-030 | Semicolon-delimited commands preserve joined history; Tab plus Ctrl-P/N provide backward recall. |
 | B-036 | Input completion | done | P1 | B-023 | Case-insensitive token completion over local commands and history words, with common-prefix extension, Tab cycling, four-grapheme auto-preview, and history-safe invalidation. See [input completion plan](input-completion.md). |
 | B-038 | Configurable keymaps | done | P2 | B-031 | Data-driven `[shell.keys]` bindings for edit, history, submit, and navigation actions; defaults remain in Rust. |
-| B-039 | Reverse history search | queued | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. |
+| B-039 | Reverse history search | done | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. Search state stays inside `halbarad-input`; the composer renders the matched entry with the query span highlighted. Ctrl-R cycles older matches, Enter accepts into the composer without submitting, Escape restores the draft, and secret/character modes exclude search. |
 | B-040 | GMCP disable lifecycle | done | P2 | B-028 | `WONT GMCP` emits `GmcpDisabled`; engine stops keepalive, clears GMCP-owned state and channel enablements, and emits empty snapshots so the dock blanks naturally. Re-enable re-handshakes and re-enables channels. |
 | B-041 | GMCP `Comm.Channel` | done | P2 | B-028 | Advertises/decodes `Comm.Channel` and enables all advertised channels. `Comm.Channel.Text` is parsed but deliberately not rendered; a live duplicate-output check precedes any chat surface. See [GMCP dock plan](archive/gmcp-dock.md#commchannel). |
 | B-042 | Architecture review follow-ups | done | P2 | — | AR-1, AR-4, AR-5, and AR-6 implemented; AR-2/AR-3 closed as documentation and boundary decisions. GMCP state is snapshotted, local commands and GMCP packages have shared registries, dock order is validated, Telnet options no longer cross into the shell, and the engine is documented as a Telnet session engine. |
@@ -135,7 +135,6 @@ the completed v1 scripting milestone/shared matcher rather than backlog IDs.
 
 1. B-077 Linux D-Bus notification fallback.
 2. B-048 app storage inventory and platform paths.
-3. B-039 reverse history search.
-4. B-006 extension layers when needed.
-5. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+3. B-006 extension layers when needed.
+4. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.
