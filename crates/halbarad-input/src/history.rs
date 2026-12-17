@@ -11,20 +11,28 @@ impl InputHistory {
         Self::default()
     }
 
+    /// Record a submitted line, collapsing consecutive duplicates.
     pub fn record(&mut self, entry: &str) {
         if entry.is_empty() {
             return;
         }
-        self.entries.push(entry.to_owned());
         self.reset_navigation();
+        if self.entries.last().is_some_and(|last| last == entry) {
+            return;
+        }
+        self.entries.push(entry.to_owned());
     }
 
-    /// Replace all persisted entries, resetting navigation but not the composer.
+    /// Replace all persisted entries, collapsing consecutive duplicates and resetting navigation.
     pub fn replace_entries(&mut self, entries: impl IntoIterator<Item = String>) {
-        self.entries = entries
-            .into_iter()
-            .filter(|entry| !entry.is_empty())
-            .collect();
+        let mut deduped = Vec::new();
+        for entry in entries {
+            if entry.is_empty() || deduped.last().is_some_and(|last| last == &entry) {
+                continue;
+            }
+            deduped.push(entry);
+        }
+        self.entries = deduped;
         self.reset_navigation();
     }
 
@@ -134,5 +142,41 @@ mod tests {
         assert_eq!(history.next_entry(), None);
         assert_eq!(history.previous_entry("").as_deref(), Some("second"));
         assert_eq!(history.next_entry().as_deref(), Some(""));
+    }
+
+    #[test]
+    fn recording_collapses_only_consecutive_duplicates() {
+        let mut history = InputHistory::new();
+        history.record("north");
+        history.record("north");
+        history.record("south");
+        history.record("north");
+        history.record("north");
+        history.record("north");
+
+        assert_eq!(
+            history.entries().collect::<Vec<_>>(),
+            ["north", "south", "north"]
+        );
+    }
+
+    #[test]
+    fn duplicate_submission_resets_navigation() {
+        let mut history = InputHistory::new();
+        history.record("north");
+        history.record("south");
+        assert_eq!(history.previous_entry("draft").as_deref(), Some("south"));
+
+        history.record("south");
+        assert!(!history.is_navigating());
+        assert_eq!(history.entries().collect::<Vec<_>>(), ["north", "south"]);
+    }
+
+    #[test]
+    fn replacing_entries_collapses_consecutive_duplicates() {
+        let mut history = InputHistory::new();
+        history.replace_entries(["a", "a", "", "a", "b", "a", "a", "b"].map(str::to_owned));
+
+        assert_eq!(history.entries().collect::<Vec<_>>(), ["a", "b", "a", "b"]);
     }
 }

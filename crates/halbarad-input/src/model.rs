@@ -446,4 +446,18 @@ mod tests {
         assert!(input.take_recalled_history());
         assert!(!input.is_history_navigating());
     }
+
+    #[test]
+    fn history_collapses_consecutive_duplicates_from_load_and_local_input() {
+        let mut input = InputModel::new();
+        input.replace_history(["north", "north", "south"].map(str::to_owned));
+        input.record_history("south");
+        input.record_history("south");
+        input.record_history("north");
+
+        assert_eq!(
+            input.history_entries().collect::<Vec<_>>(),
+            ["north", "south", "north"]
+        );
+    }
 }

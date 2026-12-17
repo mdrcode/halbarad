@@ -267,7 +267,7 @@ automation sends, not direct expansions of the raw input.
 
 - **No active history pruning, vacuuming, or rotation.** The store retains every
   submitted row; retention and database maintenance are deferred to B-086.
-- **Recall load limit:** fetch up to the most recent 5,000 raw rows for the
+- **Recall load limit:** fetch up to the most recent 10,000 raw rows for the
   current context on a context switch. This is a read limit only; it does not
   delete stored history.
 - **Maximum 128 expansion rows per submission.** This caps stored one-iteration
@@ -276,8 +276,10 @@ automation sends, not direct expansions of the raw input.
   silently truncate training targets.
 - **Maximum 64 KiB per raw or expanded line.** Oversized submissions still
   execute normally but are not persisted; service logs a warning.
-- Keep duplicates, including consecutive duplicates, matching the in-memory
-  `InputHistory`.
+- Keep duplicates, including consecutive duplicates, in persisted rows. The
+  in-memory `InputHistory` collapses consecutive duplicates when loading
+  persisted history and when recording new submissions, so recall traverses
+  unique consecutive entries only.
 - Store and operations use transactions so parent, fragments, and expansions
   are atomic.
 
@@ -421,8 +423,9 @@ Integration points:
 - On every context switch, clear in-memory `InputHistory` and start an async
   query for newest-first raw history for the current exact context. When it
   completes for the still-current context, reverse to oldest-to-newest, append
-  local submissions made since the switch, replace the in-memory entries, and
-  reset navigation. The composer draft is not modified.
+  local submissions made since the switch, replace the in-memory entries with
+  consecutive duplicates collapsed, and reset navigation. The composer draft is
+  not modified.
 - Fetched raw history feeds existing Up/Down recall and completion behavior
   automatically; no separate persistent completion index in v1.
 
