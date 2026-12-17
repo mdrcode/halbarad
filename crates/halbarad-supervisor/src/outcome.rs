@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 pub(super) enum ShellOutcome {
     Quit,
-    ReloadConfig(Option<PathBuf>),
+    ShowConfig,
+    LoadConfig(PathBuf),
     Connect(String),
     Disconnect,
 }

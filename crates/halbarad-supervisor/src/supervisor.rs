@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use halbarad_command::Command;
 use halbarad_connection::ProtocolEmitter;
 use halbarad_engine::{Engine, TelnetEngine};
 use halbarad_script::ScriptedEngine;
@@ -13,7 +12,7 @@ use super::boxed_error;
 use super::connection::{ConnectionSlot, normalize_endpoint};
 use super::event_loop;
 use super::help;
-use super::notice::{apply_notice, usage_text};
+use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
 use super::scripts::load_config_scripts;
 
@@ -35,8 +34,9 @@ pub struct Supervisor {
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     engine: ScriptedEngine<TelnetEngine>,
     connection: ConnectionSlot,
-    // Endpoint associated with the current/prepared engine; retained while
-    // disconnected so reconnecting preserves script state.
+    // Endpoint associated with the current/prepared engine. Cleared on
+    // disconnect so a later /connect starts a fresh engine; retained for a
+    // prepared config endpoint so a retry can reuse its loaded scripts.
     engine_endpoint: Option<String>,
     session_endpoint: String,
     context: ContextTracker,
@@ -141,6 +141,9 @@ impl Supervisor {
     }
 
     async fn connect_endpoint(&mut self, new_endpoint: &str) -> Result<Option<Notice>, Notice> {
+        if self.connection.is_connected() {
+            return Err(already_connected_notice(&self.session_endpoint));
+        }
         if self.engine_endpoint.as_deref() == Some(new_endpoint) {
             return match self
                 .connection
@@ -185,24 +188,32 @@ impl Supervisor {
         }
     }
 
-    async fn handle_reload_config<S: Shell>(
+    fn handle_show_config(&mut self) {
+        match &self.config.config_path {
+            Some(path) => self
+                .pending_notices
+                .push(Notice::info(format!("Config: {}", path.display()))),
+            None => self
+                .pending_notices
+                .push(Notice::warning("no config loaded")),
+        }
+    }
+
+    async fn handle_load_config<S: Shell>(
         &mut self,
         ui: &mut S,
-        requested: Option<PathBuf>,
+        path: PathBuf,
     ) -> anyhow::Result<()> {
-        let path = requested.or_else(|| self.config.config_path.clone());
-        let Some(path) = path else {
-            self.pending_notices.push(Notice::warning(format!(
-                "no config loaded; {}",
-                usage_text(Command::Config)
-            )));
+        if self.connection.is_connected() {
+            self.pending_notices
+                .push(already_connected_notice(&self.session_endpoint));
             return Ok(());
-        };
+        }
         let loaded = match self.config_loader.as_ref() {
             Some(loader) => loader(&path),
             None => Err(anyhow::anyhow!("config loader is not configured")),
         };
-        let new_config = match loaded {
+        let mut new_config = match loaded {
             Ok(config) => config,
             Err(error) => {
                 self.pending_notices
@@ -210,80 +221,39 @@ impl Supervisor {
                 return Ok(());
             }
         };
-
+        help::apply(&mut new_config.shell);
         let configured_endpoint = new_config.endpoint.as_deref().map(normalize_endpoint);
-        self.config = new_config;
-        help::apply(&mut self.config.shell);
-        self.engine.set_script_root(self.config.script_root.clone());
+        let mut new_engine = match ScriptedEngine::new(TelnetEngine::new()) {
+            Ok(engine) => engine,
+            Err(error) => {
+                self.pending_notices
+                    .push(Notice::error(format!("engine failed: {error}")));
+                return Ok(());
+            }
+        };
+        new_engine.set_script_root(new_config.script_root.clone());
 
+        self.config = new_config;
+        self.engine = new_engine;
+        self.engine_endpoint = configured_endpoint.clone();
+        self.epoch = Instant::now();
         ui.apply_config(self.config.shell.clone())
             .map_err(boxed_error)?;
         self.pending_notices
             .push(Notice::info(format!("Reloaded: {}", path.display())));
-
-        if self.connection.is_connected() {
-            let active = self
-                .engine_endpoint
-                .clone()
-                .unwrap_or_else(|| self.session_endpoint.clone());
-            if let Some(configured_endpoint) = configured_endpoint.as_deref()
-                && configured_endpoint != active
-            {
-                self.pending_notices.push(Notice::info(format!(
-                    "already connected to {active}; this config references {configured_endpoint}"
-                )));
-            }
-            load_config_scripts(
-                &mut self.engine,
-                &mut self.connection,
-                &self.config.scripts,
-                true,
-                &mut self.pending_notices,
-            )
-            .await;
-            self.repoll_shell_vars(ui);
-            return Ok(());
-        }
-
-        let Some(configured_endpoint) = configured_endpoint else {
-            load_config_scripts(
-                &mut self.engine,
-                &mut self.connection,
-                &self.config.scripts,
-                true,
-                &mut self.pending_notices,
-            )
-            .await;
-            self.repoll_shell_vars(ui);
-            return Ok(());
-        };
-
-        let same_engine = self.engine_endpoint.as_deref() == Some(configured_endpoint.as_str());
-        if !same_engine {
-            match ScriptedEngine::new(TelnetEngine::new()) {
-                Ok(mut new_engine) => {
-                    new_engine.set_script_root(self.config.script_root.clone());
-                    self.engine = new_engine;
-                    self.engine_endpoint = Some(configured_endpoint.clone());
-                    self.epoch = Instant::now();
-                }
-                Err(error) => {
-                    self.pending_notices
-                        .push(Notice::error(format!("engine failed: {error}")));
-                    return Ok(());
-                }
-            }
-        }
-
         load_config_scripts(
             &mut self.engine,
             &mut self.connection,
             &self.config.scripts,
-            same_engine,
+            false,
             &mut self.pending_notices,
         )
         .await;
         self.repoll_shell_vars(ui);
+
+        let Some(configured_endpoint) = configured_endpoint else {
+            return Ok(());
+        };
 
         match self
             .connection
@@ -295,9 +265,6 @@ impl Supervisor {
             .await
         {
             Ok(close_notice) => {
-                if same_engine {
-                    self.engine.reset_connection();
-                }
                 self.session_endpoint = configured_endpoint.clone();
                 self.context.set_endpoint(&configured_endpoint);
                 ui.reset_session(&configured_endpoint)
@@ -351,16 +318,17 @@ impl Supervisor {
                 .await?;
                 match outcome {
                     ShellOutcome::Quit => break Ok(()),
-                    ShellOutcome::ReloadConfig(requested) => {
-                        self.handle_reload_config(&mut ui, requested).await?;
+                    ShellOutcome::ShowConfig => {
+                        self.handle_show_config();
+                    }
+                    ShellOutcome::LoadConfig(path) => {
+                        self.handle_load_config(&mut ui, path).await?;
                     }
                     ShellOutcome::Connect(new_endpoint) => {
                         let new_endpoint = normalize_endpoint(&new_endpoint);
-                        if self.connection.is_connected()
-                            && self.engine_endpoint.as_deref() == Some(new_endpoint.as_str())
-                        {
+                        if self.connection.is_connected() {
                             self.pending_notices
-                                .push(Notice::info(format!("already connected to {new_endpoint}")));
+                                .push(already_connected_notice(&self.session_endpoint));
                         } else {
                             match self.connect_endpoint(&new_endpoint).await {
                                 Ok(close_notice) => {
@@ -383,6 +351,7 @@ impl Supervisor {
                                     .push(Notice::error(format!("disconnect failed: {error}")));
                             }
                             self.engine.reset_connection();
+                            self.engine_endpoint = None;
                             self.session_endpoint = "disconnected".to_owned();
                             self.context.disconnect();
                             ui.reset_session("disconnected").map_err(boxed_error)?;
@@ -632,6 +601,7 @@ mod tests {
         let events = run_with_inputs::<RecordingShell>(
             [
                 format!("/config {}", config.display()),
+                "/config".to_owned(),
                 "/disconnect".to_owned(),
                 "/quit".to_owned(),
             ],
@@ -645,7 +615,26 @@ mod tests {
                 "context_changed:none".to_owned(),
                 "apply_config:B ${endpoint}".to_owned(),
                 format!("notice:Reloaded: {}", config.display()),
+                format!("notice:Config: {}", config.display()),
                 "notice:not connected".to_owned(),
+                "finish".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn bare_config_without_loaded_path_reports_notice_only() {
+        let events =
+            run_with_inputs::<RecordingShell>(["/config".to_owned(), "/quit".to_owned()], |_| {
+                panic!("config loader must not run for bare /config")
+            });
+
+        assert_eq!(
+            events,
+            [
+                "open:disconnected".to_owned(),
+                "context_changed:none".to_owned(),
+                "notice:no config loaded".to_owned(),
                 "finish".to_owned(),
             ]
         );
@@ -718,7 +707,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connect_reuses_prepared_engine_and_updates_epoch_only_on_new_engine() {
+    async fn prepared_engine_connect_reuses_engine_and_updates_epoch_only_on_new_engine() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("marker.luau");
         std::fs::write(&script, "marker = \"kept\"").unwrap();
@@ -786,6 +775,25 @@ mod tests {
             Some("kept")
         );
 
+        let rejected = supervisor
+            .connect_endpoint(&second_endpoint)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            rejected.text,
+            format!("already connected to {first_endpoint}; disconnect first")
+        );
+        assert_eq!(
+            supervisor.engine_endpoint.as_deref(),
+            Some(first_endpoint.as_str())
+        );
+
+        supervisor.connection.close().await.unwrap();
+        supervisor.engine.reset_connection();
+        supervisor.engine_endpoint = None;
+        supervisor.session_endpoint = "disconnected".to_owned();
+        supervisor.context.disconnect();
+
         supervisor.connect_endpoint(&second_endpoint).await.unwrap();
         assert_ne!(supervisor.epoch, old_epoch);
         assert_eq!(
@@ -812,6 +820,56 @@ mod tests {
         supervisor.connection.close().await.unwrap();
         first_accept.abort();
         second_accept.abort();
+        supervisor.user_state.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn connect_without_prepared_engine_starts_fresh_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("marker.luau");
+        std::fs::write(&script, "marker = \"kept\"").unwrap();
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine.load_script(&script).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let accept = tokio::spawn(async move {
+            let _ = listener.accept().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
+        let mut supervisor = Supervisor {
+            config: SupervisorConfig::default(),
+            config_loader: None,
+            emitter: None,
+            engine,
+            connection: ConnectionSlot::disconnected(),
+            engine_endpoint: None,
+            session_endpoint: "disconnected".to_owned(),
+            context: ContextTracker::disconnected(),
+            epoch: old_epoch,
+            pending_notices: Vec::new(),
+            user_state: UserStateService::spawn(),
+        };
+
+        supervisor.connect_endpoint(&endpoint).await.unwrap();
+
+        assert!(supervisor.connection.is_connected());
+        assert_ne!(supervisor.epoch, old_epoch);
+        assert_eq!(
+            supervisor.engine_endpoint.as_deref(),
+            Some(endpoint.as_str())
+        );
+        assert_eq!(
+            supervisor
+                .engine
+                .shell_vars(&["marker".to_owned()])
+                .get("marker"),
+            None
+        );
+
+        supervisor.connection.close().await.unwrap();
+        accept.abort();
         supervisor.user_state.shutdown().await;
     }
 

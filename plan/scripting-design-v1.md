@@ -24,7 +24,8 @@ Halbarad v1 scripting is:
 - **no script-driven UI in v1**; scripts use transcript `echo`, desktop `notify`,
   and engine-owned GMCP/status
 - **script lifecycle** via `/load`, `/reload`, `/unload`, and `/scripts`, plus
-  config `scripts = [...]` startup/`/config` loading; no discovery or watcher
+  config `scripts = [...]` startup and `/config <path>` loading while
+  disconnected; no discovery or watcher
 - **line-local output mutation**: triggers can gag, rewrite, append, and style
   the triggering line; prompt mutations are rejected
 - **no PCRE2**, no LuaJIT, no PUC Lua
@@ -152,15 +153,18 @@ after the event; `ShellAction` carries presentation effects only.
 
 ## Lifetimes and ownership
 
-- One `ScriptedEngine` per MUD instance; it owns one `TelnetEngine` and one
+- One `ScriptedEngine` per MUD session; it owns one `TelnetEngine` and one
   `ScriptHost`.
-- A reconnect is the same `ScriptedEngine`, engine, and script host.
-- A new MUD gets a new `ScriptedEngine` and script host.
+- `/connect` and `/config <path>` are rejected while a connection exists.
+- A new MUD gets a new `ScriptedEngine` and script host. After `/disconnect`,
+  the next `/connect` or `/config <path>` installs a fresh VM; live globals,
+  closures, timers, and `/load`ed scripts do not survive the reconnect.
+- A prepared engine from a failed `/config <path>` endpoint connect is reused
+  only by `/connect` to that configured endpoint.
 - See [session lifecycle](session-lifecycle.md) for the exact `/connect` vs
   `/config` behavior and the connection/engine/script-host ownership table.
-- “Session” means a sustained connection, not the engine lifetime.
-- Reconnect keeps the same VM; live globals, closures, and timers survive. This
-  is not a state migration.
+- “Session” means a sustained connection; disconnect followed by reconnect is a
+  new engine and script host, not a state migration.
 - Process restart is a new VM; no script state crosses.
 - Connection-scoped events still fire on connect/disconnect. Scripts that cache
   connection-specific state must reset it explicitly.
@@ -367,16 +371,18 @@ capability design, which is deferred with B-058 package management.
 ## Persistence and packaging
 
 - v1 loads scripts through `/load <path>` at runtime and config
-  `scripts = [...]` at startup/`/config`, and manages them with `/reload`,
-  `/unload`, and `/scripts`. There is no discovery, watcher, automatic
-  startup-directory scan, or package manager.
+  `scripts = [...]` at startup and `/config <path>` while disconnected, and
+  manages them with `/reload`, `/unload`, and `/scripts`. There is no
+  discovery, watcher, automatic startup-directory scan, or package manager.
 - Package management is deferred: B-058.
 - B-058 owns the package manifest and capability model: `fs.read`, `fs.write`,
   `net`, `process`, `clipboard`, `secrets`, `gmcp.send`, default-deny
   permissions, and package trust/signature policy.
 - No manifest, dependency solver, install/update/remove, or repository policy
   in the initial scripting release.
-- Reconnect is in-memory: same VM, no persistence step.
+- Disconnect followed by reconnect starts a fresh VM; only a prepared
+  failed-config engine can be reused by a matching `/connect`. There is no
+  persistence step.
 - Process restart uses a new VM and does not migrate script state. There is no
   automatic reload, `store`, or disk persistence in v1.
 
@@ -386,8 +392,9 @@ capability design, which is deferred with B-058 package management.
   before alias matching; it never reaches the server. `/reload`, `/unload`, and
   `/scripts` use the same path. Register them in local command help/completion.
 - `/load` paths are absolute or relative to the process working directory.
-  Config `scripts = [...]` paths resolve relative to the config file and load on
-  startup or `/config`; `/config` reloads already-loaded entries.
+  Config `scripts = [...]` paths resolve relative to the config file and load
+  on startup or `/config <path>` while disconnected; use `/reload` to replace
+  an already-loaded script.
 - The host compiles the file first. On failure it logs the error and leaves
   existing scripts untouched.
 - Loading the same canonical path twice is an error; use `/reload` to replace.

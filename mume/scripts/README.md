@@ -58,14 +58,15 @@ carry their own ANSI and must cancel the base style when they need to.
 cargo run -- --config mume/mume.toml
 ```
 
-Or at runtime:
+Or at runtime while disconnected (disconnect first if connected):
 
 ```text
 /config mume/mume.toml
 ```
 
-Script paths are resolved relative to the config file. Re-running `/config`
-reloads the listed scripts; a failed reload keeps the previous generation.
+Script paths are resolved relative to the config file. Running
+`/config mume/mume.toml` loads the listed scripts into a fresh VM; use
+`/reload` to replace an individual loaded script.
 
 ```lua
 mume_char_status = "poisoned"
@@ -123,6 +124,5 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Config-loaded scripts cannot `send` at load time; the action is ignored with a
   notice. Send from a trigger, timer, or other runtime callback.
-- `mume/mume.toml` auto-loads all six sample scripts; loading one manually
-  first and then running `/config mume/mume.toml` reloads it rather than
-  creating a duplicate.
+- `mume/mume.toml` auto-loads all six sample scripts; `/config mume/mume.toml`
+  while disconnected installs a fresh VM and loads them from the config.

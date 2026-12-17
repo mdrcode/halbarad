@@ -41,14 +41,17 @@
   `halbarad-diagnostics.log`. Defaults are `$XDG_CACHE_HOME/halbarad` or
   `~/.cache/halbarad` on Unix and `%LOCALAPPDATA%\halbarad\diagnostics` on
   Windows. User-facing storage docs live in `helpdocs/`.
-- Bare `/config` reloads the current config; reloads now print
-  `Reloaded: <path>`.
+- Bare `/config` now reports `Config: <path>` or `no config loaded` without
+  reloading; `/config <path>` loads a config only while disconnected and
+  installs a fresh engine and scripts.
 - Combat-start detection now only sends a notification; it no longer echoes
   `Combat started` into the transcript or scrollback.
-- `/connect` without an endpoint now reports the current connection in the
-  transcript, or the usage line when disconnected.
-- Same-endpoint `/connect` while connected now reports
-  `already connected to <endpoint>` and does not reconnect.
+- `/connect` is rejected while already connected with
+  `already connected to <endpoint>; disconnect first`; bare `/connect` reports
+  usage when disconnected.
+- Reconnecting after `/disconnect` starts a fresh engine and empty VM. A failed
+  `/config <path>` endpoint connect retains its prepared engine for a matching
+  `/connect`.
 
 ## [0.1.0] - 2026-12-13
 

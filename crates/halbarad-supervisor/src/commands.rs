@@ -3,14 +3,14 @@ use std::path::PathBuf;
 use halbarad_command::{Command, CommandOwner};
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
 use halbarad_script::ScriptedEngine;
-use halbarad_shell::{InputLine, Notice, PromptEchoPolicy, Shell};
+use halbarad_shell::{InputLine, PromptEchoPolicy, Shell};
 use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
 };
 
 use super::actions::{ActionOutcome, Outbound, apply_engine_action};
-use super::connection::{ConnectionSlot, normalize_endpoint};
-use super::notice::{apply_notice, usage_notice};
+use super::connection::ConnectionSlot;
+use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 
 fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
@@ -52,33 +52,25 @@ pub(super) fn handle_submit<S: Shell>(
         if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
             match command {
                 Command::Config => {
+                    if args.is_empty() {
+                        return Ok((Some(ShellOutcome::ShowConfig), submitted_line));
+                    }
+                    if connection.is_connected() {
+                        apply_notice(ui, already_connected_notice(endpoint))?;
+                        continue;
+                    }
                     return Ok((
-                        Some(ShellOutcome::ReloadConfig(if args.is_empty() {
-                            None
-                        } else {
-                            Some(PathBuf::from(args))
-                        })),
+                        Some(ShellOutcome::LoadConfig(PathBuf::from(args))),
                         submitted_line,
                     ));
                 }
                 Command::Connect => {
-                    if args.is_empty() {
-                        if connection.is_connected() {
-                            apply_notice(
-                                ui,
-                                Notice::info(format!("already connected to {endpoint}")),
-                            )?;
-                        } else {
-                            apply_notice(ui, usage_notice(Command::Connect))?;
-                        }
+                    if connection.is_connected() {
+                        apply_notice(ui, already_connected_notice(endpoint))?;
                         continue;
                     }
-                    let normalized = normalize_endpoint(args);
-                    if connection.is_connected() && normalized == endpoint {
-                        apply_notice(
-                            ui,
-                            Notice::info(format!("already connected to {normalized}")),
-                        )?;
+                    if args.is_empty() {
+                        apply_notice(ui, usage_notice(Command::Connect))?;
                         continue;
                     }
                     return Ok((Some(ShellOutcome::Connect(args.to_owned())), submitted_line));

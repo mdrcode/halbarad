@@ -64,8 +64,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         command: Command::Config,
         owner: CommandOwner::App,
         name: "/config",
-        args: "<path>",
-        description: "reload current config or load from TOML",
+        args: "[path]",
+        description: "show loaded config or load a config file",
     },
     CommandSpec {
         command: Command::Connect,
@@ -205,6 +205,7 @@ mod tests {
             Command::PromptEcho.usage(),
             "/prompt-echo inline|separate|off"
         );
+        assert_eq!(Command::Config.usage(), "/config [path]");
         assert_eq!(Command::Connect.usage(), "/connect <endpoint>");
         assert_eq!(Command::Disconnect.usage(), "/disconnect");
         assert_eq!(Command::Load.usage(), "/load <path>");

@@ -77,7 +77,7 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
         }
     };
     let emitter = diagnostics.as_ref().and_then(Diagnostics::protocol_emitter);
-    
+
     let result = async {
         let supervisor = Supervisor::builder(supervisor_config)
             .with_config_loader(|path: &Path| {

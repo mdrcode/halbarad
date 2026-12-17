@@ -1397,9 +1397,10 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     )
     .unwrap();
 
-    let mut terminal = harness()?;
+    let mut terminal =
+        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
-    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
     terminal.send_str(&format!("/config {}", bindings.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("VAR:"))?;
@@ -1408,8 +1409,7 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
     terminal.wait_until(|screen| screen.contains("an orc"))?;
-    terminal
-        .wait_until(|screen| screen.title() == format!("T:Bound:{}", common::echo_endpoint()))?;
+    terminal.wait_until(|screen| screen.title() == "T:Bound:disconnected")?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
@@ -1451,7 +1451,8 @@ fn disconnect_keeps_shell_alive_and_connect_switches_endpoint() -> termlens::Res
 }
 
 #[test]
-fn connect_same_endpoint_reports_already_connected_without_reconnecting() -> termlens::Result<()> {
+fn connect_while_connected_reports_already_connected_without_reconnecting() -> termlens::Result<()>
+{
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap();
     let (probe, probe_rx) = std::sync::mpsc::channel();
@@ -1469,28 +1470,67 @@ fn connect_same_endpoint_reports_already_connected_without_reconnecting() -> ter
         .args([endpoint.to_string()])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
-    let connected = format!("already connected to {endpoint}");
+    let connected = format!("already connected to {endpoint}; disconnect first");
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
     terminal.send_str(&format!("/connect {endpoint}"))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains(&connected))?;
 
-    probe.send(()).unwrap();
-    assert!(
-        !result_rx.recv().unwrap(),
-        "same-endpoint /connect must not reconnect"
-    );
+    terminal.send_str("/connect other.example:4242")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.full_text().matches(&connected).count() >= 2)?;
 
     terminal.send_str("/connect")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.full_text().matches(&connected).count() >= 2)?;
+    terminal.wait_until(|screen| screen.full_text().matches(&connected).count() >= 3)?;
+
+    probe.send(()).unwrap();
+    assert!(
+        !result_rx.recv().unwrap(),
+        "connected /connect must not open another connection"
+    );
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
     release.send(()).unwrap();
     server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn disconnect_then_reconnect_same_endpoint_starts_fresh_engine() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("marker.luau");
+    std::fs::write(
+        &script,
+        r#"trigger_literal("echo: marker", function() echo("script ran") end)"#,
+    )
+    .unwrap();
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/load {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+
+    terminal.send_str("/disconnect")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+    terminal.send_str(&format!("/connect {}", common::echo_endpoint()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| {
+        screen.contains(&format!("Connection: {}", common::echo_endpoint()))
+    })?;
+
+    terminal.send_str("/scripts")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("no scripts loaded"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
     Ok(())
 }
 
@@ -1544,35 +1584,40 @@ fn disconnect_while_disconnected_is_noop_and_notice_only() -> termlens::Result<(
 }
 
 #[test]
-fn config_endpoint_mismatch_reports_without_switching_connection() -> termlens::Result<()> {
+fn config_path_while_connected_is_rejected() -> termlens::Result<()> {
     let active = common::echo_endpoint().to_string();
     let dir = tempfile::tempdir().unwrap();
-    let matching = dir.path().join("matching.toml");
-    std::fs::write(&matching, format!("endpoint = \"{active}\"\n")).unwrap();
-    let other = dir.path().join("other.toml");
-    std::fs::write(&other, "endpoint = \"other.example:4242\"\n").unwrap();
+    let config = dir.path().join("other.toml");
+    std::fs::write(
+        &config,
+        r#"
+            endpoint = "other.example:4242"
+
+            [shell.dock.content3]
+            left = "MUTATED"
+
+            [shell.bindings]
+            title = "MUTATED"
+        "#,
+    )
+    .unwrap();
 
     let mut terminal = harness()?;
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {active}")))?;
 
-    terminal.send_str(&format!("/config {}", matching.display()))?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
-    assert!(!terminal.screen().contains("already connected to"));
-    terminal.send_str("before mismatch")?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("echo: before mismatch"))?;
-
-    terminal.send_str(&format!("/config {}", other.display()))?;
+    terminal.send_str(&format!("/config {}", config.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| {
-        screen.contains(&format!(
-            "already connected to {active}; this config references other.example:4242"
-        ))
+        screen.contains(&format!("already connected to {active}; disconnect first"))
     })?;
-    terminal.send_str("after mismatch")?;
+    let text = terminal.screen().full_text();
+    assert!(!text.contains("Reloaded:"));
+    assert!(!text.contains("MUTATED"));
+    assert!(!terminal.screen().title().contains("MUTATED"));
+
+    terminal.send_str("still connected")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("echo: after mismatch"))?;
+    terminal.wait_until(|screen| screen.contains("echo: still connected"))?;
     assert_eq!(
         terminal
             .screen()
@@ -1673,9 +1718,10 @@ fn failed_config_endpoint_keeps_scripts_for_prepared_connect() -> termlens::Resu
 fn config_failure_notice_is_rendered() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.toml");
-    let mut terminal = harness()?;
+    let mut terminal =
+        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
-    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
     terminal.send_str("/config")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("no config loaded"))?;
@@ -1818,11 +1864,17 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         "#,
     )
     .unwrap();
-    let reloaded_notice = format!("Reloaded: {}", config.display());
+    let config_show = format!("Config: {}", config.display());
     terminal.send_str("/config")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains(&reloaded_notice))?;
-    terminal.wait_until(|screen| screen.contains("Reloaded: vars.luau [reloaded]"))?;
+    terminal.wait_until(|screen| screen.contains(&config_show))?;
+    let text = terminal.screen().full_text();
+    assert!(!text.contains(&format!("Reloaded: {}", config.display())));
+    assert!(!text.contains("auto script reloaded"));
+    assert_eq!(terminal.screen().title(), "T:Auto");
+    terminal.send_str(&format!("/reload {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("[reloaded]"))?;
     terminal.wait_until(|screen| screen.contains("auto script reloaded"))?;
     terminal.wait_until(|screen| screen.contains("VAR:reloaded"))?;
     terminal.wait_until(|screen| screen.contains("reloaded room"))?;

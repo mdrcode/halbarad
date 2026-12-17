@@ -29,12 +29,14 @@ title, or somewhere else.
 - Lua globals are read on demand; there is no host-owned variable map.
 - `ConfigDocument` (app layer) parses the TOML document; the shell only returns
   control outcomes. The app supervisor owns the connection, engine, and shell
-  lifecycle, so `/config` can replace shell config without killing the session.
-  Today `endpoint`, `scripts`, `[gmcp]`, `[shell]`, `[shell.dock]`,
-  `[shell.keys]`, `[shell.bindings]`, and `[shell.notifications]` are understood.
+  lifecycle, so `/config <path>` while disconnected can replace shell config in
+  place; bare `/config` only reports the loaded path. Today `endpoint`,
+  `scripts`, `[gmcp]`, `[shell]`, `[shell.dock]`, `[shell.keys]`,
+  `[shell.bindings]`, and `[shell.notifications]` are understood.
   `[shell.dock]` owns `content1` through `content4` and the `input` row.
-- Config `scripts = [...]` paths load on startup and reload on `/config`,
-  resolved relative to the config file. Failed reloads keep the old script.
+- Config `scripts = [...]` paths load on startup and on `/config <path>` while
+  disconnected, resolved relative to the config file. `/reload <path>` replaces
+  an individual loaded script, and failed reloads keep the old script.
 - `${name}` expansion, built-in precedence, missing-value emptiness, and value
   sanitization are implemented.
 - Tick polling updates only referenced names and marks the shell dirty on change; the app supplies the snapshot and the shell owns sanitization and change detection.
@@ -156,23 +158,23 @@ See `mume/mume.toml` for the complete starter config (`blank_before`, row
 cargo run -- --config mume/mume.toml
 ```
 
-Or at runtime:
+ Or at runtime while disconnected:
 
 ```text
 /config mume/mume.toml
 ```
 
-Script paths are relative to the config file. `/config` reloads listed scripts;
-a failed reload keeps the previous generation.
+ Script paths are relative to the config file. `/config <path>` is rejected
+ while connected; disconnect first. A successful disconnected load applies the
+ persistent shell config, installs a fresh engine, loads the config scripts, and
+ connects if the document has an endpoint. A failed parse keeps the active
+ config, engine, and scripts.
 
-The whole TOML document is parsed at runtime; unknown sections and keys are
-ignored. `/config` asks the app to parse the document and re-create the shell
-while keeping the connection and engine alive when connected. A failed parse
-keeps the active shell config; a successful load replaces known config and
-resets absent known sections to defaults. The new shell recomputes referenced
-names, clears the snapshot, and the next tick pulls values. See
-[session lifecycle](session-lifecycle.md) for `/connect`, `/disconnect`, and
-endpoint/reconnect rules. `mume/mume.toml` is a starter file.
+ The whole TOML document is parsed at runtime; unknown sections and keys are
+ ignored. The shell recomputes referenced names, clears the snapshot, and the
+ next tick pulls values. See
+ [session lifecycle](session-lifecycle.md) for `/connect`, `/disconnect`, and
+ endpoint/reconnect rules. `mume/mume.toml` is a starter file.
 
 Additional surfaces can use the existing content-row slots or add a new row in
 the renderer/config layer. Provider scripts do not need to know which slot a
@@ -330,14 +332,19 @@ That is intentional.
 - non-string/number/boolean globals are ignored or converted predictably.
 - control sequences in values are sanitized.
 - unload leaves stale values (documented behavior).
-- `/config` reloads the document; invalid paths keep the active config.
-- `/disconnect` keeps the shell running; `/connect` replaces the transport.
-- A config endpoint applies only while disconnected.
+- Bare `/config` reports the loaded path without reloading; invalid paths keep
+  the active config, engine, and scripts.
+- `/disconnect` keeps the shell running; same-endpoint `/connect` starts a
+  fresh engine, while a prepared failed-config engine is reused for its
+  configured endpoint.
+- `/config <path>` and `/connect` apply only while disconnected; connected
+  invocations are rejected with `already connected to <endpoint>; disconnect
+  first`.
 - The MUME provider maps GMCP `Char.Name`, `Char.Vitals`, `Group`, `Room.Chars`,
   and `Room.Info` into bound globals.
-- A config `scripts` list loads providers on startup and reloads them on
-  `/config`; relative paths resolve from the config file. Failed reloads keep
-  the old script.
+- A config `scripts` list loads providers on startup and on `/config <path>`
+  while disconnected; `/reload` replaces individual scripts. Relative paths
+  resolve from the config file, and failed reloads keep the old script.
 - Dock content rows expand `left`, `center`, and `right` templates.
 - `base_style` applies to labels and fill; slot ANSI resets and base style is
   reapplied between segments.
@@ -352,7 +359,7 @@ That is intentional.
 - Whether provider scripts can ship default bindings that users override.
 - Polling cost if a profile references many globals; revisit trigger is in
   [shell tick](shell-tick.md).
-- Profile selection remains explicit via `--config` or `/config`; profile
+- Profile selection remains explicit via `--config` or `/config <path>`; profile
   auto-loading is not scheduled.
 
 ## Deferred

@@ -16,3 +16,7 @@ pub(super) fn usage_text(command: Command) -> String {
 pub(super) fn usage_notice(command: Command) -> Notice {
     Notice::warning(usage_text(command))
 }
+
+pub(super) fn already_connected_notice(endpoint: &str) -> Notice {
+    Notice::info(format!("already connected to {endpoint}; disconnect first"))
+}

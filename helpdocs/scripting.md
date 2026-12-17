@@ -25,9 +25,12 @@ are absolute or relative to the client process's working directory.
 | `/unload <path>` | Remove a script's triggers, aliases, timers, and GMCP callbacks |
 | `/scripts` | List loaded scripts and their registration counts |
 
-`/config` loads newly listed scripts and reloads already-loaded listed scripts.
-It does not unload scripts that were removed from the config file; use
-`/unload` for that. Scripts loaded with `/load` are not part of `config.scripts`.
+`/config <path>` loads the config's `scripts` list only while disconnected; it
+installs a fresh engine and VM first, and connects if the config has an
+`endpoint`. While connected, use `/load` and `/reload` for individual scripts.
+Bare `/config` only reports the loaded config path. A config load does not
+unload scripts from a previous VM; to replace an individual loaded script, use
+`/reload <path>`. Scripts loaded with `/load` are not part of `config.scripts`.
 
 Scripts do not have a package manager, module system, or `require`.
 
@@ -161,12 +164,13 @@ to one script execution and reset when the script is reloaded.
 - Use locals for callback implementation details and other scratch state that
   does not need to survive reload.
 - Use globals for anything another script reads or anything that must survive
-  `/reload` and `/config` within the same session.
+  `/reload` within the same session.
 - A script reload re-executes the file from scratch. Rebuild visible outputs
   from durable globals or cached GMCP data during load; do not rely on the next
   server event to restore them.
 - `/unload` removes registrations but does not erase globals.
-- Switching endpoints starts a fresh VM with no script globals.
+- `/disconnect` followed by `/connect`, and `/config <path>`, start a fresh VM
+  with no script globals.
 - String, number, and boolean globals can be read by shell templates as
   `${name}` variables.
 

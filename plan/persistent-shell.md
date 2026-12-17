@@ -16,7 +16,7 @@ This supersedes the "Shell recreation" section of
 user-visible guarantees:
 
 - finished transcript remains in the terminal's native scrollback;
-- `/config` applies new shell configuration;
+- `/config <path>` while disconnected applies new shell configuration;
 - `/connect` and `/disconnect` update the active endpoint;
 - engine, script host, and script lifecycle rules stay unchanged.
 
@@ -41,7 +41,7 @@ Reconstruction also discards transient UI state and requires
 ```mermaid
 stateDiagram-v2
   [*] --> Running: Shell::open (once)
-  Running --> Running: /config -- apply_config
+  Running --> Running: /config <path> (disconnected) -- apply_config
   Running --> Running: /connect or /disconnect -- reset_session + context_changed
   Running --> [*]: Quit / Ctrl-C / error -- finish (once)
 ```
@@ -83,28 +83,31 @@ pub trait Shell: ContextAware {
 
 The supervisor remains responsible for deciding which operation applies:
 
-- Initial startup and `/config` with a config-provided endpoint load all config
-  scripts into the target engine before connecting (see below).
-- `/config` while connected: `apply_config`, then reload config scripts on the
-  active engine. If the loaded config document has an endpoint different from
-  the active endpoint, keep the connection and emit an info notice:
-  `already connected to <active>; this config references <configured>`.
-- `/config` while disconnected with an endpoint: `apply_config`, load all config
-  scripts into the target engine, install that prepared engine/script state,
-  then attempt connect. Config and script changes are durable regardless of
-  connect success. On connect success, attach the connection, update
-  endpoint/epoch, call `reset_session` and `context_changed`, then apply
-  script-load notices. On connect failure, stay disconnected, report the
-  connection error notice plus any script-load notices, skip session reset,
-  banner, and context changes, and retain the prepared engine for a later
-  `/connect`.
-- `/connect` to a new endpoint: `reset_session`, `context_changed`.
+- Initial startup and `/config <path>` with a config-provided endpoint load all
+  config scripts into a fresh target engine before connecting (see below).
+- Bare `/config` only reports the currently loaded path (`Config: <path>`) or
+  `no config loaded`; it performs no shell, engine, script, or session change.
+- `/config <path>` while connected is rejected with
+  `already connected to <endpoint>; disconnect first`; no shell operation runs.
+- `/config <path>` while disconnected: `apply_config`, install a fresh engine,
+  load all config scripts, then attempt connect when the document has an
+  endpoint. On connect success, attach the connection, update endpoint/epoch,
+  call `reset_session` and `context_changed`, then apply script-load notices.
+  On connect failure, stay disconnected, report the connection error notice
+  plus any script-load notices, skip session reset, banner, and context
+  changes, and retain the prepared engine for a matching `/connect`.
+- `/connect` while connected (bare or with any endpoint) is rejected with
+  `already connected to <endpoint>; disconnect first`; no shell operation runs.
+- `/connect <endpoint>` while disconnected: reuse the prepared engine only if
+  it came from a failed config-endpoint connect for that same endpoint;
+  otherwise install a fresh empty engine. On success, call `reset_session` and
+  `context_changed`; on failure, leave the current engine unchanged.
 - `/disconnect` while connected: `reset_session("disconnected")`,
-  `context_changed`.
+  `context_changed`, and clear the engine association so the next `/connect`
+  starts fresh.
 - `/disconnect` while already disconnected: emit a `not connected` info notice
   and perform no shell operation (no `reset_session`, banner, draft clear,
   context change, or connection reset).
-- Same-endpoint `/connect` while connected asks for no shell operation.
 
 `Supervisor::run` keeps its outer `ShellOutcome` loop and re-enters
 `event_loop::run` after each outcome for this change; ticker/latency ownership
@@ -125,9 +128,6 @@ script into the target engine before connecting:
 - if a config script calls raw `send_gmcp` during load with no active target
   connection, emit a warning notice and drop the action (matching config-load
   `send`); do not buffer it;
-- when reloading scripts on an already-connected engine, `gmcp_ready` may be
-  true, so `gmcp.on_ready` runs immediately and its `SendGmcp` actions go over
-  the active connection;
 - when staging a new engine, check the target connection state, not an existing
   connection to the old endpoint;
 - if the config endpoint connection fails, do not roll back config or script
@@ -141,27 +141,30 @@ script into the target engine before connecting:
 - `/config` endpoint preparation may install an engine while disconnected:
   connection is absent, `engine_endpoint` is the prepared target,
   `session_endpoint` remains `"disconnected"`, and context remains disconnected.
-- `/connect` to the prepared target reuses that engine; a failed `/connect` to a
-  different endpoint leaves the current engine unchanged.
+- `/connect` to the prepared target reuses that engine's loaded scripts; a
+  failed `/connect` to a different endpoint leaves the prepared engine
+  unchanged.
 - Changing the configured endpoint replaces the prior retained engine even if the
   new endpoint never connects.
-- The engine tick epoch belongs to the installed engine: reset it only when
-  installing a new engine, never on same-engine reconnect, so script timer
-  deadlines do not rewind.
+- The engine tick epoch belongs to the installed engine: reset it when
+  installing a new engine (startup, `/config <path>`, or `/connect` without a
+  prepared engine), and preserve it when reusing a prepared config engine so
+  script timer deadlines do not rewind.
 - On failed config-endpoint connect, pending notice order is config/script-load
   notices first, then the connection-failure notice, with no banner or session
   reset.
 
-## Config reload versus session reset
+## Config load versus session reset
 
-When `/config <path>` is used while connected and the document references a
-different endpoint, apply the shell config and reload config scripts for the
-active session, but do not switch connections. Emit the endpoint-mismatch notice
-in addition to the normal config/script notices.
+`/config <path>` is rejected while connected, so a live session is never
+reconfigured or reloaded by config. To apply another config file, `/disconnect`
+first; `/config <path>` then installs a fresh engine and may reconnect using
+the document's endpoint. Bare `/config` only reports the loaded config path.
 
-### `apply_config` — non-disruptive
+### `apply_config` — non-disruptive shell update
 
-Used for config-only reloads while the active session should continue.
+Used when `/config <path>` is accepted while disconnected, before any
+connection or session reset.
 
 Update:
 
@@ -185,9 +188,8 @@ Preserve:
 - readiness/busy state, notice queue, notification focus/sequence state, and
   help pane open/scroll state.
 
-Do not reprint the banner on a config-only reload. Show the normal
-`Reloaded: <path>` notice; the updated banner template applies the next time a
-banner is printed.
+Do not reprint the banner on config load. Show the normal `Reloaded: <path>`
+notice; the updated banner template applies the next time a banner is printed.
 
 ### `reset_session` — connection boundary
 
@@ -319,23 +321,23 @@ PTY lifecycle tests:
   `Connection: ...` feedback without duplicate shell startup;
 - `/disconnect` while already disconnected emits `not connected` without a
   banner reprint or shell/session reset;
-- `/config` reload updates config/title/help/scripts while keeping the active
-  session alive and preserving prior transcript;
-- `/config` while connected with a document endpoint differing from the active
-  endpoint emits `already connected to <active>; this config references
-  <configured>` while keeping the connection; matching or absent endpoints do
-  not emit that notice;
-- `/config` while disconnected can connect and reset the session;
+- bare `/config` reports the loaded path or `no config loaded` without
+  reloading, applying shell config, loading scripts, or resetting the session;
+- `/config <path>` while connected is rejected with
+  `already connected to <endpoint>; disconnect first` without applying config;
+- `/connect` while connected is rejected for bare and arbitrary endpoints with
+  the same notice and does not open another connection;
+- `/config <path>` while disconnected updates config/title/help/scripts, installs
+  a fresh engine, and can connect and reset the session;
 - config-script load before connect defers `gmcp.on_ready` callbacks until
   `GmcpReady`, and raw top-level `send_gmcp` while disconnected produces a
   warning notice;
 - config endpoint connection failure produces an error notice without a
   session reset or duplicate banner while retaining config and loaded scripts
   for a later `/connect`;
-- prepared-engine `/connect` reuses loaded scripts, replaces prior retained
-  engine on endpoint change even when connect fails, and same-engine reconnect
-  does not rewind script timers;
-- same-endpoint and different-endpoint `/connect` behavior remains unchanged;
+- prepared-engine `/connect` reuses loaded scripts and preserves its epoch;
+- `/disconnect` followed by same-endpoint `/connect` starts a fresh empty VM
+  and does not retain the prior engine's scripts;
 - transcript/scrollback survives `/config`, `/connect`, and `/disconnect`;
 - endpoint/character history switches remain asynchronous and preserve local
   input behavior.
