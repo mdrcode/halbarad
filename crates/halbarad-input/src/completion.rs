@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn extends_common_prefix_and_cancels_to_original() {
-        let mut completion = Completion::from_sources("he", 2, [], ["hello", "help"]).unwrap();
+        let mut completion = Completion::from_sources("he", 2, ';', [], ["hello", "help"]).unwrap();
         assert_eq!(completion.common_prefix(), "hel");
         assert_eq!(completion.original(), "he");
         assert_eq!(completion.accept_prefix("hel"), (0..2, "hel".to_owned()));
@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn cycles_and_tracks_replaced_range() {
-        let mut completion = Completion::from_sources("he", 2, [], ["hello", "help"]).unwrap();
+        let mut completion = Completion::from_sources("he", 2, ';', [], ["hello", "help"]).unwrap();
         assert_eq!(completion.select_next(), (0..2, "hello".to_owned()));
         assert_eq!(completion.select_next(), (0..5, "help".to_owned()));
         assert_eq!(completion.select_next(), (0..4, "hello".to_owned()));
@@ -252,5 +252,38 @@ mod tests {
         assert!(Completion::from_sources("abc ", 4, ';', [], ["abcd"]).is_none());
         assert!(Completion::from_sources("a", 1, ';', [], ["abcd"]).is_some());
         assert!(Completion::from_sources("ab", 2, ';', [], ["abcd"]).is_some());
+    }
+
+    #[test]
+    fn token_and_candidates_respect_compound_delimiter() {
+        assert_eq!(Completion::token("n;sh;fle", 8, ';'), Some("fle"));
+        assert_eq!(Completion::token("n;sh;flee;", 10, ';'), None);
+        assert_eq!(Completion::token("n;sh;flee", 4, ';'), Some("sh"));
+        assert_eq!(Completion::token("n;sh;flee", 5, ';'), Some("flee"));
+
+        let mut completion =
+            Completion::from_sources("n;sh;fle", 8, ';', [], ["n;sh;flee"]).unwrap();
+        assert_eq!(completion.candidates(), ["flee"]);
+        assert_eq!(completion.original(), "fle");
+        assert_eq!(completion.select_next(), (5..8, "flee".to_owned()));
+    }
+
+    #[test]
+    fn commands_after_compound_delimiter_match_the_last_fragment() {
+        let mut completion = Completion::from_sources("n;/con", 6, ';', ["/config"], []).unwrap();
+        assert_eq!(completion.candidates(), ["/config"]);
+        assert_eq!(completion.select_next(), (2..6, "/config".to_owned()));
+    }
+
+    #[test]
+    fn splits_history_words_on_the_compound_delimiter() {
+        let completion = Completion::from_sources("fle", 3, ';', [], ["n;sh;flee"]).unwrap();
+        assert_eq!(completion.candidates(), ["flee"]);
+    }
+
+    #[test]
+    fn supports_custom_and_multibyte_delimiters() {
+        assert_eq!(Completion::token("n|sh|fle", 8, '|'), Some("fle"));
+        assert_eq!(Completion::token("n»sh»fle", 10, '»'), Some("fle"));
     }
 }

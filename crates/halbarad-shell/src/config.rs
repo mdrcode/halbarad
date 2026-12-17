@@ -562,6 +562,16 @@ mod tests {
     }
 
     #[test]
+    fn parses_shell_completion_preview_chars_and_compound_delimiter() {
+        let value: toml::Value =
+            toml::from_str("[shell]\ncompound_delimiter = \"|\"\ncompletion_preview_chars = 2\n")
+                .unwrap();
+        let config = ShellConfig::from_value(&value).unwrap();
+        assert_eq!(config.compound_delimiter, '|');
+        assert_eq!(config.completion_preview_chars, 2);
+    }
+
+    #[test]
     fn default_config_has_content_rows_and_input_leaders() {
         let config = ShellConfig::default();
         assert_eq!(config.bindings, ShellBindings::default());
