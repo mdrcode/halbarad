@@ -1,0 +1,551 @@
+//! Integration coverage for the shipped MUME profile and sample scripts.
+//!
+//! Crate unit tests use generic fixtures; these tests intentionally assert
+//! behavior of `mume/mume.toml` and `mume/scripts/*.luau` as product content.
+
+use std::path::{Path, PathBuf};
+
+use halbarad::config::ConfigDocument;
+use halbarad_connection::{ConnectionEvent, ServerLine, ServerPrompt};
+use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
+use halbarad_script::ScriptedEngine;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+}
+
+fn script_path(name: &str) -> PathBuf {
+    repo_root().join("mume/scripts").join(name)
+}
+
+fn load_room_chars(engine: &mut ScriptedEngine<TelnetEngine>) {
+    engine.load_script(script_path("room_chars.luau")).unwrap();
+}
+
+fn load_shell_vars(engine: &mut ScriptedEngine<TelnetEngine>) {
+    load_room_chars(engine);
+    engine.load_script(script_path("shell_vars.luau")).unwrap();
+}
+
+#[test]
+fn mume_profile_parses_with_packages_and_relative_scripts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .unwrap();
+    let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
+    assert_eq!(document.gmcp_packages.as_ref().map(Vec::len), Some(6));
+    assert_eq!(
+        document.scripts,
+        [
+            root.join("mume/scripts/target.luau"),
+            root.join("mume/scripts/room_chars.luau"),
+            root.join("mume/scripts/shell_vars.luau"),
+            root.join("mume/scripts/combat.luau"),
+            root.join("mume/scripts/herbs.luau"),
+            root.join("mume/scripts/xp_per_kill.luau"),
+        ]
+    );
+    assert_eq!(
+        document.shell.dock.rows[0].left,
+        "\u{1b}[0m${prompt}\u{1b}[0m"
+    );
+    assert_eq!(
+        document.shell.dock.rows[0].right,
+        "${mume_char_critical} ${completion}"
+    );
+    assert_eq!(document.shell.dock.rows[2].left, "${mume_target_status}");
+    assert_eq!(document.shell.dock.rows[2].right, "${mume_char_status}");
+    assert_eq!(document.shell.dock.rows[2].base_style, "\u{1b}[2m");
+    assert!(document.shell.dock.rows[3].left.is_empty());
+    assert_eq!(document.shell.dock.rows[3].right, "${mume_room_chars}");
+    assert_eq!(
+        document.shell.notifications.when,
+        halbarad_shell::NotificationWhen::Background
+    );
+}
+
+#[test]
+fn mume_shell_vars_provider_sets_bindings_from_gmcp() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_shell_vars(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp(
+        "Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}",
+    ));
+    engine.apply(gmcp(
+        "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true},{\"id\":2,\"name\":\"Guard\",\"label\":\"g\",\"type\":\"ally\"}]",
+    ));
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":2,\"name\":\"Guard\",\"flags\":[\"hidden\"],\"labels\":[\"g\"]},{\"id\":3,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"},{\"id\":4,\"name\":\"orc\",\"fighting\":2},{\"id\":5,\"name\":\"dwarf\",\"fighting\":\"Gimli\"},{\"id\":6,\"name\":\"guard\",\"fighting\":\"Gimli\"},{\"id\":7,\"name\":\"guard\",\"fighting\":\"Gimli\"}]",
+    ));
+    engine.apply(gmcp(
+        "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mana\":90,\"mana-string\":\"Warm\",\"maxmana\":100,\"mp\":121,\"mp-string\":\"Tired\",\"maxmp\":121,\"mood\":\"wimpy\",\"position\":\"standing\"}",
+    ));
+
+    let names = [
+        "mume_char_status",
+        "mume_char_critical",
+        "mume_room_chars",
+        "mume_app_title",
+    ]
+    .map(str::to_owned);
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_char_status"], "wimpy standing poison");
+    assert_eq!(vars["mume_char_critical"], "poison");
+    assert_eq!(
+        vars["mume_room_chars"],
+        "\u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli"
+    );
+    assert_eq!(
+        vars["mume_app_title"],
+        "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine Warm Tired]"
+    );
+
+    engine.apply(gmcp("Group.Remove 2"));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(
+        vars["mume_room_chars"],
+        "\u{f04fe}snake \u{f0787}YOU, orc \u{f0787}Guard, dwarf \u{f0787}Gimli, 2x guard \u{f0787}Gimli, Guard H"
+    );
+
+    engine.apply(gmcp("Char.Vitals {\"hp\":72}"));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(
+        vars["mume_app_title"],
+        "[snake \u{2694}YOU] Halbarad - MUME - Helfric [HP 72/100 Warm Tired]"
+    );
+
+    engine.apply(gmcp("Room.Chars.Set []"));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "");
+    assert_eq!(
+        vars["mume_app_title"],
+        "Halbarad - MUME - Helfric [HP 72/100 Warm Tired]"
+    );
+}
+
+#[test]
+fn mume_room_chars_does_not_filter_colliding_group_ids() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_room_chars(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp(
+        "Group.Set [{\"id\":1,\"type\":\"you\"},{\"id\":2,\"name\":\"pack horse\",\"label\":\"p\",\"type\":\"npc\"}]",
+    ));
+    engine.apply(gmcp(
+        "Room.Chars.Add {\"id\":2,\"name\":\"Beorning man\",\"labels\":[],\"type\":\"npc\"}",
+    ));
+    engine.apply(gmcp(
+        "Room.Chars.Add {\"id\":3,\"name\":\"man\",\"labels\":[],\"type\":\"npc\"}",
+    ));
+
+    let names = ["mume_room_chars".to_owned()];
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "Beorning man, man");
+}
+
+#[test]
+fn mume_room_chars_filters_only_labelled_group_members() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_room_chars(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp("Room.Info {\"id\":123,\"name\":\"Room\"}"));
+    engine.apply(gmcp(
+        "Group.Set [{\"id\":1,\"type\":\"you\"},{\"id\":2,\"name\":\"Gimli\",\"mapid\":123,\"type\":\"ally\"}]",
+    ));
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":1,\"name\":\"Gimli\",\"type\":\"ally\"},{\"id\":2,\"name\":\"orc\",\"type\":\"npc\"}]",
+    ));
+
+    let names = ["mume_room_chars".to_owned()];
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "Gimli, orc");
+
+    engine.apply(gmcp("Room.Chars.Update {\"id\":1,\"labels\":[\"g\"]}"));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "orc");
+
+    engine.apply(gmcp("Room.Info {\"id\":999}"));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "Gimli, orc");
+}
+
+#[test]
+fn mume_room_chars_uses_the_category_order() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_room_chars(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":1,\"name\":\"target\",\"flags\":[\"opponent\"],\"type\":\"enemy\"},{\"id\":2,\"name\":\"fighting-you\",\"fighting\":\"you\",\"type\":\"enemy\"},{\"id\":3,\"name\":\"enemy\",\"type\":\"enemy\"},{\"id\":4,\"name\":\"fighting-other\",\"fighting\":9,\"type\":\"neutral\"},{\"id\":5,\"name\":\"ally\",\"type\":\"ally\"},{\"id\":6,\"name\":\"npc\",\"type\":\"npc\"}]",
+    ));
+
+    let names = ["mume_room_chars".to_owned()];
+    let vars = engine.shell_vars(&names);
+    assert_eq!(
+        vars["mume_room_chars"],
+        "\u{f04fe}target, fighting-you \u{f0787}YOU, enemy, fighting-other \u{f0787}9, ally, npc"
+    );
+}
+
+#[test]
+fn mume_char_critical_lists_urgent_conditions_only() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_shell_vars(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    let names = ["mume_char_critical".to_owned()];
+    assert_eq!(engine.shell_vars(&names)["mume_char_critical"], "");
+
+    engine.apply(gmcp(
+        "Group.Set [{\"id\":1,\"type\":\"you\",\"slept\":true,\"bashed\":true,\"snared\":true,\"blind\":true,\"poison\":true,\"wound\":true,\"hungry\":true,\"thirsty\":true}]",
+    ));
+    engine.apply(gmcp(
+        "Char.Vitals {\"hp-string\":\"awful\",\"position\":\"stunned\"}",
+    ));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_char_critical"],
+        "snared bashed blind slept wound poison hunger thirst"
+    );
+
+    engine.apply(gmcp(
+        "Char.Vitals {\"hp-string\":\"dying\",\"position\":\"dying\"}",
+    ));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_char_critical"],
+        "snared bashed blind slept wound poison hunger thirst"
+    );
+}
+
+#[test]
+fn mume_room_chars_state_survives_reload() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_shell_vars(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp(
+        "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true}]",
+    ));
+    let names = ["mume_char_critical".to_owned()];
+    assert_eq!(engine.shell_vars(&names)["mume_char_critical"], "poison");
+
+    engine
+        .reload_script(script_path("room_chars.luau"))
+        .unwrap();
+    engine
+        .reload_script(script_path("shell_vars.luau"))
+        .unwrap();
+    assert_eq!(engine.shell_vars(&names)["mume_char_critical"], "poison");
+}
+
+#[test]
+fn mume_shell_vars_state_survives_reload() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_shell_vars(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+    engine.apply(gmcp(
+        "Char.Vitals {\"hp-string\":\"Fine\",\"hp\":71,\"maxhp\":100,\"mood\":\"wimpy\",\"position\":\"standing\"}",
+    ));
+    engine.apply(gmcp("Char.Vitals {\"position\":\"stunned\"}"));
+    let names = ["mume_char_status".to_owned(), "mume_app_title".to_owned()];
+    assert_eq!(
+        engine.shell_vars(&names)["mume_char_status"],
+        "wimpy stunned"
+    );
+    assert_eq!(
+        engine.shell_vars(&names)["mume_app_title"],
+        "Halbarad - MUME - Helfric [Fine]"
+    );
+
+    engine
+        .reload_script(script_path("room_chars.luau"))
+        .unwrap();
+    engine
+        .reload_script(script_path("shell_vars.luau"))
+        .unwrap();
+    assert_eq!(
+        engine.shell_vars(&names)["mume_char_status"],
+        "wimpy stunned"
+    );
+    assert_eq!(
+        engine.shell_vars(&names)["mume_app_title"],
+        "Halbarad - MUME - Helfric [Fine]"
+    );
+}
+
+#[test]
+fn mume_shell_vars_provider_enables_channels_once() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_shell_vars(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    let list = EngineEvent::Connection(
+        ConnectionEvent::gmcp(br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#).unwrap(),
+    );
+    let actions = engine.apply(list.clone());
+    assert!(actions.contains(&EngineAction::SendGmcp(
+        "Comm.Channel.Enable \"tells\"".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::SendGmcp(
+        "Comm.Channel.Enable \"songs\"".to_owned()
+    )));
+    assert!(engine.apply(list).is_empty());
+}
+
+#[test]
+fn mume_target_script_loads_and_sets_target() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("target.luau")).unwrap();
+    let names = ["mume_target_status".to_owned()];
+    assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
+    let actions = engine.apply(EngineEvent::Input("t goblin".to_owned()));
+    assert!(actions.contains(&EngineAction::Print("🎯 Target set: goblin".to_owned())));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: goblin"
+    );
+    let actions = engine.apply(EngineEvent::Input("bs".to_owned()));
+    assert!(actions.contains(&EngineAction::Print("> backstab goblin".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("backstab goblin".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("bs orc extra".to_owned()));
+    assert!(actions.contains(&EngineAction::Print("> backstab orc extra".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("backstab orc extra".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("t0".to_owned()));
+    assert!(actions.contains(&EngineAction::Print("🎯 Target cleared.".to_owned())));
+    assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
+}
+
+#[test]
+fn mume_herbs_script_appends_short_names() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("herbs.luau")).unwrap();
+
+    let line = "A small plant grows here, with long, pointed leaves and flowers at its top.";
+    let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerLine(
+        ServerLine {
+            text: line.to_owned(),
+            generation: 1,
+        },
+    )));
+    assert!(actions.contains(&EngineAction::ServerLine(ServerLine {
+        text: format!("{line} [athelas]"),
+        generation: 1,
+    })));
+
+    let line = "A sad-looking misty plant is lying on the ground, its stem broken off.";
+    let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerLine(
+        ServerLine {
+            text: line.to_owned(),
+            generation: 1,
+        },
+    )));
+    assert!(actions.contains(&EngineAction::ServerLine(ServerLine {
+        text: format!("{line} [hithlain]"),
+        generation: 1,
+    })));
+}
+
+#[test]
+fn mume_xp_per_kill_script_attributes_xp() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("xp_per_kill.luau")).unwrap();
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    let line = |text: &str| {
+        EngineEvent::Connection(ConnectionEvent::ServerLine(ServerLine {
+            text: text.to_owned(),
+            generation: 1,
+        }))
+    };
+    let server_text = |engine: &mut ScriptedEngine<TelnetEngine>, text: &str| {
+        let actions = engine.apply(line(text));
+        actions
+            .into_iter()
+            .find_map(|action| match action {
+                EngineAction::ServerLine(line) => Some(line.text),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let killed = |engine: &mut ScriptedEngine<TelnetEngine>, victim: &str| {
+        server_text(engine, &format!("{victim} is dead! R.I.P."))
+    };
+    let share = "You receive your share of experience.";
+
+    engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+    engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
+    engine.apply(line(share));
+    assert_eq!(
+        killed(&mut engine, "A husky smuggler"),
+        "A husky smuggler is dead! R.I.P. [? xp]"
+    );
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":1123}"));
+    engine.apply(line(share));
+    assert_eq!(
+        killed(&mut engine, "A husky smuggler"),
+        "A husky smuggler is dead! R.I.P. [123 xp]"
+    );
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":2357}"));
+    engine.apply(line(share));
+    assert_eq!(
+        killed(&mut engine, "A wild bull (x)"),
+        "A wild bull (x) is dead! R.I.P. [1.2k xp]"
+    );
+
+    engine.apply(line(share));
+    assert_eq!(
+        killed(&mut engine, "A tree-snake"),
+        "A tree-snake is dead! R.I.P. [? xp]"
+    );
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":2857}"));
+    engine.apply(line("You achieved something new!"));
+    engine.apply(line("You aided the hunter in the Tower Hills."));
+    engine.apply(gmcp("Char.Vitals {\"xp\":2957}"));
+    engine.apply(line(share));
+    assert_eq!(
+        killed(&mut engine, "A spirit"),
+        "A spirit is dead! R.I.P. [100 xp]"
+    );
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":5000}"));
+    engine.apply(gmcp("Core.Goodbye"));
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+    engine.apply(gmcp("Char.Vitals {\"xp\":5100}"));
+    engine.apply(line(share));
+    assert_eq!(
+        killed(&mut engine, "A spirit"),
+        "A spirit is dead! R.I.P. [2.1k xp]"
+    );
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":6100}"));
+    engine.apply(line("You feel more experienced."));
+    assert_eq!(
+        server_text(
+            &mut engine,
+            "*an Elf* (k) has drawn his last breath! R.I.P."
+        ),
+        "*an Elf* (k) has drawn his last breath! R.I.P. [1.0k xp]"
+    );
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":6200}"));
+    engine.apply(line(share));
+    assert_eq!(
+        server_text(&mut engine, "A spirit disappears into nothing."),
+        "A spirit disappears into nothing. [100 xp]"
+    );
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":6300}"));
+    engine.apply(line(share));
+    for _ in 0..6 {
+        engine.apply(EngineEvent::Connection(ConnectionEvent::ServerPrompt(
+            ServerPrompt {
+                text: "prompt".to_owned(),
+                generation: 1,
+            },
+        )));
+    }
+    assert_eq!(
+        killed(&mut engine, "A spirit"),
+        "A spirit is dead! R.I.P. [100 xp]"
+    );
+
+    engine
+        .reload_script(script_path("xp_per_kill.luau"))
+        .unwrap();
+    let actions = engine.apply(EngineEvent::Input("kills 3".to_owned()));
+    assert!(actions.contains(&EngineAction::Print("Recent kills:".to_owned())));
+    assert!(actions.contains(&EngineAction::Print(" 1. A spirit [100 xp]".to_owned())));
+    assert!(actions.contains(&EngineAction::Print(" 2. A spirit [100 xp]".to_owned())));
+    assert!(actions.contains(&EngineAction::Print(
+        " 3. *an Elf* (k) [1.0k xp]".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::Print(String::new())));
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":6400}"));
+    engine.apply(line(share));
+    assert_eq!(
+        killed(&mut engine, "A spirit"),
+        "A spirit is dead! R.I.P. [100 xp]"
+    );
+
+    engine.apply(gmcp("Char.Name {\"name\":\"Other\"}"));
+    let actions = engine.apply(EngineEvent::Input("kills".to_owned()));
+    assert!(actions.contains(&EngineAction::Print("No kills recorded.".to_owned())));
+    assert!(actions.contains(&EngineAction::Print(String::new())));
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
+    engine.apply(line(share));
+    assert_eq!(
+        killed(&mut engine, "A spirit"),
+        "A spirit is dead! R.I.P. [? xp]"
+    );
+}
+
+#[test]
+fn combat_script_detects_not_fighting_to_fighting_transition() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("combat.luau")).unwrap();
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+
+    let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"standing\"}"));
+    assert!(actions.is_empty());
+
+    let actions = engine.apply(gmcp(
+        "Char.Vitals {\"position\":\"fighting\",\"opponent\":\"orc\"}",
+    ));
+    assert!(actions.contains(&EngineAction::Notify {
+        title: Some("Combat".to_owned()),
+        body: "Combat started: orc".to_owned(),
+    }));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, EngineAction::Print(_)))
+    );
+
+    let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"fighting\"}"));
+    assert!(actions.is_empty());
+
+    let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"standing\"}"));
+    assert!(actions.is_empty());
+
+    let actions = engine.apply(gmcp(
+        "Char.Vitals {\"position\":\"fighting\",\"opponent\":\"warg\"}",
+    ));
+    assert!(actions.contains(&EngineAction::Notify {
+        title: Some("Combat".to_owned()),
+        body: "Combat started: warg".to_owned(),
+    }));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, EngineAction::Print(_)))
+    );
+}

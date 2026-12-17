@@ -2,7 +2,7 @@
 
 > **Archived research record.** The accepted v1 defaults live in
 > [scripting design v1](../scripting-design-v1.md) and
-> [output mutation](../scripting-output-mutation.md); this document preserves
+> [output mutation](scripting-output-mutation.md); this document preserves
 > the ecosystem comparison and sources that informed them.
 
 **Status:** archived research; v1 decisions implemented
@@ -116,7 +116,7 @@ The v1 boundary is implemented in [scripting design v1](../scripting-design-v1.m
 data/ready events; `ScriptAction` includes `Print`, `SendInput`, `SendGmcp`,
 `Notify`, and `Error`; triggers can mutate the triggering line through the
 third `out` callback argument. See
-[output mutation](../scripting-output-mutation.md) for the line-local mutation
+[output mutation](scripting-output-mutation.md) for the line-local mutation
 rules and limits.
 
 ## V1 defaults
@@ -136,7 +136,7 @@ Bias to the simplest deterministic behavior:
 7. **GMCP:** decoded `gmcp` object, raw payload access, and module callbacks. Generic `json.decode`/`json.encode` for non-GMCP data remains a follow-up.
 8. **Output mutation:** implemented v1. Triggers can gag, rewrite, append, and
    style the triggering line through the third `out` callback argument; prompt
-   mutations are rejected. See [output mutation](../scripting-output-mutation.md).
+   mutations are rejected. See [output mutation](scripting-output-mutation.md).
 
 These defaults deliberately drop Mudlet/MUSHclient/TinTin++ features that have no common semantics. They can be added later without changing the event/action composition.
 

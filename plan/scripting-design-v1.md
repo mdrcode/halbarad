@@ -476,7 +476,7 @@ Tracked in `plan/backlog.md`: B-058 package management/capabilities, B-059
 portability/PUC Lua, B-060 matcher prefilters, B-062 alias-expansion premise,
 B-064 scripting observability, B-066/B-067/B-068 lifecycle follow-ups, B-081
 fixture ownership, and B-082 Lua global inspection/clearing. Output-mutation
-limits remain unscheduled; see `plan/scripting-output-mutation.md`.
+limits remain unscheduled; see `plan/archive/scripting-output-mutation.md`.
 
 ## Fast follow
 

@@ -185,43 +185,6 @@ mod tests {
     }
 
     #[test]
-    fn mume_profile_parses_with_packages_and_relative_scripts() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .canonicalize()
-            .unwrap();
-        let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
-        assert_eq!(document.gmcp_packages.as_ref().map(Vec::len), Some(6));
-        assert_eq!(
-            document.scripts,
-            [
-                root.join("mume/scripts/target.luau"),
-                root.join("mume/scripts/room_chars.luau"),
-                root.join("mume/scripts/shell_vars.luau"),
-                root.join("mume/scripts/combat.luau"),
-                root.join("mume/scripts/herbs.luau"),
-                root.join("mume/scripts/xp_per_kill.luau"),
-            ]
-        );
-        assert_eq!(
-            document.shell.dock.rows[0].left,
-            "\u{1b}[0m${prompt}\u{1b}[0m"
-        );
-        assert_eq!(
-            document.shell.dock.rows[0].right,
-            "${mume_char_critical} ${completion}"
-        );
-        assert_eq!(document.shell.dock.rows[2].left, "${mume_target_status}");
-        assert_eq!(document.shell.dock.rows[2].right, "${mume_char_status}");
-        assert_eq!(document.shell.dock.rows[2].base_style, "\u{1b}[2m");
-        assert!(document.shell.dock.rows[3].left.is_empty());
-        assert_eq!(document.shell.dock.rows[3].right, "${mume_room_chars}");
-        assert_eq!(
-            document.shell.notifications.when,
-            halbarad_shell::NotificationWhen::Background
-        );
-    }
-
-    #[test]
     fn make_supervisor_config_keeps_source_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let config_path = dir.path().join("shell.toml");

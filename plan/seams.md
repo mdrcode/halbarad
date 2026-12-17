@@ -1,14 +1,16 @@
 # Seams
 
 **Status:** design accepted; main-screen shell boundaries implemented
-**Last updated:** 2026-12-16
+**Last updated:** 2026-12-17
 **Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-shell`,
-`crates/halbarad-engine`,
+`crates/halbarad-engine`, `crates/halbarad-script`,
 `crates/halbarad-renderer`, `crates/halbarad-input`, `crates/halbarad-telnet`,
-`crates/halbarad-connection`
+`crates/halbarad-connection`, `crates/halbarad-user-state`,
+`crates/halbarad-diagnostics`, `crates/halbarad-command`,
+`crates/halbarad-environment`, root `src/`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/archive/the-spine.md`, `plan/session-lifecycle.md`,
-`plan/shell-variables.md`, `plan/shell-tick.md`, `plan/input-completion.md`,
+`plan/archive/shell-variables.md`, `plan/shell-tick.md`,
 `plan/terminal-notifications.md`
 
 ## Verdict
@@ -168,38 +170,59 @@ The two are related, not identical.
   completion, recall provenance, and input interaction policy), submitted
   `InputLine`/`InputLineFragment` DTOs with compound splitting, grapheme-aware
   text operations, undo/redo, and ANSI SGR-aware width/wrapping. It does not
-  depend on renderer, shell, engine, connection, or app. See
-  [input completion](input-completion.md) for completion behavior.
+  depend on renderer, shell, engine, connection, or app.
 - `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`,
   `CrosstermTerminal`, `PinnedRenderer` (fixed bottom dock, history accounting,
-  native scrollback, resize redraw), `HelpPane`, and
-  `DockContent`/`DockLayout`. Alternate-screen overlays are not implemented
+  native scrollback, resize redraw), `TerminalGuard` (raw mode, bracketed paste,
+  focus tracking), synchronized-output constants, `HelpPane`, and the dock
+  rendering contract (`DockContent`, `DockLayout`, `DockOrder`, `DockSlot`,
+  `DockView`, `render_dock`). Alternate-screen overlays are not implemented
   (B-010).
 - `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking and echo,
   secret/character mode lifecycle, keymap, character-mode encoding, submission
   orchestration, `ShellInput`, `StreamBuffer`, and presentation actions
-  (`ShellAction`, `Notice`). It does not depend on `halbarad-engine`; the app
-  translates engine actions into shell actions (B-083).
+  (`ShellAction`, `Notice`). It does not depend on `halbarad-engine`; the
+  supervisor translates engine actions into shell actions (B-083).
 - `halbarad-supervisor` owns composition and lifecycle: `supervisor.rs` outer
-  shell lifecycle, `event_loop.rs` inner input/tick/connection loop,
-  `actions.rs` translation, `connection.rs` transport switching, and
-  `config.rs` config document parsing. The binary `src/main.rs` owns CLI
-  bootstrap and diagnostics dispatch. The supervisor event loop drives
-  `EngineEvent::Tick` and shell-variable polling.
+  shell lifecycle and `SupervisorConfig`, `event_loop.rs` inner input/tick/
+  connection loop, `actions.rs` engine-to-shell translation, `commands.rs`
+  submission/command dispatch, `connection.rs` transport switching, `scripts.rs`
+  script loading/lifecycle, `help.rs` help/completion metadata, and the
+  notice/outcome/latency helpers. The event loop drives `EngineEvent::Tick` and
+  shell-variable polling.
+- The binary app (`src/`) owns CLI bootstrap (`main.rs`), config document
+  parsing (`src/config.rs`), diagnostics CLI/formatting (`src/diagnostics/`),
+  and tracing/log initialization (`src/telemetry.rs`).
 - `halbarad-engine` owns `TelnetEngine`, readiness, ECHO/SGA, password/secret
-  policy, GMCP framing/Core lifecycle/MSDP/MSSP state, and local command policy.
-  Shared command metadata lives in `halbarad-command` (for example `/gmcp`,
-  `/password`, `/quit`); gameplay semantics live in Lua scripts (B-073).
-- `halbarad-telnet` owns the synchronous Telnet protocol core (IAC parsing,
-  options, NAWS/TTYPE, GMCP/MSDP/MSSP helpers, MCCP2/3, CHARSET, prompt assembly,
-  raw subnegotiation); `halbarad-connection` owns `TelnetConnection` and typed
-  `ConnectionEvent`s (`Line`, `Chunk`, `ServerPrompt`, `ServerLine`, `Charset`,
-  `Ready`, `Echo`, `Gmcp`, `GmcpReady`, `GmcpDisabled`, `Subnegotiation`,
-  `Status`).
-- `halbarad-supervisor`'s in-memory fixture provides the explicit test transport;
-  normal no-endpoint startup is disconnected and the shell does not advertise
-  fixture commands.
-- `ServerOutputBuffer` owns prompt replacement, cursor/cell grid handling,
+  policy, GMCP Core lifecycle/state (consuming telnet-parsed GMCP payloads),
+  MSDP/MSSP state, and local command policy. Gameplay semantics live in Lua
+  scripts (B-073).
+- `halbarad-command` owns the shared slash-command vocabulary (names, argument
+  shapes, descriptions, and App/Engine/Script ownership) used by dispatch,
+  help, usage, and completion.
+- `halbarad-telnet` owns the synchronous Telnet protocol core: IAC parsing,
+  option vocabulary/negotiation, NAWS/TTYPE, GMCP/MSDP/MSSP payload helpers and
+  parsing, MCCP2/3, CHARSET, prompt assembly (`ServerOutputBuffer`), and raw
+  subnegotiation.
+- `halbarad-connection` owns `TelnetConnection`, the typed `ConnectionEvent`s
+  (`Line`, `Chunk`, `ServerPrompt`, `ServerLine`, `Ready`, `Echo`, `Gmcp`,
+  `GmcpReady`, `GmcpDisabled`, `Charset`, `Status`, `Subnegotiation`), and the
+  shared diagnostics/status vocabulary (`ProtocolEmitter`, `ProtocolEvent`,
+  `StatusEvent`, `TerminalSize`). It re-exports `halbarad-telnet`.
+- `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, triggers, aliases,
+  timers, rule matching, and output-mutation APIs; the supervisor composes
+  `ScriptedEngine<TelnetEngine>`.
+- `halbarad-user-state` owns the user-state SQLite/SeaORM database, migrations,
+  `UserContext`/`ContextTracker`, durable input history, and persistent globals.
+- `halbarad-diagnostics` owns the protocol-event journal, queue/writer,
+  migrations, retention, replay reads, and diagnostics config; the binary app
+  owns the CLI/formatting/replay commands in `src/diagnostics/`.
+- `halbarad-environment` owns Halbarad environment-variable and
+  `directories`-crate path resolution for diagnostics, home, and logs.
+- Normal no-endpoint startup is disconnected; `ConnectionSlot` wraps
+  `TelnetConnection` directly and there is no in-memory production transport.
+- `ServerOutputBuffer` in `halbarad-telnet` (re-exported by
+  `halbarad-connection`) owns prompt replacement, cursor/cell grid handling,
   grapheme width, and prompt generations; the shell applies `/prompt-echo
   inline|separate|off` and commits live prompts by generation.
 - Secret/character modes, stream buffering, `Notice`/`StatusEvent` routing, and
@@ -216,10 +239,13 @@ The two are related, not identical.
 - Help is a generic scrolling line list; overlays/tabbed panels are deferred
   (B-010).
 - Telnet extension support covers GMCP/MSDP/MSSP, MCCP2/3, CHARSET, and raw
-  pass-through; MXP/MSP/ZMP/LINEMODE are not implemented (B-006).
+  pass-through; MXP/MSP/ZMP/LINEMODE are not implemented (B-006). Several
+  options (`Binary`, `Status`, `TimingMark`, `EndOfRecord`, `Environment`) exist
+  only as protocol vocabulary entries without negotiation behavior.
 - Secret input masks and zeroizes locally, but a server that ignores ECHO
   negotiation can still echo secrets.
-- Compatibility is mostly manual; see `runbook/compatibility-matrix.md`.
+- Compatibility combines an automated termlens PTY baseline with native
+  terminal checks; see `runbook/compatibility-matrix.md`.
 
 ## Open follow-ups
 

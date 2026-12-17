@@ -5,8 +5,8 @@ background single-connection service with ordered reads/writes, bounded queue,
 fail-open warnings, async startup and shell history loading, and context-scoped
 recall implemented; repeat parsing, permission hardening, history retention,
 and the deferred items below remain future work
-**Last updated:** 2026-12-15
-**Related:** `plan/backlog.md` B-048, B-086, `plan/input-completion.md`,
+**Last updated:** 2026-12-17
+**Related:** `plan/backlog.md` B-048, B-086,
 `helpdocs/files-and-directories.md`
 **Crate:** `crates/halbarad-user-state`
 **Environment:** `crates/halbarad-environment` (`HalbaradDirectories`,

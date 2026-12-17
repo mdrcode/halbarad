@@ -1,6 +1,6 @@
 # Shell Variables
 
-**Status:** core complete; Lua provider, bindings, and dock content rows landed
+**Status:** archived; core complete; Lua provider, bindings, and dock content rows landed
 **Last updated:** 2026-12-14
 **Related:** `plan/archive/gmcp-dock.md`, `plan/session-lifecycle.md`,
 `plan/backlog.md` B-069
@@ -173,7 +173,7 @@ cargo run -- --config mume/mume.toml
  The whole TOML document is parsed at runtime; unknown sections and keys are
  ignored. The shell recomputes referenced names, clears the snapshot, and the
  next tick pulls values. See
- [session lifecycle](session-lifecycle.md) for `/connect`, `/disconnect`, and
+ [session lifecycle](../session-lifecycle.md) for `/connect`, `/disconnect`, and
  endpoint/reconnect rules. `mume/mume.toml` is a starter file.
 
 Additional surfaces can use the existing content-row slots or add a new row in
@@ -269,8 +269,8 @@ If no shell template references variables, no Lua call and no comparison occur.
 
 ## Refresh cadence
 
-Shell variables refresh on the 25 ms shell tick; see
-[shell tick](shell-tick.md). Timer callbacks run before the variable snapshot
+ Shell variables refresh on the 25 ms shell tick; see
+[shell tick](../shell-tick.md). Timer callbacks run before the variable snapshot
 on that tick, so timer global changes are visible in the same tick. A global
 changed by a server-event callback is visible on the next tick unless another
 action marks the shell dirty sooner. If no shell template references variables,
@@ -358,7 +358,7 @@ That is intentional.
 - Variable naming/namespacing for packages (B-058).
 - Whether provider scripts can ship default bindings that users override.
 - Polling cost if a profile references many globals; revisit trigger is in
-  [shell tick](shell-tick.md).
+  [shell tick](../shell-tick.md).
 - Profile selection remains explicit via `--config` or `/config <path>`; profile
   auto-loading is not scheduled.
 

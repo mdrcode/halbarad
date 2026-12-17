@@ -2,8 +2,8 @@
 
 **Status:** implemented; open follow-ups are B-066/B-067/B-068
 **Last updated:** 2026-12-14
-**Related:** `plan/scripting-design-v1.md`, `plan/shell-variables.md`,
-`plan/persistent-shell.md`, `plan/backlog.md` B-065/B-066/B-067/B-068
+**Related:** `plan/scripting-design-v1.md`, `plan/archive/shell-variables.md`,
+`plan/archive/persistent-shell.md`, `plan/backlog.md` B-065/B-066/B-067/B-068
 
 ## Goal
 
@@ -221,7 +221,7 @@ for shutdown or replacement:
 ## Persistent shell
 
 - One shell instance lives for the supervisor run; see
-  [`persistent-shell.md`](persistent-shell.md).
+  [`persistent-shell.md`](archive/persistent-shell.md).
 - `/config <path>` while disconnected applies shell configuration in place
   before loading scripts and attempting its configured endpoint.
 - Successful `/connect` and `/disconnect` call `reset_session` and

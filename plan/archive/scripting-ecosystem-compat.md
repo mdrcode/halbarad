@@ -3,7 +3,7 @@
 > **Archived research.** This is a pre-decision client landscape and post-v1
 > porting strategy. Current v1 behavior is defined by
 > [scripting design v1](../scripting-design-v1.md) and
-> [output mutation](../scripting-output-mutation.md); references below to “v1”
+> [output mutation](scripting-output-mutation.md); references below to “v1”
 > reflect the draft at the time of writing.
 
 **Status:** archived research draft; v1 decisions implemented

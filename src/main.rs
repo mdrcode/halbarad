@@ -1,12 +1,10 @@
 use std::path::{Path, PathBuf};
 
+use halbarad::config::{self, ConfigDocument};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_shell::TerminalShell;
 use halbarad_supervisor::Supervisor;
 
-use config::ConfigDocument;
-
-mod config;
 mod diagnostics;
 mod telemetry;
 

@@ -129,3 +129,10 @@ Notes:
   notice. Send from a trigger, timer, or other runtime callback.
 - `mume/mume.toml` auto-loads all six sample scripts; `/config mume/mume.toml`
   while disconnected installs a fresh VM and loads them from the config.
+
+## Tests
+
+The shipped MUME profile and scripts are treated as product content covered by
+`tests/mume_profile.rs`. When changing user-visible sample-script behavior,
+update those integration assertions. Crate unit tests use generic fixtures and
+must not depend on `mume/`.

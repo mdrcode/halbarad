@@ -1,9 +1,10 @@
 # Scripting: Output Mutation
 
-**Status:** implemented (v1); display-composition length cap in place
+**Status:** archived; implemented (v1); display-composition length cap in place
 **Last updated:** 2026-12-15
-**Related:** `scripting-design-v1.md`, `archive/scripting-semantics-research.md`,
-`session-lifecycle.md`, `../crates/halbarad-script`, `../crates/halbarad-shell`
+**Related:** `plan/scripting-design-v1.md`, `plan/archive/scripting-semantics-research.md`,
+`plan/session-lifecycle.md`, `../../crates/halbarad-script`, `../../crates/halbarad-shell`
+
 **Backlog:** B-063
 
 ## Implementation notes (v1)
