@@ -1,9 +1,10 @@
 # Input Completion
 
 **Status:** implemented policy
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-16
 **Related:** `plan/backlog.md` B-036, `plan/seams.md`
 **Code:** `crates/halbarad-input/src/completion.rs`,
+`crates/halbarad-input/src/model.rs`,
 `crates/halbarad-shell/src/state/input.rs`,
 `crates/halbarad-shell/src/state.rs`,
 `crates/halbarad-shell/src/chrome.rs`

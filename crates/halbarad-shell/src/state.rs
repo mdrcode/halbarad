@@ -61,8 +61,8 @@ impl ShellState {
             self.view.help.set_lines(config.help.clone());
         }
         self.config = config;
-        if self.input.composer.is_empty() {
-            self.input.completion = None;
+        if self.input.model.is_empty() {
+            self.input.model.clear_completion();
         } else {
             self.refresh_completion_preview();
         }
@@ -116,9 +116,9 @@ impl ShellState {
                 if self.input.secret {
                     return Ok(());
                 }
-                self.input.reset_transient();
+                self.input.model.reset_transient();
                 self.input.secret = true;
-                self.input.composer.set_sensitive(true);
+                self.input.model.set_sensitive(true);
                 self.view.status = "password input (masked)".to_owned();
             }
             ShellAction::Secret(false) => {
@@ -129,11 +129,10 @@ impl ShellState {
             }
             ShellAction::CharacterMode(enabled) => {
                 self.input.character_mode = enabled;
-                self.input.reset_transient();
+                self.input.model.reset_transient();
                 if enabled {
                     self.input.secret = false;
-                    self.input.composer.set_sensitive(false);
-                    self.input.composer.clear();
+                    self.input.model.set_sensitive(false);
                 }
             }
             ShellAction::StreamChunk(chunk) => self.apply_stream_chunk(&chunk)?,
@@ -167,8 +166,8 @@ impl ShellState {
 
     pub(super) fn end_secret_input(&mut self) {
         self.input.secret = false;
-        self.input.reset_transient();
-        self.input.composer.set_sensitive(false);
+        self.input.model.reset_transient();
+        self.input.model.set_sensitive(false);
         self.view.status = "secret input ended".to_owned();
     }
 
@@ -181,115 +180,113 @@ impl ShellState {
         use InputAction::*;
 
         if !matches!(action, Tab | Escape) {
-            self.input.completion = None;
-        }
-        if !matches!(
-            action,
-            Tab | ToggleHelp
-                | HelpPageUp
-                | HelpPageDown
-                | HistoryPrevious
-                | HistoryNext
-                | MoveUp
-                | MoveDown
-        ) {
-            self.input.history.reset_navigation();
+            self.input.model.clear_completion();
         }
 
         match action {
             Quit => return InputOutcome::Quit,
             Submit => {
-                self.input.clear_preview_suppression();
+                self.input.model.prepare_submit();
                 return InputOutcome::Submit;
             }
             ToggleHelp => self.view.help.toggle(),
             HelpPageUp => self.view.help.scroll_up(5),
             HelpPageDown => self.view.help.scroll_down(5),
-            MoveHome => self.input.composer.move_home(),
-            MoveHomeSelecting => self.input.composer.move_home_selecting(),
-            MoveEnd => self.input.composer.move_end(),
-            MoveEndSelecting => self.input.composer.move_end_selecting(),
+            MoveHome => self.input.model.edit(|composer| composer.move_home()),
+            MoveHomeSelecting => self
+                .input
+                .model
+                .edit(|composer| composer.move_home_selecting()),
+            MoveEnd => self.input.model.edit(|composer| composer.move_end()),
+            MoveEndSelecting => self
+                .input
+                .model
+                .edit(|composer| composer.move_end_selecting()),
             MoveLeft => {
-                self.input.composer.move_left();
+                self.input.model.edit(|composer| composer.move_left());
             }
             MoveLeftSelecting => {
-                self.input.composer.move_left_selecting();
+                self.input
+                    .model
+                    .edit(|composer| composer.move_left_selecting());
             }
             MoveRight => {
-                self.input.composer.move_right();
+                self.input.model.edit(|composer| composer.move_right());
             }
             MoveRightSelecting => {
-                self.input.composer.move_right_selecting();
+                self.input
+                    .model
+                    .edit(|composer| composer.move_right_selecting());
             }
-            MoveWordLeft => self.input.composer.move_word_left(),
-            MoveWordLeftSelecting => self.input.composer.move_word_left_selecting(),
-            MoveWordRight => self.input.composer.move_word_right(),
-            MoveWordRightSelecting => self.input.composer.move_word_right_selecting(),
-            MoveUp => {
-                if self.input.composer.move_up() {
-                    self.input.history.reset_navigation();
-                } else {
-                    self.input.recall_previous();
-                }
-            }
+            MoveWordLeft => self.input.model.edit(|composer| composer.move_word_left()),
+            MoveWordLeftSelecting => self
+                .input
+                .model
+                .edit(|composer| composer.move_word_left_selecting()),
+            MoveWordRight => self.input.model.edit(|composer| composer.move_word_right()),
+            MoveWordRightSelecting => self
+                .input
+                .model
+                .edit(|composer| composer.move_word_right_selecting()),
+            MoveUp => self.input.model.move_up(),
             MoveUpSelecting => {
-                self.input.composer.move_up_selecting();
+                self.input
+                    .model
+                    .edit(|composer| composer.move_up_selecting());
             }
-            MoveDown => {
-                if self.input.composer.move_down() {
-                    self.input.history.reset_navigation();
-                } else {
-                    self.input.recall_next();
-                }
-            }
+            MoveDown => self.input.model.move_down(),
             MoveDownSelecting => {
-                self.input.composer.move_down_selecting();
+                self.input
+                    .model
+                    .edit(|composer| composer.move_down_selecting());
             }
-            HistoryPrevious => self.input.recall_previous(),
-            HistoryNext => self.input.recall_next(),
-            Tab => self.input.tab(&self.config.completions),
+            HistoryPrevious => self.input.model.recall_previous(),
+            HistoryNext => self.input.model.recall_next(),
+            Tab => self.input.model.tab(&self.config.completions),
             DeleteWordLeft => {
-                self.input.composer.delete_word_left();
+                self.input
+                    .model
+                    .edit(|composer| composer.delete_word_left());
             }
             DeleteWordRight => {
-                self.input.composer.delete_word_right();
+                self.input
+                    .model
+                    .edit(|composer| composer.delete_word_right());
             }
             DeleteToStart => {
-                self.input.composer.delete_to_start();
+                self.input.model.edit(|composer| composer.delete_to_start());
             }
             DeleteToEnd => {
-                self.input.composer.delete_to_end();
+                self.input.model.edit(|composer| composer.delete_to_end());
             }
             Undo => {
-                self.input.composer.undo();
+                self.input.model.edit(|composer| composer.undo());
             }
             Redo => {
-                self.input.composer.redo();
+                self.input.model.edit(|composer| composer.redo());
             }
-            InsertNewline => self.input.composer.insert_char('\n'),
-            InsertChar(ch) => self.input.composer.insert_char(ch),
+            InsertNewline => self.input.model.edit(|composer| composer.insert_char('\n')),
+            InsertChar(ch) => self.input.model.edit(|composer| composer.insert_char(ch)),
             Backspace => {
-                self.input.composer.backspace();
+                self.input.model.edit(|composer| composer.backspace());
             }
             Delete => {
-                self.input.composer.delete();
+                self.input.model.edit(|composer| composer.delete());
             }
             Escape => {
-                if self.input.cancel_completion() {
+                if self.input.model.cancel_completion() {
                 } else if self.input.secret {
                     self.input.secret = false;
-                    self.input.composer.set_sensitive(false);
+                    self.input.model.set_sensitive(false);
                     self.view.status = "password input cancelled".to_owned();
-                } else if self.input.composer.selection_range().is_some() {
-                    self.input.composer.clear_selection();
+                } else if self.input.model.has_selection() {
+                    self.input.model.clear_selection();
                 } else {
-                    self.input.composer.clear();
+                    self.input.model.clear();
                 }
             }
         }
-        if self.input.composer.is_empty() {
-            self.input.reset_history_recalled();
-        }
+        self.input.model.clear_recall_if_empty();
         if !matches!(
             action,
             Tab | Escape | ToggleHelp | HelpPageUp | HelpPageDown
@@ -304,6 +301,11 @@ impl ShellState {
             &self.config.completions,
             self.config.completion_preview_chars,
         );
+    }
+
+    pub(super) fn refresh_preview_after_paste(&mut self, text: &str) {
+        self.input.model.paste(text);
+        self.refresh_completion_preview();
     }
 
     pub(super) fn enqueue_notice(&mut self, notice: Notice) {
@@ -492,7 +494,7 @@ mod tests {
             ("old".to_owned(), "1".to_owned()),
             ("keep".to_owned(), "2".to_owned()),
         ]));
-        state.input.history.record("earlier");
+        state.input.model.record_history("earlier");
         state.input.prompt_echo = PromptEchoPolicy::Off;
         state.input.prompt.receive(ServerPrompt {
             text: "HP>".to_owned(),
@@ -508,7 +510,7 @@ mod tests {
         new.completions = vec!["local".to_owned()];
         new.completion_preview_chars = 1;
         new.banner = "New banner".to_owned();
-        state.input.composer.set_text("loc");
+        state.input.model.set_text("loc");
 
         state.apply_config(new).unwrap();
 
@@ -523,25 +525,24 @@ mod tests {
         assert!(!state.shell_vars.values().contains_key("newvar"));
         assert!(state.view.help.is_open());
         assert_eq!(state.view.help.scroll(), 0);
-        assert_eq!(state.input.composer.text(), "loc");
+        assert_eq!(state.input.model.text(), "loc");
         assert_eq!(state.input.prompt.text(), Some("HP>"));
         assert_eq!(state.input.prompt_echo, PromptEchoPolicy::Off);
         assert_eq!(
-            state.input.history.entries().collect::<Vec<_>>(),
+            state.input.model.history_entries().collect::<Vec<_>>(),
             ["earlier"]
         );
-        assert!(state.input.completion.is_some());
+        assert!(state.input.model.completion().is_some());
         assert!(state.view.last_transcript_blank);
     }
 
     #[test]
     fn reset_session_clears_connection_state_and_keeps_history() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
-        state.input.composer.set_text("draft");
+        state.input.model.set_text("draft");
         state.input.secret = true;
         state.input.character_mode = true;
-        state.input.history.record("earlier");
-        state.input.history.reset_navigation();
+        state.input.model.record_history("earlier");
         state.input.prompt.receive(ServerPrompt {
             text: "HP>".to_owned(),
             generation: 1,
@@ -560,10 +561,10 @@ mod tests {
 
         assert_eq!(state.endpoint, "disconnected");
         assert_eq!(state.view.status, "connected: disconnected");
-        assert_eq!(state.input.composer.text(), "");
+        assert_eq!(state.input.model.text(), "");
         assert!(!state.input.secret);
         assert!(!state.input.character_mode);
-        assert!(state.input.completion.is_none());
+        assert!(state.input.model.completion().is_none());
         assert_eq!(state.input.prompt.text(), None);
         assert!(state.pending_prompt.is_none());
         assert_eq!(state.view.stream.partial(), "");
@@ -571,10 +572,10 @@ mod tests {
         assert_eq!(state.view.busy_frame, 0);
         assert_eq!(state.view.busy_ticks, 0);
         assert_eq!(
-            state.input.history.entries().collect::<Vec<_>>(),
+            state.input.model.history_entries().collect::<Vec<_>>(),
             ["earlier"]
         );
-        assert!(!state.input.history.is_navigating());
+        assert!(!state.input.model.is_history_navigating());
         assert!(state.view.last_transcript_blank);
     }
 }

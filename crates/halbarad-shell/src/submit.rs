@@ -1,25 +1,11 @@
 use std::error::Error;
 
+use halbarad_input::{InputLine, InputLineFragment, split_compound_input};
+
 use crate::prompt_echo::PromptEchoPolicy;
 
 use super::prompt::LivePrompt;
 use super::state::ShellState;
-
-/// One trimmed fragment of a parsed input line and its repeat multiplicity.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InputLineFragment {
-    pub fragment: String,
-    pub repeat_count: u32,
-}
-
-/// One parsed non-empty input line captured from the shell composer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InputLine {
-    pub raw_input: String,
-    pub recalled_history: bool,
-    pub repeat_count: u32,
-    pub fragments: Vec<InputLineFragment>,
-}
 
 /// Outcome of one terminal event handled by the shell.
 pub enum ShellInput {
@@ -46,7 +32,7 @@ pub(super) fn submit(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error
 }
 
 fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
-    let password = state.input.composer.take();
+    let password = state.input.model.take();
     state.end_secret_input();
 
     if let Some(prompt) = state.take_echo_prompt() {
@@ -56,9 +42,9 @@ fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + S
 }
 
 fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
-    let recalled_history = state.input.take_history_recalled();
+    let recalled_history = state.input.model.take_recalled_history();
     let transcript_leader = state.transcript_leader();
-    let line = state.input.composer.take();
+    let line = state.input.model.take();
     let prompt = state.take_echo_prompt();
     if line.is_empty() {
         if let Some(prompt) = &prompt {
@@ -67,7 +53,7 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Sen
         return Ok(ShellInput::Empty);
     }
 
-    state.input.history.record(&line);
+    state.input.model.record_history(&line);
     let (prompt_echo, input_echo) = echo_plan(
         state.input.prompt_echo,
         prompt.as_ref(),
@@ -104,17 +90,6 @@ fn combine_prompt_input(prompt: &str, input: &str) -> String {
     line
 }
 
-fn split_compound_input(line: &str, delimiter: char) -> Vec<String> {
-    if !line.contains(delimiter) {
-        return vec![line.to_owned()];
-    }
-    line.split(delimiter)
-        .map(str::trim)
-        .filter(|command| !command.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 fn echo_plan(
     policy: PromptEchoPolicy,
     prompt: Option<&LivePrompt>,
@@ -134,16 +109,6 @@ fn echo_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn compound_input_splits_trimmed_nonempty_segments() {
-        assert_eq!(
-            split_compound_input("look; score ; ;say hi", ';'),
-            ["look", "score", "say hi"]
-        );
-        assert_eq!(split_compound_input("say hi", ';'), ["say hi"]);
-        assert!(split_compound_input(" ; ", ';').is_empty());
-    }
 
     #[test]
     fn echo_policy_plans_inline_separate_and_off() {
@@ -184,7 +149,7 @@ mod tests {
     #[test]
     fn local_only_input_restores_the_prompt_after_finish_submit() {
         let mut state = prompt_state();
-        state.input.composer.set_text("kills");
+        state.input.model.set_text("kills");
 
         let input = submit(&mut state).unwrap();
         assert!(matches!(input, ShellInput::Line(_)));
@@ -206,7 +171,7 @@ mod tests {
     #[test]
     fn server_input_does_not_restore_the_prompt_after_finish_submit() {
         let mut state = prompt_state();
-        state.input.composer.set_text("look");
+        state.input.model.set_text("look");
 
         let input = submit(&mut state).unwrap();
         assert!(matches!(input, ShellInput::Line(_)));
@@ -217,9 +182,9 @@ mod tests {
     #[test]
     fn submit_carries_raw_fragments_and_recalled_history_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.history.record("look");
+        state.input.model.record_history("look");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
-        state.input.composer.insert_char('!');
+        state.input.model.edit(|composer| composer.insert_char('!'));
 
         let input = submit(&mut state).unwrap();
         let ShellInput::Line(submission) = input else {
@@ -235,13 +200,13 @@ mod tests {
                 repeat_count: 1,
             }]
         );
-        assert!(!state.input.take_history_recalled());
+        assert!(!state.input.model.take_recalled_history());
     }
 
     #[test]
     fn compound_submit_keeps_trimmed_fragments_and_reset_recall_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.composer.set_text(" look; score ; ;say hi ");
+        state.input.model.set_text(" look; score ; ;say hi ");
 
         let input = submit(&mut state).unwrap();
         let ShellInput::Line(submission) = input else {
@@ -262,24 +227,24 @@ mod tests {
     #[test]
     fn clearing_recalled_composer_without_submitting_resets_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.history.record("look");
+        state.input.model.record_history("look");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
-        assert_eq!(state.input.composer.text(), "look");
+        assert_eq!(state.input.model.text(), "look");
 
         state.apply_input_action(crate::keymap::InputAction::Escape);
-        assert_eq!(state.input.composer.text(), "");
-        assert!(!state.input.take_history_recalled());
+        assert_eq!(state.input.model.text(), "");
+        assert!(!state.input.model.take_recalled_history());
     }
 
     #[test]
     fn returning_to_unrecalled_draft_clears_recall_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.history.record("look");
-        state.input.composer.set_text("draft");
+        state.input.model.record_history("look");
+        state.input.model.set_text("draft");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
-        assert_eq!(state.input.composer.text(), "look");
+        assert_eq!(state.input.model.text(), "look");
         state.apply_input_action(crate::keymap::InputAction::HistoryNext);
-        assert_eq!(state.input.composer.text(), "draft");
+        assert_eq!(state.input.model.text(), "draft");
 
         let input = submit(&mut state).unwrap();
         let ShellInput::Line(submission) = input else {
@@ -292,15 +257,14 @@ mod tests {
     #[test]
     fn returning_to_recalled_draft_preserves_recall_flag() {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state.input.history.record("look");
+        state.input.model.record_history("look");
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
-        state.input.composer.insert_char('!');
-        state.input.history.reset_navigation();
+        state.input.model.edit(|composer| composer.insert_char('!'));
 
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
-        assert_eq!(state.input.composer.text(), "look");
+        assert_eq!(state.input.model.text(), "look");
         state.apply_input_action(crate::keymap::InputAction::HistoryNext);
-        assert_eq!(state.input.composer.text(), "look!");
+        assert_eq!(state.input.model.text(), "look!");
 
         let input = submit(&mut state).unwrap();
         let ShellInput::Line(submission) = input else {

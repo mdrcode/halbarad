@@ -404,7 +404,7 @@ slot before rendering any warning notice.
 
 Integration points:
 
-- `ShellInput::Line` carries `InputLine` with the original raw line,
+- `ShellInput::Line` carries `halbarad_input::InputLine` with the original raw line,
   `recalled_history` flag, whole-line `repeat_count`, and post-split
   `InputLineFragment`s with per-fragment `repeat_count`.
 - `recalled_history` is captured at submit time from shell history-recall state:

@@ -1,7 +1,7 @@
 # Seams
 
 **Status:** design accepted; main-screen shell boundaries implemented
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-16
 **Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-shell`,
 `crates/halbarad-engine`,
 `crates/halbarad-renderer`, `crates/halbarad-input`, `crates/halbarad-telnet`,
@@ -164,19 +164,22 @@ The two are related, not identical.
 
 ## Current boundaries
 
-- `halbarad-input` owns editable input state, history, completion,
-  grapheme-aware text operations, undo/redo, and ANSI SGR-aware width/wrapping.
-  It does not depend on renderer, shell, engine, connection, or app. See
+- `halbarad-input` owns editable input state: `InputModel` (composer, history,
+  completion, recall provenance, and input interaction policy), submitted
+  `InputLine`/`InputLineFragment` DTOs with compound splitting, grapheme-aware
+  text operations, undo/redo, and ANSI SGR-aware width/wrapping. It does not
+  depend on renderer, shell, engine, connection, or app. See
   [input completion](input-completion.md) for completion behavior.
 - `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`,
   `CrosstermTerminal`, `PinnedRenderer` (fixed bottom dock, history accounting,
   native scrollback, resize redraw), `HelpPane`, and
   `DockContent`/`DockLayout`. Alternate-screen overlays are not implemented
   (B-010).
-- `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking, keymap,
-  character-mode encoding, submission policy, `StreamBuffer`, and presentation
-  actions (`ShellAction`, `Notice`). It does not depend on `halbarad-engine`;
-  the app translates engine actions into shell actions (B-083).
+- `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking and echo,
+  secret/character mode lifecycle, keymap, character-mode encoding, submission
+  orchestration, `ShellInput`, `StreamBuffer`, and presentation actions
+  (`ShellAction`, `Notice`). It does not depend on `halbarad-engine`; the app
+  translates engine actions into shell actions (B-083).
 - `halbarad-supervisor` owns composition and lifecycle: `supervisor.rs` outer
   shell lifecycle, `event_loop.rs` inner input/tick/connection loop,
   `actions.rs` translation, `connection.rs` transport switching, and

@@ -407,7 +407,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use halbarad_connection::TerminalSize;
-    use halbarad_shell::{InputLine, InputLineFragment, PromptEchoPolicy, ShellAction, ShellInput};
+    use halbarad_input::{InputLine, InputLineFragment};
+    use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
     use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
 
     use super::*;

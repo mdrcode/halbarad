@@ -202,13 +202,13 @@ impl ViewState {
                 cursor: LiveCursor { row: 0, col: 0 },
             }
         } else if input.secret {
-            input.composer.render_masked(&leader, width, '*')
+            input.model.composer().render_masked(&leader, width, '*')
         } else {
-            input.composer.render(&leader, width)
+            input.model.composer().render(&leader, width)
         };
         let completion = input
-            .completion
-            .as_ref()
+            .model
+            .completion()
             .map(completion_line)
             .filter(|line| !line.is_empty());
         let completion_extra = completion.as_deref().map(|value| [("completion", value)]);

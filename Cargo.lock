@@ -914,6 +914,7 @@ dependencies = [
  "halbarad-command",
  "halbarad-connection",
  "halbarad-engine",
+ "halbarad-input",
  "halbarad-script",
  "halbarad-shell",
  "halbarad-user-state",

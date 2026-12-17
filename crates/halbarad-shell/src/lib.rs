@@ -20,6 +20,6 @@ pub use keymap::Keymap;
 pub use notice::{Notice, NoticeLevel};
 pub use prompt_echo::PromptEchoPolicy;
 pub use shell::{Shell, ShellError};
-pub use submit::{InputLine, InputLineFragment, ShellInput};
+pub use submit::ShellInput;
 
 pub use terminal::TerminalShell;

@@ -10,6 +10,7 @@ anyhow = "1"
 halbarad-command = { path = "../halbarad-command" }
 halbarad-connection = { path = "../halbarad-connection" }
 halbarad-engine = { path = "../halbarad-engine" }
+halbarad-input = { path = "../halbarad-input" }
 halbarad-script = { path = "../halbarad-script" }
 halbarad-shell = { path = "../halbarad-shell" }
 halbarad-user-state = { path = "../halbarad-user-state" }

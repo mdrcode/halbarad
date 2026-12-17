@@ -90,14 +90,12 @@ impl Shell for TerminalShell {
             {
                 let local = state
                     .input
-                    .history
-                    .entries()
+                    .model
+                    .history_entries()
                     .map(str::to_owned)
                     .collect::<Vec<_>>();
                 entries.extend(local);
-                let recalled = state.input.history_recalled();
-                state.input.replace_history(entries);
-                state.input.restore_history_recalled(recalled);
+                state.input.model.replace_history(entries);
             }
         }
     }
@@ -181,10 +179,7 @@ impl Shell for TerminalShell {
                 if self.state.input.character_mode {
                     return Ok(ShellInput::Bytes(text.into_bytes()));
                 }
-                self.state.input.completion = None;
-                self.state.input.history.reset_navigation();
-                self.state.input.composer.insert_paste(&text);
-                self.state.refresh_completion_preview();
+                self.state.refresh_preview_after_paste(&text);
             }
             Event::Resize(_, _) => {
                 self.state.view.renderer.resize()?;
@@ -243,7 +238,7 @@ impl ContextAware for TerminalShell {
             return;
         }
         self.context = context.cloned();
-        self.state.input.replace_history(Vec::new());
+        self.state.input.model.replace_history(Vec::new());
         self.history_generation = self.history_generation.wrapping_add(1);
         let generation = self.history_generation;
         if let (Some(handle), Some(context)) = (self.user_state.clone(), context) {

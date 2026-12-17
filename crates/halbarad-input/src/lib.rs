@@ -1,13 +1,17 @@
-//! Editable input state, history, and text measurement.
+//! Editable input state, history, completion, submitted input, and text measurement.
 
 mod completion;
 mod composer;
 mod history;
+mod line;
+mod model;
 mod text;
 
 pub use completion::Completion;
 pub use composer::{Composer, ComposerView};
 pub use history::InputHistory;
+pub use line::{InputLine, InputLineFragment, split_compound_input};
+pub use model::InputModel;
 pub use text::{display_width, right_align, truncate_to_width, wrap_to_width};
 
 /// Cursor position relative to a rendered live region.
