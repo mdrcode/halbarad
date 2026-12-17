@@ -2,23 +2,28 @@
 ///
 /// Every persisted item is keyed by an endpoint and, when known, a character.
 /// An endpoint-only context is useful before character identity arrives or for
-/// settings shared by every character on a server.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct UserContext {
-    endpoint: String,
-    character: Option<String>,
+/// settings shared by every character on a server. The disconnected variant
+/// owns the empty/global scope used while no endpoint is active.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum UserContext {
+    #[default]
+    Disconnected,
+    Endpoint {
+        endpoint: String,
+        character: Option<String>,
+    },
 }
 
 impl UserContext {
-    /// Build a context; the endpoint is preserved verbatim and the character
-    /// is trimmed.
+    /// Build an endpoint context; the endpoint is preserved verbatim and the
+    /// character is trimmed.
     pub fn new(endpoint: impl AsRef<str>, character: Option<&str>) -> Self {
         let endpoint = endpoint.as_ref().to_owned();
         let character = character
             .map(str::trim)
             .filter(|character| !character.is_empty())
             .map(str::to_owned);
-        Self {
+        Self::Endpoint {
             endpoint,
             character,
         }
@@ -29,27 +34,54 @@ impl UserContext {
         Self::new(endpoint, None)
     }
 
-    /// Add or replace the character on this context.
+    /// Add or replace the character on an endpoint context.
     pub fn with_character(self, character: impl AsRef<str>) -> Self {
-        Self::new(self.endpoint, Some(character.as_ref()))
+        match self {
+            Self::Endpoint { endpoint, .. } => Self::new(endpoint, Some(character.as_ref())),
+            Self::Disconnected => Self::Disconnected,
+        }
     }
 
-    /// The endpoint string as provided.
-    pub fn endpoint(&self) -> &str {
-        &self.endpoint
+    /// The endpoint string as provided, or `None` while disconnected.
+    pub fn endpoint(&self) -> Option<&str> {
+        match self {
+            Self::Disconnected => None,
+            Self::Endpoint { endpoint, .. } => Some(endpoint),
+        }
     }
 
-    /// The character identity, or `None` for endpoint-only state.
+    /// The character identity, or `None` for endpoint-only and disconnected.
     pub fn character(&self) -> Option<&str> {
-        self.character.as_deref()
+        match self {
+            Self::Disconnected => None,
+            Self::Endpoint { character, .. } => character.as_deref(),
+        }
+    }
+
+    pub fn is_disconnected(&self) -> bool {
+        matches!(self, Self::Disconnected)
     }
 
     pub fn is_endpoint_only(&self) -> bool {
-        self.character.is_none()
+        matches!(
+            self,
+            Self::Endpoint {
+                character: None,
+                ..
+            }
+        )
     }
 
-    pub(crate) fn storage_character(&self) -> &str {
-        self.character.as_deref().unwrap_or("")
+    /// Storage key `(endpoint, character)`; disconnected uses the reserved
+    /// empty pair and never collides with a connected endpoint context.
+    pub(crate) fn storage_key(&self) -> (&str, &str) {
+        match self {
+            Self::Disconnected => ("", ""),
+            Self::Endpoint {
+                endpoint,
+                character,
+            } => (endpoint, character.as_deref().unwrap_or("")),
+        }
     }
 }
 
@@ -60,9 +92,10 @@ mod tests {
     #[test]
     fn preserves_endpoint_and_trims_character() {
         let context = UserContext::new(" telnet://mume.org:4242 ", Some(" Helfric "));
-        assert_eq!(context.endpoint(), " telnet://mume.org:4242 ");
+        assert_eq!(context.endpoint(), Some(" telnet://mume.org:4242 "));
         assert_eq!(context.character(), Some("Helfric"));
         assert!(!context.is_endpoint_only());
+        assert!(!context.is_disconnected());
     }
 
     #[test]
@@ -70,5 +103,19 @@ mod tests {
         let context = UserContext::endpoint_only("mume.org:4242").with_character("   ");
         assert_eq!(context, UserContext::endpoint_only("mume.org:4242"));
         assert!(context.is_endpoint_only());
+    }
+
+    #[test]
+    fn disconnected_context_uses_reserved_empty_storage_key() {
+        let context = UserContext::Disconnected;
+        assert_eq!(context.endpoint(), None);
+        assert_eq!(context.character(), None);
+        assert!(context.is_disconnected());
+        assert!(!context.is_endpoint_only());
+        assert_eq!(context.storage_key(), ("", ""));
+        assert_eq!(
+            context.clone().with_character("Helfric"),
+            UserContext::Disconnected
+        );
     }
 }

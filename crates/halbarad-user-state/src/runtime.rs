@@ -506,6 +506,16 @@ mod tests {
             .record_submitted_line(&endpoint, "endpoint-only", false, 1, &[])
             .await
             .unwrap();
+        store
+            .record_submitted_line(
+                &UserContext::Disconnected,
+                "/config mume.toml",
+                false,
+                1,
+                &[],
+            )
+            .await
+            .unwrap();
 
         let service = UserStateService::spawn_with_store(store);
         let handle = service.handle();
@@ -516,6 +526,13 @@ mod tests {
         assert_eq!(
             handle.recent_raw_history(&endpoint).await.unwrap(),
             ["endpoint-only"]
+        );
+        assert_eq!(
+            handle
+                .recent_raw_history(&UserContext::Disconnected)
+                .await
+                .unwrap(),
+            ["/config mume.toml"]
         );
         service.shutdown().await;
     }

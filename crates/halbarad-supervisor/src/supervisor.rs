@@ -534,10 +534,10 @@ mod tests {
     }
 
     impl ContextAware for RecordingShell {
-        fn context_changed(&mut self, context: Option<&UserContext>) {
+        fn context_changed(&mut self, context: &UserContext) {
             self.recorder.push(format!(
                 "context_changed:{}",
-                context.map(UserContext::endpoint).unwrap_or("none")
+                context.endpoint().unwrap_or("none")
             ));
         }
     }
@@ -811,10 +811,7 @@ mod tests {
             None
         );
         assert_eq!(
-            supervisor
-                .context
-                .current()
-                .map(|context| context.endpoint()),
+            supervisor.context.current().endpoint(),
             Some(supervisor.session_endpoint.as_str())
         );
 

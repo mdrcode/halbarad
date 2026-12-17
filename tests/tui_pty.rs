@@ -96,8 +96,8 @@ fn interactive_smoke_uses_the_rendered_screen() -> termlens::Result<()> {
 }
 
 #[test]
-fn no_endpoint_startup_is_connectionless_and_does_not_persist_fake_history() -> termlens::Result<()>
-{
+fn no_endpoint_startup_persists_disconnected_history_without_mixing_endpoint_history()
+-> termlens::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap();
     let (release, hold) = std::sync::mpsc::channel();
@@ -131,19 +131,69 @@ fn no_endpoint_startup_is_connectionless_and_does_not_persist_fake_history() -> 
         let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
             .await
             .unwrap();
-        let names = ["disconnected".to_owned(), endpoint.to_string()];
-        for name in names {
-            let context = UserContext::endpoint_only(&name);
-            assert!(
-                store
-                    .recent_raw_history(&context, 10)
-                    .await
-                    .unwrap()
-                    .is_empty(),
-                "unexpected persisted history for {name}"
-            );
-        }
+        let disconnected = UserContext::Disconnected;
+        let rows = store.recent_raw_history(&disconnected, 10).await.unwrap();
+        assert_eq!(
+            rows.into_iter()
+                .map(|row| row.raw_input)
+                .collect::<Vec<_>>(),
+            [format!("/connect {endpoint}"), "hello".to_owned()]
+        );
+        let endpoint_context = UserContext::endpoint_only(endpoint.to_string());
+        assert!(
+            store
+                .recent_raw_history(&endpoint_context, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     });
+    Ok(())
+}
+
+#[test]
+fn disconnected_history_recalls_config_after_disconnect_and_restart() -> termlens::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let (release, hold) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let _stream = listener.accept().unwrap();
+        let _ = hold.recv();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(&config, format!("endpoint = \"{endpoint}\"\n")).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config_line = format!("/config {}", config.display());
+
+    {
+        let mut terminal = plain_builder_with_home(home.path())
+            .size(120, 24)
+            .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+        terminal.send_str(&config_line)?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+        terminal.send_str("/disconnect")?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+        wait_for_recalled_composer(&mut terminal, &config_line)?;
+        terminal.send(Key::Ctrl('c'))?;
+        assert!(terminal.wait_exit()?.success());
+    }
+
+    {
+        let mut terminal = plain_builder_with_home(home.path())
+            .size(120, 24)
+            .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+        wait_for_recalled_composer(&mut terminal, &config_line)?;
+        terminal.send(Key::Ctrl('c'))?;
+        assert!(terminal.wait_exit()?.success());
+    }
+
+    release.send(()).unwrap();
+    server.join().unwrap();
     Ok(())
 }
 

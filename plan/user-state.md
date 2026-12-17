@@ -42,10 +42,13 @@ Every user-state item is keyed by `UserContext`:
   trimming, scheme stripping, or case folding.
 - `character`: trimmed character name, or `None` while blank/unknown.
 
-The database uses `character TEXT NOT NULL` with the empty string `""` as the
-endpoint-only sentinel. In SQLite this avoids nullable uniqueness/query edge
-cases. Contexts are constructed through `UserContext`; only non-empty character
-names are retained.
+`UserContext` is an enum with `Disconnected` and
+`Endpoint { endpoint, character }` variants. The database uses
+`character TEXT NOT NULL` with the empty string `""` as the endpoint-only
+sentinel. In SQLite this avoids nullable uniqueness/query edge cases.
+`Disconnected` maps to the reserved empty `(endpoint, character)` storage key
+and never collides with an endpoint context. Contexts are constructed through
+`UserContext`; only non-empty character names are retained.
 
 ### Context rules
 
@@ -66,10 +69,13 @@ names are retained.
   the active character; an empty or missing name clears it while keeping the
   endpoint context. Malformed GMCP JSON is logged and ignored rather than
   clearing the active identity.
-- **Disconnected startup:** no endpoint means no active `UserContext`. The shell
-  shows `disconnected`; input remains local to the shell and is not persisted or
-  recalled until `/connect` (or a config endpoint) establishes an endpoint
-  context. Disconnecting clears the active endpoint and character context.
+- **Disconnected history:** no endpoint means `UserContext::Disconnected`. Input
+  submitted while disconnected, including `/config` and `/connect`, is
+  persisted and recalled under that empty scope. Connecting or disconnecting
+  switches scopes without mixing disconnected rows with endpoint history.
+  `/disconnect` submitted while connected belongs to the endpoint context at
+  submission time. Initial disconnected startup loads the empty scope
+  asynchronously; composing input remains responsive while it is pending.
 - **Context switch:** whenever the active context changes, immediately clear
   the recalled-entry list, reset history navigation, and leave the composer's
   current draft text untouched. Start an asynchronous load of the most recent
@@ -398,11 +404,11 @@ runtime path.
 
 Runtime wiring opens the migrating user-state store in one background service
 task that processes record and recall commands in order. `TerminalShell`
-skips `record_submitted_line` while no active context is set (disconnected
-startup or after `/disconnect`). It returns a `Result` error when an active
-submission cannot be queued (full queue or closed service); the app logs the
-error without interrupting the session. The shell drains the service warning
-slot before rendering any warning notice.
+records every submitted line under the current `UserContext`, including
+`Disconnected`, and loads that scope's history after each context change. It
+returns a `Result` error when a submission cannot be queued (full queue or
+closed service); the app logs the error without interrupting the session. The
+shell drains the service warning slot before rendering any warning notice.
 
 Integration points:
 
@@ -420,12 +426,12 @@ Integration points:
   rather than duplicating rows.
 - Persistence happens after engine dispatch and outbound flush yields a stable
   result; queued-but-unflushed lines are not persisted.
-- On every context switch, clear in-memory `InputHistory` and start an async
-  query for newest-first raw history for the current exact context. When it
-  completes for the still-current context, reverse to oldest-to-newest, append
-  local submissions made since the switch, replace the in-memory entries with
-  consecutive duplicates collapsed, and reset navigation. The composer draft is
-  not modified.
+- On every context switch, including the initial `Disconnected` scope, clear
+  in-memory `InputHistory` and start an async query for newest-first raw history
+  for the current exact context. When it completes for the still-current
+  context, reverse to oldest-to-newest, append local submissions made since the
+  switch, replace the in-memory entries with consecutive duplicates collapsed,
+  and reset navigation. The composer draft is not modified.
 - Fetched raw history feeds existing Up/Down recall and completion behavior
   automatically; no separate persistent completion index in v1.
 

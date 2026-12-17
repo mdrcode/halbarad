@@ -28,7 +28,8 @@ pub struct TerminalShell {
     state: ShellState,
     inputs: EventStream,
     user_state: Option<UserStateHandle>,
-    context: Option<UserContext>,
+    context: UserContext,
+    context_initialized: bool,
     history_generation: u64,
     pending_history: Option<(u64, PendingHistory)>,
     _guard: TerminalGuard,
@@ -51,7 +52,8 @@ impl Shell for TerminalShell {
             state,
             inputs: EventStream::new(),
             user_state,
-            context: None,
+            context: UserContext::Disconnected,
+            context_initialized: false,
             history_generation: 0,
             pending_history: None,
             _guard: guard,
@@ -196,10 +198,8 @@ impl Shell for TerminalShell {
     }
 
     fn record_submitted_line(&self, submitted_line: SubmittedLine) -> Result<(), ShellError> {
-        if let Some(handle) = &self.user_state
-            && let Some(context) = &self.context
-        {
-            handle.record_submitted_line(context.clone(), submitted_line)?;
+        if let Some(handle) = &self.user_state {
+            handle.record_submitted_line(self.context.clone(), submitted_line)?;
         }
         Ok(())
     }
@@ -233,15 +233,16 @@ impl Shell for TerminalShell {
 }
 
 impl ContextAware for TerminalShell {
-    fn context_changed(&mut self, context: Option<&UserContext>) {
-        if self.context.as_ref() == context {
+    fn context_changed(&mut self, context: &UserContext) {
+        if self.context_initialized && self.context == *context {
             return;
         }
-        self.context = context.cloned();
+        self.context = context.clone();
+        self.context_initialized = true;
         self.state.input.model.replace_history(Vec::new());
         self.history_generation = self.history_generation.wrapping_add(1);
         let generation = self.history_generation;
-        if let (Some(handle), Some(context)) = (self.user_state.clone(), context) {
+        if let Some(handle) = self.user_state.clone() {
             let context = context.clone();
             let future: PendingHistory =
                 Box::pin(async move { handle.recent_raw_history(&context).await.map_err(|_| ()) });

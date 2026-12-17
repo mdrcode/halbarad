@@ -58,8 +58,9 @@ pub(crate) async fn record_submitted_line(
         );
     }
 
-    let endpoint = context.endpoint().to_owned();
-    let character = context.storage_character().to_owned();
+    let (endpoint, character) = context.storage_key();
+    let endpoint = endpoint.to_owned();
+    let character = character.to_owned();
     let raw_input = raw_input.to_owned();
     let fragments = fragments.to_vec();
     let recorded_at = crate::now_micros();
@@ -120,9 +121,10 @@ pub(crate) async fn recent_raw_history(
         return Ok(Vec::new());
     }
     let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+    let (endpoint, character) = context.storage_key();
     let rows = input_history::Entity::find()
-        .filter(input_history::Column::Endpoint.eq(context.endpoint()))
-        .filter(input_history::Column::Character.eq(context.storage_character()))
+        .filter(input_history::Column::Endpoint.eq(endpoint))
+        .filter(input_history::Column::Character.eq(character))
         .order_by_desc(input_history::Column::Id)
         .limit(limit)
         .all(db)
@@ -151,9 +153,10 @@ pub(crate) async fn stored_submitted_lines(
         return Ok(Vec::new());
     }
     let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+    let (endpoint, character) = context.storage_key();
     let rows = input_history::Entity::find()
-        .filter(input_history::Column::Endpoint.eq(context.endpoint()))
-        .filter(input_history::Column::Character.eq(context.storage_character()))
+        .filter(input_history::Column::Endpoint.eq(endpoint))
+        .filter(input_history::Column::Character.eq(character))
         .order_by_desc(input_history::Column::Id)
         .limit(limit)
         .all(db)
@@ -301,6 +304,53 @@ mod tests {
         assert_eq!(
             store.recent_raw_history(&caster, 0).await.unwrap(),
             Vec::<HistoryEntry>::new()
+        );
+    }
+
+    #[tokio::test]
+    async fn disconnected_history_round_trips_and_stays_isolated() {
+        let store = store().await;
+        let disconnected = UserContext::Disconnected;
+        let endpoint = UserContext::endpoint_only("mume.org:4242");
+
+        store
+            .record_submitted_line(
+                &disconnected,
+                "/config mume/mume.toml",
+                false,
+                1,
+                &[fragment("/config mume/mume.toml", 1, &[])],
+            )
+            .await
+            .unwrap();
+        store
+            .record_submitted_line(
+                &endpoint,
+                "look",
+                false,
+                1,
+                &[fragment("look", 1, &["look"])],
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            raw_inputs(store.recent_raw_history(&disconnected, 10).await.unwrap()),
+            ["/config mume/mume.toml"]
+        );
+        assert_eq!(
+            raw_inputs(store.recent_raw_history(&endpoint, 10).await.unwrap()),
+            ["look"]
+        );
+        let submissions = store
+            .stored_submitted_lines(&disconnected, 10)
+            .await
+            .unwrap();
+        assert_eq!(submissions.len(), 1);
+        assert_eq!(submissions[0].raw_input, "/config mume/mume.toml");
+        assert_eq!(
+            submissions[0].fragments[0].fragment,
+            "/config mume/mume.toml"
         );
     }
 
