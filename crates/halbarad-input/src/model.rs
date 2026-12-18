@@ -708,6 +708,18 @@ mod tests {
     }
 
     #[test]
+    fn trailing_space_does_not_repeat_last_word_after_partial_sequence_prefix() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("play Aelfric", &syntax);
+        input.set_text("play Aelfric ");
+        input.refresh_preview(&syntax, preview_config(2, 0, 5), 8, true);
+
+        assert!(input.completion().is_none());
+        assert_eq!(input.render("> ", 40).lines, ["> play Aelfric "]);
+    }
+
+    #[test]
     fn trailing_space_has_no_word_store_fallback() {
         let mut input = InputModel::new();
         let syntax = syntax();

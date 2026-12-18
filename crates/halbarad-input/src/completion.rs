@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -210,7 +210,7 @@ impl Completer {
             return Vec::new();
         }
         let folded_query = query.to_lowercase();
-        let mut evidence: HashMap<String, WordEvidence> = HashMap::new();
+        let mut evidence: HashMap<String, (String, WordEvidence)> = HashMap::new();
         let max_sequence_words = self.config.max_sequence_words;
         if max_sequence_words > 0
             && let Some(fragment) = syntax.fragment_range(text, cursor)
@@ -230,17 +230,19 @@ impl Completer {
                         sequence_score: score,
                         word_score,
                     };
+                    let key = folded_word(candidate).into_owned();
                     evidence
-                        .entry(candidate.to_owned())
-                        .and_modify(|existing| {
+                        .entry(key)
+                        .and_modify(|(text, existing)| {
                             if depth > existing.sequence_length
                                 || (depth == existing.sequence_length
                                     && score > existing.sequence_score)
                             {
+                                *text = candidate.to_owned();
                                 *existing = next;
                             }
                         })
-                        .or_insert(next);
+                        .or_insert_with(|| (candidate.to_owned(), next));
                 }
             }
         }
@@ -251,21 +253,28 @@ impl Completer {
             range.clone(),
             usize::MAX,
         ) {
-            if let Some(existing) = evidence.get_mut(&candidate.text) {
+            let key = folded_word(&candidate.text).into_owned();
+            if let Some((_, existing)) = evidence.get_mut(&key) {
                 existing.word_score = existing.word_score.max(candidate.score);
             } else {
                 evidence.insert(
-                    candidate.text,
-                    WordEvidence {
-                        sequence_length: 0,
-                        sequence_score: 0,
-                        word_score: candidate.score,
-                    },
+                    key,
+                    (
+                        candidate.text,
+                        WordEvidence {
+                            sequence_length: 0,
+                            sequence_score: 0,
+                            word_score: candidate.score,
+                        },
+                    ),
                 );
             }
         }
 
-        let mut ordered: Vec<(String, WordEvidence)> = evidence.into_iter().collect();
+        let mut ordered: Vec<(String, WordEvidence)> = evidence
+            .into_iter()
+            .map(|(_, (text, evidence))| (text, evidence))
+            .collect();
         ordered.sort_by(|(left_text, left), (right_text, right)| {
             right
                 .sequence_length
@@ -312,20 +321,17 @@ impl Completer {
             return Vec::new();
         }
         let mut node = &self.sequences.root;
-        let mut matched = false;
         for word in words {
             let Some(child) = node.child(word) else {
-                break;
+                return Vec::new();
             };
             node = child;
-            matched = true;
         }
-        if !matched {
-            return Vec::new();
-        }
+        let mut seen = HashSet::new();
         let candidates: Vec<_> = node
             .next_words
             .matching_entries("", None)
+            .filter(|(_, text)| seen.insert(folded_word(text).into_owned()))
             .take(limit)
             .collect();
         let total = candidates.len();
@@ -439,7 +445,9 @@ impl LearnedStore {
             return Vec::new();
         }
         let folded_query = query.to_lowercase();
+        let mut seen = HashSet::new();
         self.matching_entries(&folded_query, min_graphemes)
+            .filter(|(_, text)| seen.insert(folded_word(text).into_owned()))
             .take(limit)
             .map(|(score, text)| CompletionCandidate {
                 range: range.clone(),
@@ -854,6 +862,32 @@ mod tests {
     }
 
     #[test]
+    fn case_variants_deduplicate_to_highest_ranked_spelling() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_word("Helfric");
+        completer.learn_word("helfric");
+        assert_eq!(
+            texts(&complete(&completer, "hel", 3, &syntax, 8).words),
+            ["helfric"]
+        );
+
+        let mut sequence = Completer::default();
+        sequence.learn_history(["play Helfric", "play helfric"], &syntax);
+        assert_eq!(
+            texts(&complete(&sequence, "play h", 6, &syntax, 8).words),
+            ["helfric"]
+        );
+
+        let mut trailing = Completer::default();
+        trailing.learn_history(["tell helfric", "tell Helfric"], &syntax);
+        assert_eq!(
+            texts(&complete(&trailing, "tell ", 5, &syntax, 8).words),
+            ["Helfric"]
+        );
+    }
+
+    #[test]
     fn matching_is_case_insensitive_and_preserves_spelling() {
         let mut completer = Completer::default();
         let syntax = syntax();
@@ -915,6 +949,26 @@ mod tests {
 
         let set = complete(&completer, "tell frodo d", 12, &syntax, 8);
         assert_eq!(texts(&set.words), ["do"]);
+    }
+
+    #[test]
+    fn trailing_space_requires_the_whole_sequence_prefix_to_match() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["play Aelfric"], &syntax);
+        let text = "play Aelfric ";
+        assert!(
+            complete(&completer, text, text.len(), &syntax, 8)
+                .words
+                .is_empty()
+        );
+
+        let mut followed = Completer::default();
+        followed.learn_history(["play Aelfric north"], &syntax);
+        assert_eq!(
+            texts(&complete(&followed, text, text.len(), &syntax, 8).words),
+            ["north"]
+        );
     }
 
     #[test]
