@@ -53,11 +53,15 @@ has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
 `base_style` is an ANSI SGR prefix applied to the whole row; individual slots
 carry their own ANSI and must cancel the base style when they need to.
 `[shell]` accepts `compound_delimiter` (one character, default `;`),
-`completion_ghost_chars` (the grapheme threshold for automatic inline ghost
-preview, default `4`; `0` disables it), and `completion_carousel_chars`
-(the grapheme threshold for automatic carousel display, default `4`; `0`
-disables automatic display while explicit Tab still shows it). The legacy
-`completion_preview_chars` key sets both when the newer keys are absent.
+`completion_ghost` (enable automatic inline ghost preview, default `true`),
+`completion_ghost_first_word_chars` (grapheme threshold for a fragment's
+first word, default `2`), `completion_ghost_nth_word_chars` (grapheme
+threshold for subsequent words, default `1`; `0` also ghosts next-word
+completion after a trailing space), `completion_carousel` (enable automatic
+carousel display, default `true`), and `completion_carousel_chars` (grapheme
+threshold for automatic carousel display, default `5`). Zero is a real
+threshold, not a disable value; use the boolean keys to disable automatic
+preview surfaces. Explicit Tab completion always remains available.
 `mume/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
 
 ```text

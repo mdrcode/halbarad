@@ -62,6 +62,23 @@ impl InputSyntax {
             .find(|range| range.start <= cursor && cursor <= range.end)
     }
 
+    /// Byte range of the raw fragment containing the cursor, including
+    /// surrounding whitespace and empty fragments at delimiter/line edges.
+    pub fn raw_fragment_range(&self, text: &str, cursor: usize) -> Option<Range<usize>> {
+        if cursor > text.len() || !text.is_char_boundary(cursor) {
+            return None;
+        }
+        let start = text[..cursor]
+            .rfind(self.compound_delimiter)
+            .map(|index| index + self.compound_delimiter.len_utf8())
+            .unwrap_or(0);
+        let end = text[cursor..]
+            .find(self.compound_delimiter)
+            .map(|index| cursor + index)
+            .unwrap_or(text.len());
+        Some(start..end)
+    }
+
     /// Split text into non-empty lexical words on whitespace and the delimiter.
     ///
     /// Terminal sentence punctuation and matching edge wrappers are trimmed so
@@ -190,6 +207,9 @@ mod tests {
             [0..1, 3..5, 7..10]
         );
         assert_eq!(unicode.fragment_range("n»sh»fle", 9), Some(7..10));
+        assert_eq!(syntax.raw_fragment_range("k s; o ", 7), Some(4..7));
+        assert_eq!(syntax.raw_fragment_range("k s; ", 5), Some(4..5));
+        assert_eq!(syntax.raw_fragment_range("n;sh;fle", 4), Some(2..4));
     }
 
     #[test]

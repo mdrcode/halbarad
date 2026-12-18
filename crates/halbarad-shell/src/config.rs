@@ -1,6 +1,6 @@
 //! Shell prompt, status, banner, and layout configuration.
 
-use halbarad_input::display_width;
+use halbarad_input::{CompletionPreviewConfig, display_width};
 use halbarad_renderer::{ContentRow, DockLayout, DockOrder, DockSlot};
 
 use crate::keymap::Keymap;
@@ -97,12 +97,8 @@ pub struct ShellConfig {
     pub compound_delimiter: char,
     /// App-supplied command names offered as local completion candidates.
     pub completions: Vec<String>,
-    /// Show inline ghost text automatically once the token reaches this many
-    /// graphemes. Zero disables automatic ghost text.
-    pub completion_ghost_chars: usize,
-    /// Show the completion carousel automatically once the token reaches this
-    /// many graphemes. Zero disables the automatic carousel.
-    pub completion_carousel_chars: usize,
+    /// Automatic completion preview policy.
+    pub completion_preview: CompletionPreviewConfig,
     pub banner: String,
     /// App-supplied help pane lines.
     pub help: Vec<String>,
@@ -119,8 +115,7 @@ impl Default for ShellConfig {
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
             completions: Vec::new(),
-            completion_ghost_chars: 4,
-            completion_carousel_chars: 4,
+            completion_preview: CompletionPreviewConfig::default(),
             banner: "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.\n".to_owned(),
             help: Vec::new(),
             keymap: Keymap::default(),
@@ -147,18 +142,24 @@ impl ShellConfig {
                 _ => return Err("shell.compound_delimiter must be one character".to_owned()),
             };
         }
-        let legacy_preview_chars = shell
-            .get("completion_preview_chars")
-            .map(|value| preview_count(value, "shell.completion_preview_chars"))
-            .transpose()?;
-        config.completion_ghost_chars = match shell.get("completion_ghost_chars") {
-            Some(value) => preview_count(value, "shell.completion_ghost_chars")?,
-            None => legacy_preview_chars.unwrap_or(config.completion_ghost_chars),
-        };
-        config.completion_carousel_chars = match shell.get("completion_carousel_chars") {
-            Some(value) => preview_count(value, "shell.completion_carousel_chars")?,
-            None => legacy_preview_chars.unwrap_or(config.completion_carousel_chars),
-        };
+        if let Some(value) = shell.get("completion_ghost") {
+            config.completion_preview.ghost = bool_field(value, "shell.completion_ghost")?;
+        }
+        if let Some(value) = shell.get("completion_ghost_first_word_chars") {
+            config.completion_preview.ghost_first_word_chars =
+                preview_count(value, "shell.completion_ghost_first_word_chars")?;
+        }
+        if let Some(value) = shell.get("completion_ghost_nth_word_chars") {
+            config.completion_preview.ghost_nth_word_chars =
+                preview_count(value, "shell.completion_ghost_nth_word_chars")?;
+        }
+        if let Some(value) = shell.get("completion_carousel") {
+            config.completion_preview.carousel = bool_field(value, "shell.completion_carousel")?;
+        }
+        if let Some(value) = shell.get("completion_carousel_chars") {
+            config.completion_preview.carousel_chars =
+                preview_count(value, "shell.completion_carousel_chars")?;
+        }
         if let Some(value) = shell.get("banner") {
             config.banner = string_field(value, "shell.banner")?.to_owned();
         }
@@ -306,6 +307,12 @@ fn input_row(value: &toml::Value, mut row: InputRow) -> Result<InputRow, String>
         row.busy_leader = string_array(value, "shell.dock.input.busy_leader")?;
     }
     Ok(row)
+}
+
+fn bool_field(value: &toml::Value, name: &str) -> Result<bool, String> {
+    value
+        .as_bool()
+        .ok_or_else(|| format!("{name} must be a boolean"))
 }
 
 fn preview_count(value: &toml::Value, name: &str) -> Result<usize, String> {
@@ -464,6 +471,26 @@ mod tests {
                 "[shell.bindings]\ntitle = 1",
                 "shell.bindings.title must be a string",
             ),
+            (
+                "[shell]\ncompletion_ghost = \"yes\"",
+                "shell.completion_ghost must be a boolean",
+            ),
+            (
+                "[shell]\ncompletion_carousel = 1",
+                "shell.completion_carousel must be a boolean",
+            ),
+            (
+                "[shell]\ncompletion_ghost_first_word_chars = -1",
+                "shell.completion_ghost_first_word_chars must be non-negative",
+            ),
+            (
+                "[shell]\ncompletion_ghost_nth_word_chars = 1.5",
+                "shell.completion_ghost_nth_word_chars must be an integer",
+            ),
+            (
+                "[shell]\ncompletion_carousel_chars = \"5\"",
+                "shell.completion_carousel_chars must be an integer",
+            ),
         ] {
             let value: toml::Value = toml::from_str(text).unwrap();
             assert_eq!(
@@ -578,28 +605,27 @@ mod tests {
     }
 
     #[test]
-    fn parses_shell_completion_preview_chars_and_compound_delimiter() {
-        let legacy: toml::Value =
-            toml::from_str("[shell]\ncompound_delimiter = \"|\"\ncompletion_preview_chars = 2\n")
-                .unwrap();
-        let config = ShellConfig::from_value(&legacy).unwrap();
+    fn parses_shell_completion_settings_and_compound_delimiter() {
+        let defaults: toml::Value =
+            toml::from_str("[shell]\ncompound_delimiter = \"|\"\n").unwrap();
+        let config = ShellConfig::from_value(&defaults).unwrap();
         assert_eq!(config.compound_delimiter, '|');
-        assert_eq!(config.completion_ghost_chars, 2);
-        assert_eq!(config.completion_carousel_chars, 2);
+        assert!(config.completion_preview.ghost);
+        assert_eq!(config.completion_preview.ghost_first_word_chars, 2);
+        assert_eq!(config.completion_preview.ghost_nth_word_chars, 1);
+        assert!(config.completion_preview.carousel);
+        assert_eq!(config.completion_preview.carousel_chars, 5);
 
-        let partial: toml::Value =
-            toml::from_str("[shell]\ncompletion_preview_chars = 2\ncompletion_ghost_chars = 1\n")
-                .unwrap();
-        let config = ShellConfig::from_value(&partial).unwrap();
-        assert_eq!(config.completion_ghost_chars, 1);
-        assert_eq!(config.completion_carousel_chars, 2);
-
-        let explicit: toml::Value =
-            toml::from_str("[shell]\ncompletion_ghost_chars = 1\ncompletion_carousel_chars = 5\n")
-                .unwrap();
+        let explicit: toml::Value = toml::from_str(
+            "[shell]\ncompletion_ghost = false\ncompletion_ghost_first_word_chars = 0\ncompletion_ghost_nth_word_chars = 0\ncompletion_carousel = false\ncompletion_carousel_chars = 0\n",
+        )
+        .unwrap();
         let config = ShellConfig::from_value(&explicit).unwrap();
-        assert_eq!(config.completion_ghost_chars, 1);
-        assert_eq!(config.completion_carousel_chars, 5);
+        assert!(!config.completion_preview.ghost);
+        assert_eq!(config.completion_preview.ghost_first_word_chars, 0);
+        assert_eq!(config.completion_preview.ghost_nth_word_chars, 0);
+        assert!(!config.completion_preview.carousel);
+        assert_eq!(config.completion_preview.carousel_chars, 0);
     }
 
     #[test]
@@ -614,8 +640,11 @@ mod tests {
         assert!(config.dock.rows[2].right.contains("${app_status}"));
         assert!(config.input.leader.contains('\u{276f}'));
         assert!(config.banner.contains("${endpoint}"));
-        assert_eq!(config.completion_ghost_chars, 4);
-        assert_eq!(config.completion_carousel_chars, 4);
+        assert!(config.completion_preview.ghost);
+        assert_eq!(config.completion_preview.ghost_first_word_chars, 2);
+        assert_eq!(config.completion_preview.ghost_nth_word_chars, 1);
+        assert!(config.completion_preview.carousel);
+        assert_eq!(config.completion_preview.carousel_chars, 5);
         assert!(config.completions.is_empty());
         assert!(config.help.is_empty());
     }

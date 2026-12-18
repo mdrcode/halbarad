@@ -176,6 +176,13 @@ impl Completer {
                 request.syntax,
                 request.limit_per_set,
             );
+        } else {
+            set.words = self.trailing_space_word_completions(
+                request.text,
+                request.cursor,
+                request.syntax,
+                request.limit_per_set,
+            );
         }
 
         if request.cursor == request.text.len() && !request.text.trim().is_empty() {
@@ -275,6 +282,59 @@ impl Completer {
             .map(|(index, (text, _))| CompletionCandidate {
                 range: range.clone(),
                 text,
+                score: (total - index) as i64,
+            })
+            .collect()
+    }
+
+    fn trailing_space_word_completions(
+        &self,
+        text: &str,
+        cursor: usize,
+        syntax: &InputSyntax,
+        limit: usize,
+    ) -> Vec<CompletionCandidate> {
+        if limit == 0
+            || self.config.max_sequence_words == 0
+            || cursor != text.len()
+            || !text.chars().next_back().is_some_and(char::is_whitespace)
+        {
+            return Vec::new();
+        }
+        let Some(fragment) = syntax.raw_fragment_range(text, cursor) else {
+            return Vec::new();
+        };
+        let Some(segment) = text.get(fragment.start..cursor) else {
+            return Vec::new();
+        };
+        let words: Vec<&str> = syntax.words(segment).collect();
+        if words.is_empty() || words.len() > self.config.max_sequence_words {
+            return Vec::new();
+        }
+        let mut node = &self.sequences.root;
+        let mut matched = false;
+        for word in words {
+            let Some(child) = node.child(word) else {
+                break;
+            };
+            node = child;
+            matched = true;
+        }
+        if !matched {
+            return Vec::new();
+        }
+        let candidates: Vec<_> = node
+            .next_words
+            .matching_entries("", None)
+            .take(limit)
+            .collect();
+        let total = candidates.len();
+        candidates
+            .into_iter()
+            .enumerate()
+            .map(|(index, (_, text))| CompletionCandidate {
+                range: cursor..cursor,
+                text: text.to_owned(),
                 score: (total - index) as i64,
             })
             .collect()
@@ -417,6 +477,7 @@ struct WordSequenceIndex {
 struct SequenceNode {
     children: HashMap<String, SequenceNode>,
     candidates: LearnedStore,
+    next_words: LearnedStore,
 }
 
 impl SequenceNode {
@@ -435,7 +496,7 @@ impl WordSequenceIndex {
         while let Some(node) = stack.pop() {
             for (key, child) in &node.children {
                 nodes += 1;
-                candidates += child.candidates.entries();
+                candidates += child.candidates.entries() + child.next_words.entries();
                 key_bytes += key.len();
                 stack.push(child);
             }
@@ -475,6 +536,9 @@ fn learn_sequence_path(
         .get_mut(key.as_ref())
         .expect("sequence child inserted");
     if child.candidates.learn_arc(Arc::clone(word), score) {
+        growth = growth.saturating_add(STORE_ENTRY_ESTIMATE);
+    }
+    if rest.is_empty() && child.next_words.learn_arc(Arc::clone(word), score) {
         growth = growth.saturating_add(STORE_ENTRY_ESTIMATE);
     }
     growth.saturating_add(learn_sequence_path(child, rest, word, score))
@@ -891,7 +955,7 @@ mod tests {
         assert_eq!(stats.word_entries, 3);
         assert_eq!(stats.line_entries, 1);
         assert_eq!(stats.sequence_nodes, 1);
-        assert_eq!(stats.sequence_candidates, 1);
+        assert_eq!(stats.sequence_candidates, 2);
         assert_eq!(stats.max_sequence_words, 4);
 
         completer.reset();

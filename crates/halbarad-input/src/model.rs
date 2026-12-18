@@ -9,6 +9,28 @@ use crate::{
     Completer, Completion, CompletionRequest, Composer, ComposerView, InputHistory, InputSyntax,
 };
 
+/// Automatic completion preview policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompletionPreviewConfig {
+    pub ghost: bool,
+    pub ghost_first_word_chars: usize,
+    pub ghost_nth_word_chars: usize,
+    pub carousel: bool,
+    pub carousel_chars: usize,
+}
+
+impl Default for CompletionPreviewConfig {
+    fn default() -> Self {
+        Self {
+            ghost: true,
+            ghost_first_word_chars: 2,
+            ghost_nth_word_chars: 1,
+            carousel: true,
+            carousel_chars: 5,
+        }
+    }
+}
+
 /// Editable input session shared by the shell and its future input surfaces.
 #[derive(Debug, Default)]
 pub struct InputModel {
@@ -278,34 +300,47 @@ impl InputModel {
     pub fn refresh_preview(
         &mut self,
         syntax: &InputSyntax,
-        ghost_chars: usize,
-        carousel_chars: usize,
+        preview: CompletionPreviewConfig,
         limit_per_set: usize,
         enabled: bool,
     ) {
         if !enabled
-            || (ghost_chars == 0 && carousel_chars == 0)
+            || (!preview.ghost && !preview.carousel)
             || self.history.is_navigating()
             || self.search.is_some()
         {
             self.completion = None;
             return;
         }
-        let Some(range) = syntax.token_range(self.composer.text(), self.composer.cursor()) else {
+        let text = self.composer.text();
+        let cursor = self.composer.cursor();
+        let token_range = syntax.token_range(text, cursor);
+        let Some(key) = preview_suppression_key(syntax, text, cursor) else {
             self.completion = None;
             self.preview_suppressed = None;
             return;
         };
-        let token = &self.composer.text()[range];
-        let key = token.to_lowercase();
         if self.preview_suppressed.as_deref() == Some(key.as_str()) {
             self.completion = None;
             return;
         }
         self.preview_suppressed = None;
-        let graphemes = token.graphemes(true).count();
-        let show_ghost = ghost_chars > 0 && graphemes >= ghost_chars;
-        let show_carousel = carousel_chars > 0 && graphemes >= carousel_chars;
+        let graphemes = token_range
+            .as_ref()
+            .map(|range| text[range.clone()].graphemes(true).count())
+            .unwrap_or(0);
+        let ghost_chars = if is_nth_word(
+            syntax,
+            text,
+            cursor,
+            token_range.as_ref().map(|range| range.start),
+        ) {
+            preview.ghost_nth_word_chars
+        } else {
+            preview.ghost_first_word_chars
+        };
+        let show_ghost = preview.ghost && graphemes >= ghost_chars;
+        let show_carousel = preview.carousel && graphemes >= preview.carousel_chars;
         if !show_ghost && !show_carousel {
             self.completion = None;
             return;
@@ -420,9 +455,7 @@ impl InputModel {
         self.composer.replace_range(range, &original);
         let text = self.composer.text();
         let cursor = self.composer.cursor();
-        self.preview_suppressed = syntax
-            .token_range(text, cursor)
-            .map(|range| text[range].to_lowercase());
+        self.preview_suppressed = preview_suppression_key(syntax, text, cursor);
         true
     }
 
@@ -431,12 +464,43 @@ impl InputModel {
     }
 }
 
+fn is_nth_word(syntax: &InputSyntax, text: &str, cursor: usize, word_start: Option<usize>) -> bool {
+    let Some(fragment) = syntax.raw_fragment_range(text, cursor) else {
+        return false;
+    };
+    let prefix_end = word_start.unwrap_or(cursor);
+    let Some(prefix) = text.get(fragment.start..prefix_end) else {
+        return false;
+    };
+    syntax.words(prefix).next().is_some()
+}
+
+fn preview_suppression_key(syntax: &InputSyntax, text: &str, cursor: usize) -> Option<String> {
+    if let Some(range) = syntax.token_range(text, cursor) {
+        return Some(text[range].to_lowercase());
+    }
+    if cursor == text.len() && text.chars().next_back().is_some_and(char::is_whitespace) {
+        return Some(format!("\0trailing-space:{}", text.to_lowercase()));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn syntax() -> InputSyntax {
         InputSyntax::new(';')
+    }
+
+    fn preview_config(first: usize, nth: usize, carousel: usize) -> CompletionPreviewConfig {
+        CompletionPreviewConfig {
+            ghost: true,
+            ghost_first_word_chars: first,
+            ghost_nth_word_chars: nth,
+            carousel: true,
+            carousel_chars: carousel,
+        }
     }
 
     #[test]
@@ -498,27 +562,194 @@ mod tests {
         let mut input = InputModel::new();
         let syntax = syntax();
         input.record_history("go north", &syntax);
-        input.set_text("go ");
+        input.set_text("go");
 
         input.tab(&syntax, 8);
-        assert_eq!(input.text(), "go ");
+        assert_eq!(input.text(), "go");
         assert!(input.completion.is_none());
     }
 
     #[test]
-    fn preview_requires_threshold_and_candidates() {
+    fn preview_respects_first_word_threshold_and_requires_candidates() {
         let mut input = InputModel::new();
         let syntax = syntax();
         input.record_history("north", &syntax);
 
-        input.set_text("nor");
-        input.refresh_preview(&syntax, 4, 4, 8, true);
+        input.set_text("n");
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         assert!(input.completion.is_none());
 
-        input.set_text("nort");
-        input.refresh_preview(&syntax, 4, 4, 8, true);
+        input.set_text("no");
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         assert!(input.completion.is_some());
-        assert_eq!(input.text(), "nort");
+
+        input.reset_transient();
+        input.set_text("zzz");
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn first_word_threshold_zero_matches_one_without_empty_queries() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("north", &syntax);
+
+        for threshold in [0, 1] {
+            let config = preview_config(threshold, 1, 5);
+            input.reset_transient();
+            input.clear();
+            input.refresh_preview(&syntax, config, 8, true);
+            assert!(input.completion().is_none());
+
+            input.set_text(" ");
+            input.refresh_preview(&syntax, config, 8, true);
+            assert!(input.completion().is_none());
+
+            input.set_text("n");
+            input.refresh_preview(&syntax, config, 8, true);
+            assert!(input.completion().is_some());
+        }
+    }
+
+    #[test]
+    fn nth_word_threshold_controls_trailing_space_and_typed_words() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("tell samwise do", &syntax);
+
+        input.set_text("tell ");
+        input.refresh_preview(&syntax, preview_config(2, 1, 5), 8, true);
+        assert!(input.completion().is_none());
+
+        input.refresh_preview(&syntax, preview_config(2, 0, 5), 8, true);
+        assert_eq!(
+            input.render("> ", 30).lines,
+            ["> tell \x1b[2msamwise\x1b[0m"]
+        );
+
+        input.reset_transient();
+        input.set_text("tell samwise d");
+        input.refresh_preview(&syntax, preview_config(2, 1, 5), 8, true);
+        assert_eq!(
+            input.render("> ", 30).lines,
+            ["> tell samwise d\x1b[2mo\x1b[0m"]
+        );
+    }
+
+    #[test]
+    fn first_word_threshold_applies_per_compound_fragment() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("look", &syntax);
+
+        input.set_text("tell x;l");
+        input.refresh_preview(&syntax, preview_config(2, 1, 5), 8, true);
+        assert!(input.completion().is_none());
+
+        input.set_text("tell x;lo");
+        input.refresh_preview(&syntax, preview_config(2, 1, 5), 8, true);
+        assert!(input.completion().is_some());
+    }
+
+    #[test]
+    fn trailing_space_ghost_suggests_next_word_from_sequence() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("tell samwise do", &syntax);
+        input.set_text("tell samwise ");
+        input.refresh_preview(&syntax, preview_config(2, 0, 5), 8, true);
+
+        assert_eq!(input.text(), "tell samwise ");
+        let view = input.render("> ", 30);
+        assert_eq!(view.lines, ["> tell samwise \x1b[2mdo\x1b[0m"]);
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "tell samwise do");
+    }
+
+    #[test]
+    fn trailing_space_chains_next_words_from_sequence() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("tell samwise do you", &syntax);
+
+        input.set_text("tell samwise ");
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "tell samwise do");
+
+        input.reset_transient();
+        input.set_text("tell samwise do ");
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "tell samwise do you");
+    }
+
+    #[test]
+    fn trailing_space_has_no_word_store_fallback() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("look north", &syntax);
+        input.set_text("zzz ");
+        input.refresh_preview(&syntax, preview_config(2, 0, 5), 8, true);
+        assert!(input.completion().is_none());
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "zzz ");
+    }
+
+    #[test]
+    fn trailing_space_skips_fragments_longer_than_sequence_window() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("tell samwise do you want to xp", &syntax);
+        input.set_text("tell samwise do you want ");
+        input.refresh_preview(&syntax, preview_config(2, 0, 5), 8, true);
+        assert!(input.completion().is_none());
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "tell samwise do you want ");
+    }
+
+    #[test]
+    fn trailing_space_ghost_accepts_without_carousel_until_cycling() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("k smuggler", &syntax);
+        input.record_history("k south", &syntax);
+        input.set_text("k ");
+        input.refresh_preview(&syntax, preview_config(2, 0, 5), 8, true);
+
+        let view = input.render("> ", 20);
+        assert_eq!(view.lines, ["> k \x1b[2msouth\x1b[0m"]);
+        assert!(!input.completion().unwrap().carousel_visible());
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "k south");
+        assert!(!input.completion().unwrap().carousel_visible());
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "k smuggler");
+        assert!(input.completion().unwrap().carousel_visible());
+    }
+
+    #[test]
+    fn trailing_space_escape_suppresses_next_word_until_text_changes() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("tell samwise do", &syntax);
+        let config = preview_config(2, 0, 5);
+        input.set_text("tell samwise ");
+        input.refresh_preview(&syntax, config, 8, true);
+        assert!(input.completion().is_some());
+
+        assert!(input.cancel_completion(&syntax));
+        assert_eq!(input.text(), "tell samwise ");
+        input.refresh_preview(&syntax, config, 8, true);
+        assert!(input.completion().is_none());
+
+        input.set_text("tell samwise d");
+        input.refresh_preview(&syntax, config, 8, true);
+        assert!(input.completion().is_some());
     }
 
     #[test]
@@ -527,18 +758,18 @@ mod tests {
         let syntax = syntax();
         input.record_history("north", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&syntax, 4, 4, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         assert!(input.cancel_completion(&syntax));
 
-        input.refresh_preview(&syntax, 4, 4, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nortx");
-        input.refresh_preview(&syntax, 4, 4, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nort");
-        input.refresh_preview(&syntax, 4, 4, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         assert!(input.completion.is_some());
     }
 
@@ -549,7 +780,7 @@ mod tests {
         input.record_history("north", &syntax);
         input.set_text("nort");
 
-        input.refresh_preview(&syntax, 4, 4, 8, false);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, false);
         assert!(input.completion.is_none());
     }
 
@@ -559,7 +790,7 @@ mod tests {
         let syntax = syntax();
         input.record_history("north", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&syntax, 4, 4, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         assert_eq!(input.text(), "nort");
 
         input.tab(&syntax, 8);
@@ -572,7 +803,7 @@ mod tests {
         let syntax = syntax();
         input.record_history("your", &syntax);
         input.set_text("you");
-        input.refresh_preview(&syntax, 3, 3, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
 
         let view = input.render("> ", 20);
         assert_eq!(view.lines, ["> you\x1b[2mr\x1b[0m"]);
@@ -586,13 +817,13 @@ mod tests {
         input.reset_transient();
         input.set_text("you");
         input.edit(|composer| composer.select_all());
-        input.refresh_preview(&syntax, 3, 3, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         let view = input.render("> ", 20);
         assert!(!view.lines.iter().any(|line| line.contains("\x1b[2m")));
 
         input.reset_transient();
         input.set_text("you");
-        input.refresh_preview(&syntax, 3, 3, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         input.start_history_search();
         let view = input.render("> ", 20);
         assert!(!view.lines.iter().any(|line| line.contains("\x1b[2m")));
@@ -604,7 +835,7 @@ mod tests {
         let syntax = syntax();
         input.record_history("yourlongword", &syntax);
         input.set_text("you");
-        input.refresh_preview(&syntax, 3, 3, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
 
         let view = input.render("> ", 6);
         assert_eq!(
@@ -625,7 +856,7 @@ mod tests {
         let syntax = syntax();
         input.record_history("northern", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&syntax, 3, 5, 8, true);
+        input.refresh_preview(&syntax, preview_config(2, 1, 5), 8, true);
         assert!(input.completion().is_some());
         assert!(!input.completion().unwrap().carousel_visible());
         let view = input.render("> ", 20);
@@ -634,19 +865,52 @@ mod tests {
 
         input.reset_transient();
         input.set_text("no");
-        input.refresh_preview(&syntax, 0, 2, 8, true);
+        input.refresh_preview(
+            &syntax,
+            CompletionPreviewConfig {
+                ghost: false,
+                carousel: true,
+                ..preview_config(2, 1, 1)
+            },
+            8,
+            true,
+        );
         assert!(input.completion().unwrap().carousel_visible());
         let view = input.render("> ", 20);
         assert_eq!(view.lines, ["> no"]);
 
         input.reset_transient();
         input.set_text("nort");
-        input.refresh_preview(&syntax, 0, 0, 8, true);
+        input.refresh_preview(
+            &syntax,
+            CompletionPreviewConfig {
+                ghost: false,
+                carousel: false,
+                ..preview_config(2, 1, 5)
+            },
+            8,
+            true,
+        );
         assert!(input.completion().is_none());
 
         input.reset_transient();
         input.set_text("nort");
-        input.refresh_preview(&syntax, 3, 5, 8, true);
+        input.refresh_preview(
+            &syntax,
+            CompletionPreviewConfig {
+                ghost: true,
+                carousel: false,
+                ..preview_config(2, 1, 5)
+            },
+            8,
+            true,
+        );
+        assert!(!input.completion().unwrap().carousel_visible());
+        assert_eq!(input.render("> ", 20).lines, ["> nort\x1b[2mhern\x1b[0m"]);
+
+        input.reset_transient();
+        input.set_text("nort");
+        input.refresh_preview(&syntax, preview_config(2, 1, 5), 8, true);
         input.tab(&syntax, 8);
         assert_eq!(input.text(), "northern");
         assert!(!input.completion().unwrap().carousel_visible());
@@ -663,7 +927,7 @@ mod tests {
         input.record_history("northern", &syntax);
         input.record_history("northward", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&syntax, 3, 5, 8, true);
+        input.refresh_preview(&syntax, preview_config(2, 1, 5), 8, true);
         assert!(!input.completion().unwrap().carousel_visible());
 
         input.tab(&syntax, 8);
@@ -859,7 +1123,7 @@ mod tests {
         assert_eq!(input.history_search_query(), Some("Look n"));
         assert_eq!(displayed(&input), Some("look north"));
         assert_eq!(input.text(), "");
-        input.refresh_preview(&syntax, 1, 1, 8, true);
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
         assert!(input.completion.is_none());
 
         input.search_backspace();

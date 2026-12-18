@@ -47,7 +47,12 @@ mod tests {
         input.record_history("loot", &syntax);
         input.record_history("look", &syntax);
         input.set_text("loo");
-        input.refresh_preview(&syntax, 3, 3, 8, true);
+        input.refresh_preview(
+            &syntax,
+            halbarad_input::CompletionPreviewConfig::default(),
+            8,
+            true,
+        );
         assert_eq!(
             completion_line(input.completion().unwrap()),
             "\x1b[4mlook\x1b[24m  loot"

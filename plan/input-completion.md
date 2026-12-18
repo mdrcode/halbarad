@@ -274,12 +274,19 @@ model beneath it:
   composer text, never moves the cursor, and is never stored in composer state;
   the carousel remains responsible for showing alternatives and Tab/Escape
   semantics stay unchanged.
-- Automatic ghost and carousel display use independent token-length thresholds
-  (`completion_ghost_chars` and `completion_carousel_chars`; zero disables that
-  automatic surface). Accepting the candidate already presented by automatic
+- Automatic ghost and carousel display are controlled independently. Ghost is
+  enabled by `completion_ghost` (default `true`) and uses separate grapheme
+  thresholds for the first word of the current compound fragment
+  (`completion_ghost_first_word_chars`, default `2`) and subsequent words
+  (`completion_ghost_nth_word_chars`, default `1`). A first-word threshold of
+  `0` is observationally equivalent to `1` because there is no empty-word
+  query to complete; an nth-word threshold of `0` also shows next-word ghost
+  immediately after trailing whitespace. Carousel display is enabled by
+  `completion_carousel` (default `true`) with threshold
+  `completion_carousel_chars` (default `5`). Zero is a real grapheme threshold,
+  not a disable value. Accepting the candidate already presented by automatic
   ghost preview does not reveal the carousel; explicit cycling or a fresh Tab
-  with no active completion exposes it. The legacy `completion_preview_chars`
-  sets both when the newer keys are absent.
+  with no active completion exposes it.
 - empty composer Tab recalls previous history;
 - active completion Tab cycles candidates; preview-visible first Tab accepts the
   selected candidate without changing preview visibility;

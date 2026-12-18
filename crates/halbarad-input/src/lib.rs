@@ -15,7 +15,7 @@ pub use completion::{
 pub use composer::{Composer, ComposerView};
 pub use history::InputHistory;
 pub use line::{InputLine, InputLineFragment};
-pub use model::InputModel;
+pub use model::{CompletionPreviewConfig, InputModel};
 pub use syntax::InputSyntax;
 pub use text::{display_width, right_align, truncate_to_width, wrap_to_width};
 

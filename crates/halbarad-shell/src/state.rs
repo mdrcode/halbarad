@@ -363,12 +363,9 @@ impl ShellState {
 
     pub(super) fn refresh_completion_preview(&mut self) {
         let syntax = self.input_syntax();
-        self.input.refresh_preview(
-            &syntax,
-            self.config.completion_ghost_chars,
-            self.config.completion_carousel_chars,
-            COMPLETION_LIMIT_PER_SET,
-        );
+        let preview = self.config.completion_preview;
+        self.input
+            .refresh_preview(&syntax, preview, COMPLETION_LIMIT_PER_SET);
     }
 
     pub(super) fn refresh_preview_after_paste(&mut self, text: &str) {
@@ -583,8 +580,8 @@ mod tests {
         new.dock.rows[0].left = "${keep} ${newvar}".to_owned();
         new.help = vec!["replacement".to_owned()];
         new.completions = vec!["local".to_owned()];
-        new.completion_ghost_chars = 1;
-        new.completion_carousel_chars = 1;
+        new.completion_preview.ghost_first_word_chars = 1;
+        new.completion_preview.carousel_chars = 1;
         new.banner = "New banner".to_owned();
         state.input.model.set_text("loc");
 

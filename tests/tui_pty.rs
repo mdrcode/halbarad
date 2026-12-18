@@ -752,7 +752,7 @@ fn accepting_ghost_preview_does_not_open_carousel_until_cycling() -> termlens::R
     let config = dir.path().join("shell.toml");
     std::fs::write(
         &config,
-        "[shell]\ncompletion_ghost_chars = 2\ncompletion_carousel_chars = 5\n",
+        "[shell]\ncompletion_ghost = true\ncompletion_ghost_first_word_chars = 2\ncompletion_ghost_nth_word_chars = 1\ncompletion_carousel = true\ncompletion_carousel_chars = 5\n",
     )
     .unwrap();
     let mut terminal = plain_builder_with_home(&fresh_home_dir())
@@ -796,7 +796,7 @@ fn accepting_ghost_preview_does_not_open_carousel_until_cycling() -> termlens::R
 }
 
 #[test]
-fn auto_preview_appears_after_four_characters() -> termlens::Result<()> {
+fn auto_preview_appears_after_first_word_threshold() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
@@ -805,12 +805,11 @@ fn auto_preview_appears_after_four_characters() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("echo: north"))?;
     terminal.send(Key::Ctrl('u'))?;
 
-    terminal.send_str("nort")?;
-    terminal.wait_until(|screen| screen.row_text(19).contains("north"))?;
-    assert!(terminal.screen().row_text(20).contains("nort"));
+    terminal.send_str("no")?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("north"))?;
+    assert!(terminal.screen().row_text(20).contains("no"));
 
     terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(20).contains("north"))?;
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());
