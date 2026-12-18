@@ -18,6 +18,18 @@ fn script_path(name: &str) -> PathBuf {
     repo_root().join("mume/scripts").join(name)
 }
 
+fn completion_hint_texts(actions: &[EngineAction]) -> Vec<&str> {
+    actions
+        .iter()
+        .find_map(|action| match action {
+            EngineAction::ReplaceHints(hints) => {
+                Some(hints.iter().map(|hint| hint.text.as_str()).collect())
+            }
+            _ => None,
+        })
+        .expect("expected ReplaceHints action")
+}
+
 fn load_room_chars(engine: &mut ScriptedEngine<TelnetEngine>) {
     engine.load_script(script_path("room_chars.luau")).unwrap();
 }
@@ -40,6 +52,7 @@ fn mume_profile_parses_with_packages_and_relative_scripts() {
             root.join("mume/scripts/target.luau"),
             root.join("mume/scripts/room_chars.luau"),
             root.join("mume/scripts/shell_vars.luau"),
+            root.join("mume/scripts/completion_hints.luau"),
             root.join("mume/scripts/combat.luau"),
             root.join("mume/scripts/herbs.luau"),
             root.join("mume/scripts/xp_per_kill.luau"),
@@ -548,4 +561,72 @@ fn combat_script_detects_not_fighting_to_fighting_transition() {
             .iter()
             .any(|action| matches!(action, EngineAction::Print(_)))
     );
+}
+
+#[test]
+fn mume_completion_hints_tracks_room_door_names() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine
+        .load_script(script_path("completion_hints.luau"))
+        .unwrap();
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+
+    let actions = engine.apply(gmcp(
+        r#"Room.Info {"id":123,"exits":{"n":{"name":"gate"},"e":{},"d":{"name":"trapdoor","flags":["closed"]}}}"#,
+    ));
+    assert_eq!(completion_hint_texts(&actions), ["gate", "trapdoor"]);
+    let commands = [
+        "o", "op", "ope", "open", "c", "cl", "clo", "clos", "close", "p", "pi", "pic", "pick",
+        "un", "unl", "unlo", "unloc", "unlock",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    let hints = actions
+        .iter()
+        .find_map(|action| match action {
+            EngineAction::ReplaceHints(hints) => Some(hints),
+            _ => None,
+        })
+        .unwrap();
+    assert!(hints.iter().all(|hint| hint.commands == commands));
+
+    let actions = engine.apply(gmcp(
+        r#"Room.UpdateExits {"n":false,"s":{"name":"portcullis"}}"#,
+    ));
+    assert_eq!(completion_hint_texts(&actions), ["portcullis", "trapdoor"]);
+
+    let actions = engine.apply(gmcp(r#"Room.UpdateExits {"e":false,"d":false}"#));
+    assert_eq!(completion_hint_texts(&actions), ["portcullis"]);
+
+    let actions = engine.apply(gmcp(r#"Room.UpdateExits {"n":{"name":"gate"}}"#));
+    assert_eq!(completion_hint_texts(&actions), ["gate", "portcullis"]);
+
+    let actions = engine
+        .reload_script(script_path("completion_hints.luau"))
+        .unwrap();
+    assert_eq!(completion_hint_texts(&actions), ["gate", "portcullis"]);
+
+    let actions = engine.apply(gmcp(r#"Room.Info {"id":124}"#));
+    assert_eq!(completion_hint_texts(&actions), Vec::<&str>::new());
+}
+
+#[test]
+fn mume_completion_hints_seeds_from_cached_room_info_on_load() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp(
+        r#"Room.Info {"id":123,"exits":{"n":{"name":"gate"},"w":{}}}"#,
+    ));
+
+    let actions = engine
+        .load_script(script_path("completion_hints.luau"))
+        .unwrap();
+    assert_eq!(completion_hint_texts(&actions), ["gate"]);
 }
