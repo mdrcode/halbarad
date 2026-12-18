@@ -27,6 +27,7 @@ pub(super) enum InputAction {
     HistoryNext,
     HistorySearch,
     Tab,
+    TabPrevious,
     DeleteWordLeft,
     DeleteWordRight,
     DeleteToStart,
@@ -68,6 +69,7 @@ impl InputAction {
             "history_next" => Self::HistoryNext,
             "history_search" => Self::HistorySearch,
             "tab" => Self::Tab,
+            "tab_previous" => Self::TabPrevious,
             "delete_word_left" => Self::DeleteWordLeft,
             "delete_word_right" => Self::DeleteWordRight,
             "delete_to_start" => Self::DeleteToStart,
@@ -260,6 +262,7 @@ fn default_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(KeyCode::Char('n'), control, HistoryNext, NotSecret),
         KeyBinding::new(KeyCode::Char('r'), control, HistorySearch, NotSecret),
         KeyBinding::new(KeyCode::Tab, none, Tab, NotSecret),
+        KeyBinding::new(KeyCode::BackTab, shift, TabPrevious, NotSecret),
         KeyBinding::new(KeyCode::Char('\n'), none, InsertNewline, Any),
         KeyBinding::new(KeyCode::Enter, shift, InsertNewline, Any),
         KeyBinding::new(KeyCode::Enter, alt, InsertNewline, Any),
@@ -322,13 +325,20 @@ fn parse_key(spec: &str) -> Option<(KeyCode, KeyModifiers)> {
             _ => return None,
         };
     }
-    Some((parse_key_code(key)?, modifiers))
+    let mut code = parse_key_code(key)?;
+    if code == KeyCode::BackTab || (code == KeyCode::Tab && modifiers.contains(KeyModifiers::SHIFT))
+    {
+        code = KeyCode::BackTab;
+        modifiers |= KeyModifiers::SHIFT;
+    }
+    Some((code, modifiers))
 }
 
 fn parse_key_code(key: &str) -> Option<KeyCode> {
     Some(match key {
         "enter" | "return" => KeyCode::Enter,
         "tab" => KeyCode::Tab,
+        "backtab" => KeyCode::BackTab,
         "esc" | "escape" => KeyCode::Esc,
         "backspace" => KeyCode::Backspace,
         "delete" | "del" => KeyCode::Delete,
@@ -399,6 +409,10 @@ mod tests {
             action(KeyCode::Tab, KeyModifiers::NONE),
             Some(InputAction::Tab)
         );
+        assert_eq!(
+            action(KeyCode::BackTab, KeyModifiers::SHIFT),
+            Some(InputAction::TabPrevious)
+        );
     }
 
     #[test]
@@ -421,6 +435,10 @@ mod tests {
         );
         assert_eq!(
             Keymap::default().input_action(KeyCode::Tab, KeyModifiers::NONE, secret),
+            None
+        );
+        assert_eq!(
+            Keymap::default().input_action(KeyCode::BackTab, KeyModifiers::SHIFT, secret),
             None
         );
     }
@@ -498,6 +516,7 @@ mod tests {
                 [shell.keys]
                 "ctrl-l" = "toggle_help"
                 "alt-enter" = "submit"
+                "shift-tab" = "history_previous"
             "#,
         )
         .unwrap();
@@ -509,6 +528,10 @@ mod tests {
         assert_eq!(
             keymap.input_action(KeyCode::Enter, KeyModifiers::ALT, context()),
             Some(InputAction::Submit)
+        );
+        assert_eq!(
+            keymap.input_action(KeyCode::BackTab, KeyModifiers::SHIFT, context()),
+            Some(InputAction::HistoryPrevious)
         );
     }
 }

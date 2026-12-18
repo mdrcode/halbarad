@@ -12,7 +12,7 @@ packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Chann
 [shell]
 completion_ghost = true
 completion_ghost_first_word_chars = 2
-completion_ghost_nth_word_chars = 1
+completion_ghost_nth_word_chars = 0
 completion_carousel = true
 completion_carousel_chars = 5
 

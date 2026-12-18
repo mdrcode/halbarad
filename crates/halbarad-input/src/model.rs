@@ -297,6 +297,17 @@ impl InputModel {
         self.complete(syntax, limit_per_set);
     }
 
+    pub fn tab_previous(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
+        self.search = None;
+        if self.composer.is_empty() || self.history.is_navigating() {
+            self.completion = None;
+            self.preview_suppressed = None;
+            return;
+        }
+        self.preview_suppressed = None;
+        self.complete_previous(syntax, limit_per_set);
+    }
+
     pub fn refresh_preview(
         &mut self,
         syntax: &InputSyntax,
@@ -382,6 +393,18 @@ impl InputModel {
             self.composer.replace_range(range, &text);
         }
         self.completion = Some(completion);
+    }
+
+    fn complete_previous(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
+        if self.completion.is_none() {
+            self.completion = self.active_completion(syntax, limit_per_set);
+        }
+        let Some(completion) = self.completion.as_mut() else {
+            return;
+        };
+        completion.show_all_preview();
+        let (range, candidate) = completion.select_previous();
+        self.composer.replace_range(range, &candidate);
     }
 
     fn active_completion(&self, syntax: &InputSyntax, limit_per_set: usize) -> Option<Completion> {
@@ -958,6 +981,58 @@ mod tests {
 
         assert!(input.cancel_completion(&syntax));
         assert_eq!(input.text(), "he");
+        assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn shift_tab_cycles_backwards_and_wraps() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("hello", &syntax);
+        input.record_history("help", &syntax);
+        input.set_text("he");
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "hel");
+        assert!(input.completion.is_some());
+
+        input.tab_previous(&syntax, 8);
+        assert_eq!(input.text(), "hello");
+        assert!(input.completion().unwrap().carousel_visible());
+
+        input.tab_previous(&syntax, 8);
+        assert_eq!(input.text(), "help");
+
+        input.tab_previous(&syntax, 8);
+        assert_eq!(input.text(), "hello");
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "help");
+    }
+
+    #[test]
+    fn shift_tab_from_preview_selects_last_candidate_and_reveals_carousel() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("northern", &syntax);
+        input.record_history("northward", &syntax);
+        input.set_text("nort");
+        input.refresh_preview(&syntax, preview_config(2, 1, 5), 8, true);
+        assert!(!input.completion().unwrap().carousel_visible());
+
+        input.tab_previous(&syntax, 8);
+        assert_eq!(input.text(), "northern");
+        assert!(input.completion().unwrap().carousel_visible());
+    }
+
+    #[test]
+    fn shift_tab_on_empty_line_does_not_recall_history() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("look", &syntax);
+
+        input.tab_previous(&syntax, 8);
+        assert_eq!(input.text(), "");
         assert!(input.completion.is_none());
     }
 

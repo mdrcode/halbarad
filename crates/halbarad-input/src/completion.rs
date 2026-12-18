@@ -717,7 +717,21 @@ impl Completion {
         } else {
             self.started = true;
         }
+        self.selected_result()
+    }
 
+    /// Select the previous candidate, returning the range to replace and its text.
+    pub fn select_previous(&mut self) -> (Range<usize>, String) {
+        if self.started {
+            self.selected = (self.selected + self.candidates.len() - 1) % self.candidates.len();
+        } else {
+            self.started = true;
+            self.selected = self.candidates.len() - 1;
+        }
+        self.selected_result()
+    }
+
+    fn selected_result(&mut self) -> (Range<usize>, String) {
         let replace = self.range.clone();
         let candidate = self.candidates[self.selected].text.clone();
         self.range.end = self.range.start + candidate.len();
@@ -1131,6 +1145,20 @@ mod tests {
         let set = complete(&completer, "lo", 2, &syntax, 8);
         let mut completion = Completion::new(set.words, "lo").unwrap();
         assert_eq!(completion.select_next(), (0..2, "Look".to_owned()));
+    }
+
+    #[test]
+    fn select_previous_starts_from_last_candidate_and_wraps() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["alpha", "alps", "alto"], &syntax);
+        let set = complete(&completer, "al", 2, &syntax, 8);
+        let mut completion = Completion::new(set.words, "al").unwrap();
+
+        assert_eq!(completion.select_previous().1, "alpha");
+        assert_eq!(completion.select_previous().1, "alps");
+        assert_eq!(completion.select_previous().1, "alto");
+        assert_eq!(completion.select_previous().1, "alpha");
     }
 
     #[test]

@@ -61,7 +61,7 @@ completion after a trailing space), `completion_carousel` (enable automatic
 carousel display, default `true`), and `completion_carousel_chars` (grapheme
 threshold for automatic carousel display, default `5`). Zero is a real
 threshold, not a disable value; use the boolean keys to disable automatic
-preview surfaces. Explicit Tab completion always remains available.
+preview surfaces. Explicit Tab and Shift-Tab completion always remains available.
 `mume/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
 
 ```text

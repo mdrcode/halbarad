@@ -239,7 +239,7 @@ impl ShellState {
             }
         }
 
-        if !matches!(action, Tab | Escape) {
+        if !matches!(action, Tab | TabPrevious | Escape) {
             self.input.model.clear_completion();
         }
 
@@ -307,6 +307,12 @@ impl ShellState {
                 let syntax = self.input_syntax();
                 self.input.model.tab(&syntax, COMPLETION_LIMIT_PER_SET);
             }
+            TabPrevious => {
+                let syntax = self.input_syntax();
+                self.input
+                    .model
+                    .tab_previous(&syntax, COMPLETION_LIMIT_PER_SET);
+            }
             DeleteWordLeft => {
                 self.input
                     .model
@@ -354,7 +360,7 @@ impl ShellState {
         self.input.model.clear_recall_if_empty();
         if !matches!(
             action,
-            Tab | Escape | ToggleHelp | HelpPageUp | HelpPageDown
+            Tab | TabPrevious | Escape | ToggleHelp | HelpPageUp | HelpPageDown
         ) {
             self.refresh_completion_preview();
         }

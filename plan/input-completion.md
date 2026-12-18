@@ -290,6 +290,9 @@ model beneath it:
 - empty composer Tab recalls previous history;
 - active completion Tab cycles candidates; preview-visible first Tab accepts the
   selected candidate without changing preview visibility;
+- Shift-Tab cycles candidates backward, wrapping from an unstarted preview or
+  completion to the last candidate and revealing the carousel; it has no history
+  fallback;
 - one candidate accepts directly; multiple same-range candidates extend to a
   longer common prefix when possible, otherwise open the carousel;
 - Escape restores the original text and suppresses preview until the query

@@ -617,6 +617,38 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
 }
 
 #[test]
+fn shift_tab_cycles_completion_candidates_backwards() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("northern")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: northern"))?;
+    terminal.send_str("northward")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: northward"))?;
+
+    terminal.send_str("nort")?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("northward")
+            && !screen.row_text(19).contains("northward")
+            && !screen.row_text(19).contains("northern")
+    })?;
+
+    terminal.send(Key::BackTab)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("northern") && screen.row_text(19).contains("northern")
+    })?;
+
+    terminal.send(Key::BackTab)?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("northward"))?;
+
+    terminal.send(Key::Ctrl('c'))?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn tab_completes_using_preceding_words_and_resets_after_compound() -> termlens::Result<()> {
     let mut terminal = harness()?;
 
