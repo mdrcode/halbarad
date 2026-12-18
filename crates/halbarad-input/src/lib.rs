@@ -1,4 +1,4 @@
-//! Editable input state, history, completion, submitted input, and text measurement.
+//! Editable input state, history, word completion, submitted input, and text measurement.
 
 mod completion;
 mod composer;
@@ -10,7 +10,7 @@ mod syntax;
 mod text;
 
 pub use completion::{
-    Completer, Completion, CompletionCandidate, CompletionConfig, CompletionRequest, CompletionSet,
+    Completer, Completion, CompletionCandidate, CompletionConfig, CompletionRequest,
 };
 pub use composer::{Composer, ComposerView};
 pub use history::InputHistory;

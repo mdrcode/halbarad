@@ -32,18 +32,10 @@ impl Default for CompletionConfig {
 pub struct CompletionCandidate {
     /// Byte range in the original request text to replace.
     pub range: Range<usize>,
-    /// Full replacement text for that range (the candidate spelling/line).
+    /// Full replacement text for that range (the candidate spelling).
     pub text: String,
-    /// Higher is better; only comparable within the same ranked set.
+    /// Higher is better.
     pub score: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CompletionSet {
-    /// Word candidates ranked by score, highest first.
-    pub words: Vec<CompletionCandidate>,
-    /// Line candidates ranked by score, highest first.
-    pub lines: Vec<CompletionCandidate>,
 }
 
 #[derive(Clone, Debug)]
@@ -51,15 +43,14 @@ pub struct CompletionRequest<'a> {
     pub text: &'a str,
     pub cursor: usize,
     pub syntax: &'a InputSyntax,
-    /// Maximum candidates returned in each set.
-    pub limit_per_set: usize,
+    /// Maximum candidates returned.
+    pub limit: usize,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Completer {
     config: CompletionConfig,
     words: LearnedStore,
-    lines: LearnedStore,
     sequences: WordSequenceIndex,
     next_score: i64,
     inputs_since_memory_log: usize,
@@ -77,7 +68,6 @@ impl Completer {
     pub fn reset(&mut self) {
         let previous = self.memory_stats();
         self.words = LearnedStore::default();
-        self.lines = LearnedStore::default();
         self.sequences = WordSequenceIndex::default();
         self.next_score = 0;
         self.inputs_since_memory_log = 0;
@@ -107,13 +97,7 @@ impl Completer {
         if input_line.trim().is_empty() {
             return 0;
         }
-        let line_score = self.bump_score();
-        let (_, line_added) = self.lines.learn(input_line, line_score);
-        let mut growth = if line_added {
-            input_line.len().saturating_add(STORE_ENTRY_ESTIMATE)
-        } else {
-            0
-        };
+        let mut growth: usize = 0;
         let max_sequence_words = self.config.max_sequence_words;
         for fragment in syntax.fragment_ranges(input_line) {
             let fragment_text = &input_line[fragment];
@@ -161,40 +145,28 @@ impl Completer {
         self.unlogged_memory_growth = 0;
     }
 
-    pub fn complete(&self, request: CompletionRequest<'_>) -> CompletionSet {
-        let mut set = CompletionSet::default();
+    pub fn complete(&self, request: CompletionRequest<'_>) -> Vec<CompletionCandidate> {
         if request.cursor > request.text.len() || !request.text.is_char_boundary(request.cursor) {
-            return set;
+            return Vec::new();
         }
 
         if let Some(range) = request.syntax.token_range(request.text, request.cursor) {
-            set.words = self.word_completions(
+            self.word_completions(
                 request.text,
                 request.cursor,
                 &request.text[range.clone()],
                 range,
                 request.syntax,
-                request.limit_per_set,
-            );
+                request.limit,
+            )
         } else {
-            set.words = self.trailing_space_word_completions(
+            self.trailing_space_word_completions(
                 request.text,
                 request.cursor,
                 request.syntax,
-                request.limit_per_set,
-            );
+                request.limit,
+            )
         }
-
-        if request.cursor == request.text.len() && !request.text.trim().is_empty() {
-            set.lines = self.lines.matches(
-                request.text,
-                None,
-                0..request.text.len(),
-                request.limit_per_set,
-            );
-        }
-
-        set
     }
 
     fn word_completions(
@@ -349,13 +321,9 @@ impl Completer {
     fn memory_stats(&self) -> CompletionMemoryStats {
         let word_entries = self.words.entries();
         let word_text_bytes = self.words.text_bytes();
-        let line_entries = self.lines.entries();
-        let line_text_bytes = self.lines.text_bytes();
         let (sequence_nodes, sequence_candidates, sequence_key_bytes) =
             self.sequences.memory_counts();
-        let estimated_bytes = line_text_bytes
-            .saturating_add(line_entries.saturating_mul(STORE_ENTRY_ESTIMATE))
-            .saturating_add(word_text_bytes)
+        let estimated_bytes = word_text_bytes
             .saturating_add(word_entries.saturating_mul(STORE_ENTRY_ESTIMATE))
             .saturating_add(sequence_nodes.saturating_mul(std::mem::size_of::<SequenceNode>()))
             .saturating_add(sequence_candidates.saturating_mul(STORE_ENTRY_ESTIMATE))
@@ -364,8 +332,6 @@ impl Completer {
             estimated_bytes,
             word_entries,
             word_text_bytes,
-            line_entries,
-            line_text_bytes,
             sequence_nodes,
             sequence_candidates,
             sequence_key_bytes,
@@ -564,8 +530,6 @@ struct CompletionMemoryStats {
     estimated_bytes: usize,
     word_entries: usize,
     word_text_bytes: usize,
-    line_entries: usize,
-    line_text_bytes: usize,
     sequence_nodes: usize,
     sequence_candidates: usize,
     sequence_key_bytes: usize,
@@ -578,8 +542,6 @@ fn emit_memory(phase: &'static str, stats: CompletionMemoryStats) {
         estimated_bytes = stats.estimated_bytes,
         word_entries = stats.word_entries,
         word_text_bytes = stats.word_text_bytes,
-        line_entries = stats.line_entries,
-        line_text_bytes = stats.line_text_bytes,
         sequence_nodes = stats.sequence_nodes,
         sequence_candidates = stats.sequence_candidates,
         sequence_key_bytes = stats.sequence_key_bytes,
@@ -760,13 +722,13 @@ mod tests {
         text: &'a str,
         cursor: usize,
         syntax: &'a InputSyntax,
-        limit_per_set: usize,
-    ) -> CompletionSet {
+        limit: usize,
+    ) -> Vec<CompletionCandidate> {
         completer.complete(CompletionRequest {
             text,
             cursor,
             syntax,
-            limit_per_set,
+            limit,
         })
     }
 
@@ -778,18 +740,15 @@ mod tests {
     }
 
     #[test]
-    fn learns_words_and_lines_as_separate_ranked_sets() {
+    fn learns_words_and_scores_by_recency() {
         let mut completer = Completer::default();
         let syntax = syntax();
         completer.learn_history(["look", "loot"], &syntax);
 
-        let set = complete(&completer, "loo", 3, &syntax, 8);
-        assert_eq!(texts(&set.words), ["loot", "look"]);
-        assert_eq!(texts(&set.lines), ["loot", "look"]);
-        assert_eq!(set.words[0].range, 0..3);
-        assert_eq!(set.lines[0].range, 0..3);
-        assert!(set.words[0].score > set.words[1].score);
-        assert!(set.lines[0].score > set.lines[1].score);
+        let candidates = complete(&completer, "loo", 3, &syntax, 8);
+        assert_eq!(texts(&candidates), ["loot", "look"]);
+        assert_eq!(candidates[0].range, 0..3);
+        assert!(candidates[0].score > candidates[1].score);
     }
 
     #[test]
@@ -797,35 +756,15 @@ mod tests {
         let mut completer = Completer::default();
         let syntax = syntax();
         completer.learn_word("/quit");
-        assert_eq!(
-            texts(&complete(&completer, "/q", 2, &syntax, 8).words),
-            ["/quit"]
-        );
+        assert_eq!(texts(&complete(&completer, "/q", 2, &syntax, 8)), ["/quit"]);
 
         completer.reset();
-        assert!(complete(&completer, "/q", 2, &syntax, 8).words.is_empty());
+        assert!(complete(&completer, "/q", 2, &syntax, 8).is_empty());
 
         completer.learn_word("/quit");
         completer.learn_history(["look"], &syntax);
-        assert_eq!(
-            texts(&complete(&completer, "/q", 2, &syntax, 8).words),
-            ["/quit"]
-        );
-        assert_eq!(
-            texts(&complete(&completer, "lo", 2, &syntax, 8).words),
-            ["look"]
-        );
-    }
-
-    #[test]
-    fn learn_word_does_not_create_line_candidates() {
-        let mut completer = Completer::default();
-        let syntax = syntax();
-        completer.learn_word("local");
-
-        let set = complete(&completer, "loc", 3, &syntax, 8);
-        assert_eq!(texts(&set.words), ["local"]);
-        assert!(set.lines.is_empty());
+        assert_eq!(texts(&complete(&completer, "/q", 2, &syntax, 8)), ["/quit"]);
+        assert_eq!(texts(&complete(&completer, "lo", 2, &syntax, 8)), ["look"]);
     }
 
     #[test]
@@ -834,13 +773,13 @@ mod tests {
         let syntax = syntax();
         completer.learn_word("look");
         completer.learn_history(["look", "looks"], &syntax);
-        let set = complete(&completer, "loo", 3, &syntax, 8);
-        assert_eq!(texts(&set.words), ["looks", "look"]);
+        let candidates = complete(&completer, "loo", 3, &syntax, 8);
+        assert_eq!(texts(&candidates), ["looks", "look"]);
 
         let mut delimiter = Completer::default();
         delimiter.learn_input("n;sh;flee", &syntax);
-        let set = complete(&delimiter, "fle", 3, &InputSyntax::new(';'), 8);
-        assert_eq!(texts(&set.words), ["flee"]);
+        let candidates = complete(&delimiter, "fle", 3, &InputSyntax::new(';'), 8);
+        assert_eq!(texts(&candidates), ["flee"]);
     }
 
     #[test]
@@ -849,16 +788,13 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["look", "loot", "look"], &syntax);
         assert_eq!(
-            texts(&complete(&completer, "loo", 3, &syntax, 8).words),
+            texts(&complete(&completer, "loo", 3, &syntax, 8)),
             ["look", "loot"]
         );
         completer.learn_word("hi");
-        assert!(complete(&completer, "h", 1, &syntax, 8).words.is_empty());
+        assert!(complete(&completer, "h", 1, &syntax, 8).is_empty());
         completer.learn_word("hello");
-        assert_eq!(
-            texts(&complete(&completer, "h", 1, &syntax, 8).words),
-            ["hello"]
-        );
+        assert_eq!(texts(&complete(&completer, "h", 1, &syntax, 8)), ["hello"]);
     }
 
     #[test]
@@ -868,21 +804,21 @@ mod tests {
         completer.learn_word("Helfric");
         completer.learn_word("helfric");
         assert_eq!(
-            texts(&complete(&completer, "hel", 3, &syntax, 8).words),
+            texts(&complete(&completer, "hel", 3, &syntax, 8)),
             ["helfric"]
         );
 
         let mut sequence = Completer::default();
         sequence.learn_history(["play Helfric", "play helfric"], &syntax);
         assert_eq!(
-            texts(&complete(&sequence, "play h", 6, &syntax, 8).words),
+            texts(&complete(&sequence, "play h", 6, &syntax, 8)),
             ["helfric"]
         );
 
         let mut trailing = Completer::default();
         trailing.learn_history(["tell helfric", "tell Helfric"], &syntax);
         assert_eq!(
-            texts(&complete(&trailing, "tell ", 5, &syntax, 8).words),
+            texts(&complete(&trailing, "tell ", 5, &syntax, 8)),
             ["Helfric"]
         );
     }
@@ -895,15 +831,15 @@ mod tests {
         completer.learn_word("loot");
 
         assert_eq!(
-            texts(&complete(&completer, "lo", 2, &syntax, 8).words),
+            texts(&complete(&completer, "lo", 2, &syntax, 8)),
             ["loot", "Look"]
         );
         assert_eq!(
-            texts(&complete(&completer, "Lo", 2, &syntax, 8).words),
+            texts(&complete(&completer, "Lo", 2, &syntax, 8)),
             ["loot", "Look"]
         );
         assert_eq!(
-            texts(&complete(&completer, "LO", 2, &syntax, 8).words),
+            texts(&complete(&completer, "LO", 2, &syntax, 8)),
             ["loot", "Look"]
         );
     }
@@ -914,18 +850,18 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["k smuggler", "south", "samwise"], &syntax);
 
-        let set = complete(&completer, "k s", 3, &syntax, 8);
-        assert_eq!(texts(&set.words), ["smuggler", "samwise", "south"]);
-        assert_eq!(set.words[0].range, 2..3);
+        let candidates = complete(&completer, "k s", 3, &syntax, 8);
+        assert_eq!(texts(&candidates), ["smuggler", "samwise", "south"]);
+        assert_eq!(candidates[0].range, 2..3);
         assert!(
-            set.words
+            candidates
                 .windows(2)
                 .all(|pair| pair[0].score > pair[1].score)
         );
 
         completer.learn_history(["open stonedoor", "say south"], &syntax);
-        let set = complete(&completer, "open s", 6, &syntax, 8);
-        assert_eq!(texts(&set.words).first(), Some(&"stonedoor"));
+        let candidates = complete(&completer, "open s", 6, &syntax, 8);
+        assert_eq!(texts(&candidates).first(), Some(&"stonedoor"));
     }
 
     #[test]
@@ -934,11 +870,11 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["tell samwise do", "tell frodo dart"], &syntax);
 
-        let set = complete(&completer, "tell samwise d", 14, &syntax, 8);
-        assert_eq!(texts(&set.words), ["do", "dart"]);
+        let candidates = complete(&completer, "tell samwise d", 14, &syntax, 8);
+        assert_eq!(texts(&candidates), ["do", "dart"]);
 
-        let set = complete(&completer, "tell frodo d", 12, &syntax, 8);
-        assert_eq!(texts(&set.words), ["dart", "do"]);
+        let candidates = complete(&completer, "tell frodo d", 12, &syntax, 8);
+        assert_eq!(texts(&candidates), ["dart", "do"]);
     }
 
     #[test]
@@ -947,8 +883,8 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["tell samwise do"], &syntax);
 
-        let set = complete(&completer, "tell frodo d", 12, &syntax, 8);
-        assert_eq!(texts(&set.words), ["do"]);
+        let candidates = complete(&completer, "tell frodo d", 12, &syntax, 8);
+        assert_eq!(texts(&candidates), ["do"]);
     }
 
     #[test]
@@ -957,16 +893,12 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["play Aelfric"], &syntax);
         let text = "play Aelfric ";
-        assert!(
-            complete(&completer, text, text.len(), &syntax, 8)
-                .words
-                .is_empty()
-        );
+        assert!(complete(&completer, text, text.len(), &syntax, 8).is_empty());
 
         let mut followed = Completer::default();
         followed.learn_history(["play Aelfric north"], &syntax);
         assert_eq!(
-            texts(&complete(&followed, text, text.len(), &syntax, 8).words),
+            texts(&complete(&followed, text, text.len(), &syntax, 8)),
             ["north"]
         );
     }
@@ -977,11 +909,11 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["k oops", "open stonedoor"], &syntax);
 
-        let set = complete(&completer, "k o", 3, &syntax, 8);
-        assert_eq!(texts(&set.words), ["oops", "open"]);
+        let candidates = complete(&completer, "k o", 3, &syntax, 8);
+        assert_eq!(texts(&candidates), ["oops", "open"]);
 
-        let set = complete(&completer, "k s; o", 6, &syntax, 8);
-        assert_eq!(texts(&set.words), ["open", "oops"]);
+        let candidates = complete(&completer, "k s; o", 6, &syntax, 8);
+        assert_eq!(texts(&candidates), ["open", "oops"]);
     }
 
     #[test]
@@ -991,8 +923,8 @@ mod tests {
         completer.learn_history(["tell samwise do you want to xp"], &syntax);
 
         let text = "tell samwise do you want to x";
-        let set = complete(&completer, text, text.len(), &syntax, 8);
-        assert_eq!(texts(&set.words), ["xp"]);
+        let candidates = complete(&completer, text, text.len(), &syntax, 8);
+        assert_eq!(texts(&candidates), ["xp"]);
     }
 
     #[test]
@@ -1001,11 +933,11 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["k Smuggler", "tell Samwise do"], &syntax);
 
-        let set = complete(&completer, "K s", 3, &syntax, 8);
-        assert_eq!(texts(&set.words).first(), Some(&"Smuggler"));
+        let candidates = complete(&completer, "K s", 3, &syntax, 8);
+        assert_eq!(texts(&candidates).first(), Some(&"Smuggler"));
 
-        let set = complete(&completer, "TELL SAMWISE D", 14, &syntax, 8);
-        assert_eq!(texts(&set.words), ["do"]);
+        let candidates = complete(&completer, "TELL SAMWISE D", 14, &syntax, 8);
+        assert_eq!(texts(&candidates), ["do"]);
     }
 
     #[test]
@@ -1015,13 +947,12 @@ mod tests {
         completer.learn_word("samwise");
         completer.learn_history(["k smuggler"], &syntax);
 
-        let set = complete(&completer, "k s", 3, &syntax, 8);
-        assert_eq!(texts(&set.words), ["smuggler", "samwise"]);
+        let candidates = complete(&completer, "k s", 3, &syntax, 8);
+        assert_eq!(texts(&candidates), ["smuggler", "samwise"]);
 
         let stats = completer.memory_stats();
         assert!(stats.estimated_bytes > 0);
         assert_eq!(stats.word_entries, 3);
-        assert_eq!(stats.line_entries, 1);
         assert_eq!(stats.sequence_nodes, 1);
         assert_eq!(stats.sequence_candidates, 2);
         assert_eq!(stats.max_sequence_words, 4);
@@ -1030,7 +961,6 @@ mod tests {
         let stats = completer.memory_stats();
         assert_eq!(stats.estimated_bytes, 0);
         assert_eq!(stats.word_entries, 0);
-        assert_eq!(stats.line_entries, 0);
         assert_eq!(stats.sequence_nodes, 0);
         assert_eq!(stats.sequence_candidates, 0);
     }
@@ -1047,8 +977,8 @@ mod tests {
         completer.learn_history(["tell samwise do"], &syntax);
 
         let text = "tell samwise d";
-        let set = complete(&completer, text, text.len(), &syntax, 8);
-        assert!(set.words.is_empty());
+        let candidates = complete(&completer, text, text.len(), &syntax, 8);
+        assert!(candidates.is_empty());
         let stats = completer.memory_stats();
         assert_eq!(stats.sequence_nodes, 0);
         assert_eq!(stats.sequence_candidates, 0);
@@ -1061,17 +991,9 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["look"], &syntax);
 
-        let set = complete(&completer, "look", 4, &syntax, 8);
-        assert!(set.words.is_empty());
-        assert!(set.lines.is_empty());
-
-        let set = complete(&completer, "look ", 5, &syntax, 8);
-        assert!(set.words.is_empty());
-        assert!(set.lines.is_empty());
-
-        let set = complete(&completer, " ", 1, &syntax, 8);
-        assert!(set.words.is_empty());
-        assert!(set.lines.is_empty());
+        assert!(complete(&completer, "look", 4, &syntax, 8).is_empty());
+        assert!(complete(&completer, "look ", 5, &syntax, 8).is_empty());
+        assert!(complete(&completer, " ", 1, &syntax, 8).is_empty());
     }
 
     #[test]
@@ -1080,13 +1002,13 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["hello", "n;sh;flee"], &syntax);
 
-        let set = complete(&completer, "say he now", 6, &syntax, 8);
-        assert_eq!(texts(&set.words), ["hello"]);
-        assert_eq!(set.words[0].range, 4..6);
+        let candidates = complete(&completer, "say he now", 6, &syntax, 8);
+        assert_eq!(texts(&candidates), ["hello"]);
+        assert_eq!(candidates[0].range, 4..6);
 
-        let set = complete(&completer, "n;sh;fle", 8, &syntax, 8);
-        assert_eq!(texts(&set.words), ["flee"]);
-        assert_eq!(set.words[0].range, 5..8);
+        let candidates = complete(&completer, "n;sh;fle", 8, &syntax, 8);
+        assert_eq!(texts(&candidates), ["flee"]);
+        assert_eq!(candidates[0].range, 5..8);
     }
 
     #[test]
@@ -1095,14 +1017,13 @@ mod tests {
         let syntax = syntax();
         completer.learn_history(["you.", "you!", "your"], &syntax);
 
-        let set = complete(&completer, "you", 3, &syntax, 8);
-        assert_eq!(texts(&set.words), ["your"]);
+        let candidates = complete(&completer, "you", 3, &syntax, 8);
+        assert_eq!(texts(&candidates), ["your"]);
 
-        let set = complete(&completer, "you.", 4, &syntax, 8);
-        assert!(set.words.is_empty());
+        assert!(complete(&completer, "you.", 4, &syntax, 8).is_empty());
 
-        let set = complete(&completer, "yo", 2, &syntax, 8);
-        assert_eq!(texts(&set.words), ["your", "you"]);
+        let candidates = complete(&completer, "yo", 2, &syntax, 8);
+        assert_eq!(texts(&candidates), ["your", "you"]);
     }
 
     #[test]
@@ -1112,63 +1033,36 @@ mod tests {
         completer.learn_history(["don't foo-bar a/b 2.gold #alias /quit"], &syntax);
 
         assert_eq!(
-            texts(&complete(&completer, "don", 3, &syntax, 8).words),
+            texts(&complete(&completer, "don", 3, &syntax, 8)),
             ["don't"]
         );
         assert_eq!(
-            texts(&complete(&completer, "foo-", 4, &syntax, 8).words),
+            texts(&complete(&completer, "foo-", 4, &syntax, 8)),
             ["foo-bar"]
         );
+        assert_eq!(texts(&complete(&completer, "a/", 2, &syntax, 8)), ["a/b"]);
         assert_eq!(
-            texts(&complete(&completer, "a/", 2, &syntax, 8).words),
-            ["a/b"]
-        );
-        assert_eq!(
-            texts(&complete(&completer, "2.", 2, &syntax, 8).words),
+            texts(&complete(&completer, "2.", 2, &syntax, 8)),
             ["2.gold"]
         );
         assert_eq!(
-            texts(&complete(&completer, "#a", 2, &syntax, 8).words),
+            texts(&complete(&completer, "#a", 2, &syntax, 8)),
             ["#alias"]
         );
-        assert_eq!(
-            texts(&complete(&completer, "/q", 2, &syntax, 8).words),
-            ["/quit"]
-        );
+        assert_eq!(texts(&complete(&completer, "/q", 2, &syntax, 8)), ["/quit"]);
 
         completer.learn_word("you!");
-        assert_eq!(
-            texts(&complete(&completer, "you", 3, &syntax, 8).words),
-            ["you!"]
-        );
+        assert_eq!(texts(&complete(&completer, "you", 3, &syntax, 8)), ["you!"]);
     }
 
     #[test]
-    fn line_completion_only_applies_at_end_of_line() {
-        let mut completer = Completer::default();
-        let syntax = syntax();
-        completer.learn_history(["look north"], &syntax);
-
-        let set = complete(&completer, "lo", 2, &syntax, 8);
-        assert_eq!(texts(&set.lines), ["look north"]);
-
-        let set = complete(&completer, "lo now", 2, &syntax, 8);
-        assert!(set.lines.is_empty());
-    }
-
-    #[test]
-    fn limits_apply_independently_and_zero_returns_empty() {
+    fn limit_applies_and_zero_returns_empty() {
         let mut completer = Completer::default();
         let syntax = syntax();
         completer.learn_history(["look1", "look2", "look3"], &syntax);
 
-        let set = complete(&completer, "loo", 3, &syntax, 2);
-        assert_eq!(set.words.len(), 2);
-        assert_eq!(set.lines.len(), 2);
-
-        let set = complete(&completer, "loo", 3, &syntax, 0);
-        assert!(set.words.is_empty());
-        assert!(set.lines.is_empty());
+        assert_eq!(complete(&completer, "loo", 3, &syntax, 2).len(), 2);
+        assert!(complete(&completer, "loo", 3, &syntax, 0).is_empty());
     }
 
     #[test]
@@ -1179,15 +1073,15 @@ mod tests {
         completer.learn_word("loot");
 
         let syntax = syntax();
-        let set = complete(&completer, "Lo", 2, &syntax, 8);
-        let mut completion = Completion::new(set.words, "Lo").unwrap();
+        let candidates = complete(&completer, "Lo", 2, &syntax, 8);
+        let mut completion = Completion::new(candidates, "Lo").unwrap();
         assert_eq!(completion.common_prefix(), "loo");
         assert_eq!(completion.accept_prefix("loo"), (0..2, "loo".to_owned()));
         assert_eq!(completion.select_next(), (0..3, "loot".to_owned()));
         assert_eq!(completion.cancel(), (0..4, "Lo".to_owned()));
 
-        let set = complete(&completer, "lo", 2, &syntax, 8);
-        let completion = Completion::new(set.words, "lo").unwrap();
+        let candidates = complete(&completer, "lo", 2, &syntax, 8);
+        let completion = Completion::new(candidates, "lo").unwrap();
         assert_eq!(completion.common_prefix(), "loo");
     }
 
@@ -1196,8 +1090,8 @@ mod tests {
         let mut completer = Completer::default();
         let syntax = syntax();
         completer.learn_word("Look");
-        let set = complete(&completer, "lo", 2, &syntax, 8);
-        let mut completion = Completion::new(set.words, "lo").unwrap();
+        let candidates = complete(&completer, "lo", 2, &syntax, 8);
+        let mut completion = Completion::new(candidates, "lo").unwrap();
         assert_eq!(completion.select_next(), (0..2, "Look".to_owned()));
     }
 
@@ -1206,8 +1100,8 @@ mod tests {
         let mut completer = Completer::default();
         let syntax = syntax();
         completer.learn_history(["alpha", "alps", "alto"], &syntax);
-        let set = complete(&completer, "al", 2, &syntax, 8);
-        let mut completion = Completion::new(set.words, "al").unwrap();
+        let candidates = complete(&completer, "al", 2, &syntax, 8);
+        let mut completion = Completion::new(candidates, "al").unwrap();
 
         assert_eq!(completion.select_previous().1, "alpha");
         assert_eq!(completion.select_previous().1, "alps");
@@ -1221,14 +1115,14 @@ mod tests {
         let syntax = syntax();
         completer.learn_word("Look");
 
-        let set = complete(&completer, "lo", 2, &syntax, 8);
-        let mut completion = Completion::new(set.words, "lo").unwrap();
+        let candidates = complete(&completer, "lo", 2, &syntax, 8);
+        let mut completion = Completion::new(candidates, "lo").unwrap();
         assert_eq!(completion.preview_suffix("lo"), Some("ok".to_owned()));
         let _ = completion.select_next();
         assert_eq!(completion.preview_suffix("Look"), None);
 
-        let set = complete(&completer, "Lo", 2, &syntax, 8);
-        let completion = Completion::new(set.words, "Lo").unwrap();
+        let candidates = complete(&completer, "Lo", 2, &syntax, 8);
+        let completion = Completion::new(candidates, "Lo").unwrap();
         assert_eq!(completion.preview_suffix("Lo"), Some("ok".to_owned()));
     }
 
@@ -1238,9 +1132,9 @@ mod tests {
         let syntax = syntax();
         completer.learn_word("İxy");
 
-        let set = complete(&completer, "i", 1, &syntax, 8);
-        assert_eq!(texts(&set.words), ["İxy"]);
-        let completion = Completion::new(set.words, "i").unwrap();
+        let candidates = complete(&completer, "i", 1, &syntax, 8);
+        assert_eq!(texts(&candidates), ["İxy"]);
+        let completion = Completion::new(candidates, "i").unwrap();
         assert_eq!(completion.preview_suffix("i"), None);
     }
 }

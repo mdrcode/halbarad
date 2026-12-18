@@ -1,4 +1,4 @@
-//! Input editing model: composer, history, completion, and recall provenance.
+//! Input editing model: composer, history, word completion, and recall provenance.
 
 use std::mem;
 
@@ -277,7 +277,7 @@ impl InputModel {
         }
     }
 
-    pub fn tab(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
+    pub fn tab(&mut self, syntax: &InputSyntax, limit: usize) {
         self.search = None;
         if self.composer.is_empty() {
             self.completion = None;
@@ -286,7 +286,7 @@ impl InputModel {
             return;
         }
         if self.completion.is_some() {
-            self.complete(syntax, limit_per_set);
+            self.complete(syntax, limit);
             return;
         }
         if self.history.is_navigating() {
@@ -294,10 +294,10 @@ impl InputModel {
             return;
         }
         self.preview_suppressed = None;
-        self.complete(syntax, limit_per_set);
+        self.complete(syntax, limit);
     }
 
-    pub fn tab_previous(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
+    pub fn tab_previous(&mut self, syntax: &InputSyntax, limit: usize) {
         self.search = None;
         if self.composer.is_empty() || self.history.is_navigating() {
             self.completion = None;
@@ -305,14 +305,14 @@ impl InputModel {
             return;
         }
         self.preview_suppressed = None;
-        self.complete_previous(syntax, limit_per_set);
+        self.complete_previous(syntax, limit);
     }
 
     pub fn refresh_preview(
         &mut self,
         syntax: &InputSyntax,
         preview: CompletionPreviewConfig,
-        limit_per_set: usize,
+        limit: usize,
         enabled: bool,
     ) {
         if !enabled
@@ -359,13 +359,13 @@ impl InputModel {
         if self.completion.is_some() {
             return;
         }
-        self.completion = self.active_completion(syntax, limit_per_set);
+        self.completion = self.active_completion(syntax, limit);
         if let Some(completion) = self.completion.as_mut() {
             completion.set_auto_preview(show_ghost, show_carousel);
         }
     }
 
-    fn complete(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
+    fn complete(&mut self, syntax: &InputSyntax, limit: usize) {
         if let Some(completion) = self.completion.as_mut() {
             // The first Tab accepts the candidate already presented by auto-preview
             // without changing which preview surfaces are visible. Subsequent Tab
@@ -378,7 +378,7 @@ impl InputModel {
             return;
         }
 
-        let Some(mut completion) = self.active_completion(syntax, limit_per_set) else {
+        let Some(mut completion) = self.active_completion(syntax, limit) else {
             return;
         };
         if completion.candidates().len() == 1 {
@@ -395,9 +395,9 @@ impl InputModel {
         self.completion = Some(completion);
     }
 
-    fn complete_previous(&mut self, syntax: &InputSyntax, limit_per_set: usize) {
+    fn complete_previous(&mut self, syntax: &InputSyntax, limit: usize) {
         if self.completion.is_none() {
-            self.completion = self.active_completion(syntax, limit_per_set);
+            self.completion = self.active_completion(syntax, limit);
         }
         let Some(completion) = self.completion.as_mut() else {
             return;
@@ -407,18 +407,15 @@ impl InputModel {
         self.composer.replace_range(range, &candidate);
     }
 
-    fn active_completion(&self, syntax: &InputSyntax, limit_per_set: usize) -> Option<Completion> {
+    fn active_completion(&self, syntax: &InputSyntax, limit: usize) -> Option<Completion> {
         let text = self.composer.text();
         let cursor = self.composer.cursor();
-        let candidates = self
-            .completer
-            .complete(CompletionRequest {
-                text,
-                cursor,
-                syntax,
-                limit_per_set,
-            })
-            .words;
+        let candidates = self.completer.complete(CompletionRequest {
+            text,
+            cursor,
+            syntax,
+            limit,
+        });
         let _ = candidates.first()?;
         Completion::new(candidates, text)
     }
@@ -577,18 +574,6 @@ mod tests {
 
         input.tab(&syntax, 8);
         assert_eq!(input.text(), " ");
-        assert!(input.completion.is_none());
-    }
-
-    #[test]
-    fn line_candidates_are_ignored_by_input_model() {
-        let mut input = InputModel::new();
-        let syntax = syntax();
-        input.record_history("go north", &syntax);
-        input.set_text("go");
-
-        input.tab(&syntax, 8);
-        assert_eq!(input.text(), "go");
         assert!(input.completion.is_none());
     }
 

@@ -22,7 +22,7 @@ pub(super) use input::{InputOutcome, InputState};
 use vars::ShellVars;
 pub(super) use view::ViewState;
 
-const COMPLETION_LIMIT_PER_SET: usize = 8;
+const COMPLETION_LIMIT: usize = 8;
 
 pub(super) struct ShellState {
     endpoint: String,
@@ -305,13 +305,11 @@ impl ShellState {
             HistorySearch => self.input.model.start_history_search(),
             Tab => {
                 let syntax = self.input_syntax();
-                self.input.model.tab(&syntax, COMPLETION_LIMIT_PER_SET);
+                self.input.model.tab(&syntax, COMPLETION_LIMIT);
             }
             TabPrevious => {
                 let syntax = self.input_syntax();
-                self.input
-                    .model
-                    .tab_previous(&syntax, COMPLETION_LIMIT_PER_SET);
+                self.input.model.tab_previous(&syntax, COMPLETION_LIMIT);
             }
             DeleteWordLeft => {
                 self.input
@@ -371,7 +369,7 @@ impl ShellState {
         let syntax = self.input_syntax();
         let preview = self.config.completion_preview;
         self.input
-            .refresh_preview(&syntax, preview, COMPLETION_LIMIT_PER_SET);
+            .refresh_preview(&syntax, preview, COMPLETION_LIMIT);
     }
 
     pub(super) fn refresh_preview_after_paste(&mut self, text: &str) {

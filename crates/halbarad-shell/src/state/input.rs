@@ -42,11 +42,10 @@ impl InputState {
         &mut self,
         syntax: &InputSyntax,
         preview: CompletionPreviewConfig,
-        limit_per_set: usize,
+        limit: usize,
     ) {
         let enabled = !self.secret && !self.character_mode;
-        self.model
-            .refresh_preview(syntax, preview, limit_per_set, enabled);
+        self.model.refresh_preview(syntax, preview, limit, enabled);
     }
 
     pub(super) fn mode(&self) -> &'static str {
