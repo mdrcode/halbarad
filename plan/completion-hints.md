@@ -1,6 +1,7 @@
 # Completion Hints
 
-**Status:** design proposed; not implemented
+**Status:** input core, model/shell wiring, and script plumbing implemented;
+MUD profile extraction and script-unload clearing remain future work
 **Last updated:** 2026-12-18
 **Related:** `plan/input-completion.md`, `plan/scripting-design-v1.md`,
 `plan/session-lifecycle.md`, `plan/architecture.md`
@@ -260,7 +261,7 @@ that is out of scope for this plan.
 
 ## Implementation slices
 
-1. **Input completion**
+1. **Input completion** — implemented
    - Add `CompletionScope` and `CompletionHint` types and the `hints` field on
      `CompletionRequest`.
    - Filter/merge/dedupe hints in `Completer::complete`, including scoped
@@ -271,7 +272,7 @@ that is out of scope for this plan.
      multiple scopes for one token, explicit command aliases, case preservation,
      and limit behavior.
 
-2. **Input model and shell**
+2. **Input model and shell** — implemented
    - Add `replace_hints` with equality no-op and active-completion invalidation
      only when changed.
    - Add the shell replacement action, apply it to the model, refresh previews,
@@ -281,13 +282,13 @@ that is out of scope for this plan.
      stale completion invalidation, and preservation across completion corpus
      reload.
 
-3. **Engine/supervisor/script plumbing**
+3. **Engine/supervisor/script plumbing** — implemented
    - Add script/engine/shell action variants and mapping.
    - Expose the script hint setter and clear operation with malformed-payload
      error handling and whitespace validation.
    - Cover snapshot conversion and empty clear; add unload/profile-reset
      clearing once the open ownership decision is settled.
 
-4. **MUD profile integration**
+4. **MUD profile integration** — deferred
    - Add profile-side extraction for room/context tokens and command scopes
      where supported; document that extraction is per-MUD.

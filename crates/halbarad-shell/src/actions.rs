@@ -1,4 +1,5 @@
 use halbarad_connection::{ServerLine, ServerPrompt, StatusEvent};
+use halbarad_input::CompletionHint;
 
 use crate::notice::Notice;
 
@@ -27,4 +28,6 @@ pub enum ShellAction {
     /// Queue a player-facing notice for the next transcript flush.
     Notice(Notice),
     Status(StatusEvent),
+    /// Replace the session-scoped completion hints supplied by scripts.
+    ReplaceHints(Vec<CompletionHint>),
 }

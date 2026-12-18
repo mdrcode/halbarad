@@ -6,7 +6,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::search::HistorySearch;
 use crate::{
-    Completer, Completion, CompletionRequest, Composer, ComposerView, InputHistory, InputSyntax,
+    Completer, Completion, CompletionHint, CompletionRequest, Composer, ComposerView, InputHistory,
+    InputSyntax,
 };
 
 /// Automatic completion preview policy.
@@ -38,6 +39,7 @@ pub struct InputModel {
     history: InputHistory,
     completer: Completer,
     completion: Option<Completion>,
+    hints: Vec<CompletionHint>,
     history_recalled: bool,
     history_draft_recalled: bool,
     preview_suppressed: Option<String>,
@@ -177,11 +179,25 @@ impl InputModel {
     }
 
     pub fn reset_session(&mut self) {
+        self.hints.clear();
         self.composer.set_sensitive(false);
         self.reset_transient();
     }
 
     pub fn clear_completion(&mut self) {
+        self.completion = None;
+    }
+
+    /// Replace the session's script-supplied completion hints.
+    ///
+    /// An identical snapshot is a no-op so active Tab/carousel state survives
+    /// repeated room updates. A changed snapshot invalidates the active
+    /// completion because its candidates may reference removed hints.
+    pub fn replace_hints(&mut self, entries: Vec<CompletionHint>) {
+        if self.hints == entries {
+            return;
+        }
+        self.hints = entries;
         self.completion = None;
     }
 
@@ -415,6 +431,7 @@ impl InputModel {
             cursor,
             syntax,
             limit,
+            hints: &self.hints,
         });
         let _ = candidates.first()?;
         Completion::new(candidates, text)
@@ -1217,5 +1234,49 @@ mod tests {
         input.accept_history_search();
         assert!(!input.is_history_searching());
         assert_eq!(input.text(), "draft");
+    }
+
+    #[test]
+    fn replace_hints_noops_on_equal_snapshot_and_clears_on_change() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        let hints = vec![CompletionHint {
+            text: "hiddensla".to_owned(),
+            scope: crate::CompletionScope::Commands(vec!["open".to_owned()]),
+        }];
+        input.set_text("open h");
+        input.replace_hints(hints.clone());
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        assert!(input.completion().is_some());
+        input.tab(&syntax, 8);
+        assert!(input.completion().is_some());
+        assert!(input.completion().unwrap().started());
+
+        input.replace_hints(hints);
+        assert!(input.completion().is_some());
+
+        input.replace_hints(Vec::new());
+        assert!(input.completion().is_none());
+        assert!(input.hints.is_empty());
+    }
+
+    #[test]
+    fn reload_completion_preserves_hints_and_reset_session_clears_them() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.replace_hints(vec![CompletionHint {
+            text: "hiddensla".to_owned(),
+            scope: crate::CompletionScope::Any,
+        }]);
+        input.reload_completion(&syntax, Vec::<&str>::new());
+        input.set_text("hi");
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        assert!(input.completion().is_some());
+
+        input.reset_session();
+        input.set_text("hi");
+        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        assert!(input.completion().is_none());
+        assert!(input.hints.is_empty());
     }
 }

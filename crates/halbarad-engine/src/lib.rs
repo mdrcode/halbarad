@@ -12,7 +12,7 @@ pub mod events;
 pub mod telnet;
 pub mod traits;
 
-pub use actions::EngineAction;
+pub use actions::{CompletionHint, EngineAction};
 pub use events::EngineEvent;
 pub use telnet::{EchoMode, TelnetEngine};
 pub use traits::Engine;

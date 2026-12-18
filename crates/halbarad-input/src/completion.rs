@@ -38,6 +38,22 @@ pub struct CompletionCandidate {
     pub score: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompletionScope {
+    /// Available in every input fragment.
+    Any,
+    /// Available only when the current fragment's leading command word matches
+    /// one of these values (case-insensitive).
+    Commands(Vec<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionHint {
+    /// Single lexical token used as the replacement for the current token.
+    pub text: String,
+    pub scope: CompletionScope,
+}
+
 #[derive(Clone, Debug)]
 pub struct CompletionRequest<'a> {
     pub text: &'a str,
@@ -45,6 +61,8 @@ pub struct CompletionRequest<'a> {
     pub syntax: &'a InputSyntax,
     /// Maximum candidates returned.
     pub limit: usize,
+    /// Session-scoped hints supplied by client/script logic.
+    pub hints: &'a [CompletionHint],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -158,6 +176,7 @@ impl Completer {
                 range,
                 request.syntax,
                 request.limit,
+                request.hints,
             )
         } else {
             self.trailing_space_word_completions(
@@ -165,6 +184,7 @@ impl Completer {
                 request.cursor,
                 request.syntax,
                 request.limit,
+                request.hints,
             )
         }
     }
@@ -177,11 +197,14 @@ impl Completer {
         range: Range<usize>,
         syntax: &InputSyntax,
         limit: usize,
+        hints: &[CompletionHint],
     ) -> Vec<CompletionCandidate> {
         if limit == 0 {
             return Vec::new();
         }
         let folded_query = query.to_lowercase();
+        let scope_command = preceding_command_word(syntax, text, cursor, range.start);
+        let hint_texts = matching_hint_texts(hints, &folded_query, scope_command);
         let mut evidence: HashMap<String, (String, WordEvidence)> = HashMap::new();
         let max_sequence_words = self.config.max_sequence_words;
         if max_sequence_words > 0
@@ -255,12 +278,30 @@ impl Completer {
                 .then_with(|| right.word_score.cmp(&left.word_score))
                 .then_with(|| left_text.cmp(right_text))
         });
-        let total = ordered.len().min(limit);
-        ordered
+
+        let mut combined = Vec::with_capacity(limit);
+        let mut seen = HashSet::new();
+        for hint in hint_texts {
+            if combined.len() >= limit {
+                break;
+            }
+            if seen.insert(folded_word(hint).into_owned()) {
+                combined.push(hint.to_owned());
+            }
+        }
+        for (text, _) in ordered {
+            if combined.len() >= limit {
+                break;
+            }
+            if seen.insert(folded_word(&text).into_owned()) {
+                combined.push(text);
+            }
+        }
+        let total = combined.len();
+        combined
             .into_iter()
-            .take(limit)
             .enumerate()
-            .map(|(index, (text, _))| CompletionCandidate {
+            .map(|(index, text)| CompletionCandidate {
                 range: range.clone(),
                 text,
                 score: (total - index) as i64,
@@ -274,9 +315,9 @@ impl Completer {
         cursor: usize,
         syntax: &InputSyntax,
         limit: usize,
+        hints: &[CompletionHint],
     ) -> Vec<CompletionCandidate> {
         if limit == 0
-            || self.config.max_sequence_words == 0
             || cursor != text.len()
             || !text.chars().next_back().is_some_and(char::is_whitespace)
         {
@@ -289,30 +330,48 @@ impl Completer {
             return Vec::new();
         };
         let words: Vec<&str> = syntax.words(segment).collect();
-        if words.is_empty() || words.len() > self.config.max_sequence_words {
+        if words.is_empty() {
             return Vec::new();
         }
-        let mut node = &self.sequences.root;
-        for word in words {
-            let Some(child) = node.child(word) else {
-                return Vec::new();
-            };
-            node = child;
-        }
+        let mut combined = Vec::with_capacity(limit);
         let mut seen = HashSet::new();
-        let candidates: Vec<_> = node
-            .next_words
-            .matching_entries("", None)
-            .filter(|(_, text)| seen.insert(folded_word(text).into_owned()))
-            .take(limit)
-            .collect();
-        let total = candidates.len();
-        candidates
+        for hint in matching_hint_texts(hints, "", words.first().copied()) {
+            if combined.len() >= limit {
+                break;
+            }
+            if seen.insert(folded_word(hint).into_owned()) {
+                combined.push(hint.to_owned());
+            }
+        }
+        if self.config.max_sequence_words > 0 && words.len() <= self.config.max_sequence_words {
+            let mut node = &self.sequences.root;
+            let mut matched = true;
+            for word in &words {
+                if let Some(child) = node.child(word) {
+                    node = child;
+                } else {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                for (_, next) in node.next_words.matching_entries("", None) {
+                    if combined.len() >= limit {
+                        break;
+                    }
+                    if seen.insert(folded_word(next).into_owned()) {
+                        combined.push(next.to_owned());
+                    }
+                }
+            }
+        }
+        let total = combined.len();
+        combined
             .into_iter()
             .enumerate()
-            .map(|(index, (_, text))| CompletionCandidate {
+            .map(|(index, text)| CompletionCandidate {
                 range: cursor..cursor,
-                text: text.to_owned(),
+                text,
                 score: (total - index) as i64,
             })
             .collect()
@@ -440,6 +499,80 @@ impl LearnedStore {
 fn is_strict_prefix_insensitive(folded_query: &str, candidate: &str) -> bool {
     let folded_candidate = candidate.to_lowercase();
     folded_candidate.starts_with(folded_query) && folded_candidate.len() > folded_query.len()
+}
+
+struct AggregatedHint<'a> {
+    text: &'a str,
+    any_scope: bool,
+    commands: Vec<String>,
+}
+
+fn matching_hint_texts<'a>(
+    hints: &'a [CompletionHint],
+    folded_query: &str,
+    scope_command: Option<&str>,
+) -> Vec<&'a str> {
+    let folded_command = scope_command.map(str::to_lowercase);
+    let mut aggregated: Vec<AggregatedHint<'a>> = Vec::new();
+    let mut positions: HashMap<String, usize> = HashMap::new();
+    for hint in hints {
+        if hint.text.trim().is_empty() {
+            continue;
+        }
+        let key = folded_word(&hint.text).into_owned();
+        let position = match positions.get(&key) {
+            Some(position) => *position,
+            None => {
+                let position = aggregated.len();
+                aggregated.push(AggregatedHint {
+                    text: &hint.text,
+                    any_scope: false,
+                    commands: Vec::new(),
+                });
+                positions.insert(key, position);
+                position
+            }
+        };
+        let entry = &mut aggregated[position];
+        match &hint.scope {
+            CompletionScope::Any => entry.any_scope = true,
+            CompletionScope::Commands(commands) => {
+                for command in commands {
+                    let folded = command.to_lowercase();
+                    if !entry.commands.contains(&folded) {
+                        entry.commands.push(folded);
+                    }
+                }
+            }
+        }
+    }
+    aggregated
+        .into_iter()
+        .filter_map(|hint| {
+            if !is_strict_prefix_insensitive(folded_query, hint.text) {
+                return None;
+            }
+            let scope_matches = if hint.any_scope {
+                true
+            } else {
+                folded_command
+                    .as_ref()
+                    .is_some_and(|command| hint.commands.iter().any(|item| item == command))
+            };
+            scope_matches.then_some(hint.text)
+        })
+        .collect()
+}
+
+fn preceding_command_word<'a>(
+    syntax: &InputSyntax,
+    text: &'a str,
+    cursor: usize,
+    before_end: usize,
+) -> Option<&'a str> {
+    let fragment = syntax.raw_fragment_range(text, cursor)?;
+    let before = text.get(fragment.start..before_end)?;
+    syntax.words(before).next()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -724,11 +857,23 @@ mod tests {
         syntax: &'a InputSyntax,
         limit: usize,
     ) -> Vec<CompletionCandidate> {
+        complete_with_hints(completer, text, cursor, syntax, limit, &[])
+    }
+
+    fn complete_with_hints<'a>(
+        completer: &Completer,
+        text: &'a str,
+        cursor: usize,
+        syntax: &'a InputSyntax,
+        limit: usize,
+        hints: &'a [CompletionHint],
+    ) -> Vec<CompletionCandidate> {
         completer.complete(CompletionRequest {
             text,
             cursor,
             syntax,
             limit,
+            hints,
         })
     }
 
@@ -1136,5 +1281,229 @@ mod tests {
         assert_eq!(texts(&candidates), ["İxy"]);
         let completion = Completion::new(candidates, "i").unwrap();
         assert_eq!(completion.preview_suffix("i"), None);
+    }
+
+    #[test]
+    fn hints_filter_by_scope_prefix_and_compound_fragment() {
+        let completer = Completer::default();
+        let syntax = syntax();
+        let hints = [
+            CompletionHint {
+                text: "hiddensla".to_owned(),
+                scope: CompletionScope::Commands(vec!["open".to_owned(), "close".to_owned()]),
+            },
+            CompletionHint {
+                text: "Ithilien".to_owned(),
+                scope: CompletionScope::Any,
+            },
+        ];
+
+        let candidates = complete_with_hints(&completer, "open h", 6, &syntax, 8, &hints);
+        assert_eq!(texts(&candidates), ["hiddensla"]);
+        assert_eq!(candidates[0].range, 5..6);
+
+        assert!(complete_with_hints(&completer, "look h", 6, &syntax, 8, &hints).is_empty());
+        assert_eq!(
+            texts(&complete_with_hints(
+                &completer, "look I", 6, &syntax, 8, &hints
+            )),
+            ["Ithilien"]
+        );
+
+        let text = "look h; open h";
+        assert_eq!(
+            texts(&complete_with_hints(
+                &completer,
+                text,
+                text.len(),
+                &syntax,
+                8,
+                &hints
+            )),
+            ["hiddensla"]
+        );
+
+        assert!(complete_with_hints(&completer, "op", 2, &syntax, 8, &hints).is_empty());
+    }
+
+    #[test]
+    fn hint_command_aliases_match_exact_case_insensitive_command_word() {
+        let completer = Completer::default();
+        let syntax = syntax();
+        let hints = [CompletionHint {
+            text: "stonedoor".to_owned(),
+            scope: CompletionScope::Commands(
+                ["o", "op", "ope", "open"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ),
+        }];
+
+        for command in ["o", "op", "ope", "open", "OPEN"] {
+            let text = format!("{command} st");
+            let candidates = complete_with_hints(&completer, &text, text.len(), &syntax, 8, &hints);
+            assert_eq!(texts(&candidates), ["stonedoor"], "command {command}");
+            assert_eq!(candidates[0].range, command.len() + 1..text.len());
+        }
+
+        let text = "openx st";
+        assert!(complete_with_hints(&completer, text, text.len(), &syntax, 8, &hints).is_empty());
+        assert!(complete_with_hints(&completer, "st", 2, &syntax, 8, &hints).is_empty());
+    }
+
+    #[test]
+    fn hints_participate_in_trailing_space_completion_even_without_sequences() {
+        let completer = Completer::new(CompletionConfig {
+            max_sequence_words: 0,
+            ..CompletionConfig::default()
+        });
+        let syntax = syntax();
+        let hints = [CompletionHint {
+            text: "hiddensla".to_owned(),
+            scope: CompletionScope::Commands(vec!["open".to_owned()]),
+        }];
+
+        assert_eq!(
+            texts(&complete_with_hints(
+                &completer, "open ", 5, &syntax, 8, &hints
+            )),
+            ["hiddensla"]
+        );
+        assert!(complete_with_hints(&completer, "look ", 5, &syntax, 8, &hints).is_empty());
+        assert!(complete_with_hints(&completer, " ", 1, &syntax, 8, &hints).is_empty());
+
+        let short = [CompletionHint {
+            text: "ab".to_owned(),
+            scope: CompletionScope::Any,
+        }];
+        assert_eq!(
+            texts(&complete_with_hints(&completer, "a", 1, &syntax, 8, &short)),
+            ["ab"]
+        );
+    }
+
+    #[test]
+    fn hints_rank_ahead_dedupe_with_learned_and_combine_scopes() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["loot", "look"], &syntax);
+
+        let hints = [
+            CompletionHint {
+                text: "Loot".to_owned(),
+                scope: CompletionScope::Any,
+            },
+            CompletionHint {
+                text: "loot".to_owned(),
+                scope: CompletionScope::Commands(vec!["open".to_owned()]),
+            },
+            CompletionHint {
+                text: "loot".to_owned(),
+                scope: CompletionScope::Commands(vec!["close".to_owned()]),
+            },
+        ];
+        let candidates = complete_with_hints(&completer, "lo", 2, &syntax, 8, &hints);
+        assert_eq!(texts(&candidates), ["Loot", "look"]);
+        assert!(
+            candidates
+                .windows(2)
+                .all(|pair| pair[0].score > pair[1].score)
+        );
+
+        let scoped = [
+            CompletionHint {
+                text: "StoneDoor".to_owned(),
+                scope: CompletionScope::Commands(vec!["open".to_owned()]),
+            },
+            CompletionHint {
+                text: "stonedoor".to_owned(),
+                scope: CompletionScope::Commands(vec!["close".to_owned()]),
+            },
+        ];
+        for command in ["open", "close"] {
+            let text = format!("{command} st");
+            assert_eq!(
+                texts(&complete_with_hints(
+                    &completer,
+                    &text,
+                    text.len(),
+                    &syntax,
+                    8,
+                    &scoped
+                )),
+                ["StoneDoor"]
+            );
+        }
+        assert!(complete_with_hints(&completer, "look st", 7, &syntax, 8, &scoped).is_empty());
+
+        let union = [
+            CompletionHint {
+                text: "Door".to_owned(),
+                scope: CompletionScope::Commands(vec!["open".to_owned()]),
+            },
+            CompletionHint {
+                text: "door".to_owned(),
+                scope: CompletionScope::Any,
+            },
+        ];
+        assert_eq!(
+            texts(&complete_with_hints(
+                &completer, "look do", 7, &syntax, 8, &union
+            )),
+            ["Door"]
+        );
+    }
+
+    #[test]
+    fn hints_rank_before_learned_trailing_completions_and_respect_limit() {
+        let mut completer = Completer::default();
+        let syntax = syntax();
+        completer.learn_history(["open stonedoor"], &syntax);
+        let hints = [
+            CompletionHint {
+                text: "stoneway".to_owned(),
+                scope: CompletionScope::Commands(vec!["open".to_owned()]),
+            },
+            CompletionHint {
+                text: "StoneDoor".to_owned(),
+                scope: CompletionScope::Commands(vec!["open".to_owned()]),
+            },
+        ];
+
+        assert_eq!(
+            texts(&complete_with_hints(
+                &completer, "open ", 5, &syntax, 8, &hints
+            )),
+            ["stoneway", "StoneDoor"]
+        );
+        assert_eq!(
+            texts(&complete_with_hints(
+                &completer, "open st", 7, &syntax, 8, &hints
+            )),
+            ["stoneway", "StoneDoor"]
+        );
+
+        let mut limit_completer = Completer::default();
+        limit_completer.learn_word("look");
+        let limited = [
+            CompletionHint {
+                text: "Loot".to_owned(),
+                scope: CompletionScope::Any,
+            },
+            CompletionHint {
+                text: "loft".to_owned(),
+                scope: CompletionScope::Any,
+            },
+        ];
+        let candidates = complete_with_hints(&limit_completer, "lo", 2, &syntax, 2, &limited);
+        assert_eq!(texts(&candidates), ["Loot", "loft"]);
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.score)
+                .collect::<Vec<_>>(),
+            [2, 1]
+        );
     }
 }

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use halbarad_connection::telnet::gmcp as gmcp_protocol;
+use halbarad_engine::CompletionHint;
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use serde_json::Value as JsonValue;
 
@@ -1025,6 +1026,7 @@ fn install_api(
 ) -> anyhow::Result<()> {
     let globals = lua.globals();
     install_gmcp_api(lua, state, gmcp, started, deadline_ms)?;
+    install_completions_api(lua, state)?;
 
     {
         let state = state.clone();
@@ -1139,6 +1141,126 @@ fn install_api(
     install_timer(lua, state, "every", true)?;
 
     Ok(())
+}
+
+fn install_completions_api(lua: &Lua, state: &Rc<RefCell<HostState>>) -> anyhow::Result<()> {
+    let completions = lua.create_table().context("create completions table")?;
+    let state = Rc::clone(state);
+    completions
+        .set(
+            "replace_hints",
+            lua.create_function(move |_, hints: Table| {
+                let hints = parse_completion_hints(&hints)?;
+                state
+                    .borrow_mut()
+                    .actions
+                    .push(ScriptAction::ReplaceHints(hints));
+                Ok(())
+            })?,
+        )
+        .context("install completions.replace_hints")?;
+    lua.globals()
+        .set("completions", completions)
+        .context("install completions table")?;
+    Ok(())
+}
+
+fn parse_completion_hints(table: &Table) -> mlua::Result<Vec<CompletionHint>> {
+    let mut hints = Vec::new();
+    for value in sequence_values(
+        table,
+        "completions.replace_hints expects an array of hint tables",
+    )? {
+        let Value::Table(hint) = value else {
+            return Err(mlua::Error::RuntimeError(
+                "completion hint entries must be tables".to_owned(),
+            ));
+        };
+        let text = match hint.raw_get::<Value>("text")? {
+            Value::String(text) => text
+                .to_str()
+                .map_err(|_| {
+                    mlua::Error::RuntimeError("completion hint text must be valid UTF-8".to_owned())
+                })?
+                .to_owned(),
+            _ => {
+                return Err(mlua::Error::RuntimeError(
+                    "completion hint text must be a string".to_owned(),
+                ));
+            }
+        };
+        let commands = match hint.raw_get::<Value>("commands")? {
+            Value::Nil => Vec::new(),
+            Value::Table(commands) => parse_command_list(&commands)?,
+            _ => {
+                return Err(mlua::Error::RuntimeError(
+                    "completion hint commands must be an array of strings".to_owned(),
+                ));
+            }
+        };
+        if text.is_empty() {
+            continue;
+        }
+        if text.chars().any(char::is_whitespace) {
+            tracing::warn!(
+                token = %text,
+                "ignoring completion hint containing whitespace"
+            );
+            continue;
+        }
+        hints.push(CompletionHint { text, commands });
+    }
+    Ok(hints)
+}
+
+fn parse_command_list(table: &Table) -> mlua::Result<Vec<String>> {
+    let mut commands = Vec::new();
+    for value in sequence_values(table, "completion hint commands")? {
+        match value {
+            Value::String(command) => {
+                commands.push(
+                    command
+                        .to_str()
+                        .map_err(|_| {
+                            mlua::Error::RuntimeError(
+                                "completion hint commands must be valid UTF-8".to_owned(),
+                            )
+                        })?
+                        .to_owned(),
+                );
+            }
+            _ => {
+                return Err(mlua::Error::RuntimeError(
+                    "completion hint commands must be strings".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(commands)
+}
+
+fn sequence_values(table: &Table, context: &str) -> mlua::Result<Vec<Value>> {
+    let len = table.raw_len();
+    for entry in table.pairs::<Value, Value>() {
+        let (key, _) = entry?;
+        let valid = match key {
+            Value::Integer(index) => {
+                index >= 1 && usize::try_from(index).map_or(false, |index| index <= len)
+            }
+            Value::Number(number) => number >= 1.0 && number.fract() == 0.0 && number <= len as f64,
+            _ => false,
+        };
+        if !valid {
+            return Err(mlua::Error::RuntimeError(format!(
+                "{context} must be an array"
+            )));
+        }
+    }
+    let mut values = Vec::with_capacity(len);
+    for index in 1..=len {
+        values.push(table.raw_get::<Value>(index)?);
+    }
+    Ok(values)
 }
 
 fn install_rule(
@@ -2169,5 +2291,106 @@ mod tests {
         let mut host = ScriptHost::new().unwrap();
         let result = host.load_source("memory.luau", r#"string.rep("x", 128 * 1024 * 1024)"#);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn completions_replace_hints_emits_snapshots() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "hints.luau",
+            r#"
+                trigger_literal("go", function()
+                    completions.replace_hints({
+                        { text = "hiddensla", commands = { "open", "op" } },
+                        { text = "Ithilien" },
+                    })
+                end)
+                trigger_literal("clear", function()
+                    completions.replace_hints({})
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&line("go")),
+            vec![ScriptAction::ReplaceHints(vec![
+                CompletionHint {
+                    text: "hiddensla".to_owned(),
+                    commands: vec!["open".to_owned(), "op".to_owned()],
+                },
+                CompletionHint {
+                    text: "Ithilien".to_owned(),
+                    commands: Vec::new(),
+                },
+            ])]
+        );
+        assert_eq!(
+            host.on_event(&line("clear")),
+            vec![ScriptAction::ReplaceHints(Vec::new())]
+        );
+    }
+
+    #[test]
+    fn completions_replace_hints_ignores_empty_and_whitespace_entries() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "hints-whitespace.luau",
+            r#"
+                trigger_literal("go", function()
+                    completions.replace_hints({
+                        { text = "" },
+                        { text = "bad token" },
+                        { text = "good" },
+                    })
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&line("go")),
+            vec![ScriptAction::ReplaceHints(vec![CompletionHint {
+                text: "good".to_owned(),
+                commands: Vec::new(),
+            }])]
+        );
+    }
+
+    #[test]
+    fn malformed_completion_hints_raise_script_errors_without_stopping_host() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "hints-malformed.luau",
+            r#"
+                trigger_literal("bad-text", function()
+                    completions.replace_hints({ { text = 42 } })
+                end)
+                trigger_literal("bad-commands", function()
+                    completions.replace_hints({ { text = "good", commands = "open" } })
+                end)
+                trigger_literal("ok", function()
+                    echo("alive")
+                end)
+            "#,
+        )
+        .unwrap();
+
+        let actions = host.on_event(&line("bad-text"));
+        assert!(matches!(
+            actions.as_slice(),
+            [ScriptAction::Error(text)]
+                if text.starts_with("script callback failed: hints-malformed.luau:")
+        ));
+        let actions = host.on_event(&line("bad-commands"));
+        assert!(matches!(
+            actions.as_slice(),
+            [ScriptAction::Error(text)]
+                if text.starts_with("script callback failed: hints-malformed.luau:")
+        ));
+        assert_eq!(
+            host.on_event(&line("ok")),
+            vec![ScriptAction::Print("alive".to_owned())]
+        );
     }
 }

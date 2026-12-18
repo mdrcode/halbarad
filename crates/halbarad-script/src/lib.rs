@@ -36,4 +36,5 @@ pub(crate) enum ScriptAction {
     SendGmcp(String),
     Notify { title: Option<String>, body: String },
     Error(String),
+    ReplaceHints(Vec<halbarad_engine::CompletionHint>),
 }

@@ -317,6 +317,7 @@ fn map_action(action: ScriptAction) -> EngineAction {
         ScriptAction::SendGmcp(text) => EngineAction::SendGmcp(text),
         ScriptAction::Notify { title, body } => EngineAction::Notify { title, body },
         ScriptAction::Error(text) => EngineAction::Error(text),
+        ScriptAction::ReplaceHints(hints) => EngineAction::ReplaceHints(hints),
     }
 }
 
@@ -324,6 +325,39 @@ fn map_action(action: ScriptAction) -> EngineAction {
 mod tests {
     use super::*;
     use halbarad_engine::TelnetEngine;
+
+    #[test]
+    fn script_completion_hints_are_appended_to_engine_actions() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "hints.luau",
+                r#"
+                    trigger_literal("go", function()
+                        completions.replace_hints({
+                            { text = "stonedoor", commands = { "o", "open" } },
+                            { text = "Ithilien" },
+                        })
+                    end)
+                "#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "go".to_owned(),
+        )));
+        assert!(actions.contains(&EngineAction::ReplaceHints(vec![
+            halbarad_engine::CompletionHint {
+                text: "stonedoor".to_owned(),
+                commands: vec!["o".to_owned(), "open".to_owned()],
+            },
+            halbarad_engine::CompletionHint {
+                text: "Ithilien".to_owned(),
+                commands: Vec::new(),
+            },
+        ])));
+    }
 
     #[test]
     fn script_actions_are_appended_to_engine_actions() {

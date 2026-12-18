@@ -116,9 +116,37 @@ accumulate.
 | `send_gmcp(text)` | Send a GMCP message to the server |
 | `notify(message)` / `notify(title, message)` | Send a desktop notification at runtime |
 | `script_banner(text)` | Set the one-line summary shown in load/reload notices |
+| `completions.replace_hints(hints)` | Replace the session-scoped completion hints |
 
 `script_banner` may only be called while the script is loading. The last call
 wins; an empty string clears the banner.
+
+### Completion hints
+
+Scripts can contribute temporary completion hints without adding them to the
+learned completion corpus:
+
+```lua
+completions.replace_hints({
+    { text = "hiddensla", commands = { "open", "close", "lock", "unlock" } },
+    { text = "Ithilien" },
+})
+```
+
+Each entry is a table with a string `text` and an optional `commands` array of
+command words. Omitting `commands` (or passing an empty array) makes the hint
+available in any command fragment; otherwise it applies only when the current
+fragment's leading command word matches one of the listed aliases
+(case-insensitive). Aliases are exact: include each abbreviation the MUD
+accepts.
+
+`completions.replace_hints({})` clears the session's hints. The latest call
+replaces the whole snapshot; an identical replacement preserves active Tab and
+carousel state. Hints are cleared on session reset/disconnect. Malformed table
+shapes raise a script error; entries containing whitespace are ignored with a
+warning, and entries containing the configured compound delimiter are ignored
+by the shell with a warning. Hints are session memory only: submitting a line
+that uses a hint still learns that token through normal history completion.
 
 Config-loaded scripts cannot call `send` while loading; that action is ignored
 with a notice. Send from a trigger, alias, timer, or other runtime callback

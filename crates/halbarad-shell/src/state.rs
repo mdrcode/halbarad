@@ -5,7 +5,7 @@ mod view;
 use std::collections::BTreeMap;
 use std::error::Error;
 
-use halbarad_input::InputSyntax;
+use halbarad_input::{CompletionHint, InputSyntax};
 use halbarad_renderer::DockView;
 
 use crate::actions::ShellAction;
@@ -163,6 +163,11 @@ impl ShellState {
             }
             ShellAction::Status(status) => self.view.status = format_status(status),
             ShellAction::Notice(notice) => self.enqueue_notice(notice),
+            ShellAction::ReplaceHints(hints) => {
+                let hints = self.filter_hints(hints);
+                self.input.model.replace_hints(hints);
+                self.refresh_completion_preview();
+            }
             ShellAction::Notify { title, body } => {
                 match self
                     .notification
@@ -372,6 +377,26 @@ impl ShellState {
             .refresh_preview(&syntax, preview, COMPLETION_LIMIT);
     }
 
+    fn filter_hints(&self, hints: Vec<CompletionHint>) -> Vec<CompletionHint> {
+        let delimiter = self.config.compound_delimiter;
+        hints
+            .into_iter()
+            .filter(|hint| {
+                let empty = hint.text.is_empty();
+                let invalid = empty
+                    || hint.text.chars().any(char::is_whitespace)
+                    || hint.text.contains(delimiter);
+                if invalid && !empty {
+                    tracing::warn!(
+                        token = %hint.text,
+                        "ignoring invalid completion hint"
+                    );
+                }
+                !invalid
+            })
+            .collect()
+    }
+
     pub(super) fn refresh_preview_after_paste(&mut self, text: &str) {
         self.input.model.paste(text);
         self.refresh_completion_preview();
@@ -557,6 +582,53 @@ impl ShellState {
 mod tests {
     use super::*;
     use halbarad_connection::ServerPrompt;
+
+    #[test]
+    fn replace_hints_filters_invalid_tokens_and_refreshes_preview() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        state.input.model.set_text("open st");
+        state
+            .apply(ShellAction::ReplaceHints(vec![
+                CompletionHint {
+                    text: "stonedoor".to_owned(),
+                    scope: halbarad_input::CompletionScope::Commands(vec!["open".to_owned()]),
+                },
+                CompletionHint {
+                    text: "bad;door".to_owned(),
+                    scope: halbarad_input::CompletionScope::Any,
+                },
+                CompletionHint {
+                    text: "bad door".to_owned(),
+                    scope: halbarad_input::CompletionScope::Any,
+                },
+                CompletionHint {
+                    text: String::new(),
+                    scope: halbarad_input::CompletionScope::Any,
+                },
+            ]))
+            .unwrap();
+        let completion = state.input.model.completion().unwrap();
+        assert_eq!(completion.candidates().len(), 1);
+        assert_eq!(completion.candidates()[0].text, "stonedoor");
+    }
+
+    #[test]
+    fn reset_session_clears_completion_hints() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        state.input.model.set_text("hi");
+        state
+            .apply(ShellAction::ReplaceHints(vec![CompletionHint {
+                text: "hiddensla".to_owned(),
+                scope: halbarad_input::CompletionScope::Any,
+            }]))
+            .unwrap();
+        assert!(state.input.model.completion().is_some());
+
+        state.reset_session("disconnected").unwrap();
+        state.input.model.set_text("hi");
+        state.refresh_completion_preview();
+        assert!(state.input.model.completion().is_none());
+    }
 
     #[test]
     fn apply_config_preserves_session_state_and_updates_config() {
