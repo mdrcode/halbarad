@@ -30,6 +30,13 @@ fn completion_hint_texts(actions: &[EngineAction]) -> Vec<&str> {
         .expect("expected ReplaceHints action")
 }
 
+fn load_completion_hints(engine: &mut ScriptedEngine<TelnetEngine>) {
+    engine.load_script(script_path("exits.luau")).unwrap();
+    engine
+        .load_script(script_path("completion_hints.luau"))
+        .unwrap();
+}
+
 fn load_room_chars(engine: &mut ScriptedEngine<TelnetEngine>) {
     engine.load_script(script_path("room_chars.luau")).unwrap();
 }
@@ -52,6 +59,7 @@ fn mume_profile_parses_with_packages_and_relative_scripts() {
             root.join("mume/scripts/target.luau"),
             root.join("mume/scripts/room_chars.luau"),
             root.join("mume/scripts/shell_vars.luau"),
+            root.join("mume/scripts/exits.luau"),
             root.join("mume/scripts/completion_hints.luau"),
             root.join("mume/scripts/combat.luau"),
             root.join("mume/scripts/herbs.luau"),
@@ -566,9 +574,7 @@ fn combat_script_detects_not_fighting_to_fighting_transition() {
 #[test]
 fn mume_completion_hints_tracks_room_door_names() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-    engine
-        .load_script(script_path("completion_hints.luau"))
-        .unwrap();
+    load_completion_hints(&mut engine);
     engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
     let gmcp =
@@ -610,7 +616,70 @@ fn mume_completion_hints_tracks_room_door_names() {
         .unwrap();
     assert_eq!(completion_hint_texts(&actions), ["gate", "portcullis"]);
 
+    engine.reload_script(script_path("exits.luau")).unwrap();
+    let actions = engine.apply(gmcp(r#"Room.UpdateExits {"s":false}"#));
+    assert_eq!(completion_hint_texts(&actions), ["gate"]);
+
     let actions = engine.apply(gmcp(r#"Room.Info {"id":124}"#));
+    assert_eq!(completion_hint_texts(&actions), Vec::<&str>::new());
+}
+
+#[test]
+fn mume_exits_parses_mmapper_hidden_door_suffixes() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_completion_hints(&mut engine);
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    let line = |text: &str| {
+        EngineEvent::Connection(ConnectionEvent::ServerLine(ServerLine {
+            text: text.to_owned(),
+            generation: 1,
+        }))
+    };
+
+    engine.apply(gmcp(r#"Room.Info {"id":1,"exits":{"n":{"name":"gate"}}}"#));
+    let actions = engine.apply(line("Exits: north. - e:crystallineboulder."));
+    assert_eq!(
+        completion_hint_texts(&actions),
+        ["crystallineboulder", "gate"]
+    );
+
+    let actions = engine.apply(line(
+        "Exits: north, east. - n:looserock(oneway) s:(attention).",
+    ));
+    assert_eq!(completion_hint_texts(&actions), ["gate", "looserock"]);
+
+    let actions = engine.apply(line("Exits: north. - n:gate e:crystallineboulder."));
+    assert_eq!(
+        completion_hint_texts(&actions),
+        ["crystallineboulder", "gate"]
+    );
+
+    let actions = engine.apply(line(
+        "!. cSW>  North   - You can't distinguish a lot of details. - e:crystallineboulder.",
+    ));
+    assert_eq!(
+        completion_hint_texts(&actions),
+        ["crystallineboulder", "gate"]
+    );
+
+    let actions = engine.apply(line("Exits(emulated): south, {down}. - d:boulder."));
+    assert_eq!(completion_hint_texts(&actions), ["boulder", "gate"]);
+
+    let actions = engine.apply(line("Exits: north."));
+    assert_eq!(completion_hint_texts(&actions), ["gate"]);
+
+    engine.apply(line("Exits: north. - e:crystallineboulder."));
+    let actions = engine.apply(gmcp(r#"Room.UpdateExits {"n":false}"#));
+    assert_eq!(completion_hint_texts(&actions), ["crystallineboulder"]);
+
+    engine.reload_script(script_path("exits.luau")).unwrap();
+    let actions = engine.apply(gmcp(r#"Room.UpdateExits {"u":{}}"#));
+    assert_eq!(completion_hint_texts(&actions), ["crystallineboulder"]);
+
+    let actions = engine.apply(gmcp(r#"Room.Info {"id":2}"#));
     assert_eq!(completion_hint_texts(&actions), Vec::<&str>::new());
 }
 
@@ -625,6 +694,7 @@ fn mume_completion_hints_seeds_from_cached_room_info_on_load() {
         r#"Room.Info {"id":123,"exits":{"n":{"name":"gate"},"w":{}}}"#,
     ));
 
+    engine.load_script(script_path("exits.luau")).unwrap();
     let actions = engine
         .load_script(script_path("completion_hints.luau"))
         .unwrap();

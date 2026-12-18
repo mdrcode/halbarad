@@ -1,6 +1,6 @@
 # Sample scripts
 
-`mume/mume.toml` auto-loads all seven sample scripts with the MUME profile:
+`mume/mume.toml` auto-loads all eight sample scripts with the MUME profile:
 
 ```text
 cargo run -- --config mume/mume.toml
@@ -12,6 +12,7 @@ Load them manually from the repo root:
 /load mume/scripts/target.luau
 /load mume/scripts/room_chars.luau
 /load mume/scripts/shell_vars.luau
+/load mume/scripts/exits.luau
 /load mume/scripts/completion_hints.luau
 /load mume/scripts/combat.luau
 /load mume/scripts/herbs.luau
@@ -19,7 +20,8 @@ Load them manually from the repo root:
 ```
 
 Most files are standalone; load any subset. `shell_vars.luau` requires
-`room_chars.luau` to be loaded first. `/load` rejects an already-loaded path;
+`room_chars.luau` to be loaded first, and `completion_hints.luau` requires
+`exits.luau` to be loaded first. `/load` rejects an already-loaded path;
 use `/reload <path>` to reload it and `/unload <path>` to remove its
 registrations. `/load` paths are relative to the client process working
 directory; config script paths are resolved relative to the config file.
@@ -29,21 +31,42 @@ directory; config script paths are resolved relative to the config file.
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `bs` backstabs; `t0` clears; `xx` examines; `sh` shoots |
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
-| `completion_hints.luau` | Tracks visible room exits and publishes direction completion hints. | Needs a GMCP server |
+| `exits.luau` | Owns visible room exit state and door names; publishes `mume_exits_api`. | Load before `completion_hints.luau` |
+| `completion_hints.luau` | Publishes door-name completion hints from `exits.luau`. | Load after `exits.luau` |
 | `combat.luau` | Notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
 | `herbs.luau` | Appends the herb short name to its room description. | `look` at a herb |
 | `xp_per_kill.luau` | Appends XP to kill lines and records recent kills. | `kills`, `kills 20` |
 
+## Exit state
+
+`exits.luau` registers `Room.Info` and `Room.UpdateExits` and owns the current
+exit set. `Room.Info` replaces it, `Room.UpdateExits` merges changes with `false`
+removing an exit, and durable state in `mume_exits_state` survives `/reload`. A
+fresh load seeds from cached `Room.Info` when available.
+
+It also parses MMapper's hidden-door suffix appended to `Exits:`,
+`Exits(emulated):`, and detailed exit listing lines:
+
+```text
+Exits: north. - e:crystallineboulder.
+Exits(emulated): south, {down}. - d:boulder.
+  West    - The Gentle Hills - s:hillside.
+```
+
+Entries are space-separated `dir:name(flags)` or `dir:(flags)` tokens, where
+`dir` is `n`, `e`, `s`, `w`, `u`, or `d`. Entries without a door name
+contribute flags/state only. It publishes `mume_exits_api` with `door_names()`
+and an `on_change` callback.
+
 ## Completion hints
 
-`completion_hints.luau` registers `Room.Info` and `Room.UpdateExits` and
-publishes one completion hint per currently listed exit door name, in sorted
-order. Each hint is scoped to door-action command prefixes: `o`, `op`, `ope`,
-`open`, `c`, `cl`, `clo`, `clos`, `close`, `p`, `pi`, `pic`, `pick`, `un`, `unl`,
-`unlo`, `unloc`, `unlock`. Exits without a `name` field are ignored. `Room.Info`
-replaces the current exit set, `Room.UpdateExits` merges changes with `false`
-removing an exit, and durable state survives `/reload`. A fresh load seeds from
-cached `Room.Info` when available.
+`completion_hints.luau` requires `exits.luau`. It subscribes to
+`mume_exits_api.on_change` and publishes one completion hint per currently listed
+exit door name, in sorted order. Each hint is scoped to door-action command
+prefixes: `o`, `op`, `ope`, `open`, `c`, `cl`, `clo`, `clos`, `close`, `p`, `pi`,
+`pic`, `pick`, `un`, `unl`, `unlo`, `unloc`, `unlock`. Exits without a `name`
+field are ignored. Door names come from both GMCP `Room.Info`/`Room.UpdateExits`
+and MMapper hidden-door suffixes owned by `exits.luau`.
 
 ## Output convention
 
@@ -147,7 +170,7 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Config-loaded scripts cannot `send` at load time; the action is ignored with a
   notice. Send from a trigger, timer, or other runtime callback.
-- `mume/mume.toml` auto-loads all seven sample scripts; `/config mume/mume.toml`
+- `mume/mume.toml` auto-loads all eight sample scripts; `/config mume/mume.toml`
   while disconnected installs a fresh VM and loads them from the config.
 
 ## Tests
