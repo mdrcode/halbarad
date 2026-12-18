@@ -594,17 +594,22 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("echo: loot"))?;
 
     terminal.send_str("loo")?;
+    // The first Tab accepts the ghost-preview candidate without revealing the carousel.
     terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| {
-        screen.row_text(19).contains("look") && screen.row_text(19).contains("loot")
+        screen.row_text(20).contains("loot") && !screen.row_text(19).contains("look")
     })?;
-    assert!(terminal.screen().row_text(20).contains("loo"));
+
+    // Subsequent Tab presses cycle candidates and reveal the carousel.
+    terminal.send(Key::Tab)?;
+    terminal.wait_until(|screen| {
+        screen.row_text(19).contains("look")
+            && screen.row_text(19).contains("loot")
+            && screen.row_text(20).contains("look")
+    })?;
 
     terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| screen.row_text(20).contains("loot"))?;
-
-    terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(20).contains("look"))?;
 
     terminal.send(Key::Esc)?;
     terminal.wait_until(|screen| !screen.row_text(19).contains("look"))?;
