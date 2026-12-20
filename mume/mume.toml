@@ -7,7 +7,7 @@ scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars
 
 # MUME-specific GMCP extensions. The generic client default is Core/Char/Room.
 [gmcp]
-packages = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Channel 1"]
+modules = ["Core 1", "Char 1", "Room 1", "Room.Chars 1", "Group 1", "Comm.Channel 1"]
 
 [shell]
 completion_ghost = true

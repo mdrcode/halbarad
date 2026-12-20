@@ -7,10 +7,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect,
-};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 use crate::config::{self, DiagnosticsConfig};
 use crate::entities::{protocol_logical, sessions};
@@ -23,7 +20,9 @@ pub struct SessionSummary {
     pub started_at: i64,
     pub ended_at: Option<i64>,
     pub end_reason: Option<String>,
+    pub end_detail: Option<String>,
     pub event_count: u64,
+    pub payload_bytes: u64,
 }
 
 /// A stored session and its logical events in replay order.
@@ -64,22 +63,19 @@ impl SessionStore {
             .limit(limit as u64)
             .all(&self.db)
             .await?;
-        let mut summaries = Vec::with_capacity(sessions.len());
-        for session in sessions {
-            let event_count = protocol_logical::Entity::find()
-                .filter(protocol_logical::Column::SessionId.eq(session.id))
-                .count(&self.db)
-                .await?;
-            summaries.push(SessionSummary {
+        Ok(sessions
+            .into_iter()
+            .map(|session| SessionSummary {
                 uuid: session.uuid,
                 endpoint: session.endpoint,
                 started_at: session.started_at,
                 ended_at: session.ended_at,
                 end_reason: session.end_reason,
-                event_count,
-            });
-        }
-        Ok(summaries)
+                end_detail: session.end_detail,
+                event_count: u64::try_from(session.event_count).unwrap_or_default(),
+                payload_bytes: u64::try_from(session.payload_bytes).unwrap_or_default(),
+            })
+            .collect())
     }
 
     /// Load one session and its events by exact UUID.

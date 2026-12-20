@@ -293,7 +293,7 @@ fn engine_state(engine: &TelnetEngine) -> String {
         "ready={} echo={} gmcp={:?} msdp={} mssp={}",
         engine.is_ready(),
         echo_state(engine.echo()),
-        engine.gmcp_package(),
+        engine.gmcp_module(),
         engine.msdp().is_some(),
         engine.mssp().is_some(),
     )
@@ -318,7 +318,7 @@ fn engine_state_json(engine: &TelnetEngine) -> Value {
     json!({
         "ready": engine.is_ready(),
         "echo": echo_state(engine.echo()),
-        "gmcp": engine.gmcp_package(),
+        "gmcp": engine.gmcp_module(),
         "msdp": engine.msdp().is_some(),
         "mssp": engine.mssp().is_some(),
     })
@@ -462,9 +462,12 @@ mod tests {
                 started_at: 0,
                 ended_at: Some(1_000_000),
                 end_reason: Some("normal".to_owned()),
+                end_detail: Some("closed".to_owned()),
                 endpoint: "test:4000".to_owned(),
                 client_version: "test".to_owned(),
                 journal: "{}".to_owned(),
+                event_count: 3,
+                payload_bytes: 22,
             },
             events: vec![
                 protocol_logical::Model {
@@ -477,6 +480,8 @@ mod tests {
                     payload: Some(b"\x1b[31mred\x1b[0m\n".to_vec()),
                     meta: Some(r#"{"ansi":true,"encoding":"UTF-8"}"#.to_owned()),
                     preview: Some("red\n".to_owned()),
+                    gmcp_module: None,
+                    payload_bytes: 13,
                 },
                 protocol_logical::Model {
                     id: 2,
@@ -488,6 +493,8 @@ mod tests {
                     payload: Some(b"HP: 100> ".to_vec()),
                     meta: Some(r#"{"ansi":false,"encoding":"UTF-8"}"#.to_owned()),
                     preview: Some("HP: 100> ".to_owned()),
+                    gmcp_module: None,
+                    payload_bytes: 9,
                 },
                 protocol_logical::Model {
                     id: 3,
@@ -499,6 +506,8 @@ mod tests {
                     payload: None,
                     meta: Some(r#"{"command":"GA"}"#.to_owned()),
                     preview: None,
+                    gmcp_module: None,
+                    payload_bytes: 0,
                 },
             ],
         }

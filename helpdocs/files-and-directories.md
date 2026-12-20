@@ -125,8 +125,8 @@ HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 |---|---|
 | `HALBARAD_DIAGNOSTICS=0` | Disable diagnostics session journaling (`false`, `off`, and `no` also disable it) |
 | `HALBARAD_DIAGNOSTICS_DIR=0` | Disable diagnostics storage, including the diagnostic tracing log (`false`, `off`, and `no` also disable it) |
-| `HALBARAD_RETENTION_DAYS` | Override the default session retention age (7 days) |
-| `HALBARAD_RETENTION_SESSIONS` | Override the maximum retained completed sessions (100) |
+| `HALBARAD_RETENTION_DAYS` | Override the default session retention age (30 days) |
+| `HALBARAD_RETENTION_SESSIONS` | Override the maximum retained completed sessions (512) |
 | `RUST_LOG` | Control diagnostic tracing-log filtering |
 
 ## Backing up and cleaning up

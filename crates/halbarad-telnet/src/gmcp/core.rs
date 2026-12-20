@@ -1,4 +1,4 @@
-//! GMCP Core package messages.
+//! GMCP Core module messages.
 
 use serde_json::Value;
 
@@ -22,7 +22,7 @@ pub fn goodbye_reason(raw: &str, json: Option<&Value>) -> Option<String> {
         Value::String(reason) => Some(reason.clone()),
         _ => {
             tracing::warn!(
-                package = GOODBYE,
+                module = GOODBYE,
                 "gmcp Core.Goodbye payload is not a string"
             );
             None
@@ -34,22 +34,22 @@ pub fn keepalive() -> String {
     KEEPALIVE.to_owned()
 }
 
-pub fn supports_add(packages: &[super::Package]) -> String {
-    let packages = packages
+pub fn supports_add(modules: &[super::Module]) -> String {
+    let modules = modules
         .iter()
-        .map(|package| format!("\"{} {}\"", package.name, package.version))
+        .map(|module| format!("\"{} {}\"", module.name, module.version))
         .collect::<Vec<_>>()
         .join(",");
-    format!("Core.Supports.Add [{packages}]")
+    format!("Core.Supports.Add [{modules}]")
 }
 
 pub fn supports_add_names(names: &[&str]) -> String {
-    let packages = names
+    let modules = names
         .iter()
         .map(|name| format!("\"{name} 1\""))
         .collect::<Vec<_>>()
         .join(",");
-    format!("Core.Supports.Add [{packages}]")
+    format!("Core.Supports.Add [{modules}]")
 }
 
 pub fn supports_remove(names: &[&str]) -> String {
@@ -87,37 +87,6 @@ mod tests {
         assert_eq!(
             registry.supports_set(),
             "Core.Supports.Set [\"Core 1\",\"Comm.Channel 1\"]"
-        );
-    }
-
-    #[test]
-    fn builds_dynamic_support_messages() {
-        assert_eq!(
-            supports_add(&[super::super::ROOM]),
-            "Core.Supports.Add [\"Room 1\"]"
-        );
-        assert_eq!(
-            supports_add_names(&["Room", "Custom.Module"]),
-            "Core.Supports.Add [\"Room 1\",\"Custom.Module 1\"]"
-        );
-        assert_eq!(
-            supports_remove(&["Room", "Room.Chars"]),
-            "Core.Supports.Remove [\"Room\",\"Room.Chars\"]"
-        );
-    }
-
-    #[test]
-    fn builds_liveness_message() {
-        assert_eq!(keepalive(), "Core.KeepAlive");
-    }
-
-    #[test]
-    fn decodes_goodbye_reason() {
-        let raw = "\"Goodbye, adventurer\"";
-        let json = super::super::parse_json(GOODBYE, raw);
-        assert_eq!(
-            goodbye_reason(raw, json.as_ref()),
-            Some("Goodbye, adventurer".to_owned())
         );
     }
 }

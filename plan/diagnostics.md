@@ -138,9 +138,12 @@ sessions                              -- client connection lifetime; shared by a
   started_at      INTEGER NOT NULL       -- unix microseconds
   ended_at        INTEGER
   end_reason      TEXT                   -- normal | error | NULL until startup reap
+  end_detail      TEXT                   -- quit | disconnect | server_eof | shutdown | reaped | ...
   endpoint        TEXT NOT NULL
   client_version  TEXT NOT NULL
   journal         TEXT NOT NULL          -- JSON flags
+  event_count     INTEGER NOT NULL DEFAULT 0
+  payload_bytes   INTEGER NOT NULL DEFAULT 0
 
 protocol_logical
   id              INTEGER PRIMARY KEY
@@ -152,6 +155,8 @@ protocol_logical
   payload         BLOB                   -- application bytes or JSON
   meta            TEXT                   -- optional JSON metadata
   preview         TEXT                   -- ANSI-stripped application text
+  gmcp_module     TEXT                   -- full GMCP module token, NULL for non-GMCP
+  payload_bytes   INTEGER NOT NULL DEFAULT 0
   UNIQUE(session_id, seq)
 ```
 
@@ -174,13 +179,21 @@ there are no mirrored `session_start` / `session_end` events.
   ANSI-stripped text lives in the separate `preview` column; `payload` remains
   exact.
 - `telnet_send`: `{ "frames": [...] }` from structured outbound frames.
-- `subnegotiation`: `{ "option": "...", "package": "...", "payload_text": "..." }`.
+- `subnegotiation`: `{ "option": "...", "module": "...", "payload_text": "..." }`.
   `preview` is null.
 - `negotiation`: `{ "command": "...", "option": "..." }`.
 - `secret`: `{ "redacted": true, "bytes": N, "channel": "line" }`.
 
 `telnet_send` frames are emitted structurally by `TelnetSession`; the worker
 only serializes their metadata. The encoded bytes remain the payload.
+
+`protocol_logical.payload_bytes` records the payload BLOB byte length;
+`protocol_logical.gmcp_module` is populated only for GMCP subnegotiations and
+contains the full module token (for example `Room.Chars.Set`). The writer
+maintains `sessions.event_count` and `sessions.payload_bytes` for completed
+sessions and periodically for active sessions. `sessions.end_detail` refines
+`end_reason` with causes such as `quit`, `disconnect`, `server_eof`,
+`shutdown`, or `reaped`.
 
 ## Configuration
 
@@ -205,8 +218,8 @@ Retention is fully configurable through `RetentionConfig`:
 
 ```rust
 RetentionConfig {
-    max_age: Duration,       // default 7 days
-    max_sessions: usize,     // default 100
+    max_age: Duration,       // default 30 days
+    max_sessions: usize,     // default 512
     prune_on_startup: bool,  // default true
 }
 ```
@@ -218,7 +231,8 @@ RetentionConfig {
 - Keep the newest `max_sessions` completed sessions.
 - Apply `max_age` to completed sessions, but never remove the newest.
 - Delete sessions in one SQL statement; foreign-key cascade removes events.
-- No per-session byte accounting and no event scans.
+- Retention does not use per-session byte accounting or event scans; the
+  session/event counters are maintained for querying and debugging.
 - Prune runs once, 30 seconds after startup in a background task; there is no
   periodic prune.
 - Prune shares the writer connection; brief writer blocking is accepted.
@@ -266,14 +280,15 @@ RetentionConfig {
 - **Worker isolation:** `Diagnostics::start` spawns a dedicated OS thread with
   its own current-thread runtime. Migrations, writer, and prune run there.
   `Diagnostics::open` waits for readiness; `Diagnostics::start` does not.
-- **Maintenance:** startup reaps sessions left open by a previous process, then
+- **Maintenance:** startup reaps sessions left open by a previous process
+  (`end_reason = error`, `end_detail = reaped`), then
   completed sessions are pruned 30 seconds after startup. `Diagnostics::flush`
   waits for queued writes; `is_ready` exposes worker readiness. `flush` and
   `shutdown` are bounded by a 20-second sanity timeout and log an error on
   timeout or worker failure. The reap assumes one diagnostics process per
   database.
 - **Retention:** age plus session count; keep the newest completed session
-  unconditionally; defaults are 7 days and 100 sessions.
+  unconditionally; defaults are 30 days and 512 sessions.
 - **Raw wire:** deferred as B-045.
 - **Postgres:** use SeaORM throughout; only revisit if a needed query is not
   expressible in SeaORM.

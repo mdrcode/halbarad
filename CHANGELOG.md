@@ -11,6 +11,9 @@
 
 ### Added
 
+- Diagnostics sessions now record `end_detail`, `event_count`, and
+  `payload_bytes`; logical protocol events record `gmcp_module` and
+  `payload_bytes`.
 - Ctrl-R opens readline-style incremental reverse history search over submitted
   input. The match is highlighted, Ctrl-R steps to older matches, Enter accepts
   the match into the composer, and Escape restores the draft.
@@ -29,6 +32,9 @@
 
 ### Changed
 
+- Diagnostics session retention now defaults to 30 days and 512 sessions.
+- GMCP package terminology is unified as module across the connection, engine,
+  scripting, configuration (`[gmcp] modules`), and diagnostics metadata.
 - `Engine` now uses the concrete `EngineEvent`/`EngineAction` vocabulary
   instead of associated types, removing the matching bounds from scripted
   engine wrappers and mocks.

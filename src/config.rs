@@ -13,7 +13,7 @@ pub struct ConfigDocument {
     pub endpoint: Option<String>,
     pub shell: ShellConfig,
     pub scripts: Vec<PathBuf>,
-    pub gmcp_packages: Option<Vec<String>>,
+    pub gmcp_modules: Option<Vec<String>>,
 }
 
 impl ConfigDocument {
@@ -66,17 +66,17 @@ impl ConfigDocument {
                 .collect::<Result<Vec<_>, _>>()?,
             None => Vec::new(),
         };
-        let gmcp_packages = match value.get("gmcp").and_then(|gmcp| gmcp.get("packages")) {
+        let gmcp_modules = match value.get("gmcp").and_then(|gmcp| gmcp.get("modules")) {
             Some(value) => Some(
                 value
                     .as_array()
-                    .ok_or_else(|| "gmcp.packages must be an array".to_owned())?
+                    .ok_or_else(|| "gmcp.modules must be an array".to_owned())?
                     .iter()
-                    .map(|package| {
-                        package
+                    .map(|module| {
+                        module
                             .as_str()
                             .map(str::to_owned)
-                            .ok_or_else(|| "GMCP packages must be strings".to_owned())
+                            .ok_or_else(|| "GMCP modules must be strings".to_owned())
                     })
                     .collect::<Result<Vec<_>, _>>()?,
             ),
@@ -87,7 +87,7 @@ impl ConfigDocument {
             endpoint,
             shell: ShellConfig::from_value(&value)?,
             scripts,
-            gmcp_packages,
+            gmcp_modules,
         })
     }
 }
@@ -102,7 +102,7 @@ pub fn make_supervisor_config(document: &ConfigDocument) -> SupervisorConfig {
         shell: document.shell.clone(),
         scripts: document.scripts.clone(),
         script_root,
-        gmcp_packages: document.gmcp_packages.clone(),
+        gmcp_modules: document.gmcp_modules.clone(),
         config_path: document.source_path.clone(),
         endpoint: document.endpoint.clone(),
     }
@@ -137,11 +137,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_shell_appearance_keys_and_gmcp_packages() {
+    fn parses_shell_appearance_keys_and_gmcp_modules() {
         let document = ConfigDocument::from_toml(
             r#"
                 [gmcp]
-                packages = ["Core 1", "Char 1", "Room.Chars 1"]
+                modules = ["Core 1", "Char 1", "Room.Chars 1"]
 
                 [shell]
                 banner = "B ${endpoint}"
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(document.shell.dock_order.slots().len(), 5);
         assert_eq!(document.shell.bindings.title, "${title}");
         assert_eq!(
-            document.gmcp_packages,
+            document.gmcp_modules,
             Some(vec![
                 "Core 1".to_owned(),
                 "Char 1".to_owned(),
@@ -223,6 +223,6 @@ mod tests {
         assert_eq!(document.endpoint, None);
         assert_eq!(document.shell, ShellConfig::default());
         assert!(document.scripts.is_empty());
-        assert_eq!(document.gmcp_packages, None);
+        assert_eq!(document.gmcp_modules, None);
     }
 }

@@ -1,7 +1,7 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-20
 **Related:** `plan/archive/the-spine.md`, `plan/architecture.md`,
 `plan/input-completion.md`, `plan/archive/architecture-iter1.md`,
 `plan/archive/architecture-iter2.md`,
@@ -56,7 +56,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-026 | GMCP Core handshake and Goodbye | done | P1 | — | Client sends spec-shaped `Core.Hello` and `Core.Supports.Set ["Core 1"]`; server `Core.Goodbye` is decoded and shown. |
 | B-027 | GMCP Core liveness | done | P2 | B-026 | Engine sends `Core.KeepAlive` every 60s. GMCP RTT ping was removed: MUME replies on its game-loop tick, so app RTT is not network latency. |
 | B-028 | GMCP dynamic support lists | done | P2 | B-026 | `Core.Supports.Add`/`Remove` wire messages, per-module enable/disable lifecycle, and `/gmcp <module> on\|off`; disabled modules clear their state and ignore traffic. |
-| B-029 | GMCP gameplay packages | done | P1 | B-028 | Implemented typed `Char`, `Room`, `Room.Chars`, and `Group` decoding and the associated display surfaces. B-073 later removed that typed gameplay state and moved gameplay semantics to Lua; the engine now keeps only generic GMCP framing/Core lifecycle plus MSDP/MSSP. See [GMCP dock plan](archive/gmcp-dock.md). |
+| B-029 | GMCP gameplay modules | done | P1 | B-028 | Implemented typed `Char`, `Room`, `Room.Chars`, and `Group` decoding and the associated display surfaces. B-073 later removed that typed gameplay state and moved gameplay semantics to Lua; the engine now keeps only generic GMCP framing/Core lifecycle plus MSDP/MSSP. See [GMCP dock plan](archive/gmcp-dock.md). |
 | B-030 | Extract input model from renderer | done | P2 | — | `halbarad-input` owns `Composer`, `ComposerView`, `InputHistory`, `LiveCursor`, and text metrics; renderer and shell consume it without a cycle. |
 | B-031 | Move raw key encoding into shell | done | P2 | B-030 | `character_input` now lives beside `keymap`; renderer no longer exports terminal key bytes. |
 | B-032 | Split ShellState by responsibility | done | P2 | B-031 | `ShellState` now groups `InputState` and `DisplayState`; prompt tracking lives in `prompt.rs`, ready for completion work. |
@@ -67,14 +67,14 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-096 | Completion: scripted and slash-command sources | deferred | P2 | B-036 | Deferred as low priority. Move built-in slash-command completion out of seeded `learn_word` vocabulary into a source that runs at the first word of a fragment, and add future Luau completion providers with timeouts, priority/lock behavior, and built-in fallback. See [input completion](input-completion.md). |
 | B-097 | Completion: preceding-word-aware word completion | done | P1 | B-036 | Implemented word-sequence ranking from historical fragments using preceding words, with word-store fallback and short candidate exemption. Completion matching is case-insensitive after removing smart-case/`CaseMode`. Added `CompletionConfig::max_sequence_words` (default 4) and throttled tracing of the estimated completion memory footprint; no shell config key. See [input completion](input-completion.md). |
 | B-098 | Completion: sequence match vs recency ranking | queued | P2 | B-097 | Fast follow after B-097: investigate whether an ancient preceding-word sequence (for example a two-week-old `tell friend x y z`) should always outrank vocabulary learned in today's session, or how sequence specificity, recency, and session scope should compete. Define decay/weighting or session refresh only if evidence warrants it. See [input completion](input-completion.md). |
-| B-099 | Completion: trailing-space arguments | queued | P2 | B-097 | Fast follow after B-097: decide whether an empty current word token after a trailing space should offer argument candidates from matched preceding words. Out of scope for B-097. See [input completion](input-completion.md). |
+| B-099 | Completion: trailing-space arguments | done | P2 | B-097 | Implemented: an empty token after trailing whitespace offers scoped hints and next words from whole matched preceding-word sequences; no word-store fallback. See [input completion](input-completion.md). |
 | B-038 | Configurable keymaps | done | P2 | B-031 | Data-driven `[shell.keys]` bindings for edit, history, submit, and navigation actions; defaults remain in Rust. |
 | B-039 | Reverse history search | done | P2 | B-035 | Readline-style Ctrl-R incremental search with match rendering and accept/cancel. Search state stays inside `halbarad-input`; the composer renders the matched entry with the query span highlighted. Ctrl-R cycles older matches, Enter accepts into the composer without submitting, Escape restores the draft, and secret/character modes exclude search. |
 | B-040 | GMCP disable lifecycle | done | P2 | B-028 | `WONT GMCP` emits `GmcpDisabled`; engine stops keepalive, clears GMCP-owned state and channel enablements, and emits empty snapshots so the dock blanks naturally. Re-enable re-handshakes and re-enables channels. |
 | B-041 | GMCP `Comm.Channel` | done | P2 | B-028 | Advertises/decodes `Comm.Channel` and enables all advertised channels. `Comm.Channel.Text` is parsed but deliberately not rendered; a live duplicate-output check precedes any chat surface. See [GMCP dock plan](archive/gmcp-dock.md#commchannel). |
-| B-042 | Architecture review follow-ups | done | P2 | — | AR-1, AR-4, AR-5, and AR-6 implemented; AR-2/AR-3 closed as documentation and boundary decisions. GMCP state is snapshotted, local commands and GMCP packages have shared registries, dock order is validated, Telnet options no longer cross into the shell, and the engine is documented as a Telnet session engine. |
+| B-042 | Architecture review follow-ups | done | P2 | — | AR-1, AR-4, AR-5, and AR-6 implemented; AR-2/AR-3 closed as documentation and boundary decisions. GMCP state is snapshotted, local commands and GMCP modules have shared registries, dock order is validated, Telnet options no longer cross into the shell, and the engine is documented as a Telnet session engine. |
 | B-043 | Split shell state responsibilities | done | P2 | — | Iteration 3 complete: `chrome.rs`, `submit.rs`, `state/input.rs`, `state/display.rs`, `telnet/gmcp_session.rs`, and `telnet/prompt_policy.rs` extracted. `ShellState` and `TelnetEngine` are now orchestration layers. See [architecture iteration 3](archive/architecture-iter3.md). |
-| B-044 | Diagnostics: logical protocol journal | done | P1 | — | `halbarad-diagnostics` crate with SQLite/SeaORM, per-connection sessions, `ProtocolLogicalJournal`, no-op journaling, SeaORM reads, and configurable retention (default 7 days/100 sessions). See [diagnostics plan](diagnostics.md). |
+| B-044 | Diagnostics: logical protocol journal | done | P1 | — | `halbarad-diagnostics` crate with SQLite/SeaORM, per-connection sessions, `ProtocolLogicalJournal`, no-op journaling, SeaORM reads, and configurable retention (default 30 days/512 sessions). See [diagnostics plan](diagnostics.md). |
 | B-045 | Diagnostics: raw protocol journal | deferred | P2 | B-044 | Opt-in socket-boundary raw bytes for exact wire replay and low-level protocol debugging; not part of the default logical journal path. |
 | B-046 | Structured outbound Telnet frames | done | P2 | B-044 | Emit semantic outbound frames from `TelnetSession` instead of only encoded `Send` bytes, removing diagnostics re-parsing and improving protocol observability. |
 | B-049 | Diagnostics: isolate runtime and schedule maintenance | done | P2 | B-044 | Move migrations, writer, and prune work off the UI thread/runtime. Schedule prune after startup, expose readiness/health status, and add migration upgrade/rollback tests for expensive schema changes. |
@@ -102,7 +102,7 @@ Priority: `P0` immediate, `P1` near-term, `P2` later.
 | B-070 | Shell: tick cadence and deadline scheduler | deferred | P2 | B-069 | Revisit the fixed 25 ms shell tick only if measurements justify it. Future option: next-deadline scheduling for script timers, busy frames, GMCP keepalive, and variable polling. See [shell tick](shell-tick.md). |
 | B-072 | Shell: config-driven script loading | done | P2 | B-069 | Config `scripts = [...]` loads provider scripts on startup and reloads them on `/config`, resolved relative to the config file. Failed loads/reloads become shell notices; a failed reload keeps the old script. Profile/config selection still uses `--config` or `/config`. |
 | B-073 | GMCP: remove typed MUME state | done | P0 | B-069 | Removed typed MUME GMCP state, parsers, accessors, and shell actions. The engine keeps raw GMCP framing, Core handshake/keepalive/Goodbye, MSSP, and MSDP; Lua owns gameplay semantics. |
-| B-074 | GMCP: configurable initial packages | done | P0 | B-073 | `[gmcp] packages` controls the initial `Core.Supports.Set`; the generic default is `Core`, `Char`, `Room`. `mume/mume.toml` lists MUME extensions. |
+| B-074 | GMCP: configurable initial modules | done | P0 | B-073 | `[gmcp] modules` controls the initial `Core.Supports.Set`; the generic default is `Core`, `Char`, `Room`. `mume/mume.toml` lists MUME extensions. |
 | B-075 | Shell: config schema | done | P1 | B-069 | `[shell]`, `[shell.dock]`, and `[shell.keys]` configure appearance, content rows, input leaders, dock order, and key bindings. `[shell.bindings]` is limited to non-dock surfaces such as the title. In-app help and completion names are centralized in `crates/halbarad-supervisor/src/help.rs`, not config. |
 | B-076 | Shell: terminal notifications | done | P2 | B-065 | OSC notification v1 implemented: runtime-only Luau `notify` action, DECSET 1004 focus tracking, environment-based OSC 9/99/777 selection, and `[shell.notifications] when = "background" / "always" / "never"` defaulting to background. Linux D-Bus fallback and protocol override are tracked separately (B-077/B-079). See [terminal notifications](terminal-notifications.md). |
 | B-077 | Shell: Linux D-Bus notification fallback | queued | P2 | B-076 | Fast follow after B-076. Linux is capability-based: VTE-family terminals, Alacritty, and xterm have no OSC toast path; add `org.freedesktop.Notifications` when a session bus is available. Keep shell-side focus gating and the same `notify` script API. See [terminal notifications](terminal-notifications.md). |
@@ -139,7 +139,6 @@ the table above. Dependencies shown as `v1 scripting` or `v1 matcher` refer to
 the completed v1 scripting milestone/shared matcher rather than backlog IDs.
 
 1. B-077 Linux D-Bus notification fallback.
-2. B-048 app storage inventory and platform paths.
-3. B-006 extension layers when needed.
-4. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
+2. B-006 extension layers when needed.
+3. B-010/B-011/B-020 when prioritized; native compatibility runs tracked in
    `runbook/compatibility-matrix.md`.

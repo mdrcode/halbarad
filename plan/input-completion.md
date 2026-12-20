@@ -1,8 +1,8 @@
 # Input Completion
 
 **Status:** implemented (word completion, preceding-word ranking, and completion memory tracing)
-**Last updated:** 2026-12-17
-**Related:** `plan/backlog.md` B-036, B-097–B-099, `plan/architecture.md`,
+**Last updated:** 2026-12-18
+**Related:** `plan/backlog.md` B-036, B-097–B-098, `plan/architecture.md`,
 `plan/session-lifecycle.md`, `plan/scripting-design-v1.md`,
 `ecosystem/mudlet.md`, `ecosystem/tintin-plus-plus.md`,
 `ecosystem/blightmud.md`, `ecosystem/powwow.md`

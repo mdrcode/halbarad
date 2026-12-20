@@ -12,7 +12,7 @@ pub(super) const KEEPALIVE_INTERVAL_MS: u64 = 60_000;
 
 #[derive(Debug, Default)]
 pub(super) struct GmcpSession {
-    pub(super) package: Option<String>,
+    pub(super) module: Option<String>,
     pub(super) ready: bool,
     pub(super) keepalive_at: Option<u64>,
     pub(super) msdp: Option<msdp::Msdp>,
@@ -24,8 +24,8 @@ impl GmcpSession {
         *self = Self::default();
     }
 
-    pub(super) fn package(&self) -> Option<&str> {
-        self.package.as_deref()
+    pub(super) fn module(&self) -> Option<&str> {
+        self.module.as_deref()
     }
 
     pub(super) fn set_module(&mut self, name: &str, enabled: bool) -> Vec<EngineAction> {
@@ -58,7 +58,7 @@ impl GmcpSession {
     pub(super) fn disabled(&mut self) -> Vec<EngineAction> {
         self.ready = false;
         self.keepalive_at = None;
-        self.package = None;
+        self.module = None;
         vec![EngineAction::Status(StatusEvent::Gmcp(
             "disabled".to_owned(),
         ))]
@@ -85,19 +85,19 @@ impl GmcpSession {
 
     pub(super) fn handle_gmcp(
         &mut self,
-        package: &str,
+        module: &str,
         raw: &str,
         json: Option<&Value>,
     ) -> Vec<EngineAction> {
-        tracing::trace!(package = %package, "gmcp message");
-        self.package = Some(package.to_owned());
+        tracing::trace!(module = %module, "gmcp message");
+        self.module = Some(module.to_owned());
         let mut actions = Vec::new();
-        if package.eq_ignore_ascii_case(gmcp::char::NAME)
+        if module.eq_ignore_ascii_case(gmcp::char::NAME)
             && let Some(name) = gmcp::char::decode(raw, json)
         {
             actions.push(EngineAction::GmcpCharName(name));
         }
-        if package.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
+        if module.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
             let reason = gmcp::core::goodbye_reason(raw, json)
                 .unwrap_or_else(|| raw.trim_matches('"').to_owned());
             if !reason.is_empty() {

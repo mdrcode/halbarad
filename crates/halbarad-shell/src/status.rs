@@ -6,7 +6,7 @@ pub(super) fn format_status(event: StatusEvent) -> String {
         StatusEvent::EchoMasked => "server controls echo: masked input".to_owned(),
         StatusEvent::EchoCharacter => "server controls echo (character mode)".to_owned(),
         StatusEvent::EchoClient => "echo returned to client".to_owned(),
-        StatusEvent::Gmcp(package) => format!("gmcp: {package}"),
+        StatusEvent::Gmcp(module) => format!("gmcp: {module}"),
         StatusEvent::Msdp { variables } => format!("msdp: {variables} variables"),
         StatusEvent::MsdpMalformed => "msdp: malformed".to_owned(),
         StatusEvent::Mssp { variables } => format!("mssp: {variables} variables"),

@@ -81,8 +81,8 @@ impl<E> ScriptedEngine<E> {
                 ConnectionEvent::ServerPrompt(prompt) => {
                     Some(ScriptEvent::Prompt(prompt.text.clone()))
                 }
-                ConnectionEvent::Gmcp { package, raw, json } => Some(ScriptEvent::Gmcp {
-                    module: package.clone(),
+                ConnectionEvent::Gmcp { module, raw, json } => Some(ScriptEvent::Gmcp {
+                    module: module.clone(),
                     payload: raw.clone(),
                     json: json.clone(),
                 }),

@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use halbarad_connection::{ProtocolEmitter, ProtocolEvent, SessionEndReason, SessionStart};
+use halbarad_connection::{
+    ProtocolEmitter, ProtocolEvent, SessionEndDetail, SessionEndReason, SessionStart,
+};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 use tokio::runtime::Builder;
@@ -250,8 +252,14 @@ impl ProtocolEmitter for Diagnostics {
         self.logical_journal().emit(session_id, event);
     }
 
-    fn end_session(&self, session_id: &str, reason: SessionEndReason) {
-        self.logical_journal().end_session(session_id, reason);
+    fn end_session(
+        &self,
+        session_id: &str,
+        reason: SessionEndReason,
+        detail: Option<SessionEndDetail>,
+    ) {
+        self.logical_journal()
+            .end_session(session_id, reason, detail);
     }
 }
 

@@ -1,4 +1,4 @@
-//! GMCP Char package messages.
+//! GMCP Char module messages.
 
 use serde_json::Value;
 
@@ -15,7 +15,7 @@ pub fn decode(raw: &str, json: Option<&Value>) -> Option<Option<String>> {
     }
     let value = json?;
     let Some(object) = value.as_object() else {
-        tracing::warn!(package = NAME, "gmcp Char.Name payload is not an object");
+        tracing::warn!(module = NAME, "gmcp Char.Name payload is not an object");
         return None;
     };
     for key in ["name", "fullname"] {

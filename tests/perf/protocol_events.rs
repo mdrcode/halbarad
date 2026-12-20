@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use halbarad_connection::telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetOption};
 use halbarad_connection::{
-    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
-    SessionStart,
+    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
+    SessionEndReason, SessionStart,
 };
 use serial_test::serial;
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
@@ -23,7 +23,13 @@ impl ProtocolEmitter for DiscardEmitter {
 
     fn emit(&self, _session_id: &str, _event: ProtocolEvent) {}
 
-    fn end_session(&self, _session_id: &str, _reason: SessionEndReason) {}
+    fn end_session(
+        &self,
+        _session_id: &str,
+        _reason: SessionEndReason,
+        _detail: Option<SessionEndDetail>,
+    ) {
+    }
 }
 
 fn application() -> ProtocolEvent {

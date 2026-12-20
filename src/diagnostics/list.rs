@@ -17,7 +17,9 @@ pub(super) fn print_session_list_json(
                 "started_at": session.started_at,
                 "ended_at": session.ended_at,
                 "end_reason": session.end_reason,
+                "end_detail": session.end_detail,
                 "event_count": session.event_count,
+                "payload_bytes": session.payload_bytes,
             })
         })
         .collect();
@@ -35,17 +37,18 @@ pub(super) fn print_session_list(
     }
     writeln!(
         out,
-        "{:<38}  {:<24}  {:<27}  {:>8}  END",
-        "SESSION", "ENDPOINT", "STARTED (UTC)", "EVENTS"
+        "{:<38}  {:<24}  {:<27}  {:>8}  {:>10}  END",
+        "SESSION", "ENDPOINT", "STARTED (UTC)", "EVENTS", "BYTES"
     )?;
     for session in sessions {
         writeln!(
             out,
-            "{:<38}  {:<24}  {:<27}  {:>8}  {}",
+            "{:<38}  {:<24}  {:<27}  {:>8}  {:>10}  {}",
             session.uuid,
             session.endpoint,
             format_epoch(session.started_at),
             session.event_count,
+            session.payload_bytes,
             session.end_reason.as_deref().unwrap_or("-"),
         )?;
     }

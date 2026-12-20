@@ -40,8 +40,8 @@ pub struct RetentionConfig {
 impl Default for RetentionConfig {
     fn default() -> Self {
         Self {
-            max_age: Duration::from_secs(7 * 24 * 60 * 60),
-            max_sessions: 100,
+            max_age: Duration::from_secs(30 * 24 * 60 * 60),
+            max_sessions: 512,
             prune_on_startup: true,
         }
     }

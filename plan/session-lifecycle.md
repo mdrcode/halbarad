@@ -212,7 +212,7 @@ Disconnecting resets connection-scoped state while the retained engine waits
 for shutdown or replacement:
 
 - `TelnetEngine`: readiness, ECHO/SGA, secret/character mode, GMCP lifecycle,
-  keepalive deadline, package, MSDP/MSSP, and last option.
+  keepalive deadline, module, MSDP/MSSP, and last option.
 - `ScriptHost`: GMCP data/raw and `gmcp_ready = false`; loaded scripts,
   triggers, aliases, timers, and callbacks remain until the engine is replaced.
 - The next `/connect` or `/config <path>` installs a new engine, so retained

@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use halbarad_connection::{ProtocolEvent, ProtocolMeta, SessionEndReason, SessionStart};
-use halbarad_telnet::OutboundFrame;
+use halbarad_connection::{
+    ProtocolEvent, ProtocolMeta, SessionEndDetail, SessionEndReason, SessionStart,
+};
+use halbarad_telnet::{OutboundFrame, TelnetOption};
 use sea_orm::{
     ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
     TransactionTrait,
@@ -23,6 +25,14 @@ pub(crate) enum ReadyState {
     Failed,
 }
 
+#[derive(Clone, Copy)]
+struct SessionState {
+    id: i64,
+    seq: i64,
+    event_count: i64,
+    payload_bytes: i64,
+}
+
 pub(crate) enum Command {
     Start {
         uuid: String,
@@ -38,6 +48,7 @@ pub(crate) enum Command {
     End {
         session_uuid: String,
         reason: SessionEndReason,
+        detail: Option<SessionEndDetail>,
         ended_at_micros: i64,
     },
     Flush {
@@ -121,7 +132,7 @@ pub(crate) async fn run(
     mut rx: mpsc::Receiver<Command>,
     shared: Arc<Shared>,
 ) {
-    let mut seqs: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut seqs: HashMap<String, SessionState> = HashMap::new();
     loop {
         let Some(first) = rx.recv().await else {
             break;
@@ -171,14 +182,15 @@ pub(crate) async fn run(
 
 async fn write_batch(
     db: &DatabaseConnection,
-    seqs: &mut HashMap<String, (i64, i64)>,
+    seqs: &mut HashMap<String, SessionState>,
     batch: Vec<Command>,
-) -> Result<(HashMap<String, (i64, i64)>, u64), DbErr> {
+) -> Result<(HashMap<String, SessionState>, u64), DbErr> {
     let mut next_seqs = std::mem::take(seqs);
     let result = db
-        .transaction::<_, (HashMap<String, (i64, i64)>, u64), DbErr>(move |txn| {
+        .transaction::<_, (HashMap<String, SessionState>, u64), DbErr>(move |txn| {
             Box::pin(async move {
                 let mut pending = Vec::new();
+                let mut dirty_stats: HashMap<i64, (i64, i64)> = HashMap::new();
                 let mut written = 0u64;
                 for command in batch {
                     match command {
@@ -194,14 +206,25 @@ async fn write_batch(
                                 started_at: Set(started_at_micros),
                                 ended_at: Set(None),
                                 end_reason: Set(None),
+                                end_detail: Set(None),
                                 endpoint: Set(start.endpoint),
                                 client_version: Set(start.client_version),
                                 journal: Set(journal),
+                                event_count: Set(0),
+                                payload_bytes: Set(0),
                                 ..Default::default()
                             }
                             .insert(txn)
                             .await?;
-                            next_seqs.insert(uuid, (session.id, 0));
+                            next_seqs.insert(
+                                uuid,
+                                SessionState {
+                                    id: session.id,
+                                    seq: 0,
+                                    event_count: 0,
+                                    payload_bytes: 0,
+                                },
+                            );
                             written += 1;
                         }
                         Command::Event {
@@ -209,29 +232,40 @@ async fn write_batch(
                             event,
                             recorded_at_micros,
                         } => {
-                            let Some((session_id, seq)) = next_seqs.get_mut(&session_uuid) else {
-                                tracing::warn!(%session_uuid, "dropping event without session start");
-                                continue;
-                            };
-                            *seq += 1;
                             let origin = event.origin;
                             let kind = event.kind;
                             let EventColumns {
                                 payload,
                                 meta,
                                 preview,
+                                gmcp_module,
+                                payload_bytes,
                             } = event_columns(event);
+                            let Some(state) = next_seqs.get_mut(&session_uuid) else {
+                                tracing::warn!(%session_uuid, "dropping event without session start");
+                                continue;
+                            };
+                            state.seq += 1;
+                            state.event_count += 1;
+                            state.payload_bytes = state.payload_bytes.saturating_add(payload_bytes);
+                            let session_id = state.id;
+                            let seq = state.seq;
+                            let event_count = state.event_count;
+                            let total_payload_bytes = state.payload_bytes;
                             pending.push(protocol_logical::ActiveModel {
-                                session_id: Set(*session_id),
-                                seq: Set(*seq),
+                                session_id: Set(session_id),
+                                seq: Set(seq),
                                 origin: Set(origin.as_str().to_owned()),
                                 recorded_at: Set(recorded_at_micros),
                                 kind: Set(kind.as_str().to_owned()),
                                 payload: Set(payload.map(|bytes| bytes.to_vec())),
                                 meta: Set(meta),
                                 preview: Set(preview),
+                                gmcp_module: Set(gmcp_module),
+                                payload_bytes: Set(payload_bytes),
                                 ..Default::default()
                             });
+                            dirty_stats.insert(session_id, (event_count, total_payload_bytes));
                             written += 1;
                             if pending.len() >= 100 {
                                 flush_events(txn, &mut pending).await?;
@@ -240,36 +274,47 @@ async fn write_batch(
                         Command::End {
                             session_uuid,
                             reason,
+                            detail,
                             ended_at_micros,
                         } => {
                             flush_events(txn, &mut pending).await?;
-                            let Some((session_id, _)) = next_seqs.remove(&session_uuid) else {
+                            let Some(state) = next_seqs.remove(&session_uuid) else {
                                 tracing::warn!(%session_uuid, "dropping end without session start");
                                 continue;
                             };
                             sessions::ActiveModel {
-                                id: Set(session_id),
+                                id: Set(state.id),
                                 ended_at: Set(Some(ended_at_micros)),
                                 end_reason: Set(Some(reason.as_str().to_owned())),
+                                end_detail: Set(
+                                    detail.map(|detail| detail.as_str().to_owned())
+                                ),
+                                event_count: Set(state.event_count),
+                                payload_bytes: Set(state.payload_bytes),
                                 ..Default::default()
                             }
                             .update(txn)
                             .await?;
+                            dirty_stats.remove(&state.id);
                             written += 1;
                         }
                         Command::Flush { .. } => {}
                         Command::Shutdown => {
                             flush_events(txn, &mut pending).await?;
-                            let open: Vec<i64> =
-                                next_seqs.values().map(|(session_id, _)| *session_id).collect();
                             let ended_at = now_micros();
-                            for session_id in open {
+                            let open: Vec<SessionState> = next_seqs.values().copied().collect();
+                            for state in open {
                                 sessions::ActiveModel {
-                                    id: Set(session_id),
+                                    id: Set(state.id),
                                     ended_at: Set(Some(ended_at)),
                                     end_reason: Set(Some(
                                         SessionEndReason::Error.as_str().to_owned(),
                                     )),
+                                    end_detail: Set(Some(
+                                        SessionEndDetail::Shutdown.as_str().to_owned(),
+                                    )),
+                                    event_count: Set(state.event_count),
+                                    payload_bytes: Set(state.payload_bytes),
                                     ..Default::default()
                                 }
                                 .update(txn)
@@ -277,10 +322,21 @@ async fn write_batch(
                                 written += 1;
                             }
                             next_seqs.clear();
+                            dirty_stats.clear();
                         }
                     }
                 }
                 flush_events(txn, &mut pending).await?;
+                for (session_id, (event_count, payload_bytes)) in dirty_stats {
+                    sessions::ActiveModel {
+                        id: Set(session_id),
+                        event_count: Set(event_count),
+                        payload_bytes: Set(payload_bytes),
+                        ..Default::default()
+                    }
+                    .update(txn)
+                    .await?;
+                }
                 Ok((next_seqs, written))
             })
         })
@@ -309,16 +365,21 @@ struct EventColumns {
     payload: Option<bytes::Bytes>,
     meta: Option<String>,
     preview: Option<String>,
+    gmcp_module: Option<String>,
+    payload_bytes: i64,
 }
 
 fn event_columns(mut event: ProtocolEvent) -> EventColumns {
     let payload = event.payload.take();
-    let (mut meta, preview) = match event.meta.take() {
+    let payload_bytes = payload
+        .as_ref()
+        .map_or(0, |bytes| i64::try_from(bytes.len()).unwrap_or(i64::MAX));
+    let (mut meta, preview, gmcp_module) = match event.meta.take() {
         Some(meta) => {
-            let (value, preview) = meta_columns(&meta, payload.as_deref());
-            (Some(value), preview)
+            let (value, preview, gmcp_module) = meta_columns(&meta, payload.as_deref());
+            (Some(value), preview, gmcp_module)
         }
-        None => (None, None),
+        None => (None, None, None),
     };
     if let Some(frames) = event.frames.take() {
         let mut value = meta.take().unwrap_or_else(|| json!({}));
@@ -331,10 +392,15 @@ fn event_columns(mut event: ProtocolEvent) -> EventColumns {
         payload,
         meta: meta.map(|value| value.to_string()),
         preview,
+        gmcp_module,
+        payload_bytes,
     }
 }
 
-fn meta_columns(meta: &ProtocolMeta, payload: Option<&[u8]>) -> (Value, Option<String>) {
+fn meta_columns(
+    meta: &ProtocolMeta,
+    payload: Option<&[u8]>,
+) -> (Value, Option<String>, Option<String>) {
     match meta {
         ProtocolMeta::ApplicationData { encoding } => {
             let decoded = encoding.decode(payload.unwrap_or_default());
@@ -345,6 +411,7 @@ fn meta_columns(meta: &ProtocolMeta, payload: Option<&[u8]>) -> (Value, Option<S
                     "encoding": encoding.as_str(),
                 }),
                 Some(preview),
+                None,
             )
         }
         ProtocolMeta::Negotiation { command, option } => (
@@ -354,18 +421,22 @@ fn meta_columns(meta: &ProtocolMeta, payload: Option<&[u8]>) -> (Value, Option<S
                 "option_byte": option.byte(),
             }),
             None,
+            None,
         ),
         ProtocolMeta::Subnegotiation { option } => {
             let text = String::from_utf8_lossy(payload.unwrap_or_default()).into_owned();
-            let package = text.split_whitespace().next().unwrap_or("").to_owned();
+            let module = text.split_whitespace().next().unwrap_or("").to_owned();
+            let gmcp_module =
+                (option == &TelnetOption::Gmcp && !module.is_empty()).then(|| module.clone());
             (
                 json!({
                     "option": option.name(),
                     "option_byte": option.byte(),
-                    "package": package,
+                    "module": module,
                     "payload_text": text,
                 }),
                 None,
+                gmcp_module,
             )
         }
         ProtocolMeta::Compression { enabled, option } => (
@@ -375,10 +446,15 @@ fn meta_columns(meta: &ProtocolMeta, payload: Option<&[u8]>) -> (Value, Option<S
                 "option_byte": option.byte(),
             }),
             None,
+            None,
         ),
-        ProtocolMeta::Echo { enabled, sga } => (json!({ "enabled": enabled, "sga": sga }), None),
-        ProtocolMeta::Charset { encoding } => (json!({ "encoding": encoding.as_str() }), None),
-        ProtocolMeta::Command { command } => (json!({ "command": command.name() }), None),
+        ProtocolMeta::Echo { enabled, sga } => {
+            (json!({ "enabled": enabled, "sga": sga }), None, None)
+        }
+        ProtocolMeta::Charset { encoding } => {
+            (json!({ "encoding": encoding.as_str() }), None, None)
+        }
+        ProtocolMeta::Command { command } => (json!({ "command": command.name() }), None, None),
         ProtocolMeta::Secret { bytes, channel } => (
             json!({
                 "redacted": true,
@@ -386,8 +462,9 @@ fn meta_columns(meta: &ProtocolMeta, payload: Option<&[u8]>) -> (Value, Option<S
                 "channel": channel,
             }),
             None,
+            None,
         ),
-        ProtocolMeta::Error { message } => (json!({ "message": message }), None),
+        ProtocolMeta::Error { message } => (json!({ "message": message }), None, None),
     }
 }
 
@@ -528,6 +605,7 @@ mod tests {
         assert!(queue.enqueue(Command::End {
             session_uuid: "session".to_owned(),
             reason: SessionEndReason::Normal,
+            detail: None,
             ended_at_micros: 0,
         }));
         assert!(matches!(rx.try_recv(), Ok(Command::End { .. })));

@@ -63,7 +63,7 @@ async fn seed(url: &str) -> String {
                 option: TelnetOption::Gmcp,
             }),
     );
-    diagnostics.end_session(&id, SessionEndReason::Normal);
+    diagnostics.end_session(&id, SessionEndReason::Normal, None);
     diagnostics.flush().await;
     diagnostics.shutdown().await;
     id

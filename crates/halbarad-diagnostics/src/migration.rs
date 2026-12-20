@@ -21,9 +21,12 @@ mod m20261209_000001_create_diagnostics_tables {
         StartedAt,
         EndedAt,
         EndReason,
+        EndDetail,
         Endpoint,
         ClientVersion,
         Journal,
+        EventCount,
+        PayloadBytes,
     }
 
     #[derive(DeriveIden)]
@@ -38,6 +41,8 @@ mod m20261209_000001_create_diagnostics_tables {
         Payload,
         Meta,
         Preview,
+        GmcpModule,
+        PayloadBytes,
     }
 
     #[derive(DeriveMigrationName)]
@@ -67,9 +72,22 @@ mod m20261209_000001_create_diagnostics_tables {
                         .col(ColumnDef::new(Sessions::StartedAt).big_integer().not_null())
                         .col(ColumnDef::new(Sessions::EndedAt).big_integer())
                         .col(ColumnDef::new(Sessions::EndReason).string())
+                        .col(ColumnDef::new(Sessions::EndDetail).string())
                         .col(ColumnDef::new(Sessions::Endpoint).string().not_null())
                         .col(ColumnDef::new(Sessions::ClientVersion).string().not_null())
                         .col(ColumnDef::new(Sessions::Journal).string().not_null())
+                        .col(
+                            ColumnDef::new(Sessions::EventCount)
+                                .big_integer()
+                                .not_null()
+                                .default(0),
+                        )
+                        .col(
+                            ColumnDef::new(Sessions::PayloadBytes)
+                                .big_integer()
+                                .not_null()
+                                .default(0),
+                        )
                         .to_owned(),
                 )
                 .await?;
@@ -106,6 +124,13 @@ mod m20261209_000001_create_diagnostics_tables {
                         .col(ColumnDef::new(ProtocolLogical::Payload).binary())
                         .col(ColumnDef::new(ProtocolLogical::Meta).text())
                         .col(ColumnDef::new(ProtocolLogical::Preview).text())
+                        .col(ColumnDef::new(ProtocolLogical::GmcpModule).string())
+                        .col(
+                            ColumnDef::new(ProtocolLogical::PayloadBytes)
+                                .big_integer()
+                                .not_null()
+                                .default(0),
+                        )
                         .foreign_key(
                             ForeignKey::create()
                                 .name("fk_protocol_logical_session")
@@ -135,6 +160,17 @@ mod m20261209_000001_create_diagnostics_tables {
                         .name("idx_protocol_logical_preview")
                         .table(ProtocolLogical::Table)
                         .col(ProtocolLogical::Preview)
+                        .to_owned(),
+                )
+                .await?;
+
+            manager
+                .create_index(
+                    Index::create()
+                        .name("idx_protocol_logical_gmcp_module")
+                        .table(ProtocolLogical::Table)
+                        .col(ProtocolLogical::SessionId)
+                        .col(ProtocolLogical::GmcpModule)
                         .to_owned(),
                 )
                 .await?;

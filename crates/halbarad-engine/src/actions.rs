@@ -33,7 +33,7 @@ pub enum EngineAction {
     SubmitInput(String),
     /// Send the current secret input.
     SubmitSecret,
-    /// Send a GMCP package message.
+    /// Send a GMCP module message.
     SendGmcp(String),
     /// Request a desktop notification.
     Notify {

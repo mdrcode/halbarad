@@ -26,8 +26,8 @@ mod tests {
     use std::sync::Arc;
 
     use halbarad_connection::{
-        Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
-        SessionStart,
+        Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
+        SessionEndReason, SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -66,7 +66,7 @@ mod tests {
                     encoding: CharacterEncoding::Utf8,
                 }),
         );
-        diagnostics.end_session(&id, SessionEndReason::Normal);
+        diagnostics.end_session(&id, SessionEndReason::Normal, Some(SessionEndDetail::Quit));
         diagnostics.flush().await;
 
         let db = diagnostics.db().unwrap();
@@ -74,12 +74,17 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].uuid, id);
         assert_eq!(sessions[0].end_reason.as_deref(), Some("normal"));
+        assert_eq!(sessions[0].end_detail.as_deref(), Some("quit"));
+        assert_eq!(sessions[0].event_count, 1);
+        assert_eq!(sessions[0].payload_bytes, 5);
         let events = protocol_logical::Entity::find().all(&db).await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].session_id, sessions[0].id);
         assert_eq!(events[0].seq, 1);
         assert_eq!(events[0].kind, "application_data");
         assert_eq!(events[0].payload.as_deref(), Some(b"hello".as_slice()));
+        assert_eq!(events[0].payload_bytes, 5);
+        assert_eq!(events[0].gmcp_module, None);
         diagnostics.shutdown().await;
     }
 
@@ -136,9 +141,17 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(event.preview.is_none());
+        assert_eq!(event.gmcp_module.as_deref(), Some("Room.Info"));
+        assert_eq!(
+            event.payload_bytes,
+            i64::try_from(b"Room.Info {\"name\":\"A dark room\"}".len()).unwrap()
+        );
         let meta: serde_json::Value = serde_json::from_str(event.meta.as_deref().unwrap()).unwrap();
-        assert_eq!(meta["package"], "Room.Info");
+        assert_eq!(meta["module"], "Room.Info");
         assert_eq!(meta["payload_text"], "Room.Info {\"name\":\"A dark room\"}");
+        let sessions = sessions::Entity::find().all(&db).await.unwrap();
+        assert_eq!(sessions[0].event_count, 1);
+        assert_eq!(sessions[0].payload_bytes, event.payload_bytes);
         diagnostics.shutdown().await;
     }
 
@@ -213,7 +226,7 @@ mod tests {
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
-        diagnostics.end_session(&id, SessionEndReason::Normal);
+        diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.flush().await;
 
         let stats = diagnostics.stats();
@@ -251,6 +264,9 @@ mod tests {
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].end_reason.as_deref(), Some("error"));
+        assert_eq!(sessions[0].end_detail.as_deref(), Some("shutdown"));
+        assert_eq!(sessions[0].event_count, 1);
+        assert_eq!(sessions[0].payload_bytes, 5);
     }
 
     #[tokio::test]
@@ -287,7 +303,7 @@ mod tests {
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
-        diagnostics.end_session(&id, SessionEndReason::Normal);
+        diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.flush().await;
 
         let db = diagnostics.db().unwrap();
@@ -310,7 +326,7 @@ mod tests {
     async fn events_after_end_are_dropped() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.end_session(&id, SessionEndReason::Normal);
+        diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.emit(
             &id,
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
@@ -340,7 +356,7 @@ mod tests {
                 ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                     .with_payload(vec![b'x'; 128]),
             );
-            diagnostics.end_session(&id, SessionEndReason::Normal);
+            diagnostics.end_session(&id, SessionEndReason::Normal, None);
             ids.push(id);
         }
         diagnostics.flush().await;
@@ -367,9 +383,9 @@ mod tests {
     async fn retention_removes_old_sessions_but_keeps_newest() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let first = start(&diagnostics);
-        diagnostics.end_session(&first, SessionEndReason::Normal);
+        diagnostics.end_session(&first, SessionEndReason::Normal, None);
         let second = start(&diagnostics);
-        diagnostics.end_session(&second, SessionEndReason::Normal);
+        diagnostics.end_session(&second, SessionEndReason::Normal, None);
         diagnostics.flush().await;
 
         let db = diagnostics.db().unwrap();
@@ -393,7 +409,7 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..3 {
             let id = start(&diagnostics);
-            diagnostics.end_session(&id, SessionEndReason::Normal);
+            diagnostics.end_session(&id, SessionEndReason::Normal, None);
             ids.push(id);
         }
         diagnostics.flush().await;
@@ -484,7 +500,7 @@ mod file_tests {
             ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
-        diagnostics.end_session(&id, SessionEndReason::Normal);
+        diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.flush().await;
 
         assert!(path.exists());
@@ -572,6 +588,8 @@ mod file_tests {
             .collect();
         assert!(names.contains(&"meta".to_owned()));
         assert!(names.contains(&"preview".to_owned()));
+        assert!(names.contains(&"gmcp_module".to_owned()));
+        assert!(names.contains(&"payload_bytes".to_owned()));
         assert!(!names.contains(&"detail".to_owned()));
         Migrator::down(&db, None).await.unwrap();
         let sessions = db

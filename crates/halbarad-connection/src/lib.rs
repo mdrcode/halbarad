@@ -14,8 +14,8 @@ pub use adapter::TelnetConnection;
 pub use events::{ConnectionEvent, ServerLine, ServerPrompt};
 pub use halbarad_telnet as telnet;
 pub use protocol::{
-    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
-    SessionStart,
+    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
+    SessionEndReason, SessionStart,
 };
 pub use status::StatusEvent;
 pub use types::TerminalSize;

@@ -32,9 +32,9 @@ pub enum ConnectionEvent {
     Ready,
     /// Telnet ECHO/SGA state changed.
     Echo { enabled: bool, sga: bool },
-    /// Decoded GMCP package message.
+    /// Decoded GMCP module message.
     Gmcp {
-        package: String,
+        module: String,
         raw: String,
         json: Option<Value>,
     },
@@ -62,10 +62,10 @@ impl ConnectionEvent {
         let message = halbarad_telnet::gmcp::parse(payload)?;
         let raw = message.json.to_owned();
         let json = (!raw.is_empty())
-            .then(|| halbarad_telnet::gmcp::parse_json(message.package, &raw))
+            .then(|| halbarad_telnet::gmcp::parse_json(message.module, &raw))
             .flatten();
         Some(Self::Gmcp {
-            package: message.package.to_owned(),
+            module: message.module.to_owned(),
             raw,
             json,
         })

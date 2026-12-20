@@ -47,12 +47,12 @@ fn load_shell_vars(engine: &mut ScriptedEngine<TelnetEngine>) {
 }
 
 #[test]
-fn mume_profile_parses_with_packages_and_relative_scripts() {
+fn mume_profile_parses_with_modules_and_relative_scripts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .canonicalize()
         .unwrap();
     let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
-    assert_eq!(document.gmcp_packages.as_ref().map(Vec::len), Some(6));
+    assert_eq!(document.gmcp_modules.as_ref().map(Vec::len), Some(6));
     assert_eq!(
         document.scripts,
         [

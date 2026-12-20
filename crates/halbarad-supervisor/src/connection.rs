@@ -1,7 +1,9 @@
 use std::io;
 use std::sync::Arc;
 
-use halbarad_connection::{ConnectionEvent, ProtocolEmitter, TelnetConnection, TerminalSize};
+use halbarad_connection::{
+    ConnectionEvent, ProtocolEmitter, SessionEndDetail, TelnetConnection, TerminalSize,
+};
 use halbarad_shell::Notice;
 
 pub(crate) struct ConnectionSlot {
@@ -21,9 +23,9 @@ impl ConnectionSlot {
         &mut self,
         endpoint: &str,
         emitter: Option<&Arc<dyn ProtocolEmitter>>,
-        gmcp_packages: Option<&[String]>,
+        gmcp_modules: Option<&[String]>,
     ) -> io::Result<()> {
-        *self = connect_transport(endpoint, emitter, gmcp_packages).await?;
+        *self = connect_transport(endpoint, emitter, gmcp_modules).await?;
         Ok(())
     }
 
@@ -31,11 +33,14 @@ impl ConnectionSlot {
         &mut self,
         new_endpoint: &str,
         emitter: Option<&Arc<dyn ProtocolEmitter>>,
-        gmcp_packages: Option<&[String]>,
+        gmcp_modules: Option<&[String]>,
     ) -> Result<Option<Notice>, Notice> {
-        match connect_transport(new_endpoint, emitter, gmcp_packages).await {
+        match connect_transport(new_endpoint, emitter, gmcp_modules).await {
             Ok(new_connection) => {
-                let close_error = self.close().await.err();
+                let close_error = self
+                    .close_with_detail(SessionEndDetail::Switched)
+                    .await
+                    .err();
                 *self = new_connection;
                 Ok(close_error.map(|error| Notice::error(format!("disconnect failed: {error}"))))
             }
@@ -87,11 +92,16 @@ impl ConnectionSlot {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn close(&mut self) -> io::Result<()> {
+        self.close_with_detail(SessionEndDetail::Closed).await
+    }
+
+    pub(crate) async fn close_with_detail(&mut self, detail: SessionEndDetail) -> io::Result<()> {
         let Some(mut connection) = self.connection.take() else {
             return Ok(());
         };
-        connection.close().await
+        connection.close_with_detail(detail).await
     }
 }
 
@@ -107,11 +117,11 @@ pub(crate) fn normalize_endpoint(endpoint: &str) -> String {
 async fn connect_transport(
     endpoint: &str,
     emitter: Option<&Arc<dyn ProtocolEmitter>>,
-    gmcp_packages: Option<&[String]>,
+    gmcp_modules: Option<&[String]>,
 ) -> io::Result<ConnectionSlot> {
     let mut connection = TelnetConnection::new();
-    if let Some(packages) = gmcp_packages {
-        connection = connection.with_gmcp_packages(packages.to_vec());
+    if let Some(modules) = gmcp_modules {
+        connection = connection.with_gmcp_modules(modules.to_vec());
     }
     if let Some(emitter) = emitter {
         connection.set_protocol_emitter(Some(Arc::clone(emitter)));

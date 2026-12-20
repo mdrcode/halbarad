@@ -156,6 +156,40 @@ impl SessionEndReason {
     }
 }
 
+/// More specific cause for a session end, stored separately from its outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionEndDetail {
+    Closed,
+    Quit,
+    Disconnect,
+    Switched,
+    ServerEof,
+    ReadError,
+    WriteError,
+    HandshakeError,
+    Shutdown,
+    Reaped,
+    Error,
+}
+
+impl SessionEndDetail {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Quit => "quit",
+            Self::Disconnect => "disconnect",
+            Self::Switched => "switched",
+            Self::ServerEof => "server_eof",
+            Self::ReadError => "read_error",
+            Self::WriteError => "write_error",
+            Self::HandshakeError => "handshake_error",
+            Self::Shutdown => "shutdown",
+            Self::Reaped => "reaped",
+            Self::Error => "error",
+        }
+    }
+}
+
 /// Synchronous, non-blocking protocol observer.
 ///
 /// Implementations must not block the connection loop. `start_session` returns
@@ -163,5 +197,10 @@ impl SessionEndReason {
 pub trait ProtocolEmitter: Send + Sync {
     fn start_session(&self, start: SessionStart) -> Option<String>;
     fn emit(&self, session_id: &str, event: ProtocolEvent);
-    fn end_session(&self, session_id: &str, reason: SessionEndReason);
+    fn end_session(
+        &self,
+        session_id: &str,
+        reason: SessionEndReason,
+        detail: Option<SessionEndDetail>,
+    );
 }

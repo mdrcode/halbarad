@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use halbarad_connection::ProtocolEmitter;
+use halbarad_connection::{ProtocolEmitter, SessionEndDetail};
 use halbarad_engine::{Engine, TelnetEngine};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
@@ -21,7 +21,7 @@ pub struct SupervisorConfig {
     pub shell: ShellConfig,
     pub scripts: Vec<PathBuf>,
     pub script_root: Option<PathBuf>,
-    pub gmcp_packages: Option<Vec<String>>,
+    pub gmcp_modules: Option<Vec<String>>,
     pub config_path: Option<PathBuf>,
     pub endpoint: Option<String>,
 }
@@ -92,7 +92,7 @@ impl SupervisorBuilder {
         .await;
         if let Some(endpoint) = &endpoint {
             connection
-                .connect_initial(endpoint, emitter.as_ref(), config.gmcp_packages.as_deref())
+                .connect_initial(endpoint, emitter.as_ref(), config.gmcp_modules.as_deref())
                 .await?;
         }
         let (session_endpoint, context) = match &endpoint {
@@ -150,7 +150,7 @@ impl Supervisor {
                 .switch(
                     new_endpoint,
                     self.emitter.as_ref(),
-                    self.config.gmcp_packages.as_deref(),
+                    self.config.gmcp_modules.as_deref(),
                 )
                 .await
             {
@@ -172,7 +172,7 @@ impl Supervisor {
             .switch(
                 new_endpoint,
                 self.emitter.as_ref(),
-                self.config.gmcp_packages.as_deref(),
+                self.config.gmcp_modules.as_deref(),
             )
             .await
         {
@@ -260,7 +260,7 @@ impl Supervisor {
             .switch(
                 &configured_endpoint,
                 self.emitter.as_ref(),
-                self.config.gmcp_packages.as_deref(),
+                self.config.gmcp_modules.as_deref(),
             )
             .await
         {
@@ -289,7 +289,11 @@ impl Supervisor {
         ) {
             Ok(ui) => ui,
             Err(error) => {
-                if let Err(close_error) = self.connection.close().await {
+                if let Err(close_error) = self
+                    .connection
+                    .close_with_detail(SessionEndDetail::Error)
+                    .await
+                {
                     tracing::warn!(
                         error = %close_error,
                         "connection close failed after shell open error"
@@ -346,7 +350,11 @@ impl Supervisor {
                         if !self.connection.is_connected() {
                             self.pending_notices.push(Notice::info("not connected"));
                         } else {
-                            if let Err(error) = self.connection.close().await {
+                            if let Err(error) = self
+                                .connection
+                                .close_with_detail(SessionEndDetail::Disconnect)
+                                .await
+                            {
                                 self.pending_notices
                                     .push(Notice::error(format!("disconnect failed: {error}")));
                             }
@@ -366,7 +374,10 @@ impl Supervisor {
         match lifecycle_result {
             Ok(()) => {
                 let finish_result = ui.finish().map_err(boxed_error);
-                let close_result = self.connection.close().await;
+                let close_result = self
+                    .connection
+                    .close_with_detail(SessionEndDetail::Quit)
+                    .await;
                 match (finish_result, close_result) {
                     (Err(error), Err(close_error)) => {
                         tracing::warn!(
@@ -387,7 +398,11 @@ impl Supervisor {
                         "shell finish failed after lifecycle error"
                     );
                 }
-                if let Err(close_error) = self.connection.close().await {
+                if let Err(close_error) = self
+                    .connection
+                    .close_with_detail(SessionEndDetail::Error)
+                    .await
+                {
                     tracing::warn!(
                         error = %close_error,
                         "connection close failed after lifecycle error"
@@ -547,7 +562,7 @@ mod tests {
         endpoint: Option<String>,
         banner: &str,
         scripts: Vec<PathBuf>,
-        gmcp_packages: Option<Vec<String>>,
+        gmcp_modules: Option<Vec<String>>,
     ) -> SupervisorConfig {
         let mut shell = ShellConfig::default();
         shell.banner = banner.to_owned();
@@ -555,7 +570,7 @@ mod tests {
             shell,
             scripts,
             script_root: config_path.parent().map(Path::to_path_buf),
-            gmcp_packages,
+            gmcp_modules,
             config_path: Some(config_path.to_path_buf()),
             endpoint,
         }

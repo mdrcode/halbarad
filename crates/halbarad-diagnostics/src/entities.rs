@@ -13,9 +13,12 @@ pub mod sessions {
         pub started_at: i64,
         pub ended_at: Option<i64>,
         pub end_reason: Option<String>,
+        pub end_detail: Option<String>,
         pub endpoint: String,
         pub client_version: String,
         pub journal: String,
+        pub event_count: i64,
+        pub payload_bytes: i64,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -49,6 +52,8 @@ pub mod protocol_logical {
         pub payload: Option<Vec<u8>>,
         pub meta: Option<String>,
         pub preview: Option<String>,
+        pub gmcp_module: Option<String>,
+        pub payload_bytes: i64,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

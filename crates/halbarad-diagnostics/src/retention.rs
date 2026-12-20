@@ -26,8 +26,9 @@ WHERE ended_at IS NOT NULL
     )
   )";
 
-const REAP_OPEN_SQL: &str =
-    "UPDATE sessions SET ended_at = ?, end_reason = 'error' WHERE ended_at IS NULL";
+const REAP_OPEN_SQL: &str = "UPDATE sessions
+SET ended_at = ?, end_reason = 'error', end_detail = 'reaped'
+WHERE ended_at IS NULL";
 
 /// Prune completed sessions by age and count without loading them into memory.
 /// The newest completed session always survives.
@@ -116,6 +117,7 @@ mod tests {
             .unwrap();
         assert!(open.ended_at.is_some());
         assert_eq!(open.end_reason.as_deref(), Some("error"));
+        assert_eq!(open.end_detail.as_deref(), Some("reaped"));
         let closed = sessions
             .iter()
             .find(|session| session.uuid == "closed")

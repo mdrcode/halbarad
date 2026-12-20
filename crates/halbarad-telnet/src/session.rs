@@ -89,9 +89,9 @@ impl TelnetSession {
         }
     }
 
-    /// Replace the packages advertised in the initial GMCP handshake.
-    pub fn set_gmcp_packages(&mut self, packages: &[String]) {
-        self.gmcp.set(packages.iter().map(String::as_str));
+    /// Replace the modules advertised in the initial GMCP handshake.
+    pub fn set_gmcp_modules(&mut self, modules: &[String]) {
+        self.gmcp.set(modules.iter().map(String::as_str));
     }
 
     pub fn compression_active(&self) -> bool {
@@ -761,9 +761,9 @@ mod tests {
     }
 
     #[test]
-    fn advertises_configured_gmcp_packages() {
+    fn advertises_configured_gmcp_modules() {
         let mut session = TelnetSession::new(SessionConfig::default());
-        session.set_gmcp_packages(&["Core 1".to_owned(), "Group 1".to_owned()]);
+        session.set_gmcp_modules(&["Core 1".to_owned(), "Group 1".to_owned()]);
         let events = session.feed(&[255, 251, 201]); // IAC WILL GMCP
 
         let mut codec = TelnetCodec::new();

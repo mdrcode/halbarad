@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::events::{ConnectionEvent, ServerLine, ServerPrompt};
 use crate::protocol::{
-    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
-    SessionStart,
+    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
+    SessionEndReason, SessionStart,
 };
 use crate::types::TerminalSize;
 use bytes::{Bytes, BytesMut};
@@ -34,7 +34,8 @@ pub struct TelnetConnection {
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     session_id: Option<String>,
     session_end_reason: SessionEndReason,
-    gmcp_packages: Option<Vec<String>>,
+    session_end_detail: Option<SessionEndDetail>,
+    gmcp_modules: Option<Vec<String>>,
 }
 
 impl TelnetConnection {
@@ -50,20 +51,21 @@ impl TelnetConnection {
             emitter: None,
             session_id: None,
             session_end_reason: SessionEndReason::Normal,
-            gmcp_packages: None,
+            session_end_detail: None,
+            gmcp_modules: None,
         }
     }
 
-    /// Advertise a profile-provided GMCP package list on the next handshake.
-    pub fn with_gmcp_packages(mut self, packages: Vec<String>) -> Self {
-        self.gmcp_packages = Some(packages);
-        self.apply_gmcp_packages();
+    /// Advertise a profile-provided GMCP module list on the next handshake.
+    pub fn with_gmcp_modules(mut self, modules: Vec<String>) -> Self {
+        self.gmcp_modules = Some(modules);
+        self.apply_gmcp_modules();
         self
     }
 
-    fn apply_gmcp_packages(&mut self) {
-        if let Some(packages) = &self.gmcp_packages {
-            self.session.set_gmcp_packages(packages);
+    fn apply_gmcp_modules(&mut self) {
+        if let Some(modules) = &self.gmcp_modules {
+            self.session.set_gmcp_modules(modules);
         }
     }
 
@@ -73,9 +75,9 @@ impl TelnetConnection {
         }
     }
 
-    fn end_journal_session(&mut self, reason: SessionEndReason) {
+    fn end_journal_session(&mut self, reason: SessionEndReason, detail: Option<SessionEndDetail>) {
         if let (Some(emitter), Some(session_id)) = (&self.emitter, self.session_id.take()) {
-            emitter.end_session(&session_id, reason);
+            emitter.end_session(&session_id, reason, detail);
         }
     }
 
@@ -89,11 +91,13 @@ impl TelnetConnection {
         let result = stream.write_all(bytes).await;
         if result.is_err() {
             self.session_end_reason = SessionEndReason::Error;
+            self.session_end_detail = Some(SessionEndDetail::WriteError);
             return result;
         }
         let result = stream.flush().await;
         if result.is_err() {
             self.session_end_reason = SessionEndReason::Error;
+            self.session_end_detail = Some(SessionEndDetail::WriteError);
         }
         result
     }
@@ -293,13 +297,14 @@ impl TelnetConnection {
         stream.set_nodelay(true)?;
         self.stream = Some(stream);
         self.session = TelnetSession::new(SessionConfig::default());
-        self.apply_gmcp_packages();
+        self.apply_gmcp_modules();
         self.mccp3 = None;
         self.encoding = CharacterEncoding::Utf8;
         self.input.clear();
         self.output.clear();
         self.events.clear();
         self.session_end_reason = SessionEndReason::Normal;
+        self.session_end_detail = None;
         self.session_id = self.emitter.as_ref().and_then(|emitter| {
             emitter.start_session(SessionStart {
                 endpoint: endpoint.to_owned(),
@@ -310,7 +315,11 @@ impl TelnetConnection {
         let events = self.session.start();
         if let Err(error) = self.handle_events(events).await {
             self.session_end_reason = SessionEndReason::Error;
-            self.end_journal_session(SessionEndReason::Error);
+            self.session_end_detail = Some(SessionEndDetail::HandshakeError);
+            self.end_journal_session(
+                SessionEndReason::Error,
+                Some(SessionEndDetail::HandshakeError),
+            );
             return Err(error);
         }
         Ok(())
@@ -334,7 +343,7 @@ impl TelnetConnection {
         self.send_wire(line, true).await
     }
 
-    /// Send a GMCP package message with Telnet framing and compression.
+    /// Send a GMCP module message with Telnet framing and compression.
     pub async fn send_gmcp(&mut self, message: &str) -> io::Result<()> {
         let enabled = self.session.remote_enabled().contains(&TelnetOption::Gmcp);
         if !enabled {
@@ -393,6 +402,7 @@ impl TelnetConnection {
             let stream = stream.as_mut()?;
             match stream.read_buf(input).await {
                 Ok(0) => {
+                    self.session_end_detail = Some(SessionEndDetail::ServerEof);
                     return self.output.take_prompt().map(|prompt| {
                         ConnectionEvent::ServerLine(ServerLine {
                             text: prompt.text,
@@ -403,6 +413,7 @@ impl TelnetConnection {
                 Ok(_) => {}
                 Err(_) => {
                     self.session_end_reason = SessionEndReason::Error;
+                    self.session_end_detail = Some(SessionEndDetail::ReadError);
                     return None;
                 }
             }
@@ -417,7 +428,17 @@ impl TelnetConnection {
 
     /// Close and release the connection.
     pub async fn close(&mut self) -> io::Result<()> {
-        self.end_journal_session(self.session_end_reason);
+        self.close_inner(SessionEndDetail::Closed).await
+    }
+
+    /// Close with a caller-supplied detail when no transport detail was recorded.
+    pub async fn close_with_detail(&mut self, detail: SessionEndDetail) -> io::Result<()> {
+        self.close_inner(detail).await
+    }
+
+    async fn close_inner(&mut self, detail: SessionEndDetail) -> io::Result<()> {
+        let detail = self.session_end_detail.or(Some(detail));
+        self.end_journal_session(self.session_end_reason, detail);
         if let Some(mut stream) = self.stream.take() {
             let _ = stream.shutdown().await;
         }
@@ -453,7 +474,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn decodes_gmcp_subnegotiation_into_package_event() {
+    async fn decodes_gmcp_subnegotiation_into_module_event() {
         let mut connection = TelnetConnection::new();
         connection
             .handle_events(vec![TelnetEvent::Subnegotiation {
@@ -466,7 +487,7 @@ mod tests {
         assert_eq!(
             connection.events.pop_front(),
             Some(ConnectionEvent::Gmcp {
-                package: "Char.Vitals".to_owned(),
+                module: "Char.Vitals".to_owned(),
                 raw: "{\"hp\":10}".to_owned(),
                 json: Some(serde_json::json!({ "hp": 10 })),
             })
@@ -690,13 +711,16 @@ mod emitter_tests {
 
     use super::*;
     use crate::protocol::{
-        ProtocolEmitter, ProtocolEvent, ProtocolMeta, SessionEndReason, SessionStart,
+        ProtocolEmitter, ProtocolEvent, ProtocolMeta, SessionEndDetail, SessionEndReason,
+        SessionStart,
     };
+
+    type EndedSession = (String, SessionEndReason, Option<SessionEndDetail>);
 
     #[derive(Clone, Default)]
     struct EmitterSink {
         events: Arc<Mutex<Vec<(String, ProtocolEvent)>>>,
-        ended: Arc<Mutex<Vec<(String, SessionEndReason)>>>,
+        ended: Arc<Mutex<Vec<EndedSession>>>,
     }
 
     impl ProtocolEmitter for EmitterSink {
@@ -711,11 +735,16 @@ mod emitter_tests {
                 .push((session_id.to_owned(), event));
         }
 
-        fn end_session(&self, session_id: &str, reason: SessionEndReason) {
+        fn end_session(
+            &self,
+            session_id: &str,
+            reason: SessionEndReason,
+            detail: Option<SessionEndDetail>,
+        ) {
             self.ended
                 .lock()
                 .unwrap()
-                .push((session_id.to_owned(), reason));
+                .push((session_id.to_owned(), reason, detail));
         }
     }
 
@@ -812,7 +841,11 @@ mod emitter_tests {
         let ended = emitter.ended.lock().unwrap();
         assert_eq!(
             ended.as_slice(),
-            [("session".to_owned(), SessionEndReason::Error)]
+            [(
+                "session".to_owned(),
+                SessionEndReason::Error,
+                Some(SessionEndDetail::Closed)
+            )]
         );
     }
 
@@ -828,7 +861,11 @@ mod emitter_tests {
         let ended = emitter.ended.lock().unwrap();
         assert_eq!(
             ended.as_slice(),
-            [("session".to_owned(), SessionEndReason::Normal)]
+            [(
+                "session".to_owned(),
+                SessionEndReason::Normal,
+                Some(SessionEndDetail::Closed)
+            )]
         );
         assert!(connection.session_id.is_none());
     }

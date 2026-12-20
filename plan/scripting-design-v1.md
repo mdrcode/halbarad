@@ -92,7 +92,7 @@ The host has two primary message types:
   and other connection lifecycle events are not exposed in v1.
 - **`ScriptAction`**: the host returns typed actions to the composition:
   `Print`, `SendInput`, `SendGmcp`, `Notify`, and `Error`. `SendInput` sends a
-  final line, `SendGmcp` sends a package message, and `Notify` requests a
+  final line, `SendGmcp` sends a module message, and `Notify` requests a
   desktop notification. The host never owns the connection or writes terminal
   internals.
 
