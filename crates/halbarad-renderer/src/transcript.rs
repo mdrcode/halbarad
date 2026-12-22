@@ -13,20 +13,20 @@ pub const DEFAULT_TRANSCRIPT_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// and OSC sequences, and bounds retained memory by both line count and the
 /// sum of line content bytes. Allocator overhead is not included.
 #[derive(Debug, Clone)]
-pub struct LogicalTranscript {
+pub struct Transcript {
     lines: VecDeque<String>,
     bytes: usize,
     max_lines: usize,
     max_bytes: usize,
 }
 
-impl Default for LogicalTranscript {
+impl Default for Transcript {
     fn default() -> Self {
         Self::new(DEFAULT_TRANSCRIPT_MAX_LINES, DEFAULT_TRANSCRIPT_MAX_BYTES)
     }
 }
 
-impl LogicalTranscript {
+impl Transcript {
     /// Create a transcript bounded by a maximum line count and total content
     /// bytes.
     pub fn new(max_lines: usize, max_bytes: usize) -> Self {
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn evicts_oldest_lines_when_line_limit_is_exceeded() {
-        let mut transcript = LogicalTranscript::new(2, 100);
+        let mut transcript = Transcript::new(2, 100);
         transcript.extend(["one".to_owned(), "two".to_owned(), "three".to_owned()]);
 
         assert_eq!(
@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn evicts_oldest_lines_when_byte_limit_is_exceeded() {
-        let mut transcript = LogicalTranscript::new(10, 7);
+        let mut transcript = Transcript::new(10, 7);
         transcript.extend(["abc".to_owned(), "defg".to_owned(), "hi".to_owned()]);
 
         assert_eq!(
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn byte_limit_counts_style_and_osc_bytes() {
         let styled = "\x1b[31mab\x1b[0m";
-        let mut transcript = LogicalTranscript::new(10, styled.len() - 1);
+        let mut transcript = Transcript::new(10, styled.len() - 1);
         transcript.push(styled.to_owned());
 
         assert!(transcript.is_empty());
@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn oversized_line_is_dropped_without_evicting_existing_lines() {
-        let mut transcript = LogicalTranscript::new(10, 4);
+        let mut transcript = Transcript::new(10, 4);
         transcript.extend(["one".to_owned(), "five!".to_owned()]);
 
         assert_eq!(transcript.lines().collect::<Vec<_>>(), ["one".to_owned()]);
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn zero_line_limit_retains_nothing() {
-        let mut transcript = LogicalTranscript::new(0, 100);
+        let mut transcript = Transcript::new(0, 100);
         transcript.push("one".to_owned());
         assert!(transcript.is_empty());
         assert_eq!(transcript.bytes(), 0);
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn default_transcript_enforces_its_line_bound() {
-        let mut transcript = LogicalTranscript::default();
+        let mut transcript = Transcript::default();
         let total = DEFAULT_TRANSCRIPT_MAX_LINES + 2;
         for index in 0..total {
             transcript.push(format!("line-{index}"));
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn snapshot_is_an_independent_owned_copy() {
-        let mut transcript = LogicalTranscript::new(10, 100);
+        let mut transcript = Transcript::new(10, 100);
         transcript.extend(["one".to_owned(), "two".to_owned()]);
         let snapshot = transcript.snapshot();
         transcript.push("three".to_owned());

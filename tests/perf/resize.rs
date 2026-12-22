@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use halbarad_input::wrap_to_width;
 use halbarad_renderer::{
-    DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, LogicalTranscript, PinnedRenderer,
-    Size, Terminal,
+    DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, PinnedRenderer, Size, Terminal,
+    Transcript,
 };
 use serial_test::serial;
 use stats_alloc::Region;
@@ -372,7 +372,7 @@ fn measures_transcript_push() {
         "HALBARAD_PERF_TRANSCRIPT_LINES",
         DEFAULT_TRANSCRIPT_PUSH_LINES,
     );
-    let mut transcript = LogicalTranscript::default();
+    let mut transcript = Transcript::default();
     for index in 0..DEFAULT_TRANSCRIPT_MAX_LINES {
         transcript.push(format!(
             "line {index:05} | alpha beta gamma delta epsilon zeta eta theta"

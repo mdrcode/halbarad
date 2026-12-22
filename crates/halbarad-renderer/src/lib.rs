@@ -24,8 +24,7 @@ pub use pinned::{PinnedError, PinnedRenderer};
 pub use terminal::{CrosstermTerminal, Size};
 pub use traits::Terminal;
 pub use transcript::{
-    DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, LogicalTranscript,
-    TranscriptSnapshot,
+    DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, Transcript, TranscriptSnapshot,
 };
 
 /// Begin an atomic synchronized-output frame (`CSI ?2026h`).

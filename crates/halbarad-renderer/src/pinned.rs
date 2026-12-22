@@ -6,7 +6,7 @@ use halbarad_input::{LiveCursor, wrap_to_width};
 
 use crate::terminal::Size;
 use crate::traits::Terminal;
-use crate::transcript::LogicalTranscript;
+use crate::transcript::Transcript;
 use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
 
 const CLEAR_SCREEN_AND_SCROLLBACK: &[u8] = b"\x1b[r\x1b[2J\x1b[H\x1b[3J";
@@ -68,7 +68,7 @@ pub struct PinnedRenderer<T: Terminal> {
     live: Vec<String>,
     dock_rows: u16,
     dock_cursor: Option<LiveCursor>,
-    transcript: LogicalTranscript,
+    transcript: Transcript,
     resize_pending: bool,
 }
 
@@ -78,7 +78,7 @@ impl<T: Terminal> PinnedRenderer<T> {
     /// Scrollback is not cleared. The app must call this only after deciding to
     /// take over the main screen.
     pub fn new(terminal: T) -> Result<Self, PinnedError<T::Error>> {
-        Self::with_transcript(terminal, LogicalTranscript::default())
+        Self::with_transcript(terminal, Transcript::default())
     }
 
     /// Create a pinned renderer with explicit logical-transcript retention
@@ -88,12 +88,12 @@ impl<T: Terminal> PinnedRenderer<T> {
         max_lines: usize,
         max_bytes: usize,
     ) -> Result<Self, PinnedError<T::Error>> {
-        Self::with_transcript(terminal, LogicalTranscript::new(max_lines, max_bytes))
+        Self::with_transcript(terminal, Transcript::new(max_lines, max_bytes))
     }
 
     fn with_transcript(
         mut terminal: T,
-        transcript: LogicalTranscript,
+        transcript: Transcript,
     ) -> Result<Self, PinnedError<T::Error>> {
         let size = terminal.size()?;
         terminal.write_all(b"\x1b[r\x1b[2J\x1b[H")?;
@@ -115,7 +115,7 @@ impl<T: Terminal> PinnedRenderer<T> {
     }
 
     /// Access the app-owned logical transcript of finished history.
-    pub fn transcript(&self) -> &LogicalTranscript {
+    pub fn transcript(&self) -> &Transcript {
         &self.transcript
     }
 
