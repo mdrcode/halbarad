@@ -86,7 +86,7 @@ pub(super) async fn run<S: Shell>(
                 flush_gmcp(&mut outbound, connection).await?;
             }
             Wake::Connection(None) => {
-                engine.reset_connection();
+                outcome = ShellOutcome::ConnectionLost;
                 running = false;
             }
             Wake::Tick => {

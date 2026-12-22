@@ -16,6 +16,9 @@ MUD instance; scripts are code units loaded into that instance.
 
 - The app supervisor owns the connection, engine, and shell lifecycle.
 - `/connect` owns **transport only** and is available only while disconnected.
+  It never creates, replaces, or clears the VM.
+- `/disconnect` closes transport and resets connection-scoped state only; it
+  never creates, replaces, or clears the VM.
 - `/config <path>` owns configuration and profile script loading. Bare `/config`
   reports the currently loaded config path.
 - `/scripts` owns loaded script operations (`load`, `reload`, `reload-all`).
@@ -44,9 +47,8 @@ host/runtime state rather than a config value that a reload must chase.
 Endpoint identity is **exact string equality**. There is no normalization for
 identity: `mume.org:4242`, `telnet://mume.org:4242`, and `127.0.0.1:4242` are
 different endpoints. The dialer strips a `telnet://` prefix and surrounding
-whitespace only at the connection boundary. A user reconnecting to the same MUD
-under a different name gets a new engine; reconnecting after `/disconnect` also
-starts a fresh engine.
+whitespace only at the connection boundary. Endpoint changes affect transport
+and endpoint context; they do not reset the script VM or profile.
 
 ## Connection / engine / script-host lifecycle
 
@@ -58,14 +60,15 @@ starts a fresh engine.
 | `/config <path>` while connected | keep | fresh script VM | apply shell config; load `config.scripts`; ignore endpoint with notice |
 | `/scripts load/reload/reload-all` | unchanged | same wrapped engine; reload-all replaces VM | load/reload/rebuild current set |
 | `/reset` | unchanged | fresh empty script VM | none |
-| `/connect` to prepared config endpoint while disconnected | connect | reuse prepared engine | keep prepared `config.scripts` |
-| `/connect` to any other endpoint while disconnected | connect | **new, empty VM** | **none loaded** |
+| `/connect` while disconnected | connect | keep engine; reset connection state | keep VM and scripts |
 | `/config <path>` while disconnected | connect if configured | new | load `config.scripts` |
-| `/disconnect` | close | reset connection state | keep until next `/connect` or `/config`, then discarded |
+| `/disconnect` | close | reset connection state | keep VM and scripts |
+| Server EOF / transport loss | close | reset connection state; stay disconnected | keep VM and scripts |
 
 Rules:
 
-- `/connect` never loads scripts. It is a transport command.
+- `/connect` never loads scripts. It is a transport command that reuses the
+  current VM.
 - `/connect` and `/disconnect` while connected behave as before; `/connect`
   while connected is rejected with `already connected to <endpoint>; disconnect
   first`.
@@ -76,16 +79,17 @@ Rules:
   [...]` list. It always starts a fresh script VM. While connected it preserves
   the current transport, session endpoint, history, and context, applies shell
   configuration, and ignores a differing config endpoint with a notice.
-- `/disconnect` ends the session: a subsequent `/connect` starts a fresh engine
-  and empty VM rather than retaining the previous engine/scripts.
-- A prepared config endpoint is the exception: if `/config <path>` loaded
-  scripts and then failed to connect, `/connect <configured endpoint>` reuses
-  that prepared engine and its loaded scripts.
-- Switching endpoints deliberately discards script state. Old-MUD globals,
-  timers, and cached room/vitals state must not leak into a new MUD.
+- `/disconnect` closes transport and resets connection-scoped state, but does
+  not discard the VM; a subsequent `/connect` reuses it, including scripts,
+  globals, timers, and desired GMCP modules.
+- Server EOF/transport loss returns to the disconnected shell with a notice
+  instead of exiting; the VM remains available for `/connect`.
+- Switching endpoints preserves the current profile/scripts/state. Users who
+  want a clean environment or different profile explicitly use `/reset` or
+  `/config <path>`.
 - A `/scripts load`ed script is not part of `config.scripts`. It survives while
-  the VM remains, participates in `/scripts reload-all`, and is lost on `/reset`,
-  `/disconnect` followed by `/connect`, or any `/config <path>`.
+  the VM remains, participates in `/scripts reload-all`, and is lost on `/reset`
+  or any `/config <path>`.
 
 ## Script model
 
@@ -263,8 +267,9 @@ for shutdown or replacement:
 - `ScriptHost`: GMCP data/raw and `gmcp_ready = false` reset; desired GMCP
   subscriptions, loaded scripts, triggers, aliases, timers, and callbacks remain
   until the engine is replaced or the VM is rebuilt.
-- The next `/connect` or `/config <path>` installs a new engine, so retained
-  scripts and callbacks are not attached to the new connection.
+- The next `/connect` reuses the retained VM; desired GMCP subscriptions and
+  scripts remain and the connection handshake advertises effective modules.
+  `/config <path>` and `/reset` replace or clear the VM explicitly.
 
 ## Persistent shell
 
@@ -276,8 +281,9 @@ for shutdown or replacement:
   `context_changed`; bare `/config` does neither.
 - The visible screen is preserved; existing rows are treated as history and
   scroll into native scrollback instead of being overwritten.
-- The engine tick clock is owned by the engine lifetime; installing a prepared
-  engine does not rewind script timers.
+- The engine tick clock is owned by the engine lifetime; connect/disconnect do
+  not rewind script timers. `/config <path>` while disconnected establishes a
+  fresh engine and clock.
 
 ## Failure and logging
 
@@ -309,8 +315,8 @@ for shutdown or replacement:
   scripts, without changing config.
 - `/reset` clears the current VM without loading config scripts or changing the
   recorded config path.
-- A failed `/config <path>` endpoint connect keeps the config and prepared
-  scripts installed; `/connect <configured endpoint>` reuses them.
+- A failed `/config <path>` endpoint connect keeps the config, VM, and scripts
+  installed; `/connect <any endpoint>` reuses that VM.
 
 ## Testing / verification
 
@@ -321,13 +327,16 @@ Connection and shell:
 - `/config <path>` while connected applies shell config/scripts, keeps the
   connection, and notices an ignored endpoint
 - connected `/config` sends one full `Core.Supports.Set` with effective modules
-- `/disconnect` followed by same-endpoint `/connect` starts an empty VM
+- `/disconnect` followed by `/connect` keeps VM/scripts and resets connection
+  state, timers, and GMCP readiness
+- server EOF keeps the shell alive disconnected and preserves VM/scripts for
+  `/connect`
 - `/config <path>` while disconnected installs a fresh engine, loads scripts,
   and connects to its configured endpoint
-- a prepared config engine is reused only by `/connect <configured endpoint>`
+- failed `/config` endpoint connect retains VM/scripts for `/connect`
 - `/reset` clears scripts without disconnecting
 - the persistent shell preserves the visible screen and transcript
-- installing a prepared engine does not rewind the engine tick clock
+- connect/disconnect do not rewind the engine tick clock
 
 Script lifecycle:
 
@@ -347,8 +356,7 @@ Script lifecycle:
   includes ad-hoc scripts
 - `/scripts` reports canonical paths and counts
 - relative and absolute paths resolve consistently
-- disconnect followed by reconnect starts empty; prepared engine retry retains
-  the config-loaded scripts
+- disconnect/reconnect and server-drop reconnect retain the VM and scripts
 
 ## Open issues
 
@@ -368,7 +376,9 @@ Script lifecycle:
 - Cross-engine script state is not supported in v1.
 - Process restart is always a new engine and VM; no script state crosses.
 - Script timers remain live while the VM exists, including disconnected and
-  prepared-engine states; `gmcp.is_ready()` is false without a ready connection.
+  connection-loss states; `gmcp.is_ready()` is false without a ready connection.
+- Connect/disconnect do not reset or replace the VM; use `/reset` or `/config`
+  to clear or replace scripts and profile state.
 - Connection-level open/close script callbacks are deferred to B-101.
 
 ## Deferred

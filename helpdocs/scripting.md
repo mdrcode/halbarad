@@ -204,7 +204,8 @@ to one script execution and reset when the script is reloaded.
   from durable globals or cached GMCP data during load; do not rely on the next
   server event to restore them.
 - `/scripts reload-all`, `/reset`, and `/config <path>` start a fresh VM with no
-  script globals; `/disconnect` followed by `/connect` also starts a fresh VM.
+  script globals. `/connect` and `/disconnect` keep the current VM and scripts;
+  use `/reset` or `/config` to clear or replace profile state.
 - String, number, and boolean globals can be read by shell templates as
   `${name}` variables.
 

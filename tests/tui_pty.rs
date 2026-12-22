@@ -1226,6 +1226,9 @@ fn character_mode_sends_raw_keys() -> termlens::Result<()> {
     terminal.send_str("abc")?;
     let bytes = received.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(bytes.windows(3).any(|window| window == b"abc"));
+    terminal.wait_until(|screen| screen.contains("connection lost"))?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
     server.join().unwrap();
     Ok(())
@@ -1279,6 +1282,7 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
     assert!(terminal.screen().full_text().contains("By what name"));
     assert!(terminal.screen().full_text().contains("Account password:"));
 
+    terminal.wait_until(|screen| screen.contains("connection lost"))?;
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
@@ -1385,6 +1389,7 @@ fn appended_password_prompt_after_submit_is_visible() -> termlens::Result<()> {
         .wait_until(|screen| screen.contains("By what name do you wish to be known? mdrcode"))?;
     terminal.wait_until(|screen| screen.contains("Account password:"))?;
 
+    terminal.wait_until(|screen| screen.contains("connection lost"))?;
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
@@ -1740,7 +1745,7 @@ fn connect_while_connected_reports_already_connected_without_reconnecting() -> t
 }
 
 #[test]
-fn disconnect_then_reconnect_same_endpoint_starts_fresh_engine() -> termlens::Result<()> {
+fn disconnect_then_reconnect_same_endpoint_keeps_vm() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("marker.luau");
     std::fs::write(
@@ -1764,13 +1769,69 @@ fn disconnect_then_reconnect_same_endpoint_starts_fresh_engine() -> termlens::Re
         screen.contains(&format!("Connection: {}", common::echo_endpoint()))
     })?;
 
-    terminal.send_str("/scripts")?;
+    terminal.send_str("echo: marker")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("no scripts loaded"))?;
+    terminal.wait_until(|screen| screen.contains("script ran"))?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn server_disconnect_keeps_shell_and_vm_for_reconnect() -> termlens::Result<()> {
+    use std::io::Write;
+    use std::thread;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let (close_first, close_first_rx) = std::sync::mpsc::channel();
+    let (accepted, accepted_rx) = std::sync::mpsc::channel();
+    let (release, hold) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || {
+        let (first, _) = listener.accept().unwrap();
+        accepted.send(()).unwrap();
+        close_first_rx.recv().unwrap();
+        drop(first);
+        let (mut second, _) = listener.accept().unwrap();
+        second.write_all(b"script marker\r\n").unwrap();
+        let _ = hold.recv();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("marker.luau");
+    std::fs::write(
+        &script,
+        r#"trigger_literal("script marker", function() echo("vm kept") end)"#,
+    )
+    .unwrap();
+
+    let mut terminal =
+        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+    terminal.send_str(&format!("/scripts load {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+
+    terminal.send_str(&format!("/connect {endpoint}"))?;
+    terminal.send(Key::Enter)?;
+    accepted_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+    close_first.send(()).unwrap();
+    terminal.wait_until(|screen| screen.contains("connection lost"))?;
+    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+
+    terminal.send_str(&format!("/connect {endpoint}"))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+    terminal.wait_until(|screen| screen.contains("vm kept"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    release.send(()).unwrap();
+    server.join().unwrap();
     Ok(())
 }
 
@@ -1922,7 +1983,7 @@ fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
 }
 
 #[test]
-fn failed_config_endpoint_keeps_scripts_for_prepared_connect() -> termlens::Result<()> {
+fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
     use std::io::{ErrorKind, Read, Write};
     use std::net::TcpListener;
     use std::thread;

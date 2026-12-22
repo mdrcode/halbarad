@@ -154,18 +154,17 @@ after the event; `ShellAction` carries presentation effects only.
 
 ## Lifetimes and ownership
 
-- One `ScriptedEngine` per MUD session; it owns one `TelnetEngine` and one
+- One `ScriptedEngine` per app supervisor; it owns one `TelnetEngine` and one
   `ScriptHost`.
-- `/connect` and `/config <path>` are rejected while a connection exists.
-- A new MUD gets a new `ScriptedEngine` and script host. After `/disconnect`,
-  the next `/connect` or `/config <path>` installs a fresh VM; live globals,
-  closures, timers, and `/scripts load`ed scripts do not survive the reconnect.
-- A prepared engine from a failed `/config <path>` endpoint connect is reused
-  only by `/connect` to that configured endpoint.
+- `/connect` is rejected while a connection exists; `/config <path>` works
+  while disconnected or connected and replaces the VM.
+- `/connect` and `/disconnect` do not replace or clear the VM. Retained
+  globals, closures, timers, and scripts survive reconnect and endpoint changes;
+  `/reset` clears the VM and `/config <path>` installs a fresh one.
 - See [session lifecycle](session-lifecycle.md) for the exact `/connect` vs
   `/config` behavior and the connection/engine/script-host ownership table.
-- “Session” means a sustained connection; disconnect followed by reconnect is a
-  new engine and script host, not a state migration.
+- “Session” means a sustained connection; disconnect/reconnect retains the VM
+  but resets connection-scoped state and endpoint context.
 - Process restart is a new VM; no script state crosses.
 - Connection-scoped events still fire on connect/disconnect. Scripts that cache
   connection-specific state must reset it explicitly.
@@ -396,9 +395,9 @@ capability design, which is deferred with B-058 package management.
   permissions, and package trust/signature policy.
 - No manifest, dependency solver, install/update/remove, or repository policy
   in the initial scripting release.
-- Disconnect followed by reconnect starts a fresh VM; only a prepared
-  failed-config engine can be reused by a matching `/connect`. There is no
-  persistence step.
+- Connect/disconnect reuse the current VM and preserve scripts/globals/timers;
+  `/reset` clears the VM and `/config <path>` installs a fresh one. There is no
+  persistence step across process restart.
 - Process restart uses a new VM and does not migrate script state. There is no
   automatic reload, `store`, or disk persistence in v1.
 

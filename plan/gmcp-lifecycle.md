@@ -123,7 +123,7 @@ Wire synchronization:
 - Failed reload discards the new generation's desires and restores the supports
   dirty flag; the old generation and advertised set remain intact.
 - On unready/disconnect, clear advertised state and cache but keep desired sets
-  for loaded scripts so a prepared/reused engine restores them on the next ready
+  for loaded scripts so the retained VM restores them on the next ready
   transition.
 - Replacing a VM while connected (`/config` or `/reset`) preserves connection-
   owned readiness and raw cache, seeds the new VM's GMCP table from that cache,
@@ -180,7 +180,7 @@ B-101.
 ## B-095 timer behavior
 
 Decision: **timers remain live while the script host exists**, including periods
-with no active connection and prepared-engine states. This matches the majority
+with no active connection and disconnected states. This matches the majority
 of ecosystem behavior (Mudlet, BlightMud, Powwow) and avoids a connection-gated
 pause/resume state machine; TinTin++ stops timers only because its session and
 timers are co-owned.
@@ -189,10 +189,9 @@ timers are co-owned.
 - They run with `gmcp.is_ready() == false`; GMCP-aware scripts guard their
   callbacks with `gmcp.is_ready()` when they want quiet disconnected time.
   Connection-level hooks for non-GMCP scripts are B-101.
-- When a discarded engine is replaced on a new `/connect` or `/config`, its
-  timers disappear with the VM. A prepared failed-config engine reused by a
-  matching `/connect` retains its timers. `/reset` and `/scripts reload-all`
-  replace the VM and therefore drop old timers while loading fresh scripts.
+- `/connect` and `/disconnect` retain the VM and its timers. `/config` and
+  `/scripts reload-all` replace the VM, and `/reset` clears it, dropping old
+  timers while loading fresh scripts.
 
 ## Test plan
 
@@ -226,8 +225,8 @@ timers are co-owned.
 ### Disconnect and timers
 
 - Timers keep firing while disconnected with `gmcp.is_ready()` false.
-- Prepared engine reconnect preserves timers and desired subscriptions; new
-  engine starts empty.
+- Connect/disconnect reconnect preserves timers and desired subscriptions; the
+  VM is only replaced by `/config` or cleared by `/reset`.
 - Diagnostics replay of `gmcp_ready` / `gmcp_disabled` follows the same
   transition behavior.
 

@@ -34,10 +34,6 @@ pub struct Supervisor {
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     engine: ScriptedEngine<TelnetEngine>,
     connection: ConnectionSlot,
-    // Endpoint associated with the current/prepared engine. Cleared on
-    // disconnect so a later /connect starts a fresh engine; retained for a
-    // prepared config endpoint so a retry can reuse its loaded scripts.
-    engine_endpoint: Option<String>,
     session_endpoint: String,
     context: ContextTracker,
     epoch: Instant,
@@ -110,7 +106,6 @@ impl SupervisorBuilder {
             connection,
             session_endpoint,
             context,
-            engine_endpoint: endpoint,
             epoch,
             pending_notices,
             user_state: UserStateService::spawn(),
@@ -146,39 +141,16 @@ impl Supervisor {
         if self.connection.is_connected() {
             return Err(already_connected_notice(&self.session_endpoint));
         }
-        if self.engine_endpoint.as_deref() == Some(new_endpoint) {
-            let gmcp_modules = self.engine.gmcp_modules();
-            return match self
-                .connection
-                .switch(new_endpoint, self.emitter.as_ref(), Some(&gmcp_modules))
-                .await
-            {
-                Ok(notice) => {
-                    self.engine.reset_connection();
-                    self.session_endpoint = new_endpoint.to_owned();
-                    self.context.set_endpoint(new_endpoint);
-                    Ok(notice)
-                }
-                Err(notice) => Err(notice),
-            };
-        }
-
-        let mut new_engine = ScriptedEngine::new(TelnetEngine::new())
-            .map_err(|error| Notice::error(format!("engine failed: {error}")))?;
-        new_engine.set_script_root(self.config.script_root.clone());
-        new_engine.set_gmcp_baseline(self.config.gmcp_modules.as_deref());
-        let gmcp_modules = new_engine.gmcp_modules();
+        let gmcp_modules = self.engine.gmcp_modules();
         match self
             .connection
             .switch(new_endpoint, self.emitter.as_ref(), Some(&gmcp_modules))
             .await
         {
             Ok(notice) => {
-                self.engine = new_engine;
-                self.engine_endpoint = Some(new_endpoint.to_owned());
+                self.engine.reset_connection();
                 self.session_endpoint = new_endpoint.to_owned();
                 self.context.set_endpoint(new_endpoint);
-                self.epoch = Instant::now();
                 Ok(notice)
             }
             Err(notice) => Err(notice),
@@ -271,7 +243,6 @@ impl Supervisor {
 
         self.config = new_config;
         self.engine = new_engine;
-        self.engine_endpoint = configured_endpoint.clone();
         self.epoch = Instant::now();
         ui.apply_config(self.config.shell.clone())
             .map_err(boxed_error)?;
@@ -401,6 +372,7 @@ impl Supervisor {
                                 Ok(close_notice) => {
                                     ui.reset_session(&new_endpoint).map_err(boxed_error)?;
                                     ui.context_changed(self.context.current());
+                                    self.repoll_shell_vars(&mut ui);
                                     if let Some(notice) = close_notice {
                                         self.pending_notices.push(notice);
                                     }
@@ -422,12 +394,32 @@ impl Supervisor {
                                     .push(Notice::error(format!("disconnect failed: {error}")));
                             }
                             self.engine.reset_connection();
-                            self.engine_endpoint = None;
                             self.session_endpoint = "disconnected".to_owned();
                             self.context.disconnect();
                             ui.reset_session("disconnected").map_err(boxed_error)?;
                             ui.context_changed(self.context.current());
+                            self.repoll_shell_vars(&mut ui);
                         }
+                    }
+                    ShellOutcome::ConnectionLost => {
+                        if let Err(error) = self
+                            .connection
+                            .close_with_detail(SessionEndDetail::Error)
+                            .await
+                        {
+                            tracing::warn!(
+                                %error,
+                                "connection close failed after server disconnect"
+                            );
+                        }
+                        self.engine.reset_connection();
+                        self.session_endpoint = "disconnected".to_owned();
+                        self.context.disconnect();
+                        ui.reset_session("disconnected").map_err(boxed_error)?;
+                        ui.context_changed(self.context.current());
+                        self.repoll_shell_vars(&mut ui);
+                        self.pending_notices
+                            .push(Notice::warning("connection lost"));
                     }
                 }
             }
@@ -787,7 +779,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prepared_engine_connect_reuses_engine_and_updates_epoch_only_on_new_engine() {
+    async fn connect_reuses_engine_and_preserves_epoch_across_endpoints() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("marker.luau");
         std::fs::write(&script, "marker = \"kept\"").unwrap();
@@ -818,7 +810,6 @@ mod tests {
             emitter: None,
             engine,
             connection: ConnectionSlot::disconnected(),
-            engine_endpoint: Some(first_endpoint.clone()),
             session_endpoint: "disconnected".to_owned(),
             context: ContextTracker::disconnected(),
             epoch: old_epoch,
@@ -827,10 +818,6 @@ mod tests {
         };
 
         assert!(supervisor.connect_endpoint(&unreachable).await.is_err());
-        assert_eq!(
-            supervisor.engine_endpoint.as_deref(),
-            Some(first_endpoint.as_str())
-        );
         assert_eq!(supervisor.epoch, old_epoch);
         assert!(!supervisor.connection.is_connected());
         assert_eq!(
@@ -863,23 +850,14 @@ mod tests {
             rejected.text,
             format!("already connected to {first_endpoint}; disconnect first")
         );
-        assert_eq!(
-            supervisor.engine_endpoint.as_deref(),
-            Some(first_endpoint.as_str())
-        );
 
         supervisor.connection.close().await.unwrap();
         supervisor.engine.reset_connection();
-        supervisor.engine_endpoint = None;
         supervisor.session_endpoint = "disconnected".to_owned();
         supervisor.context.disconnect();
 
         supervisor.connect_endpoint(&second_endpoint).await.unwrap();
-        assert_ne!(supervisor.epoch, old_epoch);
-        assert_eq!(
-            supervisor.engine_endpoint.as_deref(),
-            Some(second_endpoint.as_str())
-        );
+        assert_eq!(supervisor.epoch, old_epoch);
         assert_eq!(supervisor.session_endpoint, second_endpoint);
         assert_eq!(
             supervisor
@@ -887,7 +865,7 @@ mod tests {
                 .shell_vars(&["marker".to_owned()])
                 .get("marker")
                 .map(String::as_str),
-            None
+            Some("kept")
         );
         assert_eq!(
             supervisor.context.current().endpoint(),
@@ -901,7 +879,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prepared_connect_handshake_includes_script_gmcp_modules() {
+    async fn connect_handshake_includes_existing_script_gmcp_modules() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("gmcp.luau");
         std::fs::write(&script, r#"gmcp.register("Group")"#).unwrap();
@@ -947,7 +925,6 @@ mod tests {
             emitter: None,
             engine,
             connection: ConnectionSlot::disconnected(),
-            engine_endpoint: Some(endpoint.clone()),
             session_endpoint: "disconnected".to_owned(),
             context: ContextTracker::disconnected(),
             epoch: Instant::now(),
@@ -1048,7 +1025,6 @@ mod tests {
             emitter: None,
             engine,
             connection,
-            engine_endpoint: Some(endpoint.clone()),
             session_endpoint: endpoint.clone(),
             context: ContextTracker::disconnected(),
             epoch: Instant::now(),
@@ -1091,7 +1067,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connect_without_prepared_engine_starts_fresh_engine() {
+    async fn connect_reuses_existing_engine() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("marker.luau");
         std::fs::write(&script, "marker = \"kept\"").unwrap();
@@ -1111,7 +1087,6 @@ mod tests {
             emitter: None,
             engine,
             connection: ConnectionSlot::disconnected(),
-            engine_endpoint: None,
             session_endpoint: "disconnected".to_owned(),
             context: ContextTracker::disconnected(),
             epoch: old_epoch,
@@ -1122,17 +1097,14 @@ mod tests {
         supervisor.connect_endpoint(&endpoint).await.unwrap();
 
         assert!(supervisor.connection.is_connected());
-        assert_ne!(supervisor.epoch, old_epoch);
-        assert_eq!(
-            supervisor.engine_endpoint.as_deref(),
-            Some(endpoint.as_str())
-        );
+        assert_eq!(supervisor.epoch, old_epoch);
         assert_eq!(
             supervisor
                 .engine
                 .shell_vars(&["marker".to_owned()])
-                .get("marker"),
-            None
+                .get("marker")
+                .map(String::as_str),
+            Some("kept")
         );
 
         supervisor.connection.close().await.unwrap();
