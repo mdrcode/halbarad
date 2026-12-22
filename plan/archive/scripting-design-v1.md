@@ -1,12 +1,12 @@
 # Scripting Design v1
 
-**Status:** v1 implemented; follow-ups tracked in `plan/backlog.md`
-**Last updated:** 2026-12-21
+**Status:** archived; v1 implemented; follow-ups tracked in `plan/backlog.md`
+**Last updated:** 2026-12-22
 **Implementation:** `crates/halbarad-script`; config script loading in `crates/halbarad-supervisor/src/scripts.rs`
 **Related:** `plan/archive/scripting-ecosystem-compat.md`,
 `plan/archive/scripting-tech-stack.md`, `plan/archive/scripting-semantics-research.md`,
-`plan/session-lifecycle.md`, `plan/shell-tick.md`,
-`plan/architecture.md`, `plan/backlog.md` B-058–B-082
+`plan/archive/session-lifecycle.md`, `plan/shell-tick.md`,
+`plan/architecture.md`, `plan/backlog.md` B-058–B-082, B-093, B-095, B-101
 
 ## Decision
 
@@ -61,7 +61,7 @@ post-v1 workstream.
 - package management: manifest, dependencies, install/update/remove
 - automatic script discovery, filesystem watcher, or startup script directory
 - automatic filesystem watching or hot reload; manual lifecycle is implemented
-  in `plan/session-lifecycle.md`
+  in `plan/archive/session-lifecycle.md`
 - script-origin alias expansion or injection
 - stable cross-line output identities beyond line-local mutation
 - portability tests, fixture verification, or PUC Lua differential tests
@@ -544,11 +544,14 @@ limits are implemented in `host.rs` (64 MiB memory, 100 ms callback, 1 s load,
 1024 timers, 256 callbacks per tick, 100 ms timer tick budget) and remain
 tunable; limit violations are callback errors unless the VM is unusable.
 
-Tracked in `plan/backlog.md`: B-058 package management/capabilities, B-059
-portability/PUC Lua, B-060 matcher prefilters, B-062 alias-expansion premise,
-B-064 scripting observability, B-066/B-067/B-068 lifecycle follow-ups, B-081
-fixture ownership, and B-082 named-global clearing (inspection/export
-implemented). Output-mutation limits remain unscheduled; see
+Remaining follow-ups tracked in `plan/backlog.md`: B-058 package
+management/capabilities (deferred), B-060 matcher prefilters (deferred), B-062
+alias-expansion premise (deferred; premise absent), B-064 scripting
+observability (deferred), and B-068 reload/reset teardown hook (deferred until
+B-058). Completed scripting work:
+B-063/B-065/B-066/B-067/B-081/B-082/B-093/B-095/B-101 (B-066 closed obsolete);
+B-059 portability/PUC Lua is abandoned.
+Output-mutation limits remain unscheduled; see
 `plan/archive/scripting-output-mutation.md`.
 
 ## Fast follow

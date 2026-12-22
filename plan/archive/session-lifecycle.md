@@ -1,8 +1,8 @@
 # Session and Script Lifecycle
 
-**Status:** implemented; open follow-up is B-068
-**Last updated:** 2026-12-21
-**Related:** `plan/scripting-design-v1.md`, `plan/gmcp-lifecycle.md`,
+**Status:** archived; implemented; no open v1 issues (B-068 deferred behind B-058)
+**Last updated:** 2026-12-22
+**Related:** `plan/archive/scripting-design-v1.md`, `plan/archive/gmcp-lifecycle.md`,
 `plan/archive/shell-variables.md`, `plan/archive/persistent-shell.md`,
 `plan/backlog.md` B-065/B-067/B-068/B-093/B-101
 
@@ -275,7 +275,7 @@ for shutdown or replacement:
 ## Persistent shell
 
 - One shell instance lives for the supervisor run; see
-  [`persistent-shell.md`](archive/persistent-shell.md).
+  [`persistent-shell.md`](persistent-shell.md).
 - `/config <path>` applies shell configuration in place; connected config does
   not call `reset_session` or change context.
 - Successful `/connect` and `/disconnect` call `reset_session` and
@@ -363,7 +363,8 @@ Script lifecycle:
 
 ## Open issues
 
-- B-068: optional script teardown hook for reload/reset cleanup (no unload hook).
+- None for v1. B-068 (optional script teardown hook for reload/reset cleanup;
+  no unload hook) is deferred behind B-058.
 
 ## Accepted limitations
 

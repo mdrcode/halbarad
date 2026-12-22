@@ -1,13 +1,13 @@
 # Scripting Semantics: Ecosystem Research
 
 > **Archived research record.** The accepted v1 defaults live in
-> [scripting design v1](../scripting-design-v1.md) and
+> [scripting design v1](scripting-design-v1.md) and
 > [output mutation](scripting-output-mutation.md); this document preserves
 > the ecosystem comparison and sources that informed them.
 
 **Status:** archived research; v1 decisions implemented
 **Last updated:** 2026-12-14
-**Related:** `plan/scripting-design-v1.md`, `plan/archive/scripting-ecosystem-compat.md`
+**Related:** `plan/archive/scripting-design-v1.md`, `plan/archive/scripting-ecosystem-compat.md`
 
 ## Question
 
@@ -111,7 +111,7 @@ line or a line already changed by an earlier trigger.
 
 **Current Halbarad boundary**
 
-The v1 boundary is implemented in [scripting design v1](../scripting-design-v1.md):
+The v1 boundary is implemented in [scripting design v1](scripting-design-v1.md):
 `ScriptEvent` includes decoded server lines/prompts, ticks, and GMCP
 data/ready events; `ScriptAction` includes `Print`, `SendInput`, `SendGmcp`,
 `Notify`, and `Error`; triggers can mutate the triggering line through the

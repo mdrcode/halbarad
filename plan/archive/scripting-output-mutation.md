@@ -2,8 +2,8 @@
 
 **Status:** archived; implemented (v1); display-composition length cap in place
 **Last updated:** 2026-12-15
-**Related:** `plan/scripting-design-v1.md`, `plan/archive/scripting-semantics-research.md`,
-`plan/session-lifecycle.md`, `../../crates/halbarad-script`, `../../crates/halbarad-shell`
+**Related:** `plan/archive/scripting-design-v1.md`, `plan/archive/scripting-semantics-research.md`,
+`plan/archive/session-lifecycle.md`, `../../crates/halbarad-script`, `../../crates/halbarad-shell`
 
 **Backlog:** B-063
 

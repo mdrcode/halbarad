@@ -9,7 +9,7 @@
 `crates/halbarad-diagnostics`, `crates/halbarad-command`,
 `crates/halbarad-environment`, root `src/`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
-`plan/archive/the-spine.md`, `plan/session-lifecycle.md`,
+`plan/archive/the-spine.md`, `plan/archive/session-lifecycle.md`,
 `plan/archive/shell-variables.md`, `plan/shell-tick.md`,
 `plan/terminal-notifications.md`
 
@@ -227,7 +227,7 @@ The two are related, not identical.
   inline|separate|off` and commits live prompts by generation.
 - Secret/character modes, stream buffering, `Notice`/`StatusEvent` routing, and
   shell-variable polling are covered by their feature plans and
-  [session lifecycle](session-lifecycle.md); this document owns the stable
+  [session lifecycle](archive/session-lifecycle.md); this document owns the stable
   layout and ownership boundaries above.
 
 ## Current limitations

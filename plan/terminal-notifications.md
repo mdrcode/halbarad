@@ -4,7 +4,7 @@
 protocol override/rate limiting tracked in backlog
 **Last updated:** 2026-12-14
 **Related:** `plan/backlog.md` B-076/B-077/B-079/B-080,
-`plan/archive/shell-variables.md`, `plan/scripting-design-v1.md`
+`plan/archive/shell-variables.md`, `plan/archive/scripting-design-v1.md`
 
 ## Goal
 

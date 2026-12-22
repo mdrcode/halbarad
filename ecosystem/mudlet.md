@@ -442,7 +442,7 @@ Source links are pinned to `development` @ [`ebc7391`](https://github.com/Mudlet
 ### 2026-12-21 — Deferred scripting follow-ups
 
 Scope: the six deferred scripting issues in `plan/backlog.md` /
-`plan/scripting-design-v1.md`: B-058 package management/capabilities, B-059
+`plan/archive/scripting-design-v1.md`: B-058 package management/capabilities, B-059
 portability/PUC Lua, B-060 matcher prefilters, B-062 alias fast path, B-064
 observability, and B-096 scripted completion (gap-fill only). Source links are
 pinned to `development` @

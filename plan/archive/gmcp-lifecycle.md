@@ -1,9 +1,9 @@
 # GMCP Lifecycle and Subscriptions
 
-**Status:** implemented; connection hooks are tracked separately in B-101
-**Last updated:** 2026-12-21
+**Status:** archived; implemented (including connection hooks in B-101)
+**Last updated:** 2026-12-22
 **Related:** `plan/backlog.md` B-067, B-093, B-095, B-101,
-`plan/scripting-design-v1.md`, `plan/session-lifecycle.md`,
+`plan/archive/scripting-design-v1.md`, `plan/archive/session-lifecycle.md`,
 `plan/archive/scripting-output-mutation.md`, `ecosystem/*.md`
 **Crates:** `halbarad-script`, `halbarad-engine`, `halbarad-connection`,
 `halbarad-supervisor`
@@ -30,12 +30,12 @@ This subsumes:
 
 Explicitly out of scope:
 
-- (implemented separately in B-101) script connection open/close callbacks
+- script connection open/close callbacks (implemented in B-101)
   (`connection.on_connect` / `connection.on_disconnect`)
 - script unload and `on_unload`
-- per-script teardown callbacks (reworked under B-068 as a future reload/reset
-  question)
-- Lua global inspection/clearing (B-082)
+- per-script teardown callbacks (deferred under B-068 until B-058 creates external
+  cleanup needs)
+- Lua global inspection/clearing (implemented separately in B-082)
 - package management, per-script VMs, filesystem/network capabilities
 - tracking server-advertised module capabilities
 - auto-reconnect or reconnect policy
@@ -151,7 +151,7 @@ gmcp.on_ready(function() ... end)
 - Scripts that call `gmcp.register` inside `gmcp.on_ready` still work; top-level
   registration is preferred so modules join the initial handshake.
 
-Connection open/close callbacks are implemented separately in B-101 and follow
+Connection open/close callbacks are implemented in B-101 and follow
 transport edges rather than GMCP readiness edges.
 
 ## Engine/supervisor plumbing

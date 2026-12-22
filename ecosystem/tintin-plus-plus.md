@@ -458,7 +458,7 @@ scripting-lifecycle entries above cover `#read`/`#write`, `#script` blocking and
 exit-status behavior, recursion warnings, and no-provenance loading; this entry
 gap-fills B-058, B-059, B-060, B-062, B-064, B-096 from
 [backlog.md](../plan/backlog.md) and
-[scripting-design-v1.md](../plan/scripting-design-v1.md). All links below are
+[scripting-design-v1.md](../plan/archive/scripting-design-v1.md). All links below are
 at `f640973`.
 
 1. **B-058 — package management, trust, permissions.**

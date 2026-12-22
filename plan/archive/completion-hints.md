@@ -1,11 +1,12 @@
 # Completion Hints
 
-**Status:** input core, model/shell wiring, script plumbing, and MUME room-exit
-state/hints implemented; script reload/reset clearing and further MUD extraction
-remain future work
-**Last updated:** 2026-12-21
-**Related:** `plan/input-completion.md`, `plan/scripting-design-v1.md`,
-`plan/session-lifecycle.md`, `plan/architecture.md`
+**Status:** archived; input core, model/shell wiring, script plumbing, and MUME
+room-exit state/hints implemented; script-derived state invalidation is
+deferred to B-102 and further MUD extraction remains future work
+**Last updated:** 2026-12-22
+**Related:** `plan/input-completion.md`, `plan/archive/scripting-design-v1.md`,
+`plan/archive/session-lifecycle.md`, `plan/architecture.md`,
+`plan/backlog.md` B-102
 **Code:** `crates/halbarad-input`, `crates/halbarad-shell`,
 `crates/halbarad-engine`, `crates/halbarad-script`,
 `crates/halbarad-supervisor`
@@ -159,8 +160,9 @@ Use replace-all snapshots instead of registration plus expiry:
 - On room exit or unknown room state, the script pushes an empty or replacement
   snapshot. No TTL timer is involved.
 - The shell clears the snapshot on session reset/disconnect (`reset_session`).
-  Clearing on script reload/reset or profile switch still needs an explicit
-  owner; see Open decisions and notes.
+  Clearing on script reload/reset or `/config`-driven script-set replacement is
+  deferred to B-102 (host-owned script-derived state); see Open decisions and
+  notes.
 - Completion configuration reloads may reset the learned corpus, but preserve
   the current hint snapshot because it belongs to the live session/room.
 - Hints are one atomic global snapshot for v1: the most recent `replace_hints`
@@ -248,12 +250,12 @@ that is out of scope for this plan.
 
 ## Open decisions and notes
 
-- **Script reload/reset and profile-switch clearing (open):** session reset and
+- **Script-derived state invalidation (deferred to B-102):** session reset and
   disconnect clear the snapshot, but clearing when scripts reload, reset, or
-  the profile switches still needs an explicit owner. Options include supervisor
-  clearing on script-set/profile changes, script-host teardown emitting a clear,
-  or requiring scripts to clear explicitly. Recommended default: supervisor
-  clears on profile switch and script-set reload/reset.
+  `/config` replaces the script set is deferred until it becomes a user-visible
+  issue or script-derived shell state grows. Preferred approach: host/generation
+  ownership with effective snapshots through the existing action path, not
+  per-command supervisor clears.
 - **Hint priority tiers (deferred note):** v1 ranks matching hints ahead of
   learned candidates and preserves caller order within hints. Revisit an explicit
   priority field only if distinct hint classes later need relative ordering.
@@ -287,10 +289,11 @@ that is out of scope for this plan.
    - Add script/engine/shell action variants and mapping.
    - Expose the script hint setter and clear operation with malformed-payload
      error handling and whitespace validation.
-   - Cover snapshot conversion and empty clear; add reload/config-reset
-     clearing once the open ownership decision is settled.
+   - Cover snapshot conversion and empty clear; reload/reset/`/config` clearing
+     is deferred to B-102.
 
-4. **MUD profile integration** — in progress
+4. **MUD profile integration** — door-name integration implemented; further
+   extraction future
    - MUME `exits.luau` owns visible room exit state from `Room.Info` and
      `Room.UpdateExits`, parses MMapper hidden-door suffixes on exit summary and
      detailed listing lines, publishes `mume_exits_api.door_names()` and

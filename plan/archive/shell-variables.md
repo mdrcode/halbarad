@@ -2,7 +2,7 @@
 
 **Status:** archived; core complete; Lua provider, bindings, and dock content rows landed
 **Last updated:** 2026-12-14
-**Related:** `plan/archive/gmcp-dock.md`, `plan/session-lifecycle.md`,
+**Related:** `plan/archive/gmcp-dock.md`, `plan/archive/session-lifecycle.md`,
 `plan/backlog.md` B-069
 
 ## Goal
@@ -173,7 +173,7 @@ cargo run -- --config mume/mume.toml
  The whole TOML document is parsed at runtime; unknown sections and keys are
  ignored. The shell recomputes referenced names, clears the snapshot, and the
  next tick pulls values. See
- [session lifecycle](../session-lifecycle.md) for `/connect`, `/disconnect`, and
+ [session lifecycle](session-lifecycle.md) for `/connect`, `/disconnect`, and
  endpoint/reconnect rules. `mume/mume.toml` is a starter file.
 
 Additional surfaces can use the existing content-row slots or add a new row in

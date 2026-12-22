@@ -3,7 +3,7 @@
 **Status:** implemented (word completion, preceding-word ranking, and completion memory tracing)
 **Last updated:** 2026-12-18
 **Related:** `plan/backlog.md` B-036, B-097–B-098, `plan/architecture.md`,
-`plan/session-lifecycle.md`, `plan/scripting-design-v1.md`,
+`plan/archive/session-lifecycle.md`, `plan/archive/scripting-design-v1.md`,
 `ecosystem/mudlet.md`, `ecosystem/tintin-plus-plus.md`,
 `ecosystem/blightmud.md`, `ecosystem/powwow.md`
 **Code:** `crates/halbarad-input`, `crates/halbarad-shell`

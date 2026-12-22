@@ -2,7 +2,7 @@
 
 **Status:** archived; implemented
 **Last updated:** 2026-12-16
-**Related:** `plan/session-lifecycle.md`, `plan/architecture.md`, `plan/shell-tick.md`,
+**Related:** `plan/archive/session-lifecycle.md`, `plan/architecture.md`, `plan/shell-tick.md`,
 `plan/backlog.md`
 
 ## Goal
@@ -12,7 +12,7 @@ configuration changes and connection lifecycle changes become explicit shell
 operations instead of destroying and recreating the shell.
 
 This supersedes the "Shell recreation" section of
-[`session-lifecycle.md`](../session-lifecycle.md) while preserving its
+[`session-lifecycle.md`](session-lifecycle.md) while preserving its
 user-visible guarantees:
 
 - finished transcript remains in the terminal's native scrollback;

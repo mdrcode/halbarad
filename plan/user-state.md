@@ -2,10 +2,10 @@
 
 **Status:** input-history schema, store APIs, runtime wiring, shell/app capture,
 background single-connection service with ordered reads/writes, bounded queue,
-fail-open warnings, async startup and shell history loading, and context-scoped
-recall implemented; repeat parsing, permission hardening, history retention,
-and the deferred items below remain future work
-**Last updated:** 2026-12-17
+fail-open warnings, async startup and shell history loading, managed-storage
+permission hardening, and context-scoped recall implemented; repeat parsing,
+history retention, and the deferred items below remain future work
+**Last updated:** 2026-12-22
 **Related:** `plan/backlog.md` B-048, B-086,
 `helpdocs/files-and-directories.md`
 **Crate:** `crates/halbarad-user-state`
@@ -431,7 +431,8 @@ Integration points:
   for the current exact context. When it completes for the still-current
   context, reverse to oldest-to-newest, append local submissions made since the
   switch, replace the in-memory entries with consecutive duplicates collapsed,
-  and reset navigation. The composer draft is not modified.
+  and preserve active history navigation when its current entry remains
+  (otherwise navigation resets). The composer draft is not modified.
 - Fetched raw history feeds existing Up/Down recall and completion behavior
   automatically; no separate persistent completion index in v1.
 
