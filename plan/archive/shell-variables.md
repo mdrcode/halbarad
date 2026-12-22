@@ -270,7 +270,7 @@ If no shell template references variables, no Lua call and no comparison occur.
 ## Refresh cadence
 
  Shell variables refresh on the 25 ms shell tick; see
-[shell tick](../shell-tick.md). Timer callbacks run before the variable snapshot
+[shell tick](shell-tick.md). Timer callbacks run before the variable snapshot
 on that tick, so timer global changes are visible in the same tick. A global
 changed by a server-event callback is visible on the next tick unless another
 action marks the shell dirty sooner. If no shell template references variables,
@@ -358,7 +358,7 @@ That is intentional.
 - Variable naming/namespacing for packages (B-058).
 - Whether provider scripts can ship default bindings that users override.
 - Polling cost if a profile references many globals; revisit trigger is in
-  [shell tick](../shell-tick.md).
+  [shell tick](shell-tick.md).
 - Profile selection remains explicit via `--config` or `/config <path>`; profile
   auto-loading is not scheduled.
 

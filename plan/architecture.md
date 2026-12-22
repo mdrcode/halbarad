@@ -10,8 +10,8 @@
 `crates/halbarad-environment`, root `src/`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/archive/the-spine.md`, `plan/archive/session-lifecycle.md`,
-`plan/archive/shell-variables.md`, `plan/shell-tick.md`,
-`plan/terminal-notifications.md`
+`plan/archive/shell-variables.md`, `plan/archive/shell-tick.md`,
+`plan/archive/terminal-notifications.md`
 
 ## Verdict
 

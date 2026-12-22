@@ -170,47 +170,44 @@ smoke without expecting a large row expansion.
 
 ### Resize replay baseline
 
-Measured 2026-12-22 on `feat/logical-transcript-replay` after Tier 1
-staging-buffer write coalescing. These cases used a replay limit equal to the
-case line count, before the production 5,000-logical-line resize replay default
-was introduced:
+Measured 2026-12-22 with `./runbook/perf-testing.sh --release` on
+`feat/logical-transcript-replay` after separating transcript retention and
+resize replay limits. Replay cases explicitly set both limits to the case line
+count and use `n=10`; storm uses 60 events over 1,000 lines. All timing columns
+are microseconds for replay rows.
 
-- Replay cases use `n=10`; storm uses 60 events over 1,000 lines.
-- All timing columns are microseconds for replay rows, or as noted.
-- `output_bytes` is unchanged by the coalescing optimization.
+| Lines | Geometry | Plain p50 | Plain p99 | ANSI p50 | ANSI p99 |
+|---:|---|---:|---:|---:|---:|
+| 0 | 80×24 | 1 | 30 | 1 | 1 |
+| 0 | 120×40 | 1 | 1 | 1 | 1 |
+| 100 | 80×24 | 156 | 163 | 157 | 161 |
+| 100 | 120×40 | 149 | 167 | 151 | 154 |
+| 1,000 | 80×24 | 1569 | 1630 | 1575 | 1607 |
+| 1,000 | 120×40 | 1496 | 1622 | 1514 | 1556 |
+| 10,000 | 80×24 | 15781 | 15992 | 16191 | 16678 |
+| 10,000 | 120×40 | 15120 | 15327 | 16149 | 17163 |
+| 50,000 | 80×24 | 79824 | 98493 | 80438 | 82225 |
+| 50,000 | 120×40 | 75868 | 76367 | 81100 | 84629 |
+| 100,000 | 80×24 | 160677 | 167091 | 160979 | 161501 |
+| 100,000 | 120×40 | 154576 | 164658 | 155518 | 164350 |
 
-| Case | Debug p50 | Debug p99 | Release p50 | Release p99 |
-|---|---:|---:|---:|---:|
-| 0 lines, plain, 80×24 | 50 | 218 | 3 | 156 |
-| 100 lines, plain, 80×24 | 2739 | 2822 | 529 | 787 |
-| 1,000 lines, plain, 80×24 | 27497 | 29345 | 1658 | 1854 |
-| 10,000 lines, plain, 80×24 | 266042 | 272255 | 16454 | 16627 |
-| 10,000 lines, plain, 120×40 | 264459 | 293376 | 15722 | 15853 |
-| 10,000 lines, ansi, 80×24 | 284488 | 288600 | 16495 | 16801 |
-| 10,000 lines, ansi, 120×40 | 271752 | 278982 | 15875 | 16053 |
-| 50,000 lines, plain, 80×24 | — | — | 80065 | 85987 |
-| 50,000 lines, plain, 120×40 | — | — | 76161 | 76426 |
-| 50,000 lines, ansi, 80×24 | — | — | 81473 | 83254 |
-| 50,000 lines, ansi, 120×40 | — | — | 79678 | 79892 |
-| 100,000 lines, plain, 80×24 | — | — | 160521 | 165267 |
-| 100,000 lines, plain, 120×40 | — | — | 154853 | 158143 |
-| 100,000 lines, ansi, 80×24 | — | — | 166444 | 178015 |
-| 100,000 lines, ansi, 120×40 | — | — | 160167 | 168260 |
-| Storm, 60 events × 1,000 lines | 26893 | 27488 | 1609 | 2095 |
-| Transcript push, ns/line | 58 | — | 22 | — |
-| Long line 256 KiB @ 20 cols | 82086 | — | 5933 | — |
+Storm (60 events × 1,000 lines, replay limit 1,000): total 93,912 µs, p50
+1,563 µs, p99 1,737 µs, max 1,737 µs, 638.9 replays/s, 90,648 output bytes,
+63 write calls, and 2,516 allocations per replay.
+
+Transcript push (100,000 lines into the default-bounded transcript, 10,000
+retained): 23 ns/line, 0.00 allocations/line, 0.00 allocated bytes/line.
+Long-line stress is manual and was not part of this full harness run.
 
 The 10,000-line 80×24 case produces 20,000 wrapped rows, 930,026 output bytes,
 914 `write_all` calls, 30,016 allocations, and 3,108,232 allocated bytes per
-replay (allocation counts are profile-independent). The 100,000-line 80×24
-case produces 200,000 wrapped rows, 9,300,016 output bytes, 9,095 `write_all`
-calls, 300,016 allocations, and 29,493,256 allocated bytes per replay.
+replay. The 100,000-line 80×24 case produces 200,000 wrapped rows, 9,300,016
+output bytes, 9,095 `write_all` calls, 300,016 allocations, and 29,493,256
+allocated bytes per replay.
 
-Tier 1 reduced replay write calls roughly 4× and removed per-chunk/cursor
-temporary allocations without changing output bytes. Remaining allocations are
-dominated by `wrap_to_width` row strings; streaming wrapping/writer reuse is the
-next optimization target. Do not gate on a timing budget until a baseline is
-accepted.
+Remaining allocations are dominated by `wrap_to_width` row strings; streaming
+wrapping/writer reuse is the next optimization target. Do not gate on a timing
+budget until a baseline is accepted.
 
 ### Real-terminal resize trace
 
@@ -355,8 +352,20 @@ microseconds. Use one row per metric; append the event kind to
 ./runbook/perf-testing.sh --release
 ```
 
-Latest run (2026-12-13): `HALBARAD_PERF_SAMPLES=10000`; flood smoke at 100
-samples, 1,000 lines/s:
+Latest full harness run (2026-12-22, release; synthetic n=1000, flood n=100,
+trace n=1000 submissions). All values are microseconds:
+
+| Metric | n | p50 | p95 | p99 | max |
+|---|---:|---:|---:|---:|---:|
+| `pty_keypress_to_render` | 1000 | 195 | 278 | 379 | 711 |
+| `pty_keypress_to_render_load_diagnostics_on_1000hz` | 100 | 291 | 692 | 860 | 888 |
+| `pty_keypress_to_render_load_diagnostics_off_1000hz` | 100 | 208 | 391 | 430 | 455 |
+| `shell_frame_render` | 4001 | 100 | 267 | 310 | 370 |
+| `shell_server_event_to_render:line` | 998 | 162 | 309 | 365 | 588 |
+| `shell_submit_to_send` | 1000 | 5 | 10 | 23 | 73 |
+
+Earlier reference run (2026-12-13; `HALBARAD_PERF_SAMPLES=10000`; flood smoke at
+100 samples, 1,000 lines/s):
 
 | Metric | Debug n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release n | Release p50 | Release p95 | Release p99 | Release max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -367,7 +376,21 @@ samples, 1,000 lines/s:
 | `shell_server_event_to_render:raw_line` | 10000 | 2966 | 5764 | 5865 | 6380 | 10000 | 106 | 263 | 275 | 446 |
 | `shell_submit_to_send` | 10000 | 1482 | 3004 | 3075 | 4126 | 10000 | 31 | 156 | 162 | 312 |
 
-Latest diagnostics/protocol overhead (2026-12-13):
+Latest diagnostics/protocol overhead (2026-12-22, release):
+
+| Metric | Release |
+|---|---:|
+| diagnostics events | 50,000 |
+| diagnostics enqueue | 8.32 ms (166 ns/event) |
+| diagnostics drain | 197.17 ms |
+| diagnostics total | 205.49 ms |
+| diagnostics throughput | 243,325 events/s |
+| `protocol_event_application` | 21 ns/event (1 alloc, 45 B) |
+| `protocol_event_telnet_send` | 38 ns/event (2 allocs, 35 B) |
+| `protocol_event_subnegotiation` | 22 ns/event (1 alloc, 32 B) |
+| `protocol_event_secret` | 2 ns/event (0 allocs, 0 B) |
+
+Previous diagnostics/protocol overhead (2026-12-13):
 
 | Metric | Debug | Release |
 |---|---:|---:|
@@ -380,9 +403,18 @@ Latest diagnostics/protocol overhead (2026-12-13):
 | `protocol_event_subnegotiation` | 146 ns/event | 24 ns/event |
 | `protocol_event_secret` | 15 ns/event | 2 ns/event |
 
-### Flood rate sweep (2026-12-13)
+### Flood rate sweep
 
-Debug at 100 samples; release at 1,000 samples. Values are microseconds.
+Latest full harness release flood (2026-12-22, 100 samples, 1,000 Hz). Values
+are microseconds:
+
+| Diagnostics | p50 | p95 | p99 | max |
+|---|---:|---:|---:|---:|
+| on | 291 | 692 | 860 | 888 |
+| off | 208 | 391 | 430 | 455 |
+
+Earlier rate sweep (2026-12-13; debug at 100 samples; release at 1,000 samples).
+Values are microseconds:
 
 | Profile | Rate | Diagnostics | p50 | p95 | p99 | max |
 |---|---:|---|---:|---:|---:|---:|

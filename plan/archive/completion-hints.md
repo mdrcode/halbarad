@@ -4,7 +4,7 @@
 room-exit state/hints implemented; script-derived state invalidation is
 deferred to B-102 and further MUD extraction remains future work
 **Last updated:** 2026-12-22
-**Related:** `plan/input-completion.md`, `plan/archive/scripting-design-v1.md`,
+**Related:** `plan/archive/input-completion.md`, `plan/archive/scripting-design-v1.md`,
 `plan/archive/session-lifecycle.md`, `plan/architecture.md`,
 `plan/backlog.md` B-102
 **Code:** `crates/halbarad-input`, `crates/halbarad-shell`,

@@ -1,7 +1,8 @@
 # Input Completion
 
-**Status:** implemented (word completion, preceding-word ranking, and completion memory tracing)
-**Last updated:** 2026-12-18
+**Status:** archived; implemented (word completion, preceding-word ranking, and
+completion memory tracing); B-096 and B-098 remain open in backlog
+**Last updated:** 2026-12-22
 **Related:** `plan/backlog.md` B-036, B-097–B-098, `plan/architecture.md`,
 `plan/archive/session-lifecycle.md`, `plan/archive/scripting-design-v1.md`,
 `ecosystem/mudlet.md`, `ecosystem/tintin-plus-plus.md`,

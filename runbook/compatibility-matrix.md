@@ -1,7 +1,7 @@
 # Terminal Compatibility Matrix
 
 **Status:** active; automated baseline and native macOS/tmux/kitty cells pass; optional backends pending
-**Last updated:** 2026-12-13
+**Last updated:** 2026-12-22
 **Harness plan:** `headless-harness.md`
 **Backlog:** B-012
 
@@ -35,7 +35,7 @@ Status values: `pass`, `fail`, `unverified`, `unavailable`.
 
 | Target | Backend | Mode | Status | Evidence / notes |
 |---|---|---|---|---|
-| termlens | `vt100` crate | automated cargo | **pass** | `cargo test --test tui_pty`; 32 tests |
+| termlens | `vt100` crate | automated cargo | **pass** | `cargo test --test tui_pty`; 61 tests |
 | tmux | tmux screen model | headless socket | **pass** | tmux 3.8a: startup, `stream 5000`, resize 100×30 → 80×24, `/password`, `/config`, script lifecycle |
 | Kitty | native | headless `--start-as=hidden` | **pass** | kitty 0.51.1: startup, `stream 5000` (last `stream 04999` in scrollback), `/config`; remote `get-text` |
 | iTerm2 | native macOS | AppleScript | **pass** | iTerm2 3.7.9: startup, `stream 5000`, `/config`, masked `/password`; resize 80×25 → 120×38 |
@@ -86,8 +86,9 @@ each run by changing the row status and appending a dated note below.
 - **2026-12-13** — Full native smoke on `main` at `bfea9a5` (after
   `feat/scripting-v1` merge). termlens `cargo test --test tui_pty`: 32 passed.
   tmux 3.8a headless: startup, `stream 5000`, resize 100×30 → 80×24,
-  `/password`, `/config`, `/load`/`/reload`/`/unload`; old history remained in
-  scrollback. Kitty 0.51.1 headless: startup, `stream 5000`, `/config`;
+  `/password`, `/config`, `/load`/`/reload`/`/unload` (removed later in favor
+  of `/scripts`); old history remained in scrollback. Kitty 0.51.1 headless:
+  startup, `stream 5000`, `/config`;
   scrollback ended at `stream 04999`. iTerm2 3.7.9 AppleScript: startup,
   `stream 5000`, `/config`. Terminal.app 2.14 AppleScript: startup,
   `stream 5000`, `/config`. Ghostty 1.4.0 AppleScript: startup, `stream 5000`,

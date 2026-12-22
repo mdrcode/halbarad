@@ -1,7 +1,7 @@
 # Shell Tick
 
-**Status:** accepted for v1; revisit only if measurements justify it
-**Last updated:** 2026-12-14
+**Status:** archived; accepted for v1; revisit only if measurements justify it
+**Last updated:** 2026-12-22
 **Related:** `plan/archive/shell-variables.md`, `plan/archive/session-lifecycle.md`,
 `plan/backlog.md` B-070
 

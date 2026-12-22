@@ -1,8 +1,8 @@
 # Terminal Notifications
 
-**Status:** implemented OSC v1 (macOS/Linux terminal emulators); Linux D-Bus and
-protocol override/rate limiting tracked in backlog
-**Last updated:** 2026-12-14
+**Status:** archived; implemented OSC v1 (macOS/Linux terminal emulators);
+Linux D-Bus and protocol override/rate limiting tracked in backlog
+**Last updated:** 2026-12-22
 **Related:** `plan/backlog.md` B-076/B-077/B-079/B-080,
 `plan/archive/shell-variables.md`, `plan/archive/scripting-design-v1.md`
 

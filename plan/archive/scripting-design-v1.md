@@ -5,7 +5,7 @@
 **Implementation:** `crates/halbarad-script`; config script loading in `crates/halbarad-supervisor/src/scripts.rs`
 **Related:** `plan/archive/scripting-ecosystem-compat.md`,
 `plan/archive/scripting-tech-stack.md`, `plan/archive/scripting-semantics-research.md`,
-`plan/archive/session-lifecycle.md`, `plan/shell-tick.md`,
+`plan/archive/session-lifecycle.md`, `plan/archive/shell-tick.md`,
 `plan/architecture.md`, `plan/backlog.md` B-058–B-082, B-093, B-095, B-101
 
 ## Decision
