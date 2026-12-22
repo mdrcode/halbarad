@@ -3,6 +3,8 @@ use std::ops::Range;
 use globset::{Glob, GlobMatcher};
 use regex::Regex;
 
+use crate::host::ScriptCallback;
+
 #[derive(Clone, Debug)]
 pub(crate) enum Matcher {
     Literal(String),
@@ -67,8 +69,6 @@ impl Matcher {
 #[derive(Clone)]
 pub(crate) struct MatchRule {
     pub(crate) id: u64,
-    pub(crate) script_generation: u64,
-    pub(crate) source: String,
     pub(crate) matcher: Matcher,
-    pub(crate) callback: mlua::Function,
+    pub(crate) callback: ScriptCallback,
 }

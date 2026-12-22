@@ -41,25 +41,55 @@ const GLOBALS_JSON_MAX_STRING_BYTES: usize = 2 * 1024 * 1024;
 const GLOBALS_JSON_TRUNCATED: &str = "<truncated>";
 
 #[derive(Clone)]
+pub(crate) struct ScriptCallback {
+    function: Function,
+    script_generation: u64,
+    source: String,
+}
+
+impl ScriptCallback {
+    fn from_state(function: Function, state: &HostState) -> Self {
+        Self {
+            function,
+            script_generation: state.current_script_generation.unwrap_or_default(),
+            source: state.current_source.clone(),
+        }
+    }
+
+    fn call_with_timeout(
+        &self,
+        context: &CallbackContext,
+        args: impl mlua::IntoLuaMulti,
+        label: &str,
+    ) {
+        let result = {
+            let _timeout = context.timeout(CALLBACK_TIME_LIMIT);
+            let _scope = context.enter_script(self.script_generation, &self.source);
+            self.function.call::<()>(args)
+        };
+        if let Err(error) = result {
+            tracing::error!(
+                source = %self.source,
+                %error,
+                label = %label,
+                "script callback failed"
+            );
+            context
+                .state
+                .borrow_mut()
+                .actions
+                .push(ScriptAction::Error(format!(
+                    "{label} failed: {}: {error}",
+                    self.source
+                )));
+        }
+    }
+}
+
+#[derive(Clone)]
 struct GmcpCallback {
     module: String,
-    script_generation: u64,
-    source: String,
-    callback: Function,
-}
-
-#[derive(Clone)]
-struct GmcpPhaseCallback {
-    script_generation: u64,
-    source: String,
-    callback: Function,
-}
-
-#[derive(Clone)]
-struct ConnectionPhaseCallback {
-    script_generation: u64,
-    source: String,
-    callback: Function,
+    callback: ScriptCallback,
 }
 
 #[derive(Default)]
@@ -69,10 +99,10 @@ struct HostState {
     aliases: Vec<MatchRule>,
     timers: Vec<Timer>,
     gmcp_callbacks: Vec<GmcpCallback>,
-    gmcp_ready_callbacks: Vec<GmcpPhaseCallback>,
+    gmcp_ready_callbacks: Vec<ScriptCallback>,
     connection_connected: bool,
-    connection_connect_callbacks: Vec<ConnectionPhaseCallback>,
-    connection_disconnect_callbacks: Vec<ConnectionPhaseCallback>,
+    connection_connect_callbacks: Vec<ScriptCallback>,
+    connection_disconnect_callbacks: Vec<ScriptCallback>,
     gmcp_baseline: BTreeSet<String>,
     gmcp_baseline_specs: Vec<String>,
     gmcp_desired: BTreeMap<u64, BTreeSet<String>>,
@@ -89,12 +119,9 @@ struct HostState {
 
 #[derive(Clone)]
 struct Timer {
-    id: u64,
-    script_generation: u64,
-    source: String,
     next_at: u64,
     interval: Option<u64>,
-    callback: Function,
+    callback: ScriptCallback,
 }
 
 #[derive(Clone, Debug)]
@@ -122,11 +149,59 @@ pub(crate) struct ScriptSummary {
 
 struct TimeoutGuard {
     deadline_ms: Arc<AtomicU64>,
+    previous_deadline_ms: u64,
 }
 
 impl Drop for TimeoutGuard {
     fn drop(&mut self) {
-        self.deadline_ms.store(u64::MAX, Ordering::Relaxed);
+        self.deadline_ms
+            .store(self.previous_deadline_ms, Ordering::Relaxed);
+    }
+}
+
+struct ScriptScopeGuard {
+    state: Rc<RefCell<HostState>>,
+    previous_source: String,
+    previous_generation: Option<u64>,
+}
+
+impl Drop for ScriptScopeGuard {
+    fn drop(&mut self) {
+        let mut state = self.state.borrow_mut();
+        state.current_source = std::mem::take(&mut self.previous_source);
+        state.current_script_generation = self.previous_generation;
+    }
+}
+
+#[derive(Clone)]
+struct CallbackContext {
+    state: Rc<RefCell<HostState>>,
+    started: Instant,
+    deadline_ms: Arc<AtomicU64>,
+}
+
+impl CallbackContext {
+    fn timeout(&self, limit: Duration) -> TimeoutGuard {
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let limit = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+        let deadline_ms = now.saturating_add(limit);
+        let previous_deadline_ms = self.deadline_ms.fetch_min(deadline_ms, Ordering::Relaxed);
+        TimeoutGuard {
+            deadline_ms: Arc::clone(&self.deadline_ms),
+            previous_deadline_ms,
+        }
+    }
+
+    fn enter_script(&self, script_generation: u64, source: &str) -> ScriptScopeGuard {
+        let mut state = self.state.borrow_mut();
+        let previous_source = std::mem::replace(&mut state.current_source, source.to_owned());
+        let previous_generation = state.current_script_generation.replace(script_generation);
+        drop(state);
+        ScriptScopeGuard {
+            state: Rc::clone(&self.state),
+            previous_source,
+            previous_generation,
+        }
     }
 }
 
@@ -185,6 +260,11 @@ impl ScriptHost {
             state.gmcp_baseline = default_gmcp_baseline_names();
             state.gmcp_baseline_specs = default_gmcp_baseline_specs();
         }
+        let callback_context = CallbackContext {
+            state: Rc::clone(&state),
+            started,
+            deadline_ms: Arc::clone(&deadline_ms),
+        };
         let gmcp = lua.create_table().context("create gmcp table")?;
         lua.globals()
             .set("gmcp", &gmcp)
@@ -193,8 +273,8 @@ impl ScriptHost {
         lua.globals()
             .set("connection", &connection)
             .context("install connection table")?;
-        install_api(&lua, &state, &gmcp, started, Arc::clone(&deadline_ms))?;
-        install_connection_api(&lua, &state, &connection, started, Arc::clone(&deadline_ms))?;
+        install_api(&lua, callback_context.clone(), &gmcp)?;
+        install_connection_api(&lua, callback_context, &connection)?;
         let baseline_globals = snapshot_global_names(&lua);
         Ok(Self {
             lua,
@@ -209,12 +289,10 @@ impl ScriptHost {
         })
     }
 
-    fn timeout(&self, limit: Duration) -> TimeoutGuard {
-        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let limit = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
-        self.deadline_ms
-            .store(now.saturating_add(limit), Ordering::Relaxed);
-        TimeoutGuard {
+    fn callback_context(&self) -> CallbackContext {
+        CallbackContext {
+            state: Rc::clone(&self.state),
+            started: self.started,
             deadline_ms: Arc::clone(&self.deadline_ms),
         }
     }
@@ -311,22 +389,24 @@ impl ScriptHost {
                 triggers: state
                     .triggers
                     .iter()
-                    .filter(|rule| rule.script_generation == record.script_generation)
+                    .filter(|rule| rule.callback.script_generation == record.script_generation)
                     .count(),
                 aliases: state
                     .aliases
                     .iter()
-                    .filter(|rule| rule.script_generation == record.script_generation)
+                    .filter(|rule| rule.callback.script_generation == record.script_generation)
                     .count(),
                 timers: state
                     .timers
                     .iter()
-                    .filter(|timer| timer.script_generation == record.script_generation)
+                    .filter(|timer| timer.callback.script_generation == record.script_generation)
                     .count(),
                 gmcp: state
                     .gmcp_callbacks
                     .iter()
-                    .filter(|callback| callback.script_generation == record.script_generation)
+                    .filter(|callback| {
+                        callback.callback.script_generation == record.script_generation
+                    })
                     .count(),
                 gmcp_ready: state
                     .gmcp_ready_callbacks
@@ -374,16 +454,16 @@ impl ScriptHost {
         let mut state = self.state.borrow_mut();
         state
             .triggers
-            .retain(|rule| rule.script_generation != script_generation);
+            .retain(|rule| rule.callback.script_generation != script_generation);
         state
             .aliases
-            .retain(|rule| rule.script_generation != script_generation);
+            .retain(|rule| rule.callback.script_generation != script_generation);
         state
             .timers
-            .retain(|timer| timer.script_generation != script_generation);
+            .retain(|timer| timer.callback.script_generation != script_generation);
         state
             .gmcp_callbacks
-            .retain(|callback| callback.script_generation != script_generation);
+            .retain(|callback| callback.callback.script_generation != script_generation);
         state
             .gmcp_ready_callbacks
             .retain(|callback| callback.script_generation != script_generation);
@@ -623,28 +703,12 @@ impl ScriptHost {
             let state = self.state.borrow();
             state.aliases.iter().find_map(|alias| {
                 let captures = alias.matcher.captures_alias(line)?;
-                Some((
-                    alias.id,
-                    alias.script_generation,
-                    alias.source.clone(),
-                    alias.callback.clone(),
-                    captures,
-                ))
+                Some((alias.id, alias.callback.clone(), captures))
             })
         };
-        let (id, script_generation, source, callback, captures) = matched?;
+        let (id, callback, captures) = matched?;
         let mutation = Rc::new(RefCell::new(LineMutation::default()));
-        self.call_callback(
-            id,
-            script_generation,
-            &source,
-            &callback,
-            &captures,
-            line,
-            &mutation,
-            false,
-            None,
-        );
+        self.call_callback(id, &callback, &captures, line, &mutation, false, None);
         self.flush_gmcp_supports();
         Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
@@ -737,50 +801,20 @@ impl ScriptHost {
                 .cloned()
                 .collect::<Vec<_>>()
         };
+        let context = self.callback_context();
         for callback in callbacks {
-            let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            let previous = self.enter_script(callback.script_generation, &callback.source);
             let data = value.clone().unwrap_or(Value::Nil);
-            let result = callback.callback.call::<()>((data, raw.to_owned()));
-            self.leave_script(previous);
-            if let Err(error) = result {
-                tracing::error!(
-                    source = %callback.source,
-                    module = %module,
-                    %error,
-                    "gmcp callback failed"
-                );
-                self.state
-                    .borrow_mut()
-                    .actions
-                    .push(ScriptAction::Error(format!(
-                        "gmcp callback failed: {}: {error}",
-                        callback.source
-                    )));
-            }
+            callback
+                .callback
+                .call_with_timeout(&context, (data, raw.to_owned()), "gmcp callback");
         }
     }
 
-    fn run_gmcp_phase_callbacks(&self, callbacks: Vec<GmcpPhaseCallback>, phase: &str) {
+    fn run_gmcp_phase_callbacks(&self, callbacks: Vec<ScriptCallback>, phase: &str) {
+        let context = self.callback_context();
+        let label = format!("gmcp {phase} callback");
         for callback in callbacks {
-            let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            let previous = self.enter_script(callback.script_generation, &callback.source);
-            let result = callback.callback.call::<()>(());
-            self.leave_script(previous);
-            if let Err(error) = result {
-                tracing::error!(
-                    source = %callback.source,
-                    %error,
-                    "gmcp phase callback failed"
-                );
-                self.state
-                    .borrow_mut()
-                    .actions
-                    .push(ScriptAction::Error(format!(
-                        "gmcp {phase} callback failed: {}: {error}",
-                        callback.source
-                    )));
-            }
+            callback.call_with_timeout(&context, (), &label);
         }
     }
 
@@ -789,27 +823,11 @@ impl ScriptHost {
         self.run_gmcp_phase_callbacks(callbacks, "ready");
     }
 
-    fn run_connection_phase_callbacks(&self, callbacks: Vec<ConnectionPhaseCallback>, phase: &str) {
+    fn run_connection_phase_callbacks(&self, callbacks: Vec<ScriptCallback>, phase: &str) {
+        let context = self.callback_context();
+        let label = format!("connection {phase} callback");
         for callback in callbacks {
-            let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            let previous = self.enter_script(callback.script_generation, &callback.source);
-            let result = callback.callback.call::<()>(());
-            self.leave_script(previous);
-            if let Err(error) = result {
-                tracing::error!(
-                    source = %callback.source,
-                    %error,
-                    phase,
-                    "connection phase callback failed"
-                );
-                self.state
-                    .borrow_mut()
-                    .actions
-                    .push(ScriptAction::Error(format!(
-                        "connection {phase} callback failed: {}: {error}",
-                        callback.source
-                    )));
-            }
+            callback.call_with_timeout(&context, (), &label);
         }
     }
 
@@ -881,16 +899,10 @@ impl ScriptHost {
         source: &str,
         script_generation: u64,
     ) -> anyhow::Result<Option<String>> {
-        let (previous, snapshot) = {
+        let snapshot = {
             let mut state = self.state.borrow_mut();
-            let previous = (
-                state.current_source.clone(),
-                state.current_script_generation,
-            );
-            state.current_source = path.display().to_string();
-            state.current_script_generation = Some(script_generation);
             state.script_banner = None;
-            let snapshot = (
+            (
                 state.triggers.len(),
                 state.aliases.len(),
                 state.timers.len(),
@@ -901,21 +913,21 @@ impl ScriptHost {
                 state.connection_disconnect_callbacks.len(),
                 state.next_rule_id,
                 state.gmcp_supports_dirty,
-            );
-            (previous, snapshot)
+            )
         };
 
-        let _timeout = self.timeout(LOAD_TIME_LIMIT);
-        let result = self
-            .lua
-            .load(source)
-            .set_name(path.display().to_string())
-            .exec();
+        let context = self.callback_context();
+        let result = {
+            let _timeout = context.timeout(LOAD_TIME_LIMIT);
+            let _scope = context.enter_script(script_generation, &path.display().to_string());
+            self.lua
+                .load(source)
+                .set_name(path.display().to_string())
+                .exec()
+        };
 
         let banner = {
             let mut state = self.state.borrow_mut();
-            state.current_source = previous.0;
-            state.current_script_generation = previous.1;
             if result.is_err() {
                 let (
                     triggers_len,
@@ -958,23 +970,6 @@ impl ScriptHost {
             .map(|()| banner)
     }
 
-    fn enter_script(&self, script_generation: u64, source: &str) -> (String, Option<u64>) {
-        let mut state = self.state.borrow_mut();
-        let previous = (
-            state.current_source.clone(),
-            state.current_script_generation,
-        );
-        state.current_source = source.to_owned();
-        state.current_script_generation = Some(script_generation);
-        previous
-    }
-
-    fn leave_script(&self, previous: (String, Option<u64>)) {
-        let mut state = self.state.borrow_mut();
-        state.current_source = previous.0;
-        state.current_script_generation = previous.1;
-    }
-
     fn run_triggers(&mut self, line: &str, is_prompt: bool) -> LineMutation {
         let mutation = Rc::new(RefCell::new(LineMutation::default()));
         let trigger_matches = {
@@ -984,30 +979,13 @@ impl ScriptHost {
                 .iter()
                 .filter_map(|rule| {
                     let (captures, span) = rule.matcher.captures_and_span(line)?;
-                    Some((
-                        rule.id,
-                        rule.script_generation,
-                        rule.source.clone(),
-                        rule.callback.clone(),
-                        captures,
-                        span,
-                    ))
+                    Some((rule.id, rule.callback.clone(), captures, span))
                 })
                 .collect::<Vec<_>>()
         };
 
-        for (id, script_generation, source, callback, captures, span) in trigger_matches {
-            self.call_callback(
-                id,
-                script_generation,
-                &source,
-                &callback,
-                &captures,
-                line,
-                &mutation,
-                is_prompt,
-                span,
-            );
+        for (id, callback, captures, span) in trigger_matches {
+            self.call_callback(id, &callback, &captures, line, &mutation, is_prompt, span);
         }
         mutation.borrow().clone()
     }
@@ -1016,28 +994,28 @@ impl ScriptHost {
     fn call_callback(
         &self,
         id: u64,
-        script_generation: u64,
-        source: &str,
-        callback: &Function,
+        callback: &ScriptCallback,
         captures: &[String],
         line: &str,
         mutation: &Rc<RefCell<LineMutation>>,
         is_prompt: bool,
         match_span: Option<Range<usize>>,
     ) {
-        let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-        let previous = self.enter_script(script_generation, source);
         let table = match self.lua.create_table() {
             Ok(table) => table,
             Err(error) => {
-                self.leave_script(previous);
-                tracing::error!(rule = id, source = %source, %error, "create capture table");
+                tracing::error!(
+                    rule = id,
+                    source = %callback.source,
+                    %error,
+                    "create capture table"
+                );
                 return;
             }
         };
         for (index, capture) in captures.iter().enumerate() {
             if let Err(error) = table.set(index + 1, capture.clone()) {
-                tracing::error!(rule = id, source = %source, %error, "set capture");
+                tracing::error!(rule = id, source = %callback.source, %error, "set capture");
             }
         }
         let out = match self.lua.create_userdata(LineMutationHandle::new(
@@ -1047,27 +1025,17 @@ impl ScriptHost {
         )) {
             Ok(out) => out,
             Err(error) => {
-                self.leave_script(previous);
-                tracing::error!(rule = id, source = %source, %error, "create line mutation");
+                tracing::error!(
+                    rule = id,
+                    source = %callback.source,
+                    %error,
+                    "create line mutation"
+                );
                 return;
             }
         };
-        let result = callback.call::<()>((table, line.to_owned(), out));
-        self.leave_script(previous);
-        if let Err(error) = result {
-            tracing::error!(
-                rule = id,
-                source = %source,
-                %error,
-                "script callback failed"
-            );
-            self.state
-                .borrow_mut()
-                .actions
-                .push(ScriptAction::Error(format!(
-                    "script callback failed: {source}: {error}"
-                )));
-        }
+        let context = self.callback_context();
+        callback.call_with_timeout(&context, (table, line.to_owned(), out), "script callback");
     }
 
     fn run_timers(&mut self, now: u64) {
@@ -1109,6 +1077,7 @@ impl ScriptHost {
         }
 
         let started = Instant::now();
+        let context = self.callback_context();
         for timer in due {
             if started.elapsed() >= TIMER_TICK_BUDGET {
                 if timer.interval.is_none() {
@@ -1119,25 +1088,9 @@ impl ScriptHost {
                 }
                 continue;
             }
-            let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
-            let previous = self.enter_script(timer.script_generation, &timer.source);
-            let result = timer.callback.call::<()>(());
-            self.leave_script(previous);
-            if let Err(error) = result {
-                tracing::error!(
-                    timer = timer.id,
-                    source = %timer.source,
-                    %error,
-                    "timer callback failed"
-                );
-                self.state
-                    .borrow_mut()
-                    .actions
-                    .push(ScriptAction::Error(format!(
-                        "timer callback failed: {}: {error}",
-                        timer.source
-                    )));
-            }
+            timer
+                .callback
+                .call_with_timeout(&context, (), "timer callback");
         }
     }
 }
@@ -1424,91 +1377,42 @@ fn json_to_lua(lua: &Lua, value: &JsonValue, depth: usize) -> mlua::Result<Value
     }
 }
 
-fn install_gmcp_api(
-    lua: &Lua,
-    state: &Rc<RefCell<HostState>>,
-    gmcp: &Table,
-    started: Instant,
-    deadline_ms: Arc<AtomicU64>,
-) -> anyhow::Result<()> {
+fn install_gmcp_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Result<()> {
     {
-        let state = state.clone();
+        let state = context.state.clone();
         gmcp.set(
             "receive",
             lua.create_function(move |_, (module, callback): (String, Function)| {
                 let mut state = state.borrow_mut();
-                let source = state.current_source.clone();
-                let script_generation = state.current_script_generation.unwrap_or_default();
-                state.gmcp_callbacks.push(GmcpCallback {
-                    module,
-                    script_generation,
-                    source,
-                    callback,
-                });
+                let callback = ScriptCallback::from_state(callback, &state);
+                state.gmcp_callbacks.push(GmcpCallback { module, callback });
                 Ok(())
             })?,
         )?;
     }
 
     {
-        let state = state.clone();
-        let deadline_ms = Arc::clone(&deadline_ms);
+        let context = context.clone();
         gmcp.set(
             "on_ready",
             lua.create_function(move |_, callback: Function| {
-                let (source, script_generation, ready) = {
-                    let mut state = state.borrow_mut();
-                    let source = state.current_source.clone();
-                    let script_generation = state.current_script_generation.unwrap_or_default();
+                let (callback, ready) = {
+                    let mut state = context.state.borrow_mut();
+                    let callback = ScriptCallback::from_state(callback, &state);
                     let ready = state.gmcp_ready;
-                    state.gmcp_ready_callbacks.push(GmcpPhaseCallback {
-                        script_generation,
-                        source: source.clone(),
-                        callback: callback.clone(),
-                    });
-                    (source, script_generation, ready)
+                    state.gmcp_ready_callbacks.push(callback.clone());
+                    (callback, ready)
                 };
-
                 if ready {
-                    let now = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    let limit = u64::try_from(CALLBACK_TIME_LIMIT.as_millis()).unwrap_or(u64::MAX);
-                    deadline_ms.store(now.saturating_add(limit), Ordering::Relaxed);
-                    let previous = {
-                        let mut state = state.borrow_mut();
-                        let previous = (
-                            state.current_source.clone(),
-                            state.current_script_generation,
-                        );
-                        state.current_source = source.clone();
-                        state.current_script_generation = Some(script_generation);
-                        previous
-                    };
-                    let result = callback.call::<()>(());
-                    {
-                        let mut state = state.borrow_mut();
-                        state.current_source = previous.0;
-                        state.current_script_generation = previous.1;
-                    }
-                    deadline_ms.store(u64::MAX, Ordering::Relaxed);
-                    if let Err(error) = result {
-                        tracing::error!(
-                            source = %source,
-                            %error,
-                            "gmcp ready callback failed"
-                        );
-                        state.borrow_mut().actions.push(ScriptAction::Error(format!(
-                            "gmcp ready callback failed: {source}: {error}"
-                        )));
-                    }
+                    callback.call_with_timeout(&context, (), "gmcp ready callback");
                 }
-
                 Ok(())
             })?,
         )?;
     }
 
     {
-        let state = state.clone();
+        let state = context.state.clone();
         gmcp.set(
             "is_ready",
             lua.create_function(move |_, _: Value| Ok(state.borrow().gmcp_ready))?,
@@ -1516,7 +1420,7 @@ fn install_gmcp_api(
     }
 
     {
-        let state = state.clone();
+        let state = context.state.clone();
         gmcp.set(
             "register",
             lua.create_function(move |_, module: String| {
@@ -1535,7 +1439,7 @@ fn install_gmcp_api(
     }
 
     {
-        let state = state.clone();
+        let state = context.state.clone();
         gmcp.set(
             "unregister",
             lua.create_function(move |_, module: String| {
@@ -1559,7 +1463,7 @@ fn install_gmcp_api(
     }
 
     {
-        let state = state.clone();
+        let state = context.state.clone();
         gmcp.set(
             "get_raw",
             lua.create_function(move |_, module: String| {
@@ -1571,57 +1475,13 @@ fn install_gmcp_api(
     Ok(())
 }
 
-fn run_immediate_connection_callback(
-    state: &Rc<RefCell<HostState>>,
-    started: Instant,
-    deadline_ms: &Arc<AtomicU64>,
-    callback: Function,
-    source: String,
-    script_generation: u64,
-    phase: &str,
-) {
-    let now = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let limit = u64::try_from(CALLBACK_TIME_LIMIT.as_millis()).unwrap_or(u64::MAX);
-    deadline_ms.store(now.saturating_add(limit), Ordering::Relaxed);
-    let previous = {
-        let mut state = state.borrow_mut();
-        let previous = (
-            state.current_source.clone(),
-            state.current_script_generation,
-        );
-        state.current_source = source.clone();
-        state.current_script_generation = Some(script_generation);
-        previous
-    };
-    let result = callback.call::<()>(());
-    {
-        let mut state = state.borrow_mut();
-        state.current_source = previous.0;
-        state.current_script_generation = previous.1;
-    }
-    deadline_ms.store(u64::MAX, Ordering::Relaxed);
-    if let Err(error) = result {
-        tracing::error!(
-            source = %source,
-            %error,
-            phase,
-            "connection phase callback failed"
-        );
-        state.borrow_mut().actions.push(ScriptAction::Error(format!(
-            "connection {phase} callback failed: {source}: {error}"
-        )));
-    }
-}
-
 fn install_connection_api(
     lua: &Lua,
-    state: &Rc<RefCell<HostState>>,
+    context: CallbackContext,
     connection: &Table,
-    started: Instant,
-    deadline_ms: Arc<AtomicU64>,
 ) -> anyhow::Result<()> {
     {
-        let state = state.clone();
+        let state = context.state.clone();
         connection.set(
             "is_connected",
             lua.create_function(move |_, _: Value| Ok(state.borrow().connection_connected))?,
@@ -1629,35 +1489,19 @@ fn install_connection_api(
     }
 
     {
-        let state = state.clone();
-        let deadline_ms = Arc::clone(&deadline_ms);
+        let context = context.clone();
         connection.set(
             "on_connect",
             lua.create_function(move |_, callback: Function| {
-                let (source, script_generation, connected) = {
-                    let mut state = state.borrow_mut();
-                    let source = state.current_source.clone();
-                    let script_generation = state.current_script_generation.unwrap_or_default();
+                let (callback, connected) = {
+                    let mut state = context.state.borrow_mut();
+                    let callback = ScriptCallback::from_state(callback, &state);
                     let connected = state.connection_connected;
-                    state
-                        .connection_connect_callbacks
-                        .push(ConnectionPhaseCallback {
-                            script_generation,
-                            source: source.clone(),
-                            callback: callback.clone(),
-                        });
-                    (source, script_generation, connected)
+                    state.connection_connect_callbacks.push(callback.clone());
+                    (callback, connected)
                 };
                 if connected {
-                    run_immediate_connection_callback(
-                        &state,
-                        started,
-                        &deadline_ms,
-                        callback,
-                        source,
-                        script_generation,
-                        "connect",
-                    );
+                    callback.call_with_timeout(&context, (), "connection connect callback");
                 }
                 Ok(())
             })?,
@@ -1665,20 +1509,13 @@ fn install_connection_api(
     }
 
     {
-        let state = state.clone();
+        let state = context.state.clone();
         connection.set(
             "on_disconnect",
             lua.create_function(move |_, callback: Function| {
                 let mut state = state.borrow_mut();
-                let source = state.current_source.clone();
-                let script_generation = state.current_script_generation.unwrap_or_default();
-                state
-                    .connection_disconnect_callbacks
-                    .push(ConnectionPhaseCallback {
-                        script_generation,
-                        source,
-                        callback,
-                    });
+                let callback = ScriptCallback::from_state(callback, &state);
+                state.connection_disconnect_callbacks.push(callback);
                 Ok(())
             })?,
         )?;
@@ -1687,16 +1524,11 @@ fn install_connection_api(
     Ok(())
 }
 
-fn install_api(
-    lua: &Lua,
-    state: &Rc<RefCell<HostState>>,
-    gmcp: &Table,
-    started: Instant,
-    deadline_ms: Arc<AtomicU64>,
-) -> anyhow::Result<()> {
+fn install_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Result<()> {
     let globals = lua.globals();
-    install_gmcp_api(lua, state, gmcp, started, deadline_ms)?;
-    install_completions_api(lua, state)?;
+    let state = context.state.clone();
+    install_gmcp_api(lua, context, gmcp)?;
+    install_completions_api(lua, &state)?;
 
     {
         let state = state.clone();
@@ -1787,28 +1619,28 @@ fn install_api(
         )?;
     }
 
-    install_rule(lua, state, "trigger", false, |pattern| {
+    install_rule(lua, &state, "trigger", false, |pattern| {
         Matcher::regex(pattern).map_err(|error| error.to_string())
     })?;
-    install_rule(lua, state, "trigger_literal", false, |pattern| {
+    install_rule(lua, &state, "trigger_literal", false, |pattern| {
         Ok(Matcher::literal(pattern))
     })?;
-    install_rule(lua, state, "trigger_glob", false, |pattern| {
+    install_rule(lua, &state, "trigger_glob", false, |pattern| {
         Matcher::glob(pattern).map_err(|error| error.to_string())
     })?;
 
-    install_rule(lua, state, "alias", true, |pattern| {
+    install_rule(lua, &state, "alias", true, |pattern| {
         Matcher::regex(pattern).map_err(|error| error.to_string())
     })?;
-    install_rule(lua, state, "alias_literal", true, |pattern| {
+    install_rule(lua, &state, "alias_literal", true, |pattern| {
         Ok(Matcher::literal(pattern))
     })?;
-    install_rule(lua, state, "alias_glob", true, |pattern| {
+    install_rule(lua, &state, "alias_glob", true, |pattern| {
         Matcher::glob(pattern).map_err(|error| error.to_string())
     })?;
 
-    install_timer(lua, state, "after", false)?;
-    install_timer(lua, state, "every", true)?;
+    install_timer(lua, &state, "after", false)?;
+    install_timer(lua, &state, "every", true)?;
 
     Ok(())
 }
@@ -1948,12 +1780,9 @@ fn install_rule(
             let mut state = state.borrow_mut();
             let id = state.next_rule_id;
             state.next_rule_id += 1;
-            let source = state.current_source.clone();
-            let script_generation = state.current_script_generation.unwrap_or_default();
+            let callback = ScriptCallback::from_state(callback, &state);
             let rule = MatchRule {
                 id,
-                script_generation,
-                source,
                 matcher,
                 callback,
             };
@@ -1983,14 +1812,10 @@ fn install_timer(
         }
         let id = state.next_rule_id;
         state.next_rule_id += 1;
-        let source = state.current_source.clone();
-        let script_generation = state.current_script_generation.unwrap_or_default();
+        let callback = ScriptCallback::from_state(callback, &state);
         let interval = repeating.then_some(ms.max(1));
         let next_at = state.now_ms.saturating_add(interval.unwrap_or(ms));
         state.timers.push(Timer {
-            id,
-            script_generation,
-            source,
             next_at,
             interval,
             callback,
@@ -2064,6 +1889,80 @@ mod tests {
             &actions[0],
             ScriptAction::Error(text)
                 if text.starts_with("timer callback failed: timers.luau:")
+        ));
+    }
+
+    #[test]
+    fn timeout_guard_restores_enclosing_deadline() {
+        let context = CallbackContext {
+            state: Rc::new(RefCell::new(HostState::default())),
+            started: Instant::now(),
+            deadline_ms: Arc::new(AtomicU64::new(u64::MAX)),
+        };
+
+        let outer = context.timeout(Duration::from_secs(10));
+        let outer_deadline = context.deadline_ms.load(Ordering::Relaxed);
+        {
+            let _inner = context.timeout(Duration::from_secs(1));
+            assert!(context.deadline_ms.load(Ordering::Relaxed) < outer_deadline);
+        }
+        assert_eq!(context.deadline_ms.load(Ordering::Relaxed), outer_deadline);
+        {
+            let _longer_inner = context.timeout(Duration::from_secs(60));
+            assert_eq!(context.deadline_ms.load(Ordering::Relaxed), outer_deadline);
+        }
+        assert_eq!(context.deadline_ms.load(Ordering::Relaxed), outer_deadline);
+        drop(outer);
+        assert_eq!(context.deadline_ms.load(Ordering::Relaxed), u64::MAX);
+    }
+
+    #[test]
+    fn immediate_connection_callback_restores_enclosing_timeout() {
+        let mut host = ScriptHost::new().unwrap();
+        host.connect_connection();
+        host.load_source(
+            "late-connect.luau",
+            r#"
+                trigger_literal("go", function()
+                    connection.on_connect(function() end)
+                    while true do end
+                end)
+            "#,
+        )
+        .unwrap();
+
+        let actions = host.on_event(&line("go"));
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text)
+                if text.starts_with("script callback failed: late-connect.luau:")
+                    && text.contains("script time limit exceeded")
+        ));
+    }
+
+    #[test]
+    fn immediate_gmcp_ready_callback_restores_enclosing_timeout() {
+        let mut host = ScriptHost::new().unwrap();
+        host.on_event(&ScriptEvent::GmcpReady);
+        host.load_source(
+            "late-ready.luau",
+            r#"
+                trigger_literal("go", function()
+                    gmcp.on_ready(function() end)
+                    while true do end
+                end)
+            "#,
+        )
+        .unwrap();
+
+        let actions = host.on_event(&line("go"));
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text)
+                if text.starts_with("script callback failed: late-ready.luau:")
+                    && text.contains("script time limit exceeded")
         ));
     }
 
