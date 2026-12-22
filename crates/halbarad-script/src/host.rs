@@ -225,7 +225,7 @@ pub(crate) struct GmcpSnapshot {
 }
 
 impl ScriptHost {
-    pub(crate) fn new() -> anyhow::Result<Self> {
+    pub(crate) fn new(now_ms: u64) -> anyhow::Result<Self> {
         let libs = StdLib::COROUTINE
             | StdLib::TABLE
             | StdLib::STRING
@@ -257,6 +257,7 @@ impl ScriptHost {
         let state = Rc::new(RefCell::new(HostState::default()));
         {
             let mut state = state.borrow_mut();
+            state.now_ms = now_ms;
             state.gmcp_baseline = default_gmcp_baseline_names();
             state.gmcp_baseline_specs = default_gmcp_baseline_specs();
         }
@@ -287,6 +288,10 @@ impl ScriptHost {
             started,
             deadline_ms,
         })
+    }
+
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.state.borrow().now_ms
     }
 
     fn callback_context(&self) -> CallbackContext {
@@ -1847,7 +1852,7 @@ mod tests {
 
     #[test]
     fn timer_limit_is_enforced() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         let result = host.load_source(
             "timers.luau",
             r#"for i = 1, 1025 do after(0, function() end) end"#,
@@ -1858,7 +1863,7 @@ mod tests {
 
     #[test]
     fn timer_callbacks_are_capped_per_tick() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "timers.luau",
             r#"for i = 1, 300 do after(0, function() echo("tick") end) end"#,
@@ -1873,7 +1878,7 @@ mod tests {
 
     #[test]
     fn timer_tick_budget_defers_after_a_slow_callback() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "timers.luau",
             r#"
@@ -1918,7 +1923,7 @@ mod tests {
 
     #[test]
     fn immediate_connection_callback_restores_enclosing_timeout() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.connect_connection();
         host.load_source(
             "late-connect.luau",
@@ -1943,7 +1948,7 @@ mod tests {
 
     #[test]
     fn immediate_gmcp_ready_callback_restores_enclosing_timeout() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.on_event(&ScriptEvent::GmcpReady);
         host.load_source(
             "late-ready.luau",
@@ -1968,7 +1973,7 @@ mod tests {
 
     #[test]
     fn deep_recursion_is_bounded() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "recursion.luau",
             r#"
@@ -1991,7 +1996,7 @@ mod tests {
 
     #[test]
     fn gmcp_oversize_payload_is_non_fatal() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"gmcp.receive("M", function(data, raw) echo(tostring(data) .. ":" .. #raw) end)"#,
@@ -2008,7 +2013,7 @@ mod tests {
 
     #[test]
     fn sandbox_blocks_dangerous_base_globals() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "sandbox.luau",
             r#"
@@ -2033,7 +2038,7 @@ mod tests {
 
     #[test]
     fn gmcp_register_and_unregister_emit_supports_messages() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"
@@ -2055,7 +2060,7 @@ mod tests {
 
     #[test]
     fn reset_connection_preserves_scripts_and_clears_gmcp() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "state.luau",
             r#"
@@ -2083,7 +2088,7 @@ mod tests {
 
     #[test]
     fn gmcp_register_at_load_is_allowed() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         assert!(
             host.load_source("gmcp.luau", r#"gmcp.register("Room")"#)
                 .is_ok()
@@ -2092,7 +2097,7 @@ mod tests {
 
     #[test]
     fn gmcp_on_ready_runs_immediately_when_ready() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.on_event(&ScriptEvent::GmcpReady);
         host.load_source(
             "gmcp.luau",
@@ -2110,7 +2115,7 @@ mod tests {
 
     #[test]
     fn reserved_gmcp_modules_do_not_replace_api_functions() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.on_event(&ScriptEvent::GmcpReady);
         host.on_event(&gmcp("receive", r#"{"value":1}"#));
 
@@ -2124,7 +2129,7 @@ mod tests {
 
     #[test]
     fn gmcp_object_callbacks_and_raw_are_exposed() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"
@@ -2146,7 +2151,7 @@ mod tests {
 
     #[test]
     fn gmcp_nested_arrays_and_null_are_exposed() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"
@@ -2169,7 +2174,7 @@ mod tests {
 
     #[test]
     fn gmcp_invalid_json_preserves_object_and_delivers_raw() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"
@@ -2190,7 +2195,7 @@ mod tests {
 
     #[test]
     fn gmcp_empty_payload_clears_the_module() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"
@@ -2210,7 +2215,7 @@ mod tests {
 
     #[test]
     fn connection_hooks_track_connect_and_disconnect_edges_once() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "conn.luau",
             r#"
@@ -2247,7 +2252,7 @@ mod tests {
 
     #[test]
     fn connection_hooks_are_generation_owned_and_roll_back_on_failed_load() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         assert!(
             host.load_source(
                 "bad.luau",
@@ -2284,7 +2289,7 @@ mod tests {
 
     #[test]
     fn connection_on_connect_runs_immediately_when_connected() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.connect_connection();
         host.load_source(
             "late.luau",
@@ -2299,7 +2304,7 @@ mod tests {
 
     #[test]
     fn connection_hook_errors_do_not_stop_later_callbacks() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "hooks.luau",
             r#"
@@ -2319,7 +2324,7 @@ mod tests {
 
     #[test]
     fn gmcp_ready_is_edge_triggered() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"gmcp.on_ready(function() echo("ready") end)"#,
@@ -2335,7 +2340,7 @@ mod tests {
 
     #[test]
     fn gmcp_payload_is_ignored_while_not_ready() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"
@@ -2354,7 +2359,7 @@ mod tests {
 
     #[test]
     fn gmcp_is_ready_tracks_transitions() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "ready.luau",
             r#"
@@ -2383,7 +2388,7 @@ mod tests {
 
     #[test]
     fn gmcp_register_before_ready_is_declarative() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source("gmcp.luau", r#"gmcp.register("Group")"#)
             .unwrap();
 
@@ -2413,7 +2418,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
         host.on_event(&ScriptEvent::GmcpReady);
 
@@ -2472,7 +2477,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&first).unwrap();
         host.load(&second).unwrap();
         host.on_event(&ScriptEvent::GmcpReady);
@@ -2501,7 +2506,7 @@ mod tests {
 
     #[test]
     fn gmcp_runtime_registration_emits_full_supports_once() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"
@@ -2528,7 +2533,7 @@ mod tests {
 
     #[test]
     fn gmcp_depth_limit_is_non_fatal() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"gmcp.receive("M", function(data, raw) echo(tostring(data) .. ":" .. #raw) end)"#,
@@ -2545,7 +2550,7 @@ mod tests {
 
     #[test]
     fn gmcp_callback_error_does_not_stop_later_callbacks() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
             r#"
@@ -2568,7 +2573,7 @@ mod tests {
 
     #[test]
     fn echo_does_not_feed_triggers() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "echo.luau",
             r#"trigger_literal("marker", function() echo("marker") end)"#,
@@ -2583,7 +2588,7 @@ mod tests {
 
     #[test]
     fn trigger_registered_during_line_starts_next_line() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "reentrant.luau",
             r#"
@@ -2603,7 +2608,7 @@ mod tests {
 
     #[test]
     fn trigger_captures_and_actions() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "test.luau",
             r#"
@@ -2627,7 +2632,7 @@ mod tests {
 
     #[test]
     fn notify_queues_one_or_two_argument_notifications() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source("notify.luau", r#"notify("body"); notify("title", "body2")"#)
             .unwrap();
 
@@ -2648,7 +2653,7 @@ mod tests {
 
     #[test]
     fn notify_requires_one_or_two_arguments() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         assert!(host.load_source("notify-empty.luau", "notify()").is_err());
         assert!(
             host.load_source("notify-many.luau", r#"notify("a", "b", "c")"#)
@@ -2658,7 +2663,7 @@ mod tests {
 
     #[test]
     fn literal_alias_matches_from_the_input_start() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "tea.luau",
             r#"alias_literal("tea", function() echo("tea") end)"#,
@@ -2680,7 +2685,7 @@ mod tests {
 
     #[test]
     fn literal_alias_passes_trailing_tokens_as_captures() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "args.luau",
             r#"alias_literal("go", function(matches) echo(matches[1] .. "/" .. matches[2]) end)"#,
@@ -2695,7 +2700,7 @@ mod tests {
 
     #[test]
     fn first_matching_alias_consumes_input() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "test.luau",
             r#"
@@ -2720,7 +2725,7 @@ mod tests {
 
     #[test]
     fn timers_fire_once_and_repeat() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "test.luau",
             r#"
@@ -2754,7 +2759,7 @@ mod tests {
 
     #[test]
     fn all_triggers_run_in_registration_order() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "test.luau",
             r#"
@@ -2775,7 +2780,7 @@ mod tests {
 
     #[test]
     fn shell_vars_reads_scalar_globals() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "vars.luau",
             r#"
@@ -2803,14 +2808,14 @@ mod tests {
 
     #[test]
     fn duplicate_source_is_rejected() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source("test.luau", "echo('loaded')").unwrap();
         assert!(host.load_source("test.luau", "echo('again')").is_err());
     }
 
     #[test]
     fn callback_error_does_not_stop_other_triggers() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "test.luau",
             r#"
@@ -2840,7 +2845,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
         assert!(host.load(&path).is_err());
         assert_eq!(
@@ -2865,7 +2870,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
         assert_eq!(host.scripts().len(), 1);
         std::fs::write(&path, "").unwrap();
@@ -2893,7 +2898,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
         assert_eq!(
             host.on_event(&line("hello")),
@@ -2937,7 +2942,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
 
         std::fs::write(
@@ -2989,7 +2994,7 @@ mod tests {
         let path = dir.path().join("script.luau");
         std::fs::write(&path, r#"script_banner("old")"#).unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         assert_eq!(host.load(&path).unwrap(), Some("old".to_owned()));
 
         std::fs::write(&path, "script_banner(").unwrap();
@@ -3015,7 +3020,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
         assert!(host.on_event(&line("go")).is_empty());
         std::fs::write(&path, "").unwrap();
@@ -3033,7 +3038,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
 
         std::fs::write(&path, "trigger_literal(").unwrap();
@@ -3075,7 +3080,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
         let scripts = host.scripts();
         assert_eq!(scripts.len(), 1);
@@ -3088,7 +3093,7 @@ mod tests {
 
     #[test]
     fn load_timeout_rolls_back_all_registrations() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         let result = host.load_source(
             "bad.luau",
             r#"
@@ -3111,7 +3116,7 @@ mod tests {
 
     #[test]
     fn callback_timeout_does_not_stop_other_triggers() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "loop.luau",
             r#"
@@ -3133,7 +3138,7 @@ mod tests {
 
     #[test]
     fn timer_timeout_is_bounded() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "timer.luau",
             r#"after(0, function() while true do end end)"#,
@@ -3151,7 +3156,7 @@ mod tests {
 
     #[test]
     fn sandbox_excludes_host_capabilities() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "sandbox.luau",
             r#"
@@ -3171,14 +3176,14 @@ mod tests {
 
     #[test]
     fn memory_limit_is_enforced() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         let result = host.load_source("memory.luau", r#"string.rep("x", 128 * 1024 * 1024)"#);
         assert!(result.is_err());
     }
 
     #[test]
     fn completions_replace_hints_emits_snapshots() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "hints.luau",
             r#"
@@ -3216,7 +3221,7 @@ mod tests {
 
     #[test]
     fn completions_replace_hints_ignores_empty_and_whitespace_entries() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "hints-whitespace.luau",
             r#"
@@ -3242,7 +3247,7 @@ mod tests {
 
     #[test]
     fn malformed_completion_hints_raise_script_errors_without_stopping_host() {
-        let mut host = ScriptHost::new().unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "hints-malformed.luau",
             r#"

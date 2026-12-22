@@ -62,7 +62,7 @@ impl<E> ScriptedEngine<E> {
     pub fn new(engine: E) -> anyhow::Result<Self> {
         Ok(Self {
             engine,
-            host: ScriptHost::new()?,
+            host: ScriptHost::new(0)?,
             display_root: None,
             gmcp_baseline_specs: default_gmcp_baseline_specs(),
         })
@@ -91,9 +91,10 @@ impl<E> ScriptedEngine<E> {
     /// Replace the script VM while keeping the wrapped engine and connection state.
     /// Returns whether the replaced VM's connection had GMCP ready.
     pub fn reset_vm(&mut self) -> anyhow::Result<bool> {
+        let now_ms = self.host.now_ms();
         let snapshot = self.host.gmcp_snapshot();
         let connected = self.host.connection_connected();
-        let mut host = ScriptHost::new()?;
+        let mut host = ScriptHost::new(now_ms)?;
         host.set_gmcp_baseline(&self.gmcp_baseline_specs);
         host.seed_gmcp_cache(&snapshot.raw);
         host.set_connection_connected(connected);
@@ -1048,6 +1049,22 @@ mod tests {
 
         let actions = engine.apply(EngineEvent::Tick(10));
         assert!(actions.contains(&EngineAction::Print("false:timer".to_owned())));
+    }
+
+    #[test]
+    fn reload_all_preserves_script_clock_for_timers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("timer.luau");
+        std::fs::write(&path, r#"after(5000, function() echo("timer") end)"#).unwrap();
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine.apply(EngineEvent::Tick(300_000));
+        engine.load_script(&path).unwrap();
+        engine.apply(EngineEvent::Input("/scripts reload-all".to_owned()));
+
+        assert!(engine.apply(EngineEvent::Tick(300_025)).is_empty());
+        let actions = engine.apply(EngineEvent::Tick(305_000));
+        assert!(actions.contains(&EngineAction::Print("timer".to_owned())));
     }
 
     #[test]
