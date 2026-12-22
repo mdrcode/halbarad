@@ -195,6 +195,46 @@ dominated by `wrap_to_width` row strings; streaming wrapping/writer reuse is the
 next optimization target. Do not gate on a timing budget until a baseline is
 accepted.
 
+### Real-terminal resize trace
+
+`measures_resize_replay` uses a counting terminal sink, so it excludes PTY and
+terminal output cost. For a real-terminal measurement, run the release binary
+with latency tracing enabled, populate a transcript, perform resizes, and read
+the resulting `shell_frame_render` trace frames:
+
+```sh
+HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-resize-perf \
+RUST_LOG=halbarad::latency=trace \
+  ./target/release/halbarad <endpoint>
+
+# In the terminal: populate the transcript with long lines, for example
+# `stream 10000` against a test fixture returning 10,000 lines of ~84 columns,
+# wait for output to settle, then alternate:
+#   80×24 -> 120×40 -> 80×24 -> 120×40 ...
+# with ~400 ms between resizes, and quit.
+```
+
+Parse `metric="shell_frame_render"` frames from
+`/tmp/halbarad-resize-perf/halbarad-diagnostics.log`. With a 10,000-line
+transcript, ordinary stream and idle frames were below ~2.2 ms while resize
+replay frames were substantially larger; the last N frames above ~5 ms
+corresponded to the N resize events. These frame durations cover app-side frame
+construction, real PTY writes, and flush; they do not include terminal emulator
+paint/reflow after bytes are received.
+
+Measured 2026-12-22 with release `170a3b7`, six measured frames per geometry
+after two warm-up resizes:
+
+| Target | 80×24 p50 (range) | 120×40 p50 (range) |
+|---|---:|---:|
+| tmux 3.8a | 68.2 ms (50.0–71.1) | 67.2 ms (51.5–69.2) |
+| Kitty 0.51.1, hidden | 44.8 ms (41.2–53.6) | 36.2 ms (30.7–47.6) |
+
+The real-terminal timings are materially higher than the ~16 ms release sink
+measurement for 10k lines because the application is writing the full replay
+through a real PTY/terminal. The counting-terminal benchmark remains the
+deterministic regression signal; native measurements are manual target checks.
+
 ## Trace metrics
 
 Target: `halbarad::latency`  
