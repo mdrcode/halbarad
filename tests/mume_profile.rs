@@ -46,6 +46,16 @@ fn load_shell_vars(engine: &mut ScriptedEngine<TelnetEngine>) {
     engine.load_script(script_path("shell_vars.luau")).unwrap();
 }
 
+fn print_lines(actions: &[EngineAction]) -> Vec<String> {
+    actions
+        .iter()
+        .filter_map(|action| match action {
+            EngineAction::Print(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn mume_profile_parses_with_modules_and_relative_scripts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -64,6 +74,7 @@ fn mume_profile_parses_with_modules_and_relative_scripts() {
             root.join("mume/scripts/combat.luau"),
             root.join("mume/scripts/herbs.luau"),
             root.join("mume/scripts/xp_per_kill.luau"),
+            root.join("mume/scripts/comms.luau"),
         ]
     );
     assert_eq!(
@@ -699,4 +710,199 @@ fn mume_completion_hints_seeds_from_cached_room_info_on_load() {
         .load_script(script_path("completion_hints.luau"))
         .unwrap();
     assert_eq!(completion_hint_texts(&actions), ["gate"]);
+}
+
+#[test]
+fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("comms.luau")).unwrap();
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp(
+        r#"Comm.Channel.List [{"caption":"Tales","command":"narrate","name":"tales"},{"caption":"Tells","command":"tell","name":"tells"},{"caption":"Says","command":"say","name":"says"}]"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"tells","talker":"Oryx","talker-type":"player","text":"Oryx tells you 'got it'"}"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"tells","destination":"Oryx","talker":"you","text":"nod"}"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"tells","talker":"Barliman","talker-type":"npc","text":"Barliman tells you 'Closed.'"}"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"tells","talker":"Sam","talker-type":"player","text":"Sam tells you 'Hi'"}"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"tells","destination":"group","talker":"you","text":"Move"}"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"tells","talker":"Gandalf","talker-type":"player","text":"Gandalf tells the group 'Wait'"}"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"tales","talker":"Elrond","talker-type":"player","text":"Elrond narrates 'Listen'"}"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"tales","talker":"you","text":"Well met"}"#,
+    ));
+    engine.apply(gmcp(
+        r#"Comm.Channel.Text {"channel":"says","talker":"you","text":"hello"}"#,
+    ));
+
+    let actions = engine.apply(EngineEvent::Input("tells".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        [
+            "Tell conversations (2):",
+            " 1. Sam (1 tell)",
+            " 2. Oryx (2 tells)",
+            "",
+        ]
+    );
+
+    let actions = engine.apply(EngineEvent::Input("tells ORYX".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        [
+            "Tells with Oryx (2):",
+            "Oryx tells you 'got it'",
+            "You tell Oryx: nod",
+            "",
+        ]
+    );
+
+    let actions = engine.apply(EngineEvent::Input("tells oryx 1".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        [
+            "Tells with Oryx (showing last 1 of 2):",
+            "You tell Oryx: nod",
+            "",
+        ]
+    );
+
+    let actions = engine.apply(EngineEvent::Input("tells barliman".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        ["No tells with barliman recorded.", ""]
+    );
+
+    let actions = engine.apply(EngineEvent::Input("tells group".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        [
+            "Group tells (2):",
+            "You tell the group: Move",
+            "Gandalf tells the group 'Wait'",
+            "",
+        ]
+    );
+
+    let actions = engine.apply(EngineEvent::Input("tells group 1".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        [
+            "Group tells (showing last 1 of 2):",
+            "Gandalf tells the group 'Wait'",
+            "",
+        ]
+    );
+
+    let actions = engine.apply(EngineEvent::Input("narrates".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        [
+            "Narrates (2):",
+            "Elrond narrates 'Listen'",
+            "You narrate: Well met",
+            "",
+        ]
+    );
+
+    let actions = engine.apply(EngineEvent::Input("narrates 1".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        [
+            "Narrates (showing last 1 of 2):",
+            "You narrate: Well met",
+            "",
+        ]
+    );
+
+    engine.reload_script(script_path("comms.luau")).unwrap();
+    let actions = engine.apply(EngineEvent::Input("tells".to_owned()));
+    assert_eq!(
+        print_lines(&actions),
+        [
+            "Tell conversations (2):",
+            " 1. Sam (1 tell)",
+            " 2. Oryx (2 tells)",
+            "",
+        ]
+    );
+}
+
+#[test]
+fn mume_comms_script_defaults_to_ten_rows_and_accepts_count() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("comms.luau")).unwrap();
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    for index in 1..=12 {
+        let name = format!("Player{index:02}");
+        engine.apply(gmcp(&format!(
+            r#"Comm.Channel.Text {{"channel":"tells","talker":"{name}","talker-type":"player","text":"{name} tells you 'm{index}'"}}"#
+        )));
+    }
+
+    let actions = engine.apply(EngineEvent::Input("tells".to_owned()));
+    let lines = print_lines(&actions);
+    assert_eq!(lines.len(), 12);
+    assert_eq!(lines[0], "Tell conversations (showing 10 of 12):");
+    assert_eq!(lines[1], " 1. Player12 (1 tell)");
+    assert_eq!(lines[10], "10. Player03 (1 tell)");
+    assert_eq!(lines[11], "");
+
+    let actions = engine.apply(EngineEvent::Input("tells 12".to_owned()));
+    let lines = print_lines(&actions);
+    assert_eq!(lines.len(), 14);
+    assert_eq!(lines[0], "Tell conversations (12):");
+    assert_eq!(lines[1], " 1. Player12 (1 tell)");
+    assert_eq!(lines[12], "12. Player01 (1 tell)");
+    assert_eq!(lines[13], "");
+}
+
+#[test]
+fn mume_comms_script_limits_player_history_to_ten_by_default() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("comms.luau")).unwrap();
+    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+    for index in 1..=12 {
+        engine.apply(gmcp(&format!(
+            r#"Comm.Channel.Text {{"channel":"tells","talker":"Frodo","talker-type":"player","text":"Frodo tells you 'm{index}'"}}"#
+        )));
+    }
+
+    let actions = engine.apply(EngineEvent::Input("tells frodo".to_owned()));
+    let lines = print_lines(&actions);
+    assert_eq!(lines.len(), 12);
+    assert_eq!(lines[0], "Tells with Frodo (showing last 10 of 12):");
+    assert_eq!(lines[1], "Frodo tells you 'm3'");
+    assert_eq!(lines[10], "Frodo tells you 'm12'");
+    assert_eq!(lines[11], "");
+
+    let actions = engine.apply(EngineEvent::Input("tells frodo 12".to_owned()));
+    let lines = print_lines(&actions);
+    assert_eq!(lines.len(), 14);
+    assert_eq!(lines[0], "Tells with Frodo (12):");
+    assert_eq!(lines[1], "Frodo tells you 'm1'");
+    assert_eq!(lines[12], "Frodo tells you 'm12'");
+    assert_eq!(lines[13], "");
 }

@@ -1,6 +1,6 @@
 # Sample scripts
 
-`mume/mume.toml` auto-loads all eight sample scripts with the MUME profile:
+`mume/mume.toml` auto-loads all nine sample scripts with the MUME profile:
 
 ```text
 cargo run -- --config mume/mume.toml
@@ -17,13 +17,15 @@ Load them manually from the repo root:
 /load mume/scripts/combat.luau
 /load mume/scripts/herbs.luau
 /load mume/scripts/xp_per_kill.luau
+/load mume/scripts/comms.luau
 ```
 
 Most files are standalone; load any subset. `shell_vars.luau` requires
 `room_chars.luau` to be loaded first, and `completion_hints.luau` requires
-`exits.luau` to be loaded first. `/load` rejects an already-loaded path;
-use `/reload <path>` to reload it and `/unload <path>` to remove its
-registrations. `/load` paths are relative to the client process working
+`exits.luau` to be loaded first. `comms.luau` relies on `shell_vars.luau`
+enabling the advertised channels in the MUME profile. `/load` rejects an
+already-loaded path; use `/reload <path>` to reload it and `/unload <path>` to
+remove its registrations. `/load` paths are relative to the client process working
 directory; config script paths are resolved relative to the config file.
 
 | Script | What it does | Try |
@@ -36,6 +38,7 @@ directory; config script paths are resolved relative to the config file.
 | `combat.luau` | Notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
 | `herbs.luau` | Appends the herb short name to its room description. | `look` at a herb |
 | `xp_per_kill.luau` | Appends XP to kill lines and records recent kills. | `kills`, `kills 20` |
+| `comms.luau` | Records GMCP channel messages and browses tells, group tells, and narrates. | `tells`, `tells frodo`, `tells group`, `narrates`, optional count |
 
 ## Exit state
 
@@ -67,6 +70,21 @@ prefixes: `o`, `op`, `ope`, `open`, `c`, `cl`, `clo`, `clos`, `close`, `p`, `pi`
 `pic`, `pick`, `un`, `unl`, `unlo`, `unloc`, `unlock`. Exits without a `name`
 field are ignored. Door names come from both GMCP `Room.Info`/`Room.UpdateExits`
 and MMapper hidden-door suffixes owned by `exits.luau`.
+
+## Communications
+
+`comms.luau` registers `Comm.Channel`, records every `Comm.Channel.Text`
+event in `mume_comms_state`, and exposes:
+
+- `tells [player|group] [count]` — no target lists tell conversation players
+  most recently updated first; a player shows their latest tells; `group` shows
+  group tells.
+- `narrates [count]` — shows the latest narrate/tales messages.
+
+Lists show the 10 most recent rows by default; add a positive count to show more
+(`tells 20`, `tells frodo 5`, `tells group 25`, `narrates 20`). Incoming NPC
+tells are saved but excluded from player tell lists. Durable state survives
+`/reload` within a session; a fresh VM resets it.
 
 ## Output convention
 
@@ -170,7 +188,7 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Config-loaded scripts cannot `send` at load time; the action is ignored with a
   notice. Send from a trigger, timer, or other runtime callback.
-- `mume/mume.toml` auto-loads all eight sample scripts; `/config mume/mume.toml`
+- `mume/mume.toml` auto-loads all nine sample scripts; `/config mume/mume.toml`
   while disconnected installs a fresh VM and loads them from the config.
 
 ## Tests
