@@ -217,6 +217,7 @@ impl Supervisor {
             self.config = new_config;
             ui.apply_config(self.config.shell.clone())
                 .map_err(boxed_error)?;
+            self.engine.set_script_root(self.config.script_root.clone());
             self.engine
                 .set_gmcp_baseline(self.config.gmcp_modules.as_deref());
             self.pending_notices
@@ -1164,6 +1165,7 @@ mod tests {
                 .any(|text| { text.contains("ignored.example:4242") && text.contains(&endpoint) })
         );
         assert!(notices.contains(&"script send ignored during config load: load-send"));
+        assert!(notices.contains(&"Loaded: marker.luau"));
         assert!(
             !notices
                 .iter()
