@@ -1,9 +1,10 @@
 # Session and Script Lifecycle
 
-**Status:** implemented; open follow-ups are B-066/B-067/B-068
-**Last updated:** 2026-12-14
+**Status:** implemented; open follow-ups are B-066/B-068 and connection hooks
+B-101
+**Last updated:** 2026-12-21
 **Related:** `plan/scripting-design-v1.md`, `plan/archive/shell-variables.md`,
-`plan/archive/persistent-shell.md`, `plan/backlog.md` B-065/B-066/B-067/B-068
+`plan/archive/persistent-shell.md`, `plan/backlog.md` B-065/B-066/B-067/B-068/B-101
 
 ## Goal
 
@@ -194,17 +195,19 @@ Every registration needs an owner:
 - aliases
 - timers (`after`, `every`)
 - GMCP receive callbacks
-- GMCP ready callbacks
+- GMCP ready and unready callbacks
+- desired GMCP module subscriptions (`gmcp.register` / `gmcp.unregister`)
 
 `echo`, `send`, and `send_gmcp` are actions, not registrations; they do not need
 ownership. `/load`-time actions emitted by a script are forwarded normally.
 Config-script load-time `send` is not: it is ignored with a notice. Config
 scripts should send from a trigger, timer, or other runtime callback.
 
-`gmcp.register` / `gmcp.unregister` are ready-time actions, not load-time
-actions. Scripts call them inside `gmcp.on_ready`; calling them before GMCP is
-ready is a script error. `gmcp.on_ready` runs immediately if GMCP is already
-ready, so `/load` during a session still registers modules.
+`gmcp.register` / `gmcp.unregister` are declarative and generation-owned, so
+scripts may call them at load or runtime. The host unions the config baseline
+with all script desires and emits net `Core.Supports.Add`/`Remove` changes.
+`gmcp.on_ready` still runs immediately if GMCP is already ready, and
+`gmcp.on_unready` observes the opposite edge.
 
 ## Disconnect reset
 
@@ -213,8 +216,10 @@ for shutdown or replacement:
 
 - `TelnetEngine`: readiness, ECHO/SGA, secret/character mode, GMCP lifecycle,
   keepalive deadline, module, MSDP/MSSP, and last option.
-- `ScriptHost`: GMCP data/raw and `gmcp_ready = false`; loaded scripts,
-  triggers, aliases, timers, and callbacks remain until the engine is replaced.
+- `ScriptHost`: GMCP data/raw, wire-active subscriptions, and `gmcp_ready =
+  false` reset; unready callbacks run once. Loaded scripts, triggers, aliases,
+  timers, callbacks, and desired GMCP subscriptions remain until the engine is
+  replaced.
 - The next `/connect` or `/config <path>` installs a new engine, so retained
   scripts and callbacks are not attached to the new connection.
 
@@ -275,6 +280,12 @@ Connection and shell:
 
 Script lifecycle:
 
+- GMCP readiness emits ready/unready hooks once per edge and clears cached GMCP
+  data before callbacks
+- script GMCP modules are generation-owned; unload/reload emits only net
+  `Core.Supports` changes and handshake includes effective desired modules
+- payloads received while GMCP is not ready are ignored
+- timers continue while the VM exists with `gmcp.is_ready() == false`
 - load twice -> error
 - reload unloaded path -> error
 - unload unloaded path -> error
@@ -292,10 +303,9 @@ Script lifecycle:
 
 - B-066: `/unload` should resolve a loaded script by its stored canonical path
   so it works after deletion or move; `/reload` still requires readable source.
-- B-067: `gmcp.register` / `gmcp.unregister` are actions, not owned
-  registrations; unloading a script does not automatically send
-  `Core.Supports.Remove`.
 - B-068: there is no `on_unload` hook for script cleanup.
+- B-101: connection open/close callbacks (`connection.is_connected`,
+  `on_connect`, `on_disconnect`) remain queued separately from GMCP readiness.
 
 ## Accepted limitations
 
@@ -308,6 +318,10 @@ Script lifecycle:
   surrounding whitespace at connect time.
 - Cross-engine script state is not supported in v1.
 - Process restart is always a new engine and VM; no script state crosses.
+- Script timers remain live while the VM exists, including disconnected and
+  prepared-engine states; `gmcp.is_ready()` is false without a ready connection
+  and GMCP scripts can pause via `gmcp.on_unready`.
+- Connection-level open/close script callbacks are deferred to B-101.
 
 ## Deferred
 

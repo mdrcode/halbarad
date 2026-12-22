@@ -50,6 +50,12 @@ impl ConnectionSlot {
 }
 
 impl ConnectionSlot {
+    pub(crate) fn set_gmcp_modules(&mut self, modules: Vec<String>) {
+        if let Some(connection) = &mut self.connection {
+            connection.set_gmcp_modules(modules);
+        }
+    }
+
     pub(crate) async fn send_line(&mut self, line: &str) -> io::Result<()> {
         match &mut self.connection {
             Some(connection) => connection.send_line(line).await,

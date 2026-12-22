@@ -63,6 +63,15 @@ impl TelnetConnection {
         self
     }
 
+    /// Update the modules used by future GMCP handshakes.
+    pub fn set_gmcp_modules(&mut self, modules: Vec<String>) {
+        if self.gmcp_modules.as_deref() == Some(modules.as_slice()) {
+            return;
+        }
+        self.gmcp_modules = Some(modules);
+        self.apply_gmcp_modules();
+    }
+
     fn apply_gmcp_modules(&mut self) {
         if let Some(modules) = &self.gmcp_modules {
             self.session.set_gmcp_modules(modules);

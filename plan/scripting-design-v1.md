@@ -1,7 +1,7 @@
 # Scripting Design v1
 
 **Status:** v1 implemented; follow-ups tracked in `plan/backlog.md`
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-21
 **Implementation:** `crates/halbarad-script`; config script loading in `crates/halbarad-supervisor/src/scripts.rs`
 **Related:** `plan/archive/scripting-ecosystem-compat.md`,
 `plan/archive/scripting-tech-stack.md`, `plan/archive/scripting-semantics-research.md`,
@@ -201,8 +201,8 @@ v1 host surface:
 - `send_gmcp`
 - `trigger_literal`, `trigger_glob`, `alias`, `alias_literal`, `alias_glob`
 - `after`, `every` (tick-driven timers)
-- `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.on_ready`,
-  `gmcp.register`, `gmcp.unregister`
+- `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.is_ready`,
+  `gmcp.on_ready`, `gmcp.on_unready`, `gmcp.register`, `gmcp.unregister`
 - Lua globals assigned by scripts are readable as shell variables (B-069)
 
 The API names are implemented; the semantic boundary is stable.
@@ -228,29 +228,38 @@ gmcp.receive("Char.Vitals", function(data, raw)
 end)
 
 gmcp.get_raw("Char.Vitals")
-gmcp.on_ready(function()
-    echo("gmcp ready")
-    gmcp.register("Room")
-    gmcp.unregister("Room.Chars")
-end)
+gmcp.register("Room")          -- declarative; safe before or after ready
+gmcp.unregister("Room.Chars")  -- removes this script generation's desire
+gmcp.on_ready(function() echo("gmcp ready") end)
+gmcp.on_unready(function() echo("gmcp unready") end)
 ```
 
-`gmcp.register` and `gmcp.unregister` send `Core.Supports.Add` and
-`Core.Supports.Remove`. They are wire-level controls; engine-side module
-enablement remains controlled by `/gmcp <module> on|off`.
+`gmcp.register` and `gmcp.unregister` declare desired modules owned by the
+current script generation. The host combines the config baseline and all script
+generations and emits net `Core.Supports.Add`/`Core.Supports.Remove` changes.
+Engine-side module enablement remains controlled by `/gmcp <module> on|off`.
 
-- `receive`, `on_ready`, `get_raw`, `register`, and `unregister` are reserved
-  top-level keys; scripts should not replace the `gmcp` table itself.
-- `gmcp.register` / `gmcp.unregister` require GMCP ready. Call them inside
-  `gmcp.on_ready`; calling them before ready is a script error.
+- `receive`, `on_ready`, `on_unready`, `is_ready`, `get_raw`, `register`, and
+  `unregister` are reserved top-level keys; scripts should not replace the
+  `gmcp` table itself.
+- `gmcp.register` / `gmcp.unregister` are declarative and may be called before
+  or after ready. `unregister` removes only the current script's desire; a
+  baseline or another script can keep the module advertised.
+- Script unload/reload removes or replaces its desired modules and emits only
+  the net wire delta. Failed reload keeps the old generation and subscriptions.
+- `gmcp.is_ready()` reports readiness for the current connection.
 - `gmcp.on_ready` runs immediately when GMCP is already ready, so `/load` during
-  a session still registers modules. Otherwise it runs on the next `GmcpReady`.
+  a session still runs setup. `gmcp.on_unready` runs only on a later
+  ready -> unready edge.
+- Readiness transitions are edge-triggered: `GmcpReady` and `GmcpDisabled` or a
+  connection reset emit callbacks once; there are no duplicate events.
 - `gmcp.receive` callbacks run in registration order before module triggers.
+  GMCP payloads received while not ready are ignored.
 - Parse failures leave the previous object intact, preserve the raw payload, and
   call callbacks with `data = nil`.
 - Empty payloads clear the module subtree.
 - Payloads are limited to 1 MiB and 64 nesting levels.
-- `gmcp` object and raw state are cleared on GMCP ready and disabled; API
+- `gmcp` object and raw state are cleared before ready/unready callbacks; API
   functions are preserved.
 - Callback errors are logged and do not stop later callbacks or triggers.
 - No new sandbox capabilities are introduced.

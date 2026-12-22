@@ -91,10 +91,13 @@ tells are saved but excluded from player tell lists. Durable state survives
 End meaningful command output with a blank line (`echo("")`) so later
 transcript text does not butt directly against it.
 
-GMCP registration is lifecycle-gated: call `gmcp.register` inside
-`gmcp.on_ready`. Calling it at load time is an error. `gmcp.on_ready` runs
-immediately when GMCP is already ready, so loading a script mid-session still
-registers its modules.
+GMCP registration is declarative and generation-owned. `gmcp.register` and
+`gmcp.unregister` may be called at load time or at runtime; registering adds the
+current script's desired module, and unloading or reloading removes or replaces
+that script's desire with net `Core.Supports.Add`/`Remove` changes. Baseline and
+other scripts' modules are preserved. `gmcp.on_ready` and `gmcp.on_unready`
+observe readiness transitions, `gmcp.is_ready()` queries the current connection,
+and `gmcp.on_ready` runs immediately when GMCP is already ready.
 
 ## Shell dock and bindings
 

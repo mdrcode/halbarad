@@ -4,6 +4,7 @@ use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent, ScriptHost};
 use halbarad_command::{Command, CommandOwner};
 use halbarad_connection::ConnectionEvent;
+use halbarad_connection::telnet::gmcp as gmcp_protocol;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
@@ -11,6 +12,7 @@ pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
     display_root: Option<PathBuf>,
+    gmcp_baseline_specs: Vec<String>,
 }
 
 impl<E> ScriptedEngine<E> {
@@ -60,12 +62,55 @@ impl<E> ScriptedEngine<E> {
             engine,
             host: ScriptHost::new()?,
             display_root: None,
+            gmcp_baseline_specs: default_gmcp_baseline_specs(),
         })
     }
 
     /// Set the root used to shorten config-loaded script paths in notices.
     pub fn set_script_root(&mut self, root: Option<PathBuf>) {
         self.display_root = root;
+    }
+
+    /// Replace the host-owned GMCP baseline modules advertised by the handshake.
+    pub fn set_gmcp_baseline(&mut self, modules: Option<&[String]>) {
+        let specs = match modules {
+            Some(modules) => modules.to_vec(),
+            None => default_gmcp_baseline_specs(),
+        };
+        let names = specs
+            .iter()
+            .map(|spec| gmcp_spec_name(spec))
+            .collect::<Vec<_>>();
+        self.gmcp_baseline_specs = specs;
+        self.host.set_gmcp_baseline(&names);
+    }
+
+    /// Effective baseline plus script-desired GMCP modules for the handshake.
+    pub fn gmcp_modules(&self) -> Vec<String> {
+        let mut specs = self.gmcp_baseline_specs.clone();
+        let mut known = specs
+            .iter()
+            .map(|spec| gmcp_spec_name(spec))
+            .collect::<std::collections::BTreeSet<_>>();
+        for module in self.host.effective_gmcp_modules() {
+            if known.insert(module.clone()) {
+                specs.push(format!("{module} 1"));
+            }
+        }
+        specs
+    }
+
+    /// Reset transport state and return actions emitted by unready callbacks.
+    pub fn reset_connection_actions(&mut self) -> Vec<EngineAction>
+    where
+        E: Engine,
+    {
+        self.engine.reset_connection();
+        self.host
+            .reset_connection()
+            .into_iter()
+            .map(map_action)
+            .collect()
     }
 
     #[cfg(test)]
@@ -104,8 +149,7 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
     }
 
     fn reset_connection(&mut self) {
-        self.engine.reset_connection();
-        self.host.reset_connection();
+        let _ = self.reset_connection_actions();
     }
 
     fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {
@@ -249,7 +293,11 @@ impl<E> ScriptedEngine<E> {
             return vec![EngineAction::Usage(Command::Unload)];
         }
         match self.host.unload(path) {
-            Ok(()) => vec![lifecycle_notice("Unloaded", path, None)],
+            Ok(()) => {
+                let mut actions = self.take_script_actions();
+                actions.push(lifecycle_notice("Unloaded", path, None));
+                actions
+            }
             Err(error) => {
                 tracing::error!(path = %path, %error, "script unload failed");
                 vec![EngineAction::Error(format!("unload failed: {error:#}"))]
@@ -298,6 +346,19 @@ impl<E> ScriptedEngine<E> {
             .display()
             .to_string()
     }
+}
+
+fn default_gmcp_baseline_specs() -> Vec<String> {
+    gmcp_protocol::DEFAULT_MODULES
+        .iter()
+        .map(|module| format!("{} {}", module.name, module.version))
+        .collect()
+}
+
+fn gmcp_spec_name(spec: &str) -> String {
+    spec.split_once(' ')
+        .map_or(spec, |(name, _)| name)
+        .to_owned()
 }
 
 fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineAction {
@@ -636,19 +697,19 @@ mod tests {
         let path = dir.path().join("gmcp.luau");
         std::fs::write(
             &path,
-            r#"gmcp.on_ready(function() gmcp.register("Room") end)"#,
+            r#"gmcp.on_ready(function() gmcp.register("Group") end)"#,
         )
         .unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
         assert!(!actions.contains(&EngineAction::SendGmcp(
-            "Core.Supports.Add [\"Room 1\"]".to_owned()
+            "Core.Supports.Add [\"Group 1\"]".to_owned()
         )));
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
         assert!(actions.contains(&EngineAction::SendGmcp(
-            "Core.Supports.Add [\"Room 1\"]".to_owned()
+            "Core.Supports.Add [\"Group 1\"]".to_owned()
         )));
     }
 
@@ -748,6 +809,62 @@ mod tests {
     }
 
     #[test]
+    fn gmcp_modules_include_script_desires_and_custom_baseline() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine.set_gmcp_baseline(Some(&["Core 1".to_owned(), "Room 1".to_owned()]));
+        engine
+            .host_mut()
+            .load_source("gmcp.luau", r#"gmcp.register("Group")"#)
+            .unwrap();
+
+        assert_eq!(
+            engine.gmcp_modules(),
+            vec![
+                "Core 1".to_owned(),
+                "Room 1".to_owned(),
+                "Group 1".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn gmcp_unready_runs_on_reset_connection_actions() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "gmcp.luau",
+                r#"gmcp.on_unready(function() echo("bye") end)"#,
+            )
+            .unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        let actions = engine.reset_connection_actions();
+        assert!(actions.contains(&EngineAction::Print("bye".to_owned())));
+    }
+
+    #[test]
+    fn timers_continue_while_gmcp_is_unready() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "timer.luau",
+                r#"
+                    after(10, function()
+                        echo(tostring(gmcp.is_ready()) .. ":timer")
+                    end)
+                "#,
+            )
+            .unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        let _ = engine.reset_connection_actions();
+
+        let actions = engine.apply(EngineEvent::Tick(10));
+        assert!(actions.contains(&EngineAction::Print("false:timer".to_owned())));
+    }
+
+    #[test]
     fn gmcp_ready_reaches_the_script_host() {
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         engine
@@ -772,6 +889,7 @@ mod tests {
                 r#"gmcp.receive("Char.Vitals", function(data) echo(tostring(data.hp)) end)"#,
             )
             .unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let actions = engine.apply(EngineEvent::Connection(
             ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
@@ -813,6 +931,7 @@ mod tests {
                 "#,
             )
             .unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
 
         let actions = engine.apply(EngineEvent::Connection(
             ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),

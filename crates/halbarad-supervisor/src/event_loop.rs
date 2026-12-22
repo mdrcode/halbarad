@@ -82,9 +82,13 @@ pub(super) async fn run<S: Shell>(
                 if running {
                     flush_input(&mut outbound, connection).await?;
                 }
+                connection.set_gmcp_modules(engine.gmcp_modules());
                 flush_gmcp(&mut outbound, connection).await?;
             }
-            Wake::Connection(None) => running = false,
+            Wake::Connection(None) => {
+                let _ = engine.reset_connection_actions();
+                running = false;
+            }
             Wake::Tick => {
                 let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 if matches!(
@@ -102,6 +106,7 @@ pub(super) async fn run<S: Shell>(
                 if running {
                     flush_input(&mut outbound, connection).await?;
                 }
+                connection.set_gmcp_modules(engine.gmcp_modules());
                 flush_gmcp(&mut outbound, connection).await?;
                 if !running {
                     break;
@@ -191,6 +196,7 @@ pub(super) async fn run<S: Shell>(
                     probe.cancel_submit();
                     break;
                 }
+                connection.set_gmcp_modules(engine.gmcp_modules());
                 let line_count = flush_input(&mut outbound, connection).await?;
                 if secret_input || line_count > 0 {
                     probe.finish_submit(line_count, secret_input);
