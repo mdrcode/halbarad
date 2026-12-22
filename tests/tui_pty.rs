@@ -1312,6 +1312,45 @@ fn shrink_resize_replays_transcript_without_stale_dock_row() -> termlens::Result
 }
 
 #[test]
+fn configured_resize_replay_limit_bounds_history_after_resize() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(&config, "[shell]\nresize_replay_lines = 2\n").unwrap();
+
+    let mut terminal = builder()
+        .size(100, 30)
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            common::echo_endpoint(),
+        ])
+        .timeout(Duration::from_secs(10))
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("stream 10")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("bulk stream: 10 lines"))?;
+
+    let screen = terminal.resize_and_wait(90, 28, |screen| {
+        screen.size() == (90, 28)
+            && screen.text().contains("bulk stream: 10 lines")
+            && !screen.text().contains("stream 00008")
+            && screen.text().matches("connected:").count() == 1
+    })?;
+    let text = screen.text();
+    assert!(text.contains("stream 00009"), "{text}");
+    assert!(text.contains("bulk stream: 10 lines"), "{text}");
+    assert!(!text.contains("stream 00008"), "{text}");
+    assert!(!text.contains("stream 00000"), "{text}");
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn rapid_resize_burst_preserves_input_and_final_frame() -> termlens::Result<()> {
     let mut terminal = echo_builder_with_home(&fresh_home_dir())
         .size(100, 30)

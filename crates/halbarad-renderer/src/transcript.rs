@@ -60,6 +60,19 @@ impl Transcript {
         self.lines.push_back(line);
     }
 
+    /// Replace the retention limits and evict oldest lines if the transcript
+    /// now exceeds them.
+    pub fn set_limits(&mut self, max_lines: usize, max_bytes: usize) {
+        self.max_lines = max_lines;
+        self.max_bytes = max_bytes;
+        while self.lines.len() > self.max_lines || self.bytes > self.max_bytes {
+            let Some(oldest) = self.lines.pop_front() else {
+                break;
+            };
+            self.bytes -= oldest.len();
+        }
+    }
+
     /// Append logical lines in order.
     pub fn extend(&mut self, lines: impl IntoIterator<Item = String>) {
         for line in lines {
@@ -70,6 +83,11 @@ impl Transcript {
     /// Iterate retained logical lines, oldest first.
     pub fn lines(&self) -> impl Iterator<Item = &str> {
         self.lines.iter().map(String::as_str)
+    }
+
+    /// Maximum retained logical lines.
+    pub fn max_lines(&self) -> usize {
+        self.max_lines
     }
 
     /// Number of retained logical lines.
@@ -148,6 +166,22 @@ mod tests {
             ["defg".to_owned(), "hi".to_owned()]
         );
         assert_eq!(transcript.bytes(), 6);
+    }
+
+    #[test]
+    fn set_limits_evicts_oldest_lines_when_shrunk() {
+        let mut transcript = Transcript::new(10, 100);
+        transcript.extend(["one".to_owned(), "two".to_owned(), "three".to_owned()]);
+
+        transcript.set_limits(2, 100);
+        assert_eq!(
+            transcript.lines().collect::<Vec<_>>(),
+            ["two".to_owned(), "three".to_owned()]
+        );
+
+        transcript.set_limits(10, 5);
+        assert_eq!(transcript.lines().collect::<Vec<_>>(), ["three".to_owned()]);
+        assert_eq!(transcript.bytes(), "three".len());
     }
 
     #[test]

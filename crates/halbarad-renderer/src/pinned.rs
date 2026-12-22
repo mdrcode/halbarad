@@ -6,8 +6,11 @@ use halbarad_input::{LiveCursor, wrap_to_width};
 
 use crate::terminal::Size;
 use crate::traits::Terminal;
-use crate::transcript::Transcript;
+use crate::transcript::{DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, Transcript};
 use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
+
+/// Default maximum number of newest logical transcript lines replayed on resize.
+pub const DEFAULT_RESIZE_REPLAY_LINES: usize = 5_000;
 
 const CLEAR_SCREEN_AND_SCROLLBACK: &[u8] = b"\x1b[r\x1b[2J\x1b[H\x1b[3J";
 
@@ -59,8 +62,8 @@ impl<E> From<E> for PinnedError<E> {
 ///
 /// Finished logical lines are also retained in an app-owned transcript. A
 /// terminal size change invalidates the terminal's reflowed layout; the next
-/// render clears the screen and scrollback and replays the transcript plus dock
-/// at the new geometry.
+/// render clears the screen and scrollback and replays the newest configured
+/// logical transcript lines plus dock at the new geometry.
 pub struct PinnedRenderer<T: Terminal> {
     terminal: T,
     size: Size,
@@ -69,6 +72,7 @@ pub struct PinnedRenderer<T: Terminal> {
     dock_rows: u16,
     dock_cursor: Option<LiveCursor>,
     transcript: Transcript,
+    resize_replay_lines: usize,
     resize_pending: bool,
 }
 
@@ -78,22 +82,47 @@ impl<T: Terminal> PinnedRenderer<T> {
     /// Scrollback is not cleared. The app must call this only after deciding to
     /// take over the main screen.
     pub fn new(terminal: T) -> Result<Self, PinnedError<T::Error>> {
-        Self::with_transcript(terminal, Transcript::default())
+        Self::with_limits(
+            terminal,
+            DEFAULT_TRANSCRIPT_MAX_LINES,
+            DEFAULT_TRANSCRIPT_MAX_BYTES,
+            DEFAULT_RESIZE_REPLAY_LINES,
+        )
     }
 
     /// Create a pinned renderer with explicit logical-transcript retention
-    /// limits.
+    /// limits and the default resize replay window.
     pub fn with_transcript_limits(
         terminal: T,
         max_lines: usize,
         max_bytes: usize,
     ) -> Result<Self, PinnedError<T::Error>> {
-        Self::with_transcript(terminal, Transcript::new(max_lines, max_bytes))
+        Self::with_limits(terminal, max_lines, max_bytes, DEFAULT_RESIZE_REPLAY_LINES)
+    }
+
+    /// Create a pinned renderer with explicit transcript retention limits and
+    /// resize replay window.
+    ///
+    /// `transcript_lines` and `transcript_max_bytes` bound retained logical
+    /// lines. `resize_replay_lines` bounds how many of the newest logical lines
+    /// are replayed on a resize; wrapped rows may exceed this.
+    pub fn with_limits(
+        terminal: T,
+        transcript_lines: usize,
+        transcript_max_bytes: usize,
+        resize_replay_lines: usize,
+    ) -> Result<Self, PinnedError<T::Error>> {
+        Self::with_transcript(
+            terminal,
+            Transcript::new(transcript_lines, transcript_max_bytes),
+            resize_replay_lines,
+        )
     }
 
     fn with_transcript(
         mut terminal: T,
         transcript: Transcript,
+        resize_replay_lines: usize,
     ) -> Result<Self, PinnedError<T::Error>> {
         let size = terminal.size()?;
         terminal.write_all(b"\x1b[r\x1b[2J\x1b[H")?;
@@ -106,6 +135,7 @@ impl<T: Terminal> PinnedRenderer<T> {
             dock_rows: 0,
             dock_cursor: None,
             transcript,
+            resize_replay_lines,
             resize_pending: false,
         })
     }
@@ -117,6 +147,26 @@ impl<T: Terminal> PinnedRenderer<T> {
     /// Access the app-owned logical transcript of finished history.
     pub fn transcript(&self) -> &Transcript {
         &self.transcript
+    }
+
+    /// Maximum number of newest logical transcript lines replayed on resize.
+    pub fn resize_replay_lines(&self) -> usize {
+        self.resize_replay_lines
+    }
+
+    /// Replace transcript retention limits and the resize replay window.
+    ///
+    /// Shrinking transcript limits evicts oldest retained lines immediately.
+    /// The replay window applies to the next resize replay.
+    pub fn set_limits(
+        &mut self,
+        transcript_lines: usize,
+        transcript_max_bytes: usize,
+        resize_replay_lines: usize,
+    ) {
+        self.transcript
+            .set_limits(transcript_lines, transcript_max_bytes);
+        self.resize_replay_lines = resize_replay_lines;
     }
 
     /// Set the terminal window title.
@@ -135,8 +185,9 @@ impl<T: Terminal> PinnedRenderer<T> {
     /// Re-read the terminal size and mark the layout for replay.
     ///
     /// No output is emitted here. The next history or live update clears the
-    /// screen and scrollback, rewraps the retained transcript at the new width,
-    /// and redraws the dock at the new bottom in one synchronized frame.
+    /// screen and scrollback, replays the newest resize-window logical
+    /// transcript lines wrapped at the new width, and redraws the dock at the
+    /// new bottom in one synchronized frame.
     pub fn refresh_size(&mut self) -> Result<(), PinnedError<T::Error>> {
         let size = self.terminal.size()?;
         if size != self.size {
@@ -226,10 +277,15 @@ impl<T: Terminal> PinnedRenderer<T> {
             .collect()
     }
 
-    fn wrap_transcript(&self) -> Vec<String> {
+    fn wrap_replay_lines(&self) -> Vec<String> {
         let width = self.size.cols as usize;
+        let start = self
+            .transcript
+            .len()
+            .saturating_sub(self.resize_replay_lines);
         self.transcript
             .lines()
+            .skip(start)
             .flat_map(|line| wrap_to_width(line, width))
             .collect()
     }
@@ -250,7 +306,7 @@ impl<T: Terminal> PinnedRenderer<T> {
         }
 
         let limit = self.size.rows.saturating_sub(height as u16);
-        let rows = self.wrap_transcript();
+        let rows = self.wrap_replay_lines();
         if !rows.is_empty() && limit == 0 {
             return Err(PinnedError::NoHistorySpace);
         }
@@ -828,6 +884,93 @@ mod tests {
             renderer.transcript().lines().collect::<Vec<_>>(),
             vec!["b", "c", "d"]
         );
+    }
+
+    #[test]
+    fn resize_replay_window_counts_logical_lines_before_wrapping() {
+        let mut renderer =
+            PinnedRenderer::with_limits(MockTerminal::new(10, 8), 10, 1000, 2).unwrap();
+        renderer.terminal.take();
+        renderer
+            .push_history(vec![
+                "old".to_owned(),
+                "abcdefgh".to_owned(),
+                "tail".to_owned(),
+            ])
+            .unwrap();
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.terminal.take();
+
+        renderer.terminal.size = Size { cols: 4, rows: 8 };
+        renderer.refresh_size().unwrap();
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Habcd\r\nefgh\r\ntail\x1b[8;1H\x1b[0Jdock")
+        );
+        assert_eq!(renderer.history_end, 3);
+        assert_eq!(renderer.transcript().len(), 3);
+        assert_eq!(
+            renderer.transcript().lines().collect::<Vec<_>>(),
+            vec!["old", "abcdefgh", "tail"]
+        );
+    }
+
+    #[test]
+    fn set_limits_updates_retention_and_replay_window() {
+        let mut renderer =
+            PinnedRenderer::with_limits(MockTerminal::new(10, 6), 10, 1000, 3).unwrap();
+        renderer.terminal.take();
+        renderer
+            .push_history(
+                ["one", "two", "three", "four"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            )
+            .unwrap();
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.terminal.take();
+
+        renderer.set_limits(2, 1000, 1);
+        assert_eq!(renderer.resize_replay_lines(), 1);
+        assert_eq!(
+            renderer.transcript().lines().collect::<Vec<_>>(),
+            vec!["three", "four"]
+        );
+
+        renderer.terminal.size = Size { cols: 20, rows: 8 };
+        renderer.refresh_size().unwrap();
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Hfour\x1b[8;1H\x1b[0Jdock")
+        );
+        assert_eq!(renderer.history_end, 1);
+        assert_eq!(renderer.transcript().len(), 2);
+    }
+
+    #[test]
+    fn zero_replay_window_redraws_only_the_dock_on_resize() {
+        let mut renderer =
+            PinnedRenderer::with_limits(MockTerminal::new(10, 6), 10, 1000, 0).unwrap();
+        renderer.terminal.take();
+        renderer.push_history(vec!["one".to_owned()]).unwrap();
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.terminal.take();
+
+        renderer.terminal.size = Size { cols: 20, rows: 8 };
+        renderer.refresh_size().unwrap();
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[8;1H\x1b[0Jdock")
+        );
+        assert_eq!(renderer.history_end, 0);
+        assert_eq!(renderer.transcript().len(), 1);
     }
 
     #[test]

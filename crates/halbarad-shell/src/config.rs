@@ -1,7 +1,10 @@
 //! Shell prompt, status, banner, and layout configuration.
 
 use halbarad_input::{CompletionPreviewConfig, display_width};
-use halbarad_renderer::{ContentRow, DockLayout, DockOrder, DockSlot};
+use halbarad_renderer::{
+    ContentRow, DEFAULT_RESIZE_REPLAY_LINES, DEFAULT_TRANSCRIPT_MAX_LINES, DockLayout, DockOrder,
+    DockSlot,
+};
 
 use crate::keymap::Keymap;
 
@@ -95,6 +98,10 @@ pub struct ShellConfig {
     pub dock_order: DockOrder,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
+    /// Maximum retained logical transcript lines before terminal-width wrapping.
+    pub transcript_lines: usize,
+    /// Maximum newest logical transcript lines replayed after a terminal resize.
+    pub resize_replay_lines: usize,
     /// App-supplied command names offered as local completion candidates.
     pub completions: Vec<String>,
     /// Automatic completion preview policy.
@@ -114,6 +121,8 @@ impl Default for ShellConfig {
             notifications: NotificationConfig::default(),
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
+            transcript_lines: DEFAULT_TRANSCRIPT_MAX_LINES,
+            resize_replay_lines: DEFAULT_RESIZE_REPLAY_LINES,
             completions: Vec::new(),
             completion_preview: CompletionPreviewConfig::default(),
             banner: "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.\n".to_owned(),
@@ -147,18 +156,24 @@ impl ShellConfig {
         }
         if let Some(value) = shell.get("completion_ghost_first_word_chars") {
             config.completion_preview.ghost_first_word_chars =
-                preview_count(value, "shell.completion_ghost_first_word_chars")?;
+                non_negative_count(value, "shell.completion_ghost_first_word_chars")?;
         }
         if let Some(value) = shell.get("completion_ghost_nth_word_chars") {
             config.completion_preview.ghost_nth_word_chars =
-                preview_count(value, "shell.completion_ghost_nth_word_chars")?;
+                non_negative_count(value, "shell.completion_ghost_nth_word_chars")?;
         }
         if let Some(value) = shell.get("completion_carousel") {
             config.completion_preview.carousel = bool_field(value, "shell.completion_carousel")?;
         }
         if let Some(value) = shell.get("completion_carousel_chars") {
             config.completion_preview.carousel_chars =
-                preview_count(value, "shell.completion_carousel_chars")?;
+                non_negative_count(value, "shell.completion_carousel_chars")?;
+        }
+        if let Some(value) = shell.get("transcript_lines") {
+            config.transcript_lines = non_negative_count(value, "shell.transcript_lines")?;
+        }
+        if let Some(value) = shell.get("resize_replay_lines") {
+            config.resize_replay_lines = non_negative_count(value, "shell.resize_replay_lines")?;
         }
         if let Some(value) = shell.get("banner") {
             config.banner = string_field(value, "shell.banner")?.to_owned();
@@ -315,7 +330,7 @@ fn bool_field(value: &toml::Value, name: &str) -> Result<bool, String> {
         .ok_or_else(|| format!("{name} must be a boolean"))
 }
 
-fn preview_count(value: &toml::Value, name: &str) -> Result<usize, String> {
+fn non_negative_count(value: &toml::Value, name: &str) -> Result<usize, String> {
     let count = value
         .as_integer()
         .ok_or_else(|| format!("{name} must be an integer"))?;
@@ -491,6 +506,18 @@ mod tests {
                 "[shell]\ncompletion_carousel_chars = \"5\"",
                 "shell.completion_carousel_chars must be an integer",
             ),
+            (
+                "[shell]\ntranscript_lines = -1",
+                "shell.transcript_lines must be non-negative",
+            ),
+            (
+                "[shell]\nresize_replay_lines = 1.5",
+                "shell.resize_replay_lines must be an integer",
+            ),
+            (
+                "[shell]\nresize_replay_lines = \"5\"",
+                "shell.resize_replay_lines must be an integer",
+            ),
         ] {
             let value: toml::Value = toml::from_str(text).unwrap();
             assert_eq!(
@@ -629,6 +656,19 @@ mod tests {
     }
 
     #[test]
+    fn parses_transcript_and_resize_replay_limits() {
+        let defaults = ShellConfig::default();
+        assert_eq!(defaults.transcript_lines, DEFAULT_TRANSCRIPT_MAX_LINES);
+        assert_eq!(defaults.resize_replay_lines, DEFAULT_RESIZE_REPLAY_LINES);
+
+        let value: toml::Value =
+            toml::from_str("[shell]\ntranscript_lines = 0\nresize_replay_lines = 3\n").unwrap();
+        let config = ShellConfig::from_value(&value).unwrap();
+        assert_eq!(config.transcript_lines, 0);
+        assert_eq!(config.resize_replay_lines, 3);
+    }
+
+    #[test]
     fn default_config_has_content_rows_and_input_leaders() {
         let config = ShellConfig::default();
         assert_eq!(config.bindings, ShellBindings::default());
@@ -647,5 +687,7 @@ mod tests {
         assert_eq!(config.completion_preview.carousel_chars, 5);
         assert!(config.completions.is_empty());
         assert!(config.help.is_empty());
+        assert_eq!(config.transcript_lines, 10_000);
+        assert_eq!(config.resize_replay_lines, 5_000);
     }
 }

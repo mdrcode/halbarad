@@ -98,6 +98,15 @@ Resize replay is measured against a counting terminal sink, so the numbers
 isolate renderer wrapping, row allocation, transcript replay, and emitted
 byte/write volume without PTY or terminal-emulator cost.
 
+Production defaults retain up to 10,000 logical transcript lines (8 MiB of
+content bytes) and re-emit at most the newest 5,000 logical transcript lines on
+a resize (`[shell] transcript_lines` and `[shell] resize_replay_lines`).
+The benchmarks below explicitly set both the transcript retention limit and the
+resize replay limit to the case's line count so they measure full replay
+scaling rather than the production replay window. Logical lines are counted
+before wrapping, so a narrow terminal can produce more wrapped rows than the
+logical line count.
+
 ### Replay cost
 
 ```sh
@@ -110,11 +119,14 @@ HALBARAD_PERF_RESIZE_SAMPLES=10 \
 
 Defaults are lines `0,100,1000,10000,50000,100000`, styles `plain,ansi`, and
 10 samples per case. Each output line reports `renderer_resize_replay` duration
-percentiles, `retained` transcript lines, `wrapped_rows`, emitted
-`output_bytes`, `write_calls`, `allocations`, and `bytes_allocated` per replay
-at 80×24 and 120×40. The 50k/100k cases use explicit transcript limits so they
-are not truncated by the production 10,000-line / 8 MiB default; use release
-for those cases. `perf-testing.sh --debug` limits the debug smoke to 10k lines.
+percentiles, `retained_transcript_lines`, `resize_replay_lines`,
+`replayed_transcript_lines`, `wrapped_rows`, emitted `output_bytes`,
+`write_calls`, `allocations`, and `bytes_allocated` per replay at 80×24 and
+120×40. The 50k/100k cases explicitly raise both transcript retention and the
+replay limit to the case line count so they are not truncated by the production
+10,000-line / 8 MiB retention defaults or the 5,000-line replay default; use
+release for those cases. `perf-testing.sh --debug` limits the debug smoke to
+10k lines.
 
 ### Resize storm
 
@@ -122,11 +134,12 @@ for those cases. `perf-testing.sh --debug` limits the debug smoke to 10k lines.
 cargo test --release --test perf measures_resize_storm -- --ignored --nocapture
 ```
 
-Defaults: 60 events over a 1,000-line transcript, alternating 80×24 and 120×40.
-It reports total time, per-replay percentiles, replay throughput, and per-replay
-output/allocation counts. This measures renderer replay throughput under rapid
-successive resizes; it does not include event-loop coalescing or terminal
-delivery.
+Defaults: 60 events over a 1,000-line transcript with the replay limit set to
+1,000 logical lines, alternating 80×24 and 120×40. It reports retained
+transcript lines, the replay limit, total time, per-replay percentiles, replay
+throughput, and per-replay output/allocation counts. This measures renderer
+replay throughput under rapid successive resizes; it does not include
+event-loop coalescing or terminal delivery.
 
 ### Transcript recording
 
@@ -134,9 +147,9 @@ delivery.
 cargo test --release --test perf measures_transcript_push -- --ignored --nocapture
 ```
 
-Measures moving 100,000 prebuilt lines into a default-bounded transcript with
-line-cap eviction active; reports nanoseconds, allocations, and allocated bytes
-per line.
+Measures moving 100,000 prebuilt lines into a default-bounded transcript
+(10,000 logical lines / 8 MiB) with line-cap eviction active; reports
+nanoseconds, allocations, and allocated bytes per line.
 
 ### Long-line stress
 
@@ -149,6 +162,8 @@ HALBARAD_PERF_RESIZE_STRESS_COLS=20 \
 
 The default stress case is a 256 KiB single line replayed at 20 columns. Set
 `HALBARAD_PERF_RESIZE_STRESS_BYTES=8388608` to probe the byte-retention bound.
+The replay limit counts logical lines, so one long logical line still replays
+when `resize_replay_lines` is at least 1 but can expand into many wrapped rows.
 This intentionally exposes the distinction between the 8 MiB logical-line byte
 cap and expanded wrapped-row cost; do not run the full 8 MiB case as a routine
 smoke without expecting a large row expansion.
@@ -156,7 +171,9 @@ smoke without expecting a large row expansion.
 ### Resize replay baseline
 
 Measured 2026-12-22 on `feat/logical-transcript-replay` after Tier 1
-staging-buffer write coalescing:
+staging-buffer write coalescing. These cases used a replay limit equal to the
+case line count, before the production 5,000-logical-line resize replay default
+was introduced:
 
 - Replay cases use `n=10`; storm uses 60 events over 1,000 lines.
 - All timing columns are microseconds for replay rows, or as noted.
@@ -241,10 +258,12 @@ uses the final frame of each pair, after both dimensions were applied).
 The real-terminal timings are materially higher than the ~16 ms release sink
 measurement for 10k lines because the application is writing the full replay
 through a real PTY/terminal; visible GUI windows can add further backpressure/
-rendering work. The trace still measures app-side frame construction, writes,
-and flush, not terminal paint/compositor work itself. The counting-terminal
-benchmark remains the deterministic regression signal; native measurements are
-manual target checks.
+rendering work. This trace was measured before the 5,000-line production resize
+replay window; a 10,000-line transcript now replays only the newest 5,000
+logical lines by default. The trace still measures app-side frame construction,
+writes, and flush, not terminal paint/compositor work itself. The
+counting-terminal benchmark remains the deterministic regression signal;
+native measurements are manual target checks.
 
 ## Trace metrics
 

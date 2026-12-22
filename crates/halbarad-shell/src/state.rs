@@ -65,6 +65,7 @@ impl ShellState {
             self.view.help.set_lines(config.help.clone());
         }
         self.config = config;
+        self.view.set_renderer_limits(&self.config);
         self.reload_completion();
         if !self.input.model.is_empty() {
             self.refresh_completion_preview();
@@ -701,6 +702,30 @@ mod tests {
         );
         assert!(state.input.model.completion().is_some());
         assert!(state.view.last_transcript_blank);
+    }
+
+    #[test]
+    fn config_applies_and_updates_renderer_limits() {
+        let mut config = ShellConfig::default();
+        config.transcript_lines = 2;
+        config.resize_replay_lines = 1;
+        let mut state = ShellState::new("a:1", config).unwrap();
+        assert_eq!(state.view.renderer.transcript().max_lines(), 2);
+        assert_eq!(state.view.renderer.resize_replay_lines(), 1);
+
+        let mut next = ShellConfig::default();
+        next.transcript_lines = 3;
+        next.resize_replay_lines = 2;
+        state.apply_config(next).unwrap();
+        assert_eq!(state.view.renderer.transcript().max_lines(), 3);
+        assert_eq!(state.view.renderer.resize_replay_lines(), 2);
+
+        let mut shrunk = ShellConfig::default();
+        shrunk.transcript_lines = 1;
+        shrunk.resize_replay_lines = 0;
+        state.apply_config(shrunk).unwrap();
+        assert_eq!(state.view.renderer.transcript().max_lines(), 1);
+        assert_eq!(state.view.renderer.resize_replay_lines(), 0);
     }
 
     #[test]

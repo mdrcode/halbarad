@@ -119,10 +119,16 @@ carry their own ANSI and must cancel the base style when they need to.
 first word, default `2`), `completion_ghost_nth_word_chars` (grapheme
 threshold for subsequent words, default `1`; `0` also ghosts next-word
 completion after a trailing space), `completion_carousel` (enable automatic
-carousel display, default `true`), and `completion_carousel_chars` (grapheme
-threshold for automatic carousel display, default `5`). Zero is a real
-threshold, not a disable value; use the boolean keys to disable automatic
-preview surfaces. Explicit Tab and Shift-Tab completion always remains available.
+carousel display, default `true`), `completion_carousel_chars` (grapheme
+threshold for automatic carousel display, default `5`),
+`transcript_lines` (maximum retained logical transcript lines before
+terminal-width wrapping, default `10000`; retained content bytes are separately
+capped at 8 MiB), and `resize_replay_lines` (maximum newest logical transcript
+lines replayed after a terminal resize, default `5000`; each logical line may
+wrap into multiple terminal rows). Zero disables retention or resize replay for
+those two keys. For completion thresholds zero is a real threshold, not a
+disable value; use the boolean keys to disable automatic preview surfaces.
+Explicit Tab and Shift-Tab completion always remains available.
 `mume/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
 
 ```text

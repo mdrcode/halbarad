@@ -20,7 +20,7 @@ pub use dock::{
 };
 pub use help::HelpPane;
 pub use lifecycle::TerminalGuard;
-pub use pinned::{PinnedError, PinnedRenderer};
+pub use pinned::{DEFAULT_RESIZE_REPLAY_LINES, PinnedError, PinnedRenderer};
 pub use terminal::{CrosstermTerminal, Size};
 pub use traits::Terminal;
 pub use transcript::{

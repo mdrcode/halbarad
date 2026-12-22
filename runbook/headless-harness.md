@@ -28,12 +28,17 @@ Coverage:
 - masked `/password` input not reaching the rendered screen
 - `/quit` exit status
 - resize growth/shrink with the dock at the new bottom and history replayed
-  from the logical transcript
+  from the logical transcript's resize replay window
 - multiline paste rendering/submission
 - character-at-a-time ECHO+SGA raw key input
 
 Termlens is pinned to `=0.11.12` in `[dev-dependencies]`. It is test-only and
 must not enter the runtime dependency graph.
+
+Resize replay re-emits at most `[shell] resize_replay_lines` newest logical
+transcript lines (default 5,000), wrapped at the new width; each logical line
+may occupy multiple terminal rows, and older retained transcript lines remain
+app-owned rather than reappearing after the resize.
 
 What this proves: the binary enters raw mode, reads real terminal input, writes
 terminal control sequences, paints the screen, and exits cleanly.

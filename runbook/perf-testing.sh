@@ -45,6 +45,8 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_protocol_event_ov
 
 echo "== resize replay ($PROFILE) =="
 # Keep the debug profile a short smoke; large retention cases run in release.
+# The benchmark sets resize_replay_lines to each case's line count so it
+# measures full replay scaling rather than the 5k-line production window.
 if [ "$PROFILE" = debug ]; then
     RESIZE_LINES="0,100,1000,10000"
 else

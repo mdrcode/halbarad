@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use halbarad_input::wrap_to_width;
 use halbarad_renderer::{
-    DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, PinnedRenderer, Size, Terminal,
-    Transcript,
+    DEFAULT_RESIZE_REPLAY_LINES, DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES,
+    PinnedRenderer, Size, Terminal, Transcript,
 };
 use serial_test::serial;
 use stats_alloc::Region;
@@ -261,10 +261,13 @@ fn measures_resize_replay() {
                 .map(String::len)
                 .sum::<usize>()
                 .max(DEFAULT_TRANSCRIPT_MAX_BYTES);
+            let resize_replay_lines = line_count;
             let mut renderer =
-                PinnedRenderer::with_transcript_limits(terminal, max_lines, max_bytes).unwrap();
+                PinnedRenderer::with_limits(terminal, max_lines, max_bytes, resize_replay_lines)
+                    .unwrap();
             renderer.push_history(history).unwrap();
             let retained = renderer.transcript().len();
+            let replayed_lines = retained.min(resize_replay_lines);
 
             for target in [
                 Size { cols: 80, rows: 24 },
@@ -276,12 +279,13 @@ fn measures_resize_replay() {
                 let wrapped_rows = renderer
                     .transcript()
                     .lines()
+                    .skip(retained.saturating_sub(replayed_lines))
                     .map(|line| wrap_to_width(line, target.cols as usize).len())
                     .sum::<usize>();
                 let (mut durations, bytes, writes, flushes, allocations, allocated_bytes) =
                     replay_at_size(&mut renderer, &state, target, samples);
                 let extra = format!(
-                    " lines={line_count} retained={retained} style={} cols={} terminal_rows={} wrapped_rows={wrapped_rows} output_bytes={bytes:.0} write_calls={writes:.1} flushes={flushes:.1} allocations={allocations:.1} bytes_allocated={allocated_bytes:.0}",
+                    " lines={line_count} retained_transcript_lines={retained} resize_replay_lines={resize_replay_lines} replayed_transcript_lines={replayed_lines} style={} cols={} terminal_rows={} wrapped_rows={wrapped_rows} output_bytes={bytes:.0} write_calls={writes:.1} flushes={flushes:.1} allocations={allocations:.1} bytes_allocated={allocated_bytes:.0}",
                     style.as_str(),
                     target.cols,
                     target.rows,
@@ -309,9 +313,11 @@ fn measures_resize_storm() {
         .map(String::len)
         .sum::<usize>()
         .max(DEFAULT_TRANSCRIPT_MAX_BYTES);
+    let resize_replay_lines = line_count;
     let mut renderer =
-        PinnedRenderer::with_transcript_limits(terminal, max_lines, max_bytes).unwrap();
+        PinnedRenderer::with_limits(terminal, max_lines, max_bytes, resize_replay_lines).unwrap();
     renderer.push_history(history).unwrap();
+    let retained = renderer.transcript().len();
 
     let dock = vec!["\x1b[36m\u{276f}\x1b[0m ".to_owned(), "status".to_owned()];
     let mut durations = Vec::with_capacity(events);
@@ -356,7 +362,7 @@ fn measures_resize_storm() {
     let p99 = percentile(&durations, 0.99);
     let max = durations[durations.len() - 1];
     println!(
-        "renderer_resize_storm: events={events} lines={line_count} total_duration_us={} p50_duration_us={p50} p95_duration_us={p95} p99_duration_us={p99} max_duration_us={max} replays_per_second={replays_per_second:.1} output_bytes_per_replay={:.0} write_calls_per_replay={:.1} allocations_per_replay={:.1}",
+        "renderer_resize_storm: events={events} lines={line_count} retained_transcript_lines={retained} resize_replay_lines={resize_replay_lines} total_duration_us={} p50_duration_us={p50} p95_duration_us={p95} p99_duration_us={p99} max_duration_us={max} replays_per_second={replays_per_second:.1} output_bytes_per_replay={:.0} write_calls_per_replay={:.1} allocations_per_replay={:.1}",
         total.as_micros(),
         total_bytes / n,
         total_writes / n,
@@ -392,7 +398,7 @@ fn measures_transcript_push() {
 
     let line_count = count as f64;
     println!(
-        "transcript_push: lines={count} retained={} ns_per_line={} allocations_per_line={:.2} bytes_allocated_per_line={:.2}",
+        "transcript_push: lines={count} retained_transcript_lines={} ns_per_line={} allocations_per_line={:.2} bytes_allocated_per_line={:.2}",
         transcript.len(),
         elapsed.as_nanos() / count as u128,
         stats.allocations as f64 / line_count,
@@ -417,7 +423,13 @@ fn measures_resize_long_line() {
         cols: initial_cols,
         rows,
     });
-    let mut renderer = PinnedRenderer::new(terminal).unwrap();
+    let mut renderer = PinnedRenderer::with_limits(
+        terminal,
+        DEFAULT_TRANSCRIPT_MAX_LINES,
+        DEFAULT_TRANSCRIPT_MAX_BYTES,
+        DEFAULT_RESIZE_REPLAY_LINES,
+    )
+    .unwrap();
     let line = "x".repeat(bytes);
     let requested_rows = wrap_to_width(&line, cols as usize).len();
     renderer.push_history(vec![line]).unwrap();
@@ -434,7 +446,7 @@ fn measures_resize_long_line() {
     let stats = region.change();
     let observed = state.borrow();
     println!(
-        "resize_long_line: bytes={bytes} cols={cols} terminal_rows={rows} retained={retained} wrapped_rows={requested_rows} duration_us={} output_bytes={} write_calls={} allocations={} bytes_allocated={}",
+        "resize_long_line: bytes={bytes} cols={cols} terminal_rows={rows} retained_transcript_lines={retained} resize_replay_lines={DEFAULT_RESIZE_REPLAY_LINES} wrapped_rows={requested_rows} duration_us={} output_bytes={} write_calls={} allocations={} bytes_allocated={}",
         elapsed.as_micros(),
         observed.bytes,
         observed.write_calls,
