@@ -155,41 +155,45 @@ smoke without expecting a large row expansion.
 
 ### Resize replay baseline
 
-Measured 2026-12-22 on `feat/logical-transcript-replay` (`a7aee4a`):
+Measured 2026-12-22 on `feat/logical-transcript-replay` after Tier 1
+staging-buffer write coalescing:
 
 - Replay cases use `n=10`; storm uses 60 events over 1,000 lines.
-- All columns except storm totals and push rates are microseconds for replay
-  rows, or as noted.
+- All timing columns are microseconds for replay rows, or as noted.
+- `output_bytes` is unchanged by the coalescing optimization.
 
 | Case | Debug p50 | Debug p99 | Release p50 | Release p99 |
 |---|---:|---:|---:|---:|
-| 0 lines, plain, 80×24 | 46 | 154 | 4 | 162 |
-| 100 lines, plain, 80×24 | 4058 | 5271 | 647 | 743 |
-| 1,000 lines, plain, 80×24 | 26370 | 26728 | 2666 | 3298 |
-| 10,000 lines, plain, 80×24 | 271914 | 300858 | 16024 | 16309 |
-| 10,000 lines, plain, 120×40 | 260672 | 271275 | 15173 | 15327 |
-| 10,000 lines, ansi, 80×24 | 282109 | 296474 | 16177 | 17448 |
-| 10,000 lines, ansi, 120×40 | 278268 | 279965 | 16430 | 17164 |
-| 50,000 lines, plain, 80×24 | — | — | 89929 | 100419 |
-| 50,000 lines, plain, 120×40 | — | — | 82022 | 88290 |
-| 50,000 lines, ansi, 80×24 | — | — | 85915 | 106755 |
-| 50,000 lines, ansi, 120×40 | — | — | 80565 | 102937 |
-| 100,000 lines, plain, 80×24 | — | — | 169837 | 199457 |
-| 100,000 lines, plain, 120×40 | — | — | 165876 | 175714 |
-| 100,000 lines, ansi, 80×24 | — | — | 170638 | 177165 |
-| 100,000 lines, ansi, 120×40 | — | — | 171845 | 185889 |
-| Storm, 60 events × 1,000 lines | 28011 | 42572 | 1592 | 1817 |
-| Transcript push, ns/line | 64 | — | 26 | — |
-| Long line 256 KiB @ 20 cols | 82839 | — | 5608 | — |
+| 0 lines, plain, 80×24 | 50 | 218 | 3 | 156 |
+| 100 lines, plain, 80×24 | 2739 | 2822 | 529 | 787 |
+| 1,000 lines, plain, 80×24 | 27497 | 29345 | 1658 | 1854 |
+| 10,000 lines, plain, 80×24 | 266042 | 272255 | 16454 | 16627 |
+| 10,000 lines, plain, 120×40 | 264459 | 293376 | 15722 | 15853 |
+| 10,000 lines, ansi, 80×24 | 284488 | 288600 | 16495 | 16801 |
+| 10,000 lines, ansi, 120×40 | 271752 | 278982 | 15875 | 16053 |
+| 50,000 lines, plain, 80×24 | — | — | 80065 | 85987 |
+| 50,000 lines, plain, 120×40 | — | — | 76161 | 76426 |
+| 50,000 lines, ansi, 80×24 | — | — | 81473 | 83254 |
+| 50,000 lines, ansi, 120×40 | — | — | 79678 | 79892 |
+| 100,000 lines, plain, 80×24 | — | — | 160521 | 165267 |
+| 100,000 lines, plain, 120×40 | — | — | 154853 | 158143 |
+| 100,000 lines, ansi, 80×24 | — | — | 166444 | 178015 |
+| 100,000 lines, ansi, 120×40 | — | — | 160167 | 168260 |
+| Storm, 60 events × 1,000 lines | 26893 | 27488 | 1609 | 2095 |
+| Transcript push, ns/line | 58 | — | 22 | — |
+| Long line 256 KiB @ 20 cols | 82086 | — | 5933 | — |
 
 The 10,000-line 80×24 case produces 20,000 wrapped rows, 930,026 output bytes,
-3,644 `write_all` calls, 33,654 allocations, and 4,325,022 allocated bytes per
-replay in both profiles (allocation counts are profile-independent). The
-100,000-line 80×24 case produces 200,000 wrapped rows, 9,300,016 output bytes,
-36,368 `write_all` calls, 336,378 allocations, and 41,673,742 allocated bytes
-per replay. The main future optimization target is the chunked replay write
-count and row string allocation count; do not gate on a timing budget until a
-baseline is accepted.
+914 `write_all` calls, 30,016 allocations, and 3,108,232 allocated bytes per
+replay (allocation counts are profile-independent). The 100,000-line 80×24
+case produces 200,000 wrapped rows, 9,300,016 output bytes, 9,095 `write_all`
+calls, 300,016 allocations, and 29,493,256 allocated bytes per replay.
+
+Tier 1 reduced replay write calls roughly 4× and removed per-chunk/cursor
+temporary allocations without changing output bytes. Remaining allocations are
+dominated by `wrap_to_width` row strings; streaming wrapping/writer reuse is the
+next optimization target. Do not gate on a timing budget until a baseline is
+accepted.
 
 ## Trace metrics
 

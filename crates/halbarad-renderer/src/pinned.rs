@@ -1,5 +1,6 @@
 use std::error::Error as StdError;
 use std::fmt;
+use std::io::Write;
 
 use halbarad_input::{LiveCursor, wrap_to_width};
 
@@ -281,19 +282,23 @@ impl<T: Terminal> PinnedRenderer<T> {
         }
 
         let mut offset = 0;
+        let mut buffer = Vec::new();
         while offset < rows.len() {
             let chunk_len = (rows.len() - offset).min(limit as usize);
             let chunk = &rows[offset..offset + chunk_len];
+            buffer.clear();
 
             let needed = self.history_end as u32 + chunk_len as u32;
             let scroll = needed.saturating_sub(limit as u32) as u16;
             if scroll > 0 {
-                self.scroll_screen(scroll)?;
+                append_cursor(&mut buffer, self.size.rows, 1);
+                append_scroll_lines(&mut buffer, scroll);
                 self.history_end -= scroll;
             }
 
-            self.move_cursor(self.history_end + 1, 1)?;
-            self.write_rows(chunk)?;
+            append_cursor(&mut buffer, self.history_end + 1, 1);
+            append_rows(&mut buffer, chunk);
+            self.terminal.write_all(&buffer)?;
             self.history_end += chunk_len as u16;
 
             offset += chunk_len;
@@ -383,8 +388,10 @@ impl<T: Terminal> PinnedRenderer<T> {
             return Ok(());
         }
 
-        self.move_cursor(self.size.rows - self.dock_rows + 1, 1)?;
-        self.terminal.write_all(b"\x1b[0J")?;
+        let mut buffer = Vec::with_capacity(32);
+        append_cursor(&mut buffer, self.size.rows - self.dock_rows + 1, 1);
+        buffer.extend_from_slice(b"\x1b[0J");
+        self.terminal.write_all(&buffer)?;
         Ok(())
     }
 
@@ -401,29 +408,19 @@ impl<T: Terminal> PinnedRenderer<T> {
             .flat_map(|line| wrap_to_width(line, width))
             .collect::<Vec<_>>();
 
-        self.move_cursor(start, 1)?;
-        self.terminal.write_all(b"\x1b[0J")?;
-        self.write_rows(&rows)?;
+        let mut buffer = Vec::new();
+        append_cursor(&mut buffer, start, 1);
+        buffer.extend_from_slice(b"\x1b[0J");
+        append_rows(&mut buffer, &rows);
 
         if let Some(cursor) = self.dock_cursor {
             let row = cursor.row.min(self.dock_rows - 1);
             let col = cursor.col.min(self.size.cols.saturating_sub(1));
             self.dock_cursor = Some(LiveCursor { row, col });
-            self.move_cursor(start + row, col + 1)?;
+            append_cursor(&mut buffer, start + row, col + 1);
         }
 
-        Ok(())
-    }
-
-    fn write_rows(&mut self, rows: &[String]) -> Result<(), PinnedError<T::Error>> {
-        let mut bytes = Vec::new();
-        for (index, row) in rows.iter().enumerate() {
-            bytes.extend_from_slice(row.as_bytes());
-            if index + 1 < rows.len() {
-                bytes.extend_from_slice(b"\r\n");
-            }
-        }
-        self.terminal.write_all(&bytes)?;
+        self.terminal.write_all(&buffer)?;
         Ok(())
     }
 
@@ -432,19 +429,30 @@ impl<T: Terminal> PinnedRenderer<T> {
             return Ok(());
         }
 
-        self.move_cursor(self.size.rows, 1)?;
-        let mut bytes = Vec::with_capacity(rows as usize * 2);
-        for _ in 0..rows {
-            bytes.extend_from_slice(b"\r\n");
-        }
-        self.terminal.write_all(&bytes)?;
+        let mut buffer = Vec::with_capacity(32 + rows as usize * 2);
+        append_cursor(&mut buffer, self.size.rows, 1);
+        append_scroll_lines(&mut buffer, rows);
+        self.terminal.write_all(&buffer)?;
         Ok(())
     }
+}
 
-    fn move_cursor(&mut self, row: u16, col: u16) -> Result<(), PinnedError<T::Error>> {
-        let bytes = format!("\x1b[{row};{col}H");
-        self.terminal.write_all(bytes.as_bytes())?;
-        Ok(())
+fn append_cursor(buffer: &mut Vec<u8>, row: u16, col: u16) {
+    write!(buffer, "\x1b[{row};{col}H").expect("writing to Vec<u8> cannot fail");
+}
+
+fn append_rows(buffer: &mut Vec<u8>, rows: &[String]) {
+    for (index, row) in rows.iter().enumerate() {
+        buffer.extend_from_slice(row.as_bytes());
+        if index + 1 < rows.len() {
+            buffer.extend_from_slice(b"\r\n");
+        }
+    }
+}
+
+fn append_scroll_lines(buffer: &mut Vec<u8>, rows: u16) {
+    for _ in 0..rows {
+        buffer.extend_from_slice(b"\r\n");
     }
 }
 
