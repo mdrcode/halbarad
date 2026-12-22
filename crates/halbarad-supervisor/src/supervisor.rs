@@ -14,7 +14,7 @@ use super::event_loop;
 use super::help;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
-use super::scripts::{apply_script_actions, load_config_scripts};
+use super::scripts::load_config_scripts;
 
 #[derive(Default)]
 pub struct SupervisorConfig {
@@ -87,6 +87,7 @@ impl SupervisorBuilder {
             &config.scripts,
             false,
             &mut pending_notices,
+            &mut pending_actions,
         )
         .await;
         if let Some(endpoint) = &endpoint {
@@ -224,12 +225,12 @@ impl Supervisor {
                 &self.config.scripts,
                 false,
                 &mut self.pending_notices,
+                &mut self.pending_actions,
             )
             .await;
             if old_ready {
                 let actions = self.engine.activate_connected_gmcp();
-                apply_script_actions(actions, &mut self.connection, &mut self.pending_notices)
-                    .await;
+                self.pending_actions.extend(actions);
             }
             self.connection.set_gmcp_modules(self.engine.gmcp_modules());
             self.repoll_shell_vars(ui);
@@ -260,6 +261,7 @@ impl Supervisor {
             &self.config.scripts,
             false,
             &mut self.pending_notices,
+            &mut self.pending_actions,
         )
         .await;
         self.repoll_shell_vars(ui);
@@ -309,8 +311,7 @@ impl Supervisor {
         if self.connection.is_connected() {
             if old_ready {
                 let actions = self.engine.activate_connected_gmcp();
-                apply_script_actions(actions, &mut self.connection, &mut self.pending_notices)
-                    .await;
+                self.pending_actions.extend(actions);
             }
             self.connection.set_gmcp_modules(self.engine.gmcp_modules());
         }
@@ -962,10 +963,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connected_config_load_keeps_connection_and_sends_full_gmcp_supports() {
+    async fn connected_config_load_keeps_connection_and_routes_runtime_hook_actions() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("marker.luau");
-        std::fs::write(&script, r#"gmcp.register("Group")"#).unwrap();
+        std::fs::write(
+            &script,
+            r#"
+                gmcp.register("Group")
+                send("load-send")
+                connection.on_connect(function()
+                    send("connect-send")
+                    notify("connect-body")
+                    completions.replace_hints({ { text = "connect-hint" } })
+                end)
+                gmcp.on_ready(function()
+                    send("ready-send")
+                    notify("ready-body")
+                    completions.replace_hints({ { text = "ready-hint" } })
+                end)
+            "#,
+        )
+        .unwrap();
         let config_path = dir.path().join("profile.toml");
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1019,6 +1037,7 @@ mod tests {
                 break;
             }
         }
+        engine.connection_connected();
 
         let loader_script = script.clone();
         let loader_config = config_path.clone();
@@ -1066,15 +1085,61 @@ mod tests {
                 .iter()
                 .any(|text| { text.contains("ignored.example:4242") && text.contains(&endpoint) })
         );
+        assert!(notices.contains(&"script send ignored during config load: load-send"));
+        assert!(
+            !notices
+                .iter()
+                .any(|text| text.contains("connect-send") || text.contains("ready-send"))
+        );
+        assert_eq!(
+            supervisor.pending_actions,
+            [
+                EngineAction::SubmitInput("connect-send".to_owned()),
+                EngineAction::Notify {
+                    title: None,
+                    body: "connect-body".to_owned(),
+                },
+                EngineAction::ReplaceHints(vec![halbarad_engine::CompletionHint {
+                    text: "connect-hint".to_owned(),
+                    commands: Vec::new(),
+                }]),
+                EngineAction::SendGmcp(
+                    "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned(),
+                ),
+                EngineAction::SubmitInput("ready-send".to_owned()),
+                EngineAction::Notify {
+                    title: None,
+                    body: "ready-body".to_owned(),
+                },
+                EngineAction::ReplaceHints(vec![halbarad_engine::CompletionHint {
+                    text: "ready-hint".to_owned(),
+                    commands: Vec::new(),
+                }]),
+            ]
+        );
+
+        let outcome = event_loop::run(
+            &mut shell,
+            &mut supervisor.engine,
+            &mut supervisor.connection,
+            &mut supervisor.context,
+            &endpoint,
+            supervisor.epoch,
+            &mut supervisor.pending_actions,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(outcome, ShellOutcome::Quit));
+        assert!(supervisor.pending_actions.is_empty());
 
         let bytes = tokio::time::timeout(tokio::time::Duration::from_secs(5), server)
             .await
             .unwrap()
             .unwrap();
-        assert!(
-            String::from_utf8_lossy(&bytes)
-                .contains("Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]")
-        );
+        let bytes = String::from_utf8_lossy(&bytes);
+        assert!(bytes.contains("Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"));
+        assert!(bytes.contains("connect-send"));
+        assert!(bytes.contains("ready-send"));
 
         supervisor.connection.close().await.unwrap();
         supervisor.user_state.shutdown().await;

@@ -13,23 +13,25 @@ pub(super) async fn load_config_scripts(
     scripts: &[PathBuf],
     reload_existing: bool,
     notices: &mut Vec<Notice>,
+    runtime_actions: &mut Vec<EngineAction>,
 ) {
     for script in scripts {
         let result = if reload_existing && engine.is_script_loaded(script) {
-            engine.reload_script(script)
+            engine.reload_script_split(script)
         } else {
-            engine.load_script(script)
+            engine.load_script_split(script)
         };
         match result {
-            Ok(actions) => {
-                apply_script_actions(actions, connection, notices).await;
+            Ok(loaded) => {
+                apply_config_load_actions(loaded.actions, connection, notices).await;
+                runtime_actions.extend(loaded.callback_actions);
             }
             Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
         }
     }
 }
 
-pub(super) async fn apply_script_actions(
+pub(super) async fn apply_config_load_actions(
     actions: impl IntoIterator<Item = EngineAction>,
     connection: &mut ConnectionSlot,
     notices: &mut Vec<Notice>,
@@ -81,7 +83,15 @@ mod tests {
         let mut connection = ConnectionSlot::disconnected();
         let mut notices = Vec::new();
 
-        load_config_scripts(&mut engine, &mut connection, &[path], false, &mut notices).await;
+        load_config_scripts(
+            &mut engine,
+            &mut connection,
+            &[path],
+            false,
+            &mut notices,
+            &mut Vec::new(),
+        )
+        .await;
 
         assert!(notices.contains(&Notice::warning(
             "script gmcp ignored during config load: Char.Vitals {}"
@@ -99,7 +109,15 @@ mod tests {
         let mut connection = ConnectionSlot::disconnected();
         let mut notices = Vec::new();
 
-        load_config_scripts(&mut engine, &mut connection, &[path], false, &mut notices).await;
+        load_config_scripts(
+            &mut engine,
+            &mut connection,
+            &[path],
+            false,
+            &mut notices,
+            &mut Vec::new(),
+        )
+        .await;
 
         assert!(notices.contains(&Notice::warning(
             "script send ignored during config load: look"

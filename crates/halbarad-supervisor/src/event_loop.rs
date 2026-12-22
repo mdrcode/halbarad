@@ -45,7 +45,7 @@ pub(super) async fn run<S: Shell>(
         if !pending_actions.is_empty() {
             let actions = std::mem::take(pending_actions);
             if matches!(
-                apply_actions(ui, context, actions, &mut outbound, &mut dirty)?,
+                apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty)?,
                 ActionOutcome::Quit
             ) {
                 outcome = ShellOutcome::Quit;
@@ -84,7 +84,7 @@ pub(super) async fn run<S: Shell>(
             Wake::Connection(Some(event)) => {
                 probe.begin_server_event(&event);
                 if matches!(
-                    apply_actions(
+                    apply_runtime_actions(
                         ui,
                         context,
                         engine.apply(EngineEvent::Connection(event)),
@@ -111,7 +111,7 @@ pub(super) async fn run<S: Shell>(
             Wake::Tick => {
                 let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 if matches!(
-                    apply_actions(
+                    apply_runtime_actions(
                         ui,
                         context,
                         engine.apply(EngineEvent::Tick(elapsed_ms)),
@@ -237,7 +237,7 @@ pub(super) async fn run<S: Shell>(
     Ok(outcome)
 }
 
-fn apply_actions<S: Shell>(
+fn apply_runtime_actions<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     actions: impl IntoIterator<Item = EngineAction>,

@@ -9,6 +9,16 @@ use halbarad_engine::{Engine, EngineAction, EngineEvent};
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
+/// Engine actions returned by loading a script.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ScriptLoadActions {
+    /// Actions emitted directly while executing the script.
+    pub actions: Vec<EngineAction>,
+    /// Actions emitted by callbacks invoked immediately during load, such as
+    /// `connection.on_connect` while already connected.
+    pub callback_actions: Vec<EngineAction>,
+}
+
 /// Engine decorator that gives a `ScriptHost` every engine event.
 pub struct ScriptedEngine<E> {
     engine: E,
@@ -20,21 +30,16 @@ pub struct ScriptedEngine<E> {
 impl<E> ScriptedEngine<E> {
     /// Load a config-provided script if it is not already loaded.
     pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<EngineAction>, String> {
-        let path = path.as_ref();
-        match self.host.load_if_needed(path) {
-            Ok(true) => {
-                let mut actions = self.take_script_actions();
-                let banner = self.host.banner_for(path);
-                actions.push(lifecycle_notice(
-                    "Loaded",
-                    &self.display_path(path),
-                    banner.as_deref(),
-                ));
-                Ok(actions)
-            }
-            Ok(false) => Ok(Vec::new()),
-            Err(error) => Err(format!("{error:#}")),
-        }
+        self.load_script_inner(path.as_ref(), false)
+            .map(|loaded| loaded.actions)
+    }
+
+    /// Load a script and separate immediate callback actions from load actions.
+    pub fn load_script_split(
+        &mut self,
+        path: impl AsRef<Path>,
+    ) -> Result<ScriptLoadActions, String> {
+        self.load_script_inner(path.as_ref(), true)
     }
 
     /// Whether a script path is currently loaded.
@@ -44,18 +49,77 @@ impl<E> ScriptedEngine<E> {
 
     /// Reload a loaded config-provided script.
     pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<EngineAction>, String> {
-        let path = path.as_ref();
-        match self.host.reload(path) {
-            Ok(banner) => {
-                let mut actions = self.take_script_actions();
-                actions.push(lifecycle_notice(
-                    "Reloaded",
-                    &self.display_path(path),
+        self.reload_script_inner(path.as_ref(), false)
+            .map(|loaded| loaded.actions)
+    }
+
+    /// Reload a script and separate immediate callback actions from load actions.
+    pub fn reload_script_split(
+        &mut self,
+        path: impl AsRef<Path>,
+    ) -> Result<ScriptLoadActions, String> {
+        self.reload_script_inner(path.as_ref(), true)
+    }
+
+    fn load_script_inner(
+        &mut self,
+        path: &Path,
+        capture_callback_actions: bool,
+    ) -> Result<ScriptLoadActions, String> {
+        let capture = capture_callback_actions.then(|| self.host.capture_callback_actions());
+        let result = self.host.load_if_needed(path);
+        drop(capture);
+        match result {
+            Ok(true) => {
+                let banner = self.host.banner_for(path);
+                Ok(self.finish_script_load(
+                    path,
+                    "Loaded",
                     banner.as_deref(),
-                ));
-                Ok(actions)
+                    capture_callback_actions,
+                ))
             }
+            Ok(false) => Ok(ScriptLoadActions::default()),
             Err(error) => Err(format!("{error:#}")),
+        }
+    }
+
+    fn reload_script_inner(
+        &mut self,
+        path: &Path,
+        capture_callback_actions: bool,
+    ) -> Result<ScriptLoadActions, String> {
+        let capture = capture_callback_actions.then(|| self.host.capture_callback_actions());
+        let result = self.host.reload(path);
+        drop(capture);
+        match result {
+            Ok(banner) => Ok(self.finish_script_load(
+                path,
+                "Reloaded",
+                banner.as_deref(),
+                capture_callback_actions,
+            )),
+            Err(error) => Err(format!("{error:#}")),
+        }
+    }
+
+    fn finish_script_load(
+        &mut self,
+        path: &Path,
+        verb: &str,
+        banner: Option<&str>,
+        capture_callback_actions: bool,
+    ) -> ScriptLoadActions {
+        let mut actions = self.take_script_actions();
+        let callback_actions = if capture_callback_actions {
+            self.take_callback_actions()
+        } else {
+            Vec::new()
+        };
+        actions.push(lifecycle_notice(verb, &self.display_path(path), banner));
+        ScriptLoadActions {
+            actions,
+            callback_actions,
         }
     }
 
@@ -517,6 +581,14 @@ impl<E> ScriptedEngine<E> {
     fn take_script_actions(&mut self) -> Vec<EngineAction> {
         self.host
             .take_actions()
+            .into_iter()
+            .map(map_action)
+            .collect()
+    }
+
+    fn take_callback_actions(&mut self) -> Vec<EngineAction> {
+        self.host
+            .take_callback_actions()
             .into_iter()
             .map(map_action)
             .collect()

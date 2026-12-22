@@ -62,6 +62,7 @@ impl ScriptCallback {
         args: impl mlua::IntoLuaMulti,
         label: &str,
     ) {
+        let _callback = context.enter_callback();
         let result = {
             let _timeout = context.timeout(CALLBACK_TIME_LIMIT);
             let _scope = context.enter_script(self.script_generation, &self.source);
@@ -77,8 +78,7 @@ impl ScriptCallback {
             context
                 .state
                 .borrow_mut()
-                .actions
-                .push(ScriptAction::Error(format!(
+                .push_action(ScriptAction::Error(format!(
                     "{label} failed: {}: {error}",
                     self.source
                 )));
@@ -95,6 +95,9 @@ struct GmcpCallback {
 #[derive(Default)]
 struct HostState {
     actions: Vec<ScriptAction>,
+    callback_actions: Vec<ScriptAction>,
+    callback_depth: usize,
+    capture_callback_actions: bool,
     triggers: Vec<MatchRule>,
     aliases: Vec<MatchRule>,
     timers: Vec<Timer>,
@@ -115,6 +118,21 @@ struct HostState {
     current_source: String,
     script_banner: Option<String>,
     now_ms: u64,
+}
+
+impl HostState {
+    fn push_action(&mut self, action: ScriptAction) {
+        if self.capture_callback_actions && self.callback_depth > 0 {
+            self.callback_actions.push(action);
+        } else {
+            self.actions.push(action);
+        }
+    }
+
+    fn clear_actions(&mut self) {
+        self.actions.clear();
+        self.callback_actions.clear();
+    }
 }
 
 #[derive(Clone)]
@@ -173,6 +191,28 @@ impl Drop for ScriptScopeGuard {
     }
 }
 
+struct CallbackDepthGuard {
+    state: Rc<RefCell<HostState>>,
+}
+
+impl Drop for CallbackDepthGuard {
+    fn drop(&mut self) {
+        let mut state = self.state.borrow_mut();
+        state.callback_depth = state.callback_depth.saturating_sub(1);
+    }
+}
+
+pub(crate) struct CallbackActionCaptureGuard {
+    state: Rc<RefCell<HostState>>,
+    previous: bool,
+}
+
+impl Drop for CallbackActionCaptureGuard {
+    fn drop(&mut self) {
+        self.state.borrow_mut().capture_callback_actions = self.previous;
+    }
+}
+
 #[derive(Clone)]
 struct CallbackContext {
     state: Rc<RefCell<HostState>>,
@@ -201,6 +241,13 @@ impl CallbackContext {
             state: Rc::clone(&self.state),
             previous_source,
             previous_generation,
+        }
+    }
+
+    fn enter_callback(&self) -> CallbackDepthGuard {
+        self.state.borrow_mut().callback_depth += 1;
+        CallbackDepthGuard {
+            state: Rc::clone(&self.state),
         }
     }
 }
@@ -548,6 +595,21 @@ impl ScriptHost {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
+    pub(crate) fn capture_callback_actions(&self) -> CallbackActionCaptureGuard {
+        let mut state = self.state.borrow_mut();
+        let previous = state.capture_callback_actions;
+        state.capture_callback_actions = true;
+        drop(state);
+        CallbackActionCaptureGuard {
+            state: Rc::clone(&self.state),
+            previous,
+        }
+    }
+
+    pub(crate) fn take_callback_actions(&mut self) -> Vec<ScriptAction> {
+        std::mem::take(&mut self.state.borrow_mut().callback_actions)
+    }
+
     /// Replace the host-owned GMCP baseline modules (full module specs).
     pub(crate) fn set_gmcp_baseline(&mut self, specs: &[String]) {
         let names = specs
@@ -608,11 +670,9 @@ impl ScriptHost {
         }
         let specs = effective_gmcp_specs_from_state(&state);
         if state.gmcp_advertised_specs.as_deref() != Some(specs.as_slice()) {
-            state
-                .actions
-                .push(ScriptAction::SendGmcp(gmcp_protocol::core::supports_set(
-                    &specs,
-                )));
+            state.push_action(ScriptAction::SendGmcp(gmcp_protocol::core::supports_set(
+                &specs,
+            )));
             state.gmcp_advertised_specs = Some(specs);
         }
         state.gmcp_supports_dirty = false;
@@ -649,7 +709,7 @@ impl ScriptHost {
     /// Mark a freshly replaced host ready on an already-live connection and
     /// advertise its full effective module list with one Supports.Set.
     pub(crate) fn activate_connected_gmcp(&mut self) -> Vec<ScriptAction> {
-        self.state.borrow_mut().actions.clear();
+        self.state.borrow_mut().clear_actions();
         if !self.state.borrow().gmcp_ready {
             let specs = self.effective_gmcp_specs();
             {
@@ -657,11 +717,9 @@ impl ScriptHost {
                 state.gmcp_ready = true;
                 state.gmcp_supports_dirty = false;
                 state.gmcp_advertised_specs = Some(specs.clone());
-                state
-                    .actions
-                    .push(ScriptAction::SendGmcp(gmcp_protocol::core::supports_set(
-                        &specs,
-                    )));
+                state.push_action(ScriptAction::SendGmcp(gmcp_protocol::core::supports_set(
+                    &specs,
+                )));
             }
             self.run_gmcp_ready_callbacks();
             self.flush_gmcp_supports();
@@ -675,7 +733,7 @@ impl ScriptHost {
         text: &str,
         is_prompt: bool,
     ) -> (Vec<ScriptAction>, LineMutation) {
-        self.state.borrow_mut().actions.clear();
+        self.state.borrow_mut().clear_actions();
         let mutation = self.run_triggers(text, is_prompt);
         self.flush_gmcp_supports();
         let actions = std::mem::take(&mut self.state.borrow_mut().actions);
@@ -684,7 +742,7 @@ impl ScriptHost {
 
     /// Run one event through the host and drain its actions.
     pub(crate) fn on_event(&mut self, event: &ScriptEvent) -> Vec<ScriptAction> {
-        self.state.borrow_mut().actions.clear();
+        self.state.borrow_mut().clear_actions();
         match event {
             ScriptEvent::Line(text) => return self.on_line(text, false).0,
             ScriptEvent::Prompt(text) => return self.on_line(text, true).0,
@@ -703,7 +761,7 @@ impl ScriptHost {
 
     /// Run the first matching alias. `None` means no alias matched.
     pub(crate) fn on_input(&mut self, line: &str) -> Option<Vec<ScriptAction>> {
-        self.state.borrow_mut().actions.clear();
+        self.state.borrow_mut().clear_actions();
         let matched = {
             let state = self.state.borrow();
             state.aliases.iter().find_map(|alias| {
@@ -846,7 +904,7 @@ impl ScriptHost {
 
     /// Transition from disconnected to connected once and run connect hooks.
     pub(crate) fn connect_connection(&mut self) -> Vec<ScriptAction> {
-        self.state.borrow_mut().actions.clear();
+        self.state.borrow_mut().clear_actions();
         if self.state.borrow().connection_connected {
             return Vec::new();
         }
@@ -859,7 +917,7 @@ impl ScriptHost {
     /// Transition from connected to disconnected once, resetting connection-
     /// scoped GMCP state before running disconnect hooks.
     pub(crate) fn disconnect_connection(&mut self) -> Vec<ScriptAction> {
-        self.state.borrow_mut().actions.clear();
+        self.state.borrow_mut().clear_actions();
         if !self.state.borrow().connection_connected {
             return Vec::new();
         }
@@ -912,6 +970,7 @@ impl ScriptHost {
                 state.aliases.len(),
                 state.timers.len(),
                 state.actions.len(),
+                state.callback_actions.len(),
                 state.gmcp_callbacks.len(),
                 state.gmcp_ready_callbacks.len(),
                 state.connection_connect_callbacks.len(),
@@ -939,6 +998,7 @@ impl ScriptHost {
                     aliases_len,
                     timers_len,
                     actions_len,
+                    callback_actions_len,
                     gmcp_callbacks_len,
                     gmcp_ready_callbacks_len,
                     connection_connect_callbacks_len,
@@ -950,6 +1010,7 @@ impl ScriptHost {
                 state.aliases.truncate(aliases_len);
                 state.timers.truncate(timers_len);
                 state.actions.truncate(actions_len);
+                state.callback_actions.truncate(callback_actions_len);
                 state.gmcp_callbacks.truncate(gmcp_callbacks_len);
                 state
                     .gmcp_ready_callbacks
@@ -1540,7 +1601,7 @@ fn install_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Res
         globals.set(
             "echo",
             lua.create_function(move |_, text: String| {
-                state.borrow_mut().actions.push(ScriptAction::Print(text));
+                state.borrow_mut().push_action(ScriptAction::Print(text));
                 Ok(())
             })?,
         )?;
@@ -1580,8 +1641,7 @@ fn install_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Res
             lua.create_function(move |_, text: String| {
                 state
                     .borrow_mut()
-                    .actions
-                    .push(ScriptAction::SendInput(text));
+                    .push_action(ScriptAction::SendInput(text));
                 Ok(())
             })?,
         )?;
@@ -1592,10 +1652,7 @@ fn install_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Res
         globals.set(
             "send_gmcp",
             lua.create_function(move |_, text: String| {
-                state
-                    .borrow_mut()
-                    .actions
-                    .push(ScriptAction::SendGmcp(text));
+                state.borrow_mut().push_action(ScriptAction::SendGmcp(text));
                 Ok(())
             })?,
         )?;
@@ -1617,8 +1674,7 @@ fn install_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Res
                 };
                 state
                     .borrow_mut()
-                    .actions
-                    .push(ScriptAction::Notify { title, body });
+                    .push_action(ScriptAction::Notify { title, body });
                 Ok(())
             })?,
         )?;
@@ -1660,8 +1716,7 @@ fn install_completions_api(lua: &Lua, state: &Rc<RefCell<HostState>>) -> anyhow:
                 let hints = parse_completion_hints(&hints)?;
                 state
                     .borrow_mut()
-                    .actions
-                    .push(ScriptAction::ReplaceHints(hints));
+                    .push_action(ScriptAction::ReplaceHints(hints));
                 Ok(())
             })?,
         )
@@ -1919,6 +1974,64 @@ mod tests {
         assert_eq!(context.deadline_ms.load(Ordering::Relaxed), outer_deadline);
         drop(outer);
         assert_eq!(context.deadline_ms.load(Ordering::Relaxed), u64::MAX);
+    }
+
+    #[test]
+    fn callback_action_capture_splits_callback_actions_from_load_actions() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.connect_connection();
+        let capture = host.capture_callback_actions();
+        host.load_source(
+            "split.luau",
+            r#"
+                echo("top")
+                connection.on_connect(function()
+                    echo("hook")
+                    send("look")
+                    notify("body")
+                    completions.replace_hints({ { text = "hint" } })
+                end)
+            "#,
+        )
+        .unwrap();
+        drop(capture);
+
+        assert_eq!(host.take_actions(), [ScriptAction::Print("top".to_owned())]);
+        assert_eq!(
+            host.take_callback_actions(),
+            [
+                ScriptAction::Print("hook".to_owned()),
+                ScriptAction::SendInput("look".to_owned()),
+                ScriptAction::Notify {
+                    title: None,
+                    body: "body".to_owned(),
+                },
+                ScriptAction::ReplaceHints(vec![CompletionHint {
+                    text: "hint".to_owned(),
+                    commands: Vec::new(),
+                }]),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_load_discards_captured_callback_actions() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.connect_connection();
+        let capture = host.capture_callback_actions();
+        let result = host.load_source(
+            "bad-split.luau",
+            r#"
+                echo("before")
+                connection.on_connect(function() send("ghost") end)
+                error("boom")
+            "#,
+        );
+        drop(capture);
+
+        assert!(result.is_err());
+        assert!(host.take_actions().is_empty());
+        assert!(host.take_callback_actions().is_empty());
     }
 
     #[test]
