@@ -534,7 +534,13 @@ impl<E> ScriptedEngine<E> {
         };
         if let Err(error) = std::io::Write::write_all(&mut file, json.as_bytes()) {
             drop(file);
-            let _ = std::fs::remove_file(path);
+            if let Err(cleanup_error) = std::fs::remove_file(path) {
+                tracing::warn!(
+                    path = %path,
+                    error = %cleanup_error,
+                    "failed to remove partial globals export"
+                );
+            }
             return vec![EngineAction::Error(format!("export failed: {error}"))];
         }
         let mut actions = vec![EngineAction::Notice(format!(

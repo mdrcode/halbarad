@@ -96,10 +96,12 @@ impl UserStateHandle {
         }) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
+                tracing::warn!("user-state command queue is full; history load skipped");
                 set_warning(&self.warning, READ_WARNING);
                 return Err(anyhow::anyhow!("user-state command queue is full"));
             }
             Err(TrySendError::Closed(_)) => {
+                tracing::warn!("user-state service unavailable; history load skipped");
                 set_warning(&self.warning, READ_WARNING);
                 return Err(anyhow::anyhow!("user-state service unavailable"));
             }
@@ -112,6 +114,7 @@ impl UserStateHandle {
                 result
             }
             Err(_) => {
+                tracing::warn!("user-state service stopped before answering history load");
                 set_warning(&self.warning, READ_WARNING);
                 Err(anyhow::anyhow!(
                     "user-state service stopped before answering history load"
@@ -287,7 +290,8 @@ async fn service_loop(
                     .recent_raw_history(&context, HISTORY_RECALL_LIMIT)
                     .await
                     .map(|rows| rows.into_iter().rev().map(|row| row.raw_input).collect());
-                if result.is_err() {
+                if let Err(error) = &result {
+                    tracing::warn!(%error, "user-state history load failed");
                     set_warning(&warning, READ_WARNING);
                 }
                 let _ = reply.send(result);

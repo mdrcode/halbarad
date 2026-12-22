@@ -61,7 +61,17 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
 
 async fn run(options: RunOptions) -> anyhow::Result<()> {
     let config_doc = match options.config_path {
-        Some(path) => ConfigDocument::from_file(&path)?,
+        Some(path) => match ConfigDocument::from_file(&path) {
+            Ok(config_doc) => config_doc,
+            Err(error) => {
+                tracing::error!(
+                    path = %path.display(),
+                    error = %format!("{error:#}"),
+                    "config load failed"
+                );
+                return Err(error);
+            }
+        },
         None => ConfigDocument::default(),
     };
     let mut supervisor_config = config::make_supervisor_config(&config_doc);
@@ -89,6 +99,9 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
     }
     .await;
 
+    if let Err(error) = &result {
+        tracing::error!(error = %format!("{error:#}"), "application run failed");
+    }
     if let Some(diagnostics) = diagnostics {
         diagnostics.shutdown().await;
     }

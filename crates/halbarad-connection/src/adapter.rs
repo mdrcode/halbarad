@@ -399,7 +399,11 @@ impl TelnetConnection {
             if !self.input.is_empty() {
                 let bytes = std::mem::take(&mut self.input);
                 let events = self.session.feed(&bytes);
-                if self.handle_events(events).await.is_err() {
+                if let Err(error) = self.handle_events(events).await {
+                    tracing::warn!(%error, "connection event handling failed");
+                    self.session_end_reason = SessionEndReason::Error;
+                    self.session_end_detail
+                        .get_or_insert(SessionEndDetail::WriteError);
                     return None;
                 }
                 if let Some(event) = self.events.pop_front() {
@@ -421,7 +425,8 @@ impl TelnetConnection {
                     });
                 }
                 Ok(_) => {}
-                Err(_) => {
+                Err(error) => {
+                    tracing::warn!(%error, "connection read failed");
                     self.session_end_reason = SessionEndReason::Error;
                     self.session_end_detail = Some(SessionEndDetail::ReadError);
                     return None;
