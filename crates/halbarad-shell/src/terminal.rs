@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::{self, Write};
 use std::pin::Pin;
+use std::task::Poll;
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
-use futures_util::{FutureExt, StreamExt};
+use futures_util::{Stream, StreamExt};
 use halbarad_connection::TerminalSize;
 use halbarad_renderer::TerminalGuard;
 use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
@@ -33,7 +34,7 @@ struct CoalescedInput {
 
 fn coalesce_ready_resizes(
     first: io::Result<Event>,
-    mut next_ready: impl FnMut() -> Option<Option<io::Result<Event>>>,
+    mut next_ready: impl FnMut() -> Poll<Option<io::Result<Event>>>,
 ) -> CoalescedInput {
     let mut latest = match first {
         Ok(Event::Resize(cols, rows)) => Event::Resize(cols, rows),
@@ -49,15 +50,15 @@ fn coalesce_ready_resizes(
     let mut eof = false;
     for _ in 0..MAX_RESIZE_DRAIN {
         match next_ready() {
-            None => break,
-            Some(None) => {
+            Poll::Pending => break,
+            Poll::Ready(None) => {
                 eof = true;
                 break;
             }
-            Some(Some(Ok(Event::Resize(cols, rows)))) => {
+            Poll::Ready(Some(Ok(Event::Resize(cols, rows)))) => {
                 latest = Event::Resize(cols, rows);
             }
-            Some(Some(other)) => {
+            Poll::Ready(Some(other)) => {
                 pending = Some(other);
                 break;
             }
@@ -127,7 +128,16 @@ impl Shell for TerminalShell {
             return Some(event);
         }
         let first = self.next_stream_input().await?;
-        let coalesced = coalesce_ready_resizes(first, || self.inputs.next().now_or_never());
+        let mut first = Some(first);
+        let coalesced = std::future::poll_fn(|cx| {
+            let Some(first) = first.take() else {
+                return Poll::Pending;
+            };
+            Poll::Ready(coalesce_ready_resizes(first, || {
+                Pin::new(&mut self.inputs).poll_next(cx)
+            }))
+        })
+        .await;
         self.pending_input = coalesced.pending;
         self.input_eof = coalesced.eof;
         Some(coalesced.result)
@@ -351,7 +361,9 @@ mod tests {
             Some(Ok(Event::FocusGained)),
             Some(Ok(Event::Resize(70, 20))),
         ]);
-        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || ready.pop_front());
+        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || {
+            ready.pop_front().map_or(Poll::Pending, Poll::Ready)
+        });
 
         assert!(matches!(&coalesced.result, Ok(Event::Resize(80, 24))));
         assert!(matches!(coalesced.pending, Some(Ok(Event::FocusGained))));
@@ -364,7 +376,7 @@ mod tests {
         let mut polled = false;
         let coalesced = coalesce_ready_resizes(Ok(Event::FocusGained), || {
             polled = true;
-            Some(Some(Ok(Event::Resize(1, 1))))
+            Poll::Ready(Some(Ok(Event::Resize(1, 1))))
         });
 
         assert!(matches!(&coalesced.result, Ok(Event::FocusGained)));
@@ -376,13 +388,17 @@ mod tests {
     #[test]
     fn resize_coalescing_preserves_errors_and_eof() {
         let mut ready = VecDeque::from([Some(Err(io::Error::other("input failed")))]);
-        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || ready.pop_front());
+        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || {
+            ready.pop_front().map_or(Poll::Pending, Poll::Ready)
+        });
         assert!(matches!(&coalesced.result, Ok(Event::Resize(100, 30))));
         assert!(matches!(coalesced.pending, Some(Err(_))));
         assert!(!coalesced.eof);
 
         let mut ready: VecDeque<Option<io::Result<Event>>> = VecDeque::from([None]);
-        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || ready.pop_front());
+        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || {
+            ready.pop_front().map_or(Poll::Pending, Poll::Ready)
+        });
         assert!(matches!(&coalesced.result, Ok(Event::Resize(100, 30))));
         assert!(coalesced.pending.is_none());
         assert!(coalesced.eof);
