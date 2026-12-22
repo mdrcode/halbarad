@@ -1,5 +1,5 @@
 -- A tiny kill target.
--- Global so the target survives /reload.
+-- Global so the target survives /scripts reload.
 target = target or nil
 
 local function refresh_target_status()

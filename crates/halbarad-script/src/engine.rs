@@ -77,37 +77,30 @@ impl<E> ScriptedEngine<E> {
             Some(modules) => modules.to_vec(),
             None => default_gmcp_baseline_specs(),
         };
-        let names = specs
-            .iter()
-            .map(|spec| gmcp_spec_name(spec))
-            .collect::<Vec<_>>();
         self.gmcp_baseline_specs = specs;
-        self.host.set_gmcp_baseline(&names);
+        self.host.set_gmcp_baseline(&self.gmcp_baseline_specs);
     }
 
     /// Effective baseline plus script-desired GMCP modules for the handshake.
     pub fn gmcp_modules(&self) -> Vec<String> {
-        let mut specs = self.gmcp_baseline_specs.clone();
-        let mut known = specs
-            .iter()
-            .map(|spec| gmcp_spec_name(spec))
-            .collect::<std::collections::BTreeSet<_>>();
-        for module in self.host.effective_gmcp_modules() {
-            if known.insert(module.clone()) {
-                specs.push(format!("{module} 1"));
-            }
-        }
-        specs
+        self.host.effective_gmcp_specs()
     }
 
-    /// Reset transport state and return actions emitted by unready callbacks.
-    pub fn reset_connection_actions(&mut self) -> Vec<EngineAction>
-    where
-        E: Engine,
-    {
-        self.engine.reset_connection();
+    /// Replace the script VM while keeping the wrapped engine and connection state.
+    /// Returns whether the replaced VM's connection had GMCP ready.
+    pub fn reset_vm(&mut self) -> anyhow::Result<bool> {
+        let snapshot = self.host.gmcp_snapshot();
+        let mut host = ScriptHost::new()?;
+        host.set_gmcp_baseline(&self.gmcp_baseline_specs);
+        host.seed_gmcp_cache(&snapshot.raw);
+        self.host = host;
+        Ok(snapshot.ready)
+    }
+
+    /// Mark a replaced VM ready on a live connection and send one Supports.Set.
+    pub fn activate_connected_gmcp(&mut self) -> Vec<EngineAction> {
         self.host
-            .reset_connection()
+            .activate_connected_gmcp()
             .into_iter()
             .map(map_action)
             .collect()
@@ -149,7 +142,8 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
     }
 
     fn reset_connection(&mut self) {
-        let _ = self.reset_connection_actions();
+        self.engine.reset_connection();
+        self.host.reset_connection();
     }
 
     fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {
@@ -238,25 +232,16 @@ fn apply_server_line_mutation(actions: &mut Vec<EngineAction>, mutated: LineOutc
 
 impl<E> ScriptedEngine<E> {
     fn script_command(&mut self, line: &str) -> Option<Vec<EngineAction>> {
-        let (command, path) = Command::parse_for(CommandOwner::Script, line)?;
+        let (command, args) = Command::parse_for(CommandOwner::Script, line)?;
         Some(match command {
-            Command::Load => self.load_command(path),
-            Command::Reload => self.reload_command(path),
-            Command::Unload => self.unload_command(path),
-            Command::Scripts => {
-                if path.is_empty() {
-                    self.scripts_command()
-                } else {
-                    vec![EngineAction::Usage(Command::Scripts)]
-                }
-            }
+            Command::Scripts => self.scripts_command(args),
             _ => return None,
         })
     }
 
     fn load_command(&mut self, path: &str) -> Vec<EngineAction> {
         if path.is_empty() {
-            return vec![EngineAction::Usage(Command::Load)];
+            return vec![EngineAction::Usage(Command::Scripts)];
         }
         match self.host.load(path) {
             Ok(banner) => {
@@ -273,7 +258,7 @@ impl<E> ScriptedEngine<E> {
 
     fn reload_command(&mut self, path: &str) -> Vec<EngineAction> {
         if path.is_empty() {
-            return vec![EngineAction::Usage(Command::Reload)];
+            return vec![EngineAction::Usage(Command::Scripts)];
         }
         match self.host.reload(path) {
             Ok(banner) => {
@@ -288,24 +273,57 @@ impl<E> ScriptedEngine<E> {
         }
     }
 
-    fn unload_command(&mut self, path: &str) -> Vec<EngineAction> {
-        if path.is_empty() {
-            return vec![EngineAction::Usage(Command::Unload)];
-        }
-        match self.host.unload(path) {
-            Ok(()) => {
-                let mut actions = self.take_script_actions();
-                actions.push(lifecycle_notice("Unloaded", path, None));
-                actions
-            }
+    fn reload_all_scripts(&mut self) -> Vec<EngineAction> {
+        let paths = self.host.loaded_paths_in_order();
+        let old_ready = match self.reset_vm() {
+            Ok(ready) => ready,
             Err(error) => {
-                tracing::error!(path = %path, %error, "script unload failed");
-                vec![EngineAction::Error(format!("unload failed: {error:#}"))]
+                tracing::error!(%error, "script VM reset failed");
+                return vec![EngineAction::Error(format!("reset failed: {error:#}"))];
             }
+        };
+        let mut actions = Vec::new();
+        if paths.is_empty() {
+            actions.push(EngineAction::Notice("no scripts loaded".to_owned()));
+        }
+        for path in paths {
+            match self.host.load(&path) {
+                Ok(banner) => {
+                    actions.extend(self.take_script_actions());
+                    actions.push(lifecycle_notice(
+                        "Reloaded",
+                        &self.display_path(&path),
+                        banner.as_deref(),
+                    ));
+                }
+                Err(error) => {
+                    tracing::error!(path = %path.display(), %error, "script reload failed");
+                    actions.push(EngineAction::Error(format!("reload failed: {error:#}")));
+                }
+            }
+        }
+        if old_ready {
+            actions.extend(self.activate_connected_gmcp());
+        }
+        actions
+    }
+
+    fn scripts_command(&mut self, args: &str) -> Vec<EngineAction> {
+        if args.is_empty() {
+            return self.list_scripts();
+        }
+        let (subcommand, rest) = args
+            .split_once(' ')
+            .map_or((args, ""), |(subcommand, rest)| (subcommand, rest.trim()));
+        match subcommand {
+            "load" => self.load_command(rest),
+            "reload" => self.reload_command(rest),
+            "reload-all" if rest.is_empty() => self.reload_all_scripts(),
+            _ => vec![EngineAction::Usage(Command::Scripts)],
         }
     }
 
-    fn scripts_command(&self) -> Vec<EngineAction> {
+    fn list_scripts(&self) -> Vec<EngineAction> {
         let scripts = self.host.scripts();
         if scripts.is_empty() {
             return vec![EngineAction::Notice("no scripts loaded".to_owned())];
@@ -353,12 +371,6 @@ fn default_gmcp_baseline_specs() -> Vec<String> {
         .iter()
         .map(|module| format!("{} {}", module.name, module.version))
         .collect()
-}
-
-fn gmcp_spec_name(spec: &str) -> String {
-    spec.split_once(' ')
-        .map_or(spec, |(name, _)| name)
-        .to_owned()
 }
 
 fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineAction {
@@ -460,7 +472,10 @@ mod tests {
         .unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            path.display()
+        )));
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("Loaded: ")
@@ -473,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn reload_and_unload_commands_replace_registrations() {
+    fn scripts_reload_command_replaces_registrations() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.luau");
         std::fs::write(
@@ -483,14 +498,20 @@ mod tests {
         .unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+        engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            path.display()
+        )));
 
         std::fs::write(
             &path,
             r#"trigger_literal("hello", function() echo("new") end)"#,
         )
         .unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/scripts reload {}",
+            path.display()
+        )));
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("Reloaded: ")
@@ -500,16 +521,6 @@ mod tests {
         )));
         assert!(actions.contains(&EngineAction::Print("new".to_owned())));
         assert!(!actions.contains(&EngineAction::Print("old".to_owned())));
-
-        let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Notice(text)] if text.starts_with("Unloaded: ")
-        ));
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "hello".to_owned(),
-        )));
-        assert!(!actions.contains(&EngineAction::Print("new".to_owned())));
     }
 
     #[test]
@@ -560,7 +571,10 @@ mod tests {
         std::fs::write(&path, r#"script_banner("first\nsecond")"#).unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            path.display()
+        )));
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)]
@@ -588,7 +602,10 @@ mod tests {
             [EngineAction::Notice("no scripts loaded".to_owned())]
         );
 
-        engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
+        engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            path.display()
+        )));
         let actions = engine.apply(EngineEvent::Input("/scripts".to_owned()));
         let listing = actions
             .iter()
@@ -610,15 +627,13 @@ mod tests {
         std::fs::write(&path, "echo('x')").unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!("/reload {}", path.display())));
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/scripts reload {}",
+            path.display()
+        )));
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.starts_with("reload failed:")
-        ));
-        let actions = engine.apply(EngineEvent::Input(format!("/unload {}", path.display())));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Error(text)] if text.starts_with("unload failed:")
         ));
     }
 
@@ -692,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn load_command_defers_gmcp_registration_until_ready() {
+    fn gmcp_registration_waits_for_ready_then_syncs_full_supports() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("gmcp.luau");
         std::fs::write(
@@ -702,14 +717,19 @@ mod tests {
         .unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!("/load {}", path.display())));
-        assert!(!actions.contains(&EngineAction::SendGmcp(
-            "Core.Supports.Add [\"Group 1\"]".to_owned()
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            path.display()
         )));
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, EngineAction::SendGmcp(_)))
+        );
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
         assert!(actions.contains(&EngineAction::SendGmcp(
-            "Core.Supports.Add [\"Group 1\"]".to_owned()
+            "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
         )));
     }
 
@@ -726,9 +746,15 @@ mod tests {
         std::fs::write(&bad, r#"trigger_literal("bad", function() end"#).unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.apply(EngineEvent::Input(format!("/load {}", good.display())));
+        engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            good.display()
+        )));
 
-        let actions = engine.apply(EngineEvent::Input(format!("/load {}", bad.display())));
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            bad.display()
+        )));
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.starts_with("load failed:")
@@ -828,22 +854,6 @@ mod tests {
     }
 
     #[test]
-    fn gmcp_unready_runs_on_reset_connection_actions() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine
-            .host_mut()
-            .load_source(
-                "gmcp.luau",
-                r#"gmcp.on_unready(function() echo("bye") end)"#,
-            )
-            .unwrap();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
-
-        let actions = engine.reset_connection_actions();
-        assert!(actions.contains(&EngineAction::Print("bye".to_owned())));
-    }
-
-    #[test]
     fn timers_continue_while_gmcp_is_unready() {
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         engine
@@ -858,10 +868,114 @@ mod tests {
             )
             .unwrap();
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
-        let _ = engine.reset_connection_actions();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
 
         let actions = engine.apply(EngineEvent::Tick(10));
         assert!(actions.contains(&EngineAction::Print("false:timer".to_owned())));
+    }
+
+    #[test]
+    fn scripts_reload_all_rebuilds_current_set_in_order_and_syncs_gmcp() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.luau");
+        let second = dir.path().join("second.luau");
+        let first_source = r#"
+            shared = "old"
+            gmcp.register("Group")
+            trigger_literal("x", function() echo(shared .. ":a") end)
+        "#;
+        let second_source = r#"
+            trigger_literal("y", function() echo((shared or "nil") .. ":b") end)
+        "#;
+        std::fs::write(&first, first_source).unwrap();
+        std::fs::write(&second, second_source).unwrap();
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            first.display()
+        )));
+        engine.apply(EngineEvent::Input(format!(
+            "/scripts load {}",
+            second.display()
+        )));
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+
+        std::fs::write(&first, first_source.replace("old", "new")).unwrap();
+        let actions = engine.apply(EngineEvent::Input("/scripts reload-all".to_owned()));
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Reloaded:") && text.contains("first.luau")
+        )));
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Reloaded:") && text.contains("second.luau")
+        )));
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::SendGmcp(text)
+                if text
+                    == "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"
+        )));
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "x".to_owned(),
+        )));
+        assert!(actions.contains(&EngineAction::Print("new:a".to_owned())));
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "y".to_owned(),
+        )));
+        assert!(actions.contains(&EngineAction::Print("new:b".to_owned())));
+    }
+
+    #[test]
+    fn reset_vm_clears_scripts_and_advertises_baseline_supports() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "gmcp.luau",
+                r#"
+                    gmcp.register("Group")
+                    trigger_literal("go", function() echo("kept") end)
+                "#,
+            )
+            .unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(
+            ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
+        ));
+
+        assert!(engine.reset_vm().unwrap());
+        let actions = engine.activate_connected_gmcp();
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::SendGmcp(text)
+                if text == "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\"]"
+        )));
+        assert!(
+            !engine
+                .apply(EngineEvent::Connection(ConnectionEvent::Line(
+                    "go".to_owned()
+                )))
+                .contains(&EngineAction::Print("kept".to_owned()))
+        );
+        engine
+            .host_mut()
+            .load_source(
+                "check.luau",
+                r#"trigger_literal("check", function()
+                    echo(tostring(gmcp.is_ready()) .. ":" .. tostring(gmcp.Char.Vitals.hp))
+                end)"#,
+            )
+            .unwrap();
+        assert!(
+            engine
+                .apply(EngineEvent::Connection(ConnectionEvent::Line(
+                    "check".to_owned()
+                )))
+                .contains(&EngineAction::Print("true:10".to_owned()))
+        );
     }
 
     #[test]

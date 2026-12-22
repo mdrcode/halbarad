@@ -12,7 +12,7 @@
 local CROSS = string.char(0xE2, 0x9A, 0x94)
 local STATE_VERSION = 1
 
--- Durable state survives /reload and /config. A fresh load seeds from cached
+-- Durable state survives /scripts reload and /config. A fresh load seeds from cached
 -- GMCP values so it can render before the next update arrives.
 local state = mume_shell_vars_state
 local fresh = type(state) ~= "table" or state.version ~= STATE_VERSION

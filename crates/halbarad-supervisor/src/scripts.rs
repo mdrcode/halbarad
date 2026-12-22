@@ -22,41 +22,47 @@ pub(super) async fn load_config_scripts(
         };
         match result {
             Ok(actions) => {
-                for action in actions {
-                    match action {
-                        EngineAction::SendGmcp(message) => {
-                            if connection.is_connected() {
-                                if let Err(error) = connection.send_gmcp(&message).await {
-                                    notices.push(Notice::warning(format!(
-                                        "script gmcp failed: {error}"
-                                    )));
-                                }
-                            } else {
-                                tracing::warn!(%message, "config script gmcp ignored during load");
-                                notices.push(Notice::warning(format!(
-                                    "script gmcp ignored during config load: {message}"
-                                )));
-                            }
-                        }
-                        EngineAction::Print(text) | EngineAction::Notice(text) => {
-                            notices.push(Notice::info(text));
-                        }
-                        EngineAction::Warning(text) => notices.push(Notice::warning(text)),
-                        EngineAction::Error(text) => notices.push(Notice::error(text)),
-                        EngineAction::Usage(command) => notices.push(usage_notice(command)),
-                        EngineAction::SubmitInput(text) => {
-                            tracing::warn!(%text, "config script send ignored during load");
-                            notices.push(Notice::warning(format!(
-                                "script send ignored during config load: {text}"
-                            )));
-                        }
-                        // Startup notifications are intentionally dropped; `notify` is runtime-only.
-                        EngineAction::Notify { .. } => {}
-                        _ => {}
-                    }
-                }
+                apply_script_actions(actions, connection, notices).await;
             }
             Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
+        }
+    }
+}
+
+pub(super) async fn apply_script_actions(
+    actions: impl IntoIterator<Item = EngineAction>,
+    connection: &mut ConnectionSlot,
+    notices: &mut Vec<Notice>,
+) {
+    for action in actions {
+        match action {
+            EngineAction::SendGmcp(message) => {
+                if connection.is_connected() {
+                    if let Err(error) = connection.send_gmcp(&message).await {
+                        notices.push(Notice::warning(format!("script gmcp failed: {error}")));
+                    }
+                } else {
+                    tracing::warn!(%message, "config script gmcp ignored during load");
+                    notices.push(Notice::warning(format!(
+                        "script gmcp ignored during config load: {message}"
+                    )));
+                }
+            }
+            EngineAction::Print(text) | EngineAction::Notice(text) => {
+                notices.push(Notice::info(text));
+            }
+            EngineAction::Warning(text) => notices.push(Notice::warning(text)),
+            EngineAction::Error(text) => notices.push(Notice::error(text)),
+            EngineAction::Usage(command) => notices.push(usage_notice(command)),
+            EngineAction::SubmitInput(text) => {
+                tracing::warn!(%text, "config script send ignored during load");
+                notices.push(Notice::warning(format!(
+                    "script send ignored during config load: {text}"
+                )));
+            }
+            // Startup notifications are intentionally dropped; `notify` is runtime-only.
+            EngineAction::Notify { .. } => {}
+            _ => {}
         }
     }
 }

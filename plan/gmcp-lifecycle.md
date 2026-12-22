@@ -13,55 +13,52 @@
 Make GMCP readiness and module subscriptions explicit lifecycle state:
 
 - Readiness is a property of the current connection, with one edge-triggered
-  transition path and a clear script query/observation API.
+  transition path and a script query API.
 - Scripts declare desired GMCP modules; the host owns those declarations by
-  script generation and derives wire `Core.Supports.*` changes.
-- Scripts can react when GMCP becomes ready or stops being ready.
-- Resolve the queued timer-while-disconnected question using the same lifecycle
-  model rather than adding independent timer policy.
+  script generation and derives the effective support list.
+- Wire state is simple: advertise the full effective list with
+  `Core.Supports.Set` whenever subscriptions change or a VM is replaced on a
+  live connection.
+- Resolve the queued timer-while-disconnected question without a connection-
+  gated pause/resume timer subsystem.
 
 This subsumes:
 
 - **B-067** GMCP support ownership
-- **B-093** GMCP-unready and ready-query hooks
+- **B-093** readiness and `gmcp.is_ready`
 - **B-095** script timer behavior while disconnected
 
 Explicitly out of scope:
 
-- **B-066** deleted-path unload/reload
-- **B-068** `on_unload` / per-script teardown hook
-- **B-082** Lua global inspection/clearing
-- **B-101** connection open/close script callbacks (`connection.on_connect` /
-  `connection.on_disconnect`), split out to the backlog
+- script connection open/close callbacks (`connection.on_connect` /
+  `connection.on_disconnect`), tracked as B-101
+- script unload and `on_unload`
+- per-script teardown callbacks (reworked under B-068 as a future reload/reset
+  question)
+- Lua global inspection/clearing (B-082)
 - package management, per-script VMs, filesystem/network capabilities
 - tracking server-advertised module capabilities
 - auto-reconnect or reconnect policy
 
 ## First principles
 
-GMCP currently mixes five related but distinct things:
+GMCP has four distinct concerns:
 
-1. **Connection lifecycle** — whether a transport session exists (internal close
-   and reset paths trigger GMCP unready; no script connection callback in this
-   pass).
+1. **Connection lifecycle** — whether a transport session exists.
 2. **Protocol readiness** — whether GMCP is negotiated on that connection.
 3. **Desired subscriptions** — modules the client wants the server to send.
-4. **Wire subscriptions** — `Core.Supports.*` messages actually sent on this
-   connection.
-5. **Data cache** — the decoded `gmcp.*` table and raw payload map.
+4. **Data cache** — the decoded `gmcp.*` table and raw payload map.
 
-Only connection readiness and the data cache are connection-scoped. Desired
-subscriptions belong to the client/script host and survive connection reset
-while the script VM remains alive. Wire subscriptions are rebuilt from desired
-subscriptions when GMCP becomes ready. Callbacks and subscriptions belong to a
-script generation and disappear on script unload/reload.
+Desired subscriptions belong to the script host (baseline + script generations)
+and survive a connection reset while the VM remains alive. The connection-scoped
+data cache is cleared on unready and before ready callbacks. Wire subscription
+state is not tracked as a per-module diff: the effective list is sent with one
+full `Core.Supports.Set` whenever it changes while ready.
 
-Current code keeps readiness in three places: telnet `remote_enabled`,
-`GmcpSession.ready`, and `HostState.gmcp_ready`. Supervisor resets the engine
-and host silently on disconnect; `GmcpDisabled` clears state without notifying
-scripts; `gmcp.register` sends an immediate wire message only when ready and has
-no ownership. The plan collapses transitions to one explicit path and separates
-desire from wire state.
+Readiness lives in `TelnetEngine`/`GmcpSession` for protocol state and in
+`HostState.gmcp_ready` for script-visible state; both transition through the
+existing `ConnectionEvent::GmcpReady`/`GmcpDisabled` path and explicit VM reset
+helpers.
 
 ## Lifecycle model
 
@@ -76,115 +73,109 @@ stateDiagram-v2
 
 - `gmcp.is_ready()` is true exactly while the current connection has GMCP
   negotiated and the host has completed the ready transition.
-- `Ready -> Unready` and `Unready -> Ready` fire callbacks once per edge. A
-  reset while already unready emits no `on_unready`; repeated `GmcpDisabled`
-  does not emit duplicates.
-- On ready and on unready, clear the decoded GMCP object and raw cache before
-  running callbacks, matching the existing ready behavior. Callbacks always
-  observe an empty data cache during a transition.
+- `Unready -> Ready` runs `on_ready` callbacks once per edge. Repeated
+  `GmcpReady` while already ready is a no-op.
+- `Ready -> Unready` clears cached data and sets readiness false; there is no
+  `on_unready` callback API.
+- On ready, clear the decoded object/raw cache before running `on_ready`
+  callbacks.
 - Deliver GMCP payloads only while ready. Payloads received while not ready are
-  dropped with a trace/warn rather than repopulating the cache.
-- Desired script subscriptions survive a connection reset while the script VM
-  remains; wire state is cleared on unready and rebuilt on ready.
-- Connection close or reset (`/disconnect`, EOF, transport error, switch) while
-  GMCP is ready emits `on_unready` once. Closing/resetting while unready emits
-  no callback.
-- Callback errors are logged/reported without preventing the state transition,
-  later callbacks, or host cleanup. Actions emitted before an error stand, as
-  with other script callbacks.
-- Callbacks and module desires are tagged with the current script generation
-  and removed on unload/reload. Generation `0` is reserved for host/config
-  ownership and is never removed by script lifecycle operations.
+  dropped rather than repopulating the cache.
+- Desired script subscriptions survive a connection reset while the VM remains;
+  the handshake or live `Core.Supports.Set` rebuilds the server side.
+- Callback errors are logged/reported without preventing the state transition or
+  later callbacks. Actions emitted before an error stand, as with other script
+  callbacks.
+- Callbacks and module desires are tagged with the current script generation and
+  removed on reload or VM replacement. Generation `0` is reserved for host/config
+  ownership.
 
 ## Desired subscriptions and ownership
 
-Add a host-owned subscription registry with owners:
+Host-owned registry:
 
 - **Host/config baseline:** initialized from `config.gmcp_modules` (default
-  `Core`, `Char`, `Room`). It persists across script operations.
+  Core, Char, Room), preserving configured versions.
 - **Script generation:** a module set per loaded script generation, mutated by
   `gmcp.register` and `gmcp.unregister`.
 
-Effective desired modules are the union of all owners. Script operations affect
-only the current script generation's set:
+Effective desired modules are the union of baseline and all script generations.
+Script operations affect only the current script generation's set:
 
-- `gmcp.register(module)` is allowed at any time, including before GMCP is
-  ready. It adds the module to the current script generation's desired set and
-  is idempotent.
-- `gmcp.unregister(module)` removes the module from the current script
-  generation's desired set only. It cannot remove a module still desired by the
-  baseline or another script. It is idempotent and allowed while unready.
-- Calling either from an unowned context (generation `0`) affects only the host
-  owner.
+- `gmcp.register(module)` is idempotent, allowed at load or runtime, and safe
+  before ready.
+- `gmcp.unregister(module)` removes only the current script generation's desire;
+  baseline and other scripts keep the module.
+- Modules must be non-empty, whitespace-free, and not reserved API keys.
 
 Wire synchronization:
 
-- Compute deltas between effective desired modules and the host's record of
-  modules currently active on this connection.
 - At `GmcpReady`, the connection handshake must already carry the effective
-  desired set. Supervisor obtains it from the script host instead of passing
-  only the static config list to `connection.switch`. Host records that wire set
-  and emits no redundant Add for modules already covered.
-- Register/unregister changes made while ready emit `Core.Supports.Add`/`Remove`
-  for the net delta only, after the current load/reload/unload or callback
-  boundary settles. Avoid Add/Remove flap if one callback registers and another
-  unregisters.
-- On unload/reload while ready, replace/remove the generation's desired set and
-  emit only the net delta. Overlapping reloaded modules produce no wire
-  traffic. Failed reload discards the new generation's desires and keeps the
-  old generation's wire state.
-- On unready/disconnect, forget the wire-active set but keep desired sets for
-  loaded scripts so a prepared/reused engine restores them on the next ready
+  desired set. Supervisor obtains it from `ScriptedEngine::gmcp_modules()` before
+  `connection.switch`. The host records that effective list as advertised and
+  emits no redundant message.
+- Whenever baseline or script desires change while ready, and the effective list
+  differs from what was last advertised, emit one full
+  `Core.Supports.Set ["<module> <version>", ...]` after the load/reload/callback
+  boundary settles. A register+unregister flap with no net change emits nothing.
+- Reloading a shared script replaces only that generation's desire; overlapping
+  modules with other owners stay in the effective set.
+- Failed reload discards the new generation's desires and restores the supports
+  dirty flag; the old generation and advertised set remain intact.
+- On unready/disconnect, clear advertised state and cache but keep desired sets
+  for loaded scripts so a prepared/reused engine restores them on the next ready
   transition.
+- Replacing a VM while connected (`/config` or `/reset`) preserves connection-
+  owned readiness and raw cache, seeds the new VM's GMCP table from that cache,
+  and — if the old connection was GMCP-ready — marks the new host ready, runs
+  `on_ready`, and sends one full `Core.Supports.Set` for the new effective list.
 
-Known boundary: `/gmcp <module> on|off` remains an immediate engine wire
-command and is not persisted in the desired registry. It is a per-connection
-manual override; reconnect restores configured baseline plus script desires.
-Unifying manual `/gmcp` state is left for a follow-up if it causes friction.
+Known boundary: `/gmcp <module> on|off` remains an immediate engine wire command
+and is not persisted in the desired registry. It is a per-connection manual
+override; reconnect restores configured baseline plus script desires.
 
 ## Script API
 
-GMCP surface:
-
 ```lua
-gmcp.register("Room")        -- declarative; safe before or after ready
+gmcp.register("Room")         -- declarative; safe before or after ready
 gmcp.unregister("Room.Chars") -- removes this script generation's desire
-gmcp.is_ready()              -- boolean for the current connection
+gmcp.is_ready()               -- boolean for the current connection
 gmcp.on_ready(function() ... end)
-gmcp.on_unready(function() ... end)
 ```
 
-- `gmcp.on_ready` keeps the existing convenience: if already ready, it runs
-  immediately; otherwise it runs at the next ready edge.
-- `gmcp.on_unready` never runs immediately for a script loaded while unready; it
-  runs on the next ready -> unready edge.
-- Callbacks run in registration order. `on_ready` and `on_unready` are
-  generation-owned and removed with the script generation.
-- Remove the current requirement that `gmcp.register`/`unregister` error unless
-  ready. Existing scripts that call them inside `gmcp.on_ready` continue to work.
+- `gmcp.on_ready` runs immediately when GMCP is already ready; otherwise it runs
+  at the next ready edge.
+- Callbacks run in registration order and are generation-owned.
+- There is no `gmcp.on_unready`; scripts that pause work while disconnected use
+  `gmcp.is_ready()` guards in their callbacks/timers.
+- Scripts that call `gmcp.register` inside `gmcp.on_ready` still work; top-level
+  registration is preferred so modules join the initial handshake.
 
 Connection open/close callbacks are not part of this pass; they are tracked as
 B-101.
 
 ## Engine/supervisor plumbing
 
-1. **Single transition helper** in the script host:
-   - `transition_gmcp_ready` / `transition_gmcp_unready` own all state mutation,
-     cache clearing, callback dispatch, and wire-delta emission.
-   - `ConnectionEvent::GmcpReady`/`GmcpDisabled` continue through the existing
-     connection event path into the same GMCP transition helper.
-   - `ScriptedEngine::reset_connection` and supervisor close/reset paths route
-     through the unready transition instead of silently toggling state; ensure a
-     reset after an already-delivered `GmcpDisabled` is idempotent.
+1. **Transition helpers** in `ScriptHost`:
+   - `transition_gmcp_ready` / `transition_gmcp_unready` own readiness, cache
+     clearing, and `on_ready` dispatch.
+   - `ConnectionEvent::GmcpReady`/`GmcpDisabled` route through these helpers.
+   - `ScriptedEngine::reset_connection` routes through the unready transition.
 2. **Initial handshake supports**:
-   - Supervisor queries the script engine for effective desired GMCP modules
-     before `connection.switch`, and passes those to the connection handshake.
-   - Configure/load order must be checked so config scripts loaded before connect
-     contribute to the initial `Core.Supports.Set`. Scripts loaded after connect
-     send net Add deltas when ready.
+   - Supervisor queries `gmcp_modules()` before connecting/switching and passes
+     effective supports to the connection handshake.
+   - Config/profile scripts register at load time so they contribute to the
+     initial handshake.
 3. **Payload gating**:
-   - Scripted engine/host ignores `ConnectionEvent::Gmcp` while unready (with a
-     trace), keeping cache and callback semantics tied to a ready connection.
+   - Scripted host ignores `ConnectionEvent::Gmcp` while unready.
+4. **VM replacement on a live connection**:
+   - `ScriptedEngine::reset_vm()` snapshots connection-owned GMCP readiness/cache,
+     builds a fresh host with the configured baseline, seeds cached values, and
+     returns whether the old host was ready.
+   - `activate_connected_gmcp()` marks the new host ready, emits one full
+     `Core.Supports.Set`, and runs ready callbacks.
+   - `halbarad-supervisor` uses this shared path for connected `/config` and
+     `/reset`, and `ScriptedEngine` uses it for `/scripts reload-all`.
 
 ## B-095 timer behavior
 
@@ -195,36 +186,13 @@ pause/resume state machine; TinTin++ stops timers only because its session and
 timers are co-owned.
 
 - `after`/`every` callbacks continue to run on engine ticks while disconnected.
-- They run with `gmcp.is_ready() == false`; GMCP-aware scripts that want quiet
-  time while disconnected use `gmcp.on_unready` to pause themselves or guard
-  their callbacks. Connection-level hooks for non-GMCP scripts are B-101.
+- They run with `gmcp.is_ready() == false`; GMCP-aware scripts guard their
+  callbacks with `gmcp.is_ready()` when they want quiet disconnected time.
+  Connection-level hooks for non-GMCP scripts are B-101.
 - When a discarded engine is replaced on a new `/connect` or `/config`, its
-  timers disappear with the VM. A prepared failed-config engine reused by
-  matching `/connect` retains its timers and desired GMCP subscriptions.
-- Document this in `plan/session-lifecycle.md` and script docs; add regression
-  tests rather than new timer APIs.
-
-## Implementation slices
-
-1. **Subscription registry and generation ownership**
-   - Add host subscription storage (generation -> modules) and baseline module
-     set; wire diff helper.
-   - Make `gmcp.register`/`unregister` declarative and generation-owned; remove
-     ready gating.
-   - Integrate cleanup with existing `remove_script`/reload rollback.
-2. **GMCP transition and script API**
-   - Add `on_unready`, `is_ready`, unready callback storage, transition helper,
-     payload gating, and cache-clear ordering.
-   - Keep existing `on_ready` immediate behavior and callback error isolation.
-3. **Handshake effective supports**
-   - Pass effective baseline + script supports into connection switch/handshake;
-     verify startup/config-script order and reconnect/reuse paths.
-4. **Timer/disconnected resolution**
-   - Add B-095 regression tests and documentation; no pause/resume subsystem.
-5. **Docs/backlog**
-   - Update `plan/scripting-design-v1.md` GMCP section, `plan/session-lifecycle.md`
-     and script API docs; mark B-067/B-093/B-095 done once tested. B-101 remains
-     queued for connection open/close callbacks.
+  timers disappear with the VM. A prepared failed-config engine reused by a
+  matching `/connect` retains its timers. `/reset` and `/scripts reload-all`
+  replace the VM and therefore drop old timers while loading fresh scripts.
 
 ## Test plan
 
@@ -232,30 +200,28 @@ timers are co-owned.
 
 - Ready once after `GmcpReady`; `on_ready` sees empty GMCP cache.
 - Data arrives while ready populates `gmcp.*` and raw map.
-- `GmcpDisabled` clears cache, fires `on_unready` once, and subsequent payloads
-  while unready do not repopulate cache.
-- Reset/disconnect while ready fires `on_unready` once; reset after
-  `GmcpDisabled` does not fire a duplicate.
-- Reset/disconnect while unready fires no callback.
+- `GmcpDisabled` clears cache and subsequent payloads while unready do not
+  repopulate it.
 - Reconnect/new epoch: old data absent, effective desired supports present in
   handshake, and `on_ready` fires again.
-- Callback errors in `on_ready`/`on_unready` are reported, later callbacks still
-  run, and transition state completes.
+- Callback errors in `on_ready` are reported, later callbacks still run, and
+  transition state completes.
+- VM replacement preserves GMCP cache/ready state across connected `/config`,
+  `/reset`, and `/scripts reload-all`.
 
 ### Subscriptions
 
-- Script registers before ready; module is sent in the initial handshake; no
-  duplicate Add after ready.
-- Script registers while ready; Add emitted once; duplicate register is
-  idempotent.
-- Script unregisters a module another script or config baseline still owns; no
-  Remove emitted; unregistering the last owner emits Remove once.
-- Unload removes only modules no other owner wants; baseline survives.
-- Reload with overlapping modules emits no Add/Remove flap; old-only modules
-  Remove, new-only modules Add.
-- Failed reload leaves old generation and wire set unchanged.
-- `on_unready`/desired subscriptions survive connection reset for prepared
-  engine reuse; discarded VM drops them.
+- Script registers before ready; module is in the effective handshake list; no
+  duplicate Set after ready.
+- Script registers while ready; one full `Supports.Set` emitted; duplicate
+  register is idempotent.
+- Register+unregister flap with no net change emits nothing.
+- Unregistering a module another script or the baseline still owns changes
+  nothing; removing the last owner emits a full Set without that module.
+- Reload with overlapping modules emits no Set when the effective list is
+  unchanged; new effective lists emit one full Set.
+- Failed reload leaves the old generation and advertised set unchanged.
+- `/gmcp` manual commands remain connection-local wire controls.
 
 ### Disconnect and timers
 
@@ -267,10 +233,10 @@ timers are co-owned.
 
 ## Implementation notes
 
-- The script host owns desired and wire-active GMCP sets; the supervisor queries
-  the engine for effective supports before `connection.switch`.
-- Module names must be non-empty and whitespace-free; no reserved-module
-  special-casing beyond existing GMCP API key protection.
-- `/gmcp` manual commands remain connection-local wire controls; script
-  unload/reload diffs only remove modules no baseline or other script owns.
-- Connection open/close script callbacks are deferred to B-101.
+- The script host owns baseline specs, desired sets, and the last advertised
+  spec list; the supervisor queries `ScriptedEngine::gmcp_modules()` for
+  handshake/live synchronization.
+- `/scripts reload-all`, connected `/config`, and `/reset` share VM replacement:
+  fresh host, preserved connection GMCP cache/readiness, and one full
+  `Core.Supports.Set`.
+- Connection open/close script callbacks remain deferred to B-101.

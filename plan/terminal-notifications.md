@@ -237,7 +237,7 @@ notify("MUME", "You have been poisoned")
 ```
 
 The second argument is optional. Config-script load-time `notify` actions are
-dropped during startup config loading; runtime `/load`/`/reload` load-time
+dropped during startup config loading; runtime `/scripts load`/`reload` load-time
 `notify` actions currently forward. There is no startup notification queue.
 
 Do **not** expose focus to Luau for v1. `notify` is gated by the shell, so a

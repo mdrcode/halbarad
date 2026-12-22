@@ -1,10 +1,10 @@
 # Session and Script Lifecycle
 
-**Status:** implemented; open follow-ups are B-066/B-068 and connection hooks
-B-101
+**Status:** implemented; open follow-ups are B-068 and connection hooks B-101
 **Last updated:** 2026-12-21
-**Related:** `plan/scripting-design-v1.md`, `plan/archive/shell-variables.md`,
-`plan/archive/persistent-shell.md`, `plan/backlog.md` B-065/B-066/B-067/B-068/B-101
+**Related:** `plan/scripting-design-v1.md`, `plan/gmcp-lifecycle.md`,
+`plan/archive/shell-variables.md`, `plan/archive/persistent-shell.md`,
+`plan/backlog.md` B-065/B-067/B-068/B-093/B-101
 
 ## Goal
 
@@ -16,13 +16,28 @@ MUD instance; scripts are code units loaded into that instance.
 
 - The app supervisor owns the connection, engine, and shell lifecycle.
 - `/connect` owns **transport only** and is available only while disconnected.
-- `/config <path>` owns **configuration and script loading** while disconnected;
-  bare `/config` only reports the currently loaded config.
-- The shell owns presentation and terminal lifecycle; replacing the engine must
-  not rewind engine time or clear the visible screen.
+- `/config <path>` owns configuration and profile script loading. Bare `/config`
+  reports the currently loaded config path.
+- `/scripts` owns loaded script operations (`load`, `reload`, `reload-all`).
+- `/reset` owns script VM replacement only.
+- The shell owns presentation and terminal lifecycle; replacing the script VM
+  must not rewind engine time or clear the visible screen.
 - `ShellConfig` (dock, keys, bindings) is app-level and survives engine
   replacement. Lua globals, triggers, aliases, timers, and GMCP callbacks live
   in the script host and do not.
+
+## Config/script boundary
+
+Config application happens only on startup or `/config <path>`. A script reload
+(`/scripts reload`, `/scripts reload-all`) and `/reset` never re-read or
+reprocess config. The config's script list is the only config-owned input to
+script lifecycle; other config values (shell layout, endpoint, baseline GMCP
+modules, script root) are applied when the engine/VM is installed or used only
+for presentation.
+
+Scripts must not depend on config-derived state that would need reprocessing
+on reload. If a future setting affects script execution, expose it as explicit
+host/runtime state rather than a config value that a reload must chase.
 
 ## Endpoint identity
 
@@ -40,7 +55,9 @@ starts a fresh engine.
 | Startup | connect to configured endpoint | new | load `config.scripts` |
 | `/config` (bare) | unchanged | unchanged | unchanged; reports loaded config path |
 | `/connect` while connected (any target) | reject | keep | keep |
-| `/config <path>` while connected | reject | keep | keep |
+| `/config <path>` while connected | keep | fresh script VM | apply shell config; load `config.scripts`; ignore endpoint with notice |
+| `/scripts load/reload/reload-all` | unchanged | same wrapped engine; reload-all replaces VM | load/reload/rebuild current set |
+| `/reset` | unchanged | fresh empty script VM | none |
 | `/connect` to prepared config endpoint while disconnected | connect | reuse prepared engine | keep prepared `config.scripts` |
 | `/connect` to any other endpoint while disconnected | connect | **new, empty VM** | **none loaded** |
 | `/config <path>` while disconnected | connect if configured | new | load `config.scripts` |
@@ -49,14 +66,16 @@ starts a fresh engine.
 Rules:
 
 - `/connect` never loads scripts. It is a transport command.
-- `/connect` and `/config <path>` are rejected while connected with
-  `already connected to <endpoint>; disconnect first` and leave the transport,
-  engine, scripts, and shell unchanged.
-- A bare `/connect` reports the usage line when disconnected.
+- `/connect` and `/disconnect` while connected behave as before; `/connect`
+  while connected is rejected with `already connected to <endpoint>; disconnect
+  first`.
+- Bare `/connect` reports the usage line when disconnected.
 - Bare `/config` reports `Config: <path>` or `no config loaded`; it never
   reloads, reconnects, loads scripts, or resets the session.
-- `/config <path>` is the only runtime path that applies the config's
-  `scripts = [...]` list. There are no hidden automatic scripts.
+- `/config <path>` is the runtime path that applies a config's `scripts =
+  [...]` list. It always starts a fresh script VM. While connected it preserves
+  the current transport, session endpoint, history, and context, applies shell
+  configuration, and ignores a differing config endpoint with a notice.
 - `/disconnect` ends the session: a subsequent `/connect` starts a fresh engine
   and empty VM rather than retaining the previous engine/scripts.
 - A prepared config endpoint is the exception: if `/config <path>` loaded
@@ -64,9 +83,9 @@ Rules:
   that prepared engine and its loaded scripts.
 - Switching endpoints deliberately discards script state. Old-MUD globals,
   timers, and cached room/vitals state must not leak into a new MUD.
-- A `/load`ed script is not part of `config.scripts`. It survives while the
-  session remains connected, and is lost on `/disconnect` followed by
-  `/connect`, or on any new `/config <path>`.
+- A `/scripts load`ed script is not part of `config.scripts`. It survives while
+  the VM remains, participates in `/scripts reload-all`, and is lost on `/reset`,
+  `/disconnect` followed by `/connect`, or any `/config <path>`.
 
 ## Script model
 
@@ -78,28 +97,38 @@ v1 has one code-unit concept: **script**.
   Package management and manifests are deferred.
 - **Module** is deferred until Halbarad has `require`, imports, and exports.
 
+There is no per-script unload. A script can be replaced (`reload`), the loaded
+set can be rebuilt (`reload-all`), or the whole VM can be cleared (`reset`).
+Per-script unload would only remove host registrations while leaving shared Lua
+globals and closures behind, so it is intentionally not part of the command
+surface.
+
 ```mermaid
 stateDiagram-v2
-  [*] --> Loaded: /load
-  Loaded --> Loaded: /reload success
-  Loaded --> Loaded: /reload failure (old stays)
-  Loaded --> [*]: /unload
+  [*] --> Loaded: /scripts load
+  Loaded --> Loaded: /scripts reload success
+  Loaded --> Loaded: /scripts reload failure (old stays)
+  Loaded --> Rebuilt: /scripts reload-all
+  Rebuilt --> Loaded: current set reloaded in order
+  Loaded --> [*]: /reset or /config fresh VM
 ```
 
 ## Script commands
 
 ```text
-/load <path>      load a new script; error if already loaded
-/reload <path>    replace a loaded script; error if not loaded
-/unload <path>    remove a loaded script; error if not loaded
-/scripts          list loaded scripts and registration counts
+/scripts                    list loaded scripts and registration counts
+/scripts load <path>        load a new script; error if already loaded
+/scripts reload <path>      replace a loaded script; error if not loaded
+/scripts reload-all         fresh VM, then reload the currently loaded set in order
+/reset                      fresh empty VM (scripts and Lua state cleared)
 ```
 
 | Command | Requires | Effect | Failure behavior |
 |---|---|---|---|
-| `/load <path>` | not loaded | loads a new script generation | no partial registrations |
-| `/reload <path>` | loaded | replaces the script generation | old script remains active |
-| `/unload <path>` | loaded | removes the script's registrations | nothing removed |
+| `/scripts load <path>` | not loaded | loads a new script generation | no partial registrations |
+| `/scripts reload <path>` | loaded | replaces the script generation | old script remains active |
+| `/scripts reload-all` | — | rebuilds a fresh VM and reloads the current loaded set in load order | per-script errors are notices; surviving scripts load |
+| `/reset` | — | replaces the VM with an empty one | reports reset failure |
 | `/scripts` | — | lists loaded canonical paths and counts | — |
 
 Example:
@@ -108,21 +137,22 @@ Example:
 /scripts
 /Users/mdr/code/halbarad/mume/scripts/combat.luau  triggers=0 aliases=0 timers=0 gmcp=1 gmcp_ready=1
 
-/reload mume/scripts/combat.luau
-/unload mume/scripts/combat.luau
+/scripts reload mume/scripts/combat.luau
+/scripts reload-all
 ```
 
-Script identity is the canonical path. `/load` stays explicit; it does not
-silently reload an existing path. `/load` paths are absolute or relative to the
-client process working directory. Config `scripts` paths are relative to the
-config file.
+Script identity is the canonical path. `/scripts load` stays explicit; it does
+not silently reload an existing path. `/scripts load` paths are absolute or
+relative to the client process working directory. Config `scripts` paths are
+relative to the config file. `/scripts reload-all` snapshots the canonical paths
+in original load order before rebuilding the VM.
 
 Successful lifecycle changes emit notices:
 
 ```text
 Loaded: mume/scripts/combat.luau [combat transition detector]
 Reloaded: mume/scripts/combat.luau [combat transition detector]
-Unloaded: mume/scripts/combat.luau
+Reset: script VM cleared
 ```
 
 `script_banner` sets the optional bracketed text. It is trimmed, must be a
@@ -149,6 +179,7 @@ carries its owning `script_generation`; the record does not keep ID lists.
 
 ```rust
 loaded: HashMap<PathBuf, ScriptRecord>,
+load_order: Vec<PathBuf>,
 next_script_generation: u64,
 ```
 
@@ -160,7 +191,7 @@ next_script_generation: u64,
 4. Execute under a new generation.
 5. On failure, truncate any registrations created by the attempt and leave
    existing scripts untouched.
-6. On success, record the canonical path and generation.
+6. On success, record the canonical path and generation in load order.
 
 ### Reload
 
@@ -176,16 +207,28 @@ Old and new registrations briefly coexist during step 3, but the host does not
 dispatch events while loading, so there is no interleaving. A failed reload
 never leaves the user with no script.
 
-### Unload
+### Reload-all
 
-1. Canonicalize the path; require it to be loaded.
-2. Remove the generation's triggers, aliases, timers, GMCP receive callbacks,
-   and GMCP ready callbacks.
-3. Remove the loaded record.
+1. Snapshot loaded canonical paths in load order.
+2. Replace the VM with a fresh host, preserving connection-owned GMCP readiness
+   and raw cache.
+3. Load each snapshotted script in order into the new host; a missing or failed
+   script produces an error notice while later scripts still attempt to load.
+4. If the connection had GMCP ready, mark the new host ready and send one full
+   `Core.Supports.Set` with the effective module list plus any ready callbacks.
 
-Unload does **not** undo globals set by the script, closures still referenced by
-other scripts, or external side effects. The VM remains alive. True isolation
-would require per-script environments and is deferred.
+### Reset
+
+`/reset` replaces the VM with an empty host:
+
+- clears all loaded scripts, Lua globals, triggers, aliases, timers, callbacks,
+  and script-desired GMCP modules;
+- preserves the wrapped engine, connection, session endpoint, shell config,
+  context, history, and loaded config path;
+- preserves connection-owned GMCP readiness/cache so new scripts can observe
+  the still-live GMCP state;
+- if connected with GMCP ready, marks the new VM ready and sends one full
+  `Core.Supports.Set` with only the baseline modules.
 
 ## Script-owned registrations
 
@@ -195,19 +238,20 @@ Every registration needs an owner:
 - aliases
 - timers (`after`, `every`)
 - GMCP receive callbacks
-- GMCP ready and unready callbacks
+- GMCP ready callbacks
 - desired GMCP module subscriptions (`gmcp.register` / `gmcp.unregister`)
 
 `echo`, `send`, and `send_gmcp` are actions, not registrations; they do not need
-ownership. `/load`-time actions emitted by a script are forwarded normally.
-Config-script load-time `send` is not: it is ignored with a notice. Config
-scripts should send from a trigger, timer, or other runtime callback.
+ownership. Script load-time actions emitted by a script are forwarded normally.
+Config-script load-time `send` is ignored with a notice; config scripts should
+send from a trigger, timer, or other runtime callback.
 
 `gmcp.register` / `gmcp.unregister` are declarative and generation-owned, so
 scripts may call them at load or runtime. The host unions the config baseline
-with all script desires and emits net `Core.Supports.Add`/`Remove` changes.
-`gmcp.on_ready` still runs immediately if GMCP is already ready, and
-`gmcp.on_unready` observes the opposite edge.
+with all script desires and advertises the effective list with a full
+`Core.Supports.Set` whenever it changes. `gmcp.on_ready` still runs immediately
+if GMCP is already ready; `gmcp.is_ready()` queries readiness. GMCP payloads are
+ignored while not ready, and cached data is cleared before ready callbacks.
 
 ## Disconnect reset
 
@@ -216,10 +260,9 @@ for shutdown or replacement:
 
 - `TelnetEngine`: readiness, ECHO/SGA, secret/character mode, GMCP lifecycle,
   keepalive deadline, module, MSDP/MSSP, and last option.
-- `ScriptHost`: GMCP data/raw, wire-active subscriptions, and `gmcp_ready =
-  false` reset; unready callbacks run once. Loaded scripts, triggers, aliases,
-  timers, callbacks, and desired GMCP subscriptions remain until the engine is
-  replaced.
+- `ScriptHost`: GMCP data/raw and `gmcp_ready = false` reset; desired GMCP
+  subscriptions, loaded scripts, triggers, aliases, timers, and callbacks remain
+  until the engine is replaced or the VM is rebuilt.
 - The next `/connect` or `/config <path>` installs a new engine, so retained
   scripts and callbacks are not attached to the new connection.
 
@@ -227,8 +270,8 @@ for shutdown or replacement:
 
 - One shell instance lives for the supervisor run; see
   [`persistent-shell.md`](archive/persistent-shell.md).
-- `/config <path>` while disconnected applies shell configuration in place
-  before loading scripts and attempting its configured endpoint.
+- `/config <path>` applies shell configuration in place; connected config does
+  not call `reset_session` or change context.
 - Successful `/connect` and `/disconnect` call `reset_session` and
   `context_changed`; bare `/config` does neither.
 - The visible screen is preserved; existing rows are treated as history and
@@ -238,10 +281,11 @@ for shutdown or replacement:
 
 ## Failure and logging
 
-- `/load` failure: log path and error; no registrations.
-- `/reload` compile failure: log; old script stays.
-- `/reload` execution failure: log; new registrations discarded; old stays.
-- `/unload` failure: log; nothing removed.
+- `/scripts load` failure: log path and error; no registrations.
+- `/scripts reload` compile/execution failure: log; old script stays.
+- `/scripts reload-all` script failure: error notice; remaining snapshot scripts
+  still load in order.
+- `/reset` failure: error notice; no partial state change.
 - A failed config parse keeps the active shell config, engine, and scripts.
 - A failed script load becomes a shell notice; a failed reload keeps the old
   script.
@@ -251,16 +295,20 @@ for shutdown or replacement:
 
 - Bare `/config` only reports the loaded path (`Config: <path>`) or
   `no config loaded`.
-- `/config <path>` is accepted only while disconnected. It applies the new
-  shell config, installs a fresh engine, loads `config.scripts` from scratch,
-  and connects if the document has an `endpoint`.
-- Removing a script from `config.scripts` does **not** automatically unload it
-  in the current engine; use `/unload` explicitly.
-- `/reload <path>` reloads an individual script without changing config or
+- `/config <path>` while disconnected applies shell config, installs a fresh
+  engine, loads `config.scripts`, and connects if the document has an
+  `endpoint`.
+- `/config <path>` while connected validates the config first, then applies
+  shell config and a fresh script VM in place, loads `config.scripts`, keeps the
+  live connection, and ignores a differing config endpoint with a notice.
+- Removing a script from `config.scripts` takes effect on the next `/config`
+  (fresh VM); there is no unload command.
+- `/scripts reload` reloads an individual script without changing config or
   reconnecting.
-- `/connect` never loads config scripts. After connecting, use `/load`; to
-  apply a config file's scripts, `/disconnect` first and then run
-  `/config <path>`.
+- `/scripts reload-all` reloads the currently loaded set, including ad-hoc
+  scripts, without changing config.
+- `/reset` clears the current VM without loading config scripts or changing the
+  recorded config path.
 - A failed `/config <path>` endpoint connect keeps the config and prepared
   scripts installed; `/connect <configured endpoint>` reuses them.
 
@@ -269,31 +317,34 @@ for shutdown or replacement:
 Connection and shell:
 
 - bare `/config` reports the loaded path without reloading or resetting
-- `/connect` and `/config <path>` while connected are rejected with
-  `already connected to <endpoint>; disconnect first`
+- `/connect` while connected is rejected
+- `/config <path>` while connected applies shell config/scripts, keeps the
+  connection, and notices an ignored endpoint
+- connected `/config` sends one full `Core.Supports.Set` with effective modules
 - `/disconnect` followed by same-endpoint `/connect` starts an empty VM
 - `/config <path>` while disconnected installs a fresh engine, loads scripts,
   and connects to its configured endpoint
 - a prepared config engine is reused only by `/connect <configured endpoint>`
+- `/reset` clears scripts without disconnecting
 - the persistent shell preserves the visible screen and transcript
 - installing a prepared engine does not rewind the engine tick clock
 
 Script lifecycle:
 
-- GMCP readiness emits ready/unready hooks once per edge and clears cached GMCP
-  data before callbacks
-- script GMCP modules are generation-owned; unload/reload emits only net
-  `Core.Supports` changes and handshake includes effective desired modules
-- payloads received while GMCP is not ready are ignored
+- GMCP readiness clears cached data and runs `on_ready` once per edge; payloads
+  while unready are ignored
+- script GMCP modules are generation-owned; changes send one full
+  `Core.Supports.Set` and handshake includes effective desired modules
+- VM replacement preserves connection GMCP cache/ready and sends baseline or
+  effective supports
 - timers continue while the VM exists with `gmcp.is_ready() == false`
 - load twice -> error
 - reload unloaded path -> error
-- unload unloaded path -> error
-- unload removes triggers, aliases, timers, and GMCP callbacks
 - reload replaces registrations without duplicate firing
-- reload compile failure leaves the old script active
-- reload runtime failure leaves the old script active
+- reload compile/runtime failure leaves the old script active
 - reload resets timers from the old generation
+- `/scripts reload-all` rebuilds the current loaded set in original order and
+  includes ad-hoc scripts
 - `/scripts` reports canonical paths and counts
 - relative and absolute paths resolve consistently
 - disconnect followed by reconnect starts empty; prepared engine retry retains
@@ -301,44 +352,40 @@ Script lifecycle:
 
 ## Open issues
 
-- B-066: `/unload` should resolve a loaded script by its stored canonical path
-  so it works after deletion or move; `/reload` still requires readable source.
-- B-068: there is no `on_unload` hook for script cleanup.
+- B-068: optional script teardown hook for reload/reset cleanup (no unload hook).
 - B-101: connection open/close callbacks (`connection.is_connected`,
   `on_connect`, `on_disconnect`) remain queued separately from GMCP readiness.
 
 ## Accepted limitations
 
-- Reload is transactional for registrations, not for arbitrary Lua globals,
-  closures, or external side effects.
+- Reload/reset are transactional for registrations, not for arbitrary Lua
+  globals, closures, or external side effects.
 - Script identity is the canonical path; there are no stable names yet.
 - There is no filesystem watcher or automatic reload.
-- Removing a script from `config.scripts` does not unload it.
+- No per-script unload; use `/scripts reload-all`, `/reset`, or `/config`.
 - Endpoint identity is raw string equality; only the dialer strips `telnet://` and
   surrounding whitespace at connect time.
 - Cross-engine script state is not supported in v1.
 - Process restart is always a new engine and VM; no script state crosses.
 - Script timers remain live while the VM exists, including disconnected and
-  prepared-engine states; `gmcp.is_ready()` is false without a ready connection
-  and GMCP scripts can pause via `gmcp.on_unready`.
+  prepared-engine states; `gmcp.is_ready()` is false without a ready connection.
 - Connection-level open/close script callbacks are deferred to B-101.
 
 ## Deferred
 
 - filesystem watcher / auto-reload
-- reload-all
 - dependency/package reload
 - per-script environments
 - stable user-facing script names instead of paths
 - `/script` package namespace
 - package management and capability model (B-058)
 
-## Implementation order
+## Implementation status
 
-1. Add script records and generation ownership.
-2. Add `/scripts`.
-3. Add `/unload`.
-4. Add `/reload`.
-5. Add command help/completion and tests.
+1. Done: script records and generation ownership.
+2. Done: `/scripts` listing and subcommands (`load`, `reload`, `reload-all`).
+3. Done: `/reset` VM replacement and connected `/config` VM replacement.
+4. Done: full `Core.Supports.Set` GMCP synchronization on VM/subscription changes.
+5. Done: command help/completion and tests.
 6. Done: same-endpoint engine preservation and connection reset (MR-03).
 7. Done: engine tick clock monotonic across shell recreation (MR-04).

@@ -16,9 +16,7 @@ pub enum Command {
     Password,
     PromptEcho,
     Quit,
-    Load,
-    Reload,
-    Unload,
+    Reset,
     Scripts,
 }
 
@@ -82,32 +80,18 @@ pub const COMMANDS: &[CommandSpec] = &[
         description: "close the current connection",
     },
     CommandSpec {
-        command: Command::Load,
-        owner: CommandOwner::Script,
-        name: "/load",
-        args: "<path>",
-        description: "load a Luau script",
-    },
-    CommandSpec {
-        command: Command::Reload,
-        owner: CommandOwner::Script,
-        name: "/reload",
-        args: "<path>",
-        description: "reload a loaded Luau script",
-    },
-    CommandSpec {
-        command: Command::Unload,
-        owner: CommandOwner::Script,
-        name: "/unload",
-        args: "<path>",
-        description: "unload a loaded Luau script",
+        command: Command::Reset,
+        owner: CommandOwner::App,
+        name: "/reset",
+        args: "",
+        description: "reset the script VM",
     },
     CommandSpec {
         command: Command::Scripts,
         owner: CommandOwner::Script,
         name: "/scripts",
-        args: "",
-        description: "list loaded scripts",
+        args: "[load <path>|reload <path>|reload-all]",
+        description: "list or manage loaded scripts",
     },
 ];
 
@@ -171,17 +155,18 @@ mod tests {
             Some((Command::PromptEcho, "separate"))
         );
         assert_eq!(
-            Command::parse_for(CommandOwner::Script, "/load scripts/foo bar.luau"),
-            Some((Command::Load, "scripts/foo bar.luau"))
+            Command::parse_for(CommandOwner::Script, "/scripts load scripts/foo bar.luau"),
+            Some((Command::Scripts, "load scripts/foo bar.luau"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/reset"),
+            Some((Command::Reset, ""))
         );
         assert_eq!(
             Command::parse_for(CommandOwner::App, "/configuration shell.toml"),
             None
         );
-        assert_eq!(
-            Command::parse_for(CommandOwner::Engine, "/load scripts/foo.luau"),
-            None
-        );
+        assert_eq!(Command::parse_for(CommandOwner::Engine, "/scripts"), None);
         assert_eq!(
             Command::parse_for(CommandOwner::Script, "/connect host:1"),
             None
@@ -208,7 +193,10 @@ mod tests {
         assert_eq!(Command::Config.usage(), "/config [path]");
         assert_eq!(Command::Connect.usage(), "/connect <endpoint>");
         assert_eq!(Command::Disconnect.usage(), "/disconnect");
-        assert_eq!(Command::Load.usage(), "/load <path>");
-        assert_eq!(Command::Scripts.usage(), "/scripts");
+        assert_eq!(Command::Reset.usage(), "/reset");
+        assert_eq!(
+            Command::Scripts.usage(),
+            "/scripts [load <path>|reload <path>|reload-all]"
+        );
     }
 }

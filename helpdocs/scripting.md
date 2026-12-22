@@ -15,22 +15,27 @@ Config files can load scripts automatically:
 scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
 ```
 
-Script paths in config are resolved relative to the config file. `/load` paths
-are absolute or relative to the client process's working directory.
+Script paths in config are resolved relative to the config file. `/scripts load`
+paths are absolute or relative to the client process's working directory.
 
 | Command | Effect |
 |---|---|
-| `/load <path>` | Load a new script; error if that path is already loaded |
-| `/reload <path>` | Replace a loaded script; a failed reload leaves the old script active |
-| `/unload <path>` | Remove a script's triggers, aliases, timers, and GMCP callbacks |
 | `/scripts` | List loaded scripts and their registration counts |
+| `/scripts load <path>` | Load a new script; error if that path is already loaded |
+| `/scripts reload <path>` | Replace a loaded script; a failed reload leaves the old script active |
+| `/scripts reload-all` | Rebuild the VM and reload the currently loaded set in order |
+| `/reset` | Clear the script VM without disconnecting |
 
-`/config <path>` loads the config's `scripts` list only while disconnected; it
-installs a fresh engine and VM first, and connects if the config has an
-`endpoint`. While connected, use `/load` and `/reload` for individual scripts.
-Bare `/config` only reports the loaded config path. A config load does not
-unload scripts from a previous VM; to replace an individual loaded script, use
-`/reload <path>`. Scripts loaded with `/load` are not part of `config.scripts`.
+There is no per-script unload. `/scripts reload-all` rebuilds the currently
+loaded set (including ad-hoc scripts); `/reset` clears the whole VM; `/config
+<path>` installs a fresh VM from the config's `scripts` list.
+
+`/config <path>` loads the config's `scripts` list into a fresh VM. While
+disconnected it installs a fresh engine and connects if the config has an
+`endpoint`; while connected it applies shell configuration and scripts in place,
+keeps the current connection, and ignores the configured endpoint with a notice.
+Bare `/config` only reports the loaded config path. Scripts loaded with `/scripts
+load` are not part of `config.scripts`.
 
 Scripts do not have a package manager, module system, or `require`.
 
@@ -178,11 +183,13 @@ end)
 local raw = gmcp.get_raw("Char.Vitals")
 ```
 
-`gmcp.register(module)` and `gmcp.unregister(module)` send wire-level
-`Core.Supports.Add` and `Core.Supports.Remove` messages. They require GMCP to be
-ready, so call them inside `gmcp.on_ready`. If GMCP is already ready when a
-script loads, the `on_ready` callback runs immediately. Otherwise it runs on the
-next GMCP-ready event.
+`gmcp.register(module)` and `gmcp.unregister(module)` declare generation-owned
+module desires and may be called at load time or runtime. The host combines the
+configured baseline with all script desires and advertises the effective list
+with a full `Core.Supports.Set` whenever it changes. `gmcp.on_ready` runs
+immediately if GMCP is already ready when the script loads; otherwise it runs on
+the next GMCP-ready event. `gmcp.is_ready()` reports readiness for callbacks and
+timers; payloads received while not ready are ignored.
 
 ## Globals and communication between scripts
 
@@ -192,13 +199,12 @@ to one script execution and reset when the script is reloaded.
 - Use locals for callback implementation details and other scratch state that
   does not need to survive reload.
 - Use globals for anything another script reads or anything that must survive
-  `/reload` within the same session.
+  `/scripts reload` within the same session.
 - A script reload re-executes the file from scratch. Rebuild visible outputs
   from durable globals or cached GMCP data during load; do not rely on the next
   server event to restore them.
-- `/unload` removes registrations but does not erase globals.
-- `/disconnect` followed by `/connect`, and `/config <path>`, start a fresh VM
-  with no script globals.
+- `/scripts reload-all`, `/reset`, and `/config <path>` start a fresh VM with no
+  script globals; `/disconnect` followed by `/connect` also starts a fresh VM.
 - String, number, and boolean globals can be read by shell templates as
   `${name}` variables.
 

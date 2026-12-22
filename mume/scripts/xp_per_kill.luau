@@ -14,8 +14,8 @@
 -- current XP delta so unrelated XP does not leak onto the next kill. The
 -- checkpoint survives reconnects and resets only when the character changes.
 -- `kills [count]` lists the most recent kills; count defaults to 10.
--- Durable state lives in `mume_xp_per_kill` so it also survives /reload and
--- /config; only the transient kill-sequence parser state resets.
+-- Durable state lives in `mume_xp_per_kill` so it also survives /scripts reload
+-- and /config; only the transient kill-sequence parser state resets.
 
 local SHARE_MOB = "You receive your share of experience."
 local SHARE_PLAYER = "You feel more experienced."
@@ -27,7 +27,7 @@ local MAX_KILLS = 100
 local DEFAULT_KILLS = 10
 local STATE_VERSION = 1
 
--- Durable state survives /reload and /config. Transient parser state does not.
+-- Durable state survives /scripts reload and /config. Transient parser state does not.
 local state = mume_xp_per_kill
 if type(state) ~= "table" or state.version ~= STATE_VERSION then
     state = {

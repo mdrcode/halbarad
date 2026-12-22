@@ -1,6 +1,6 @@
 -- Detect the player's not-fighting -> fighting transition from MUME Char.Vitals.
 --
--- Load with: /load mume/scripts/combat.luau
+-- Load with: /scripts load mume/scripts/combat.luau
 --
 -- Char.Vitals.position is "fighting" while in combat; opponent is the short
 -- name of the current opponent. The first Char.Vitals only establishes a

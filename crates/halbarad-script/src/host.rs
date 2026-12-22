@@ -27,7 +27,6 @@ const GMCP_JSON_MAX_DEPTH: usize = 64;
 const GMCP_RESERVED_KEYS: &[&str] = &[
     "receive",
     "on_ready",
-    "on_unready",
     "is_ready",
     "get_raw",
     "register",
@@ -60,11 +59,11 @@ struct HostState {
     timers: Vec<Timer>,
     gmcp_callbacks: Vec<GmcpCallback>,
     gmcp_ready_callbacks: Vec<GmcpPhaseCallback>,
-    gmcp_unready_callbacks: Vec<GmcpPhaseCallback>,
     gmcp_baseline: BTreeSet<String>,
+    gmcp_baseline_specs: Vec<String>,
     gmcp_desired: BTreeMap<u64, BTreeSet<String>>,
-    gmcp_wire: BTreeSet<String>,
-    gmcp_wire_dirty: bool,
+    gmcp_supports_dirty: bool,
+    gmcp_advertised_specs: Option<Vec<String>>,
     gmcp_ready: bool,
     gmcp_raw: HashMap<String, String>,
     next_rule_id: u64,
@@ -116,10 +115,17 @@ pub(crate) struct ScriptHost {
     lua: Lua,
     state: Rc<RefCell<HostState>>,
     loaded: HashMap<PathBuf, ScriptRecord>,
+    load_order: Vec<PathBuf>,
     next_script_generation: u64,
     gmcp: Table,
     started: Instant,
     deadline_ms: Arc<AtomicU64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GmcpSnapshot {
+    pub(crate) ready: bool,
+    pub(crate) raw: HashMap<String, String>,
 }
 
 impl ScriptHost {
@@ -153,7 +159,11 @@ impl ScriptHost {
         });
 
         let state = Rc::new(RefCell::new(HostState::default()));
-        state.borrow_mut().gmcp_baseline = default_gmcp_baseline_names();
+        {
+            let mut state = state.borrow_mut();
+            state.gmcp_baseline = default_gmcp_baseline_names();
+            state.gmcp_baseline_specs = default_gmcp_baseline_specs();
+        }
         let gmcp = lua.create_table().context("create gmcp table")?;
         lua.globals()
             .set("gmcp", &gmcp)
@@ -163,6 +173,7 @@ impl ScriptHost {
             lua,
             state,
             loaded: HashMap::new(),
+            load_order: Vec::new(),
             next_script_generation: 1,
             gmcp,
             started,
@@ -190,6 +201,7 @@ impl ScriptHost {
             .with_context(|| format!("read script {}", canonical.display()))?;
         let script_generation = self.allocate_generation();
         let banner = self.load_source_inner(&canonical, &source, script_generation)?;
+        self.load_order.push(canonical.clone());
         self.loaded.insert(
             canonical.clone(),
             ScriptRecord {
@@ -198,7 +210,7 @@ impl ScriptHost {
                 banner: banner.clone(),
             },
         );
-        self.flush_gmcp_wire();
+        self.flush_gmcp_supports();
         Ok(banner)
     }
 
@@ -251,22 +263,13 @@ impl ScriptHost {
                 banner: banner.clone(),
             },
         );
-        self.flush_gmcp_wire();
+        self.flush_gmcp_supports();
         Ok(banner)
     }
 
-    /// Remove a loaded script and all of its registrations.
-    pub(crate) fn unload(&mut self, path: impl AsRef<Path>) -> anyhow::Result<()> {
-        let path = path.as_ref();
-        let canonical = fs::canonicalize(path)
-            .with_context(|| format!("resolve script path {}", path.display()))?;
-        let record = self
-            .loaded
-            .remove(&canonical)
-            .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", canonical.display()))?;
-        self.remove_script(record.script_generation);
-        self.flush_gmcp_wire();
-        Ok(())
+    /// Loaded canonical paths in original load order.
+    pub(crate) fn loaded_paths_in_order(&self) -> Vec<PathBuf> {
+        self.load_order.clone()
     }
 
     /// Loaded scripts, sorted by canonical path.
@@ -320,6 +323,7 @@ impl ScriptHost {
         self.ensure_not_loaded(&path)?;
         let script_generation = self.allocate_generation();
         let banner = self.load_source_inner(&path, source, script_generation)?;
+        self.load_order.push(path.clone());
         self.loaded.insert(
             path.clone(),
             ScriptRecord {
@@ -328,7 +332,7 @@ impl ScriptHost {
                 banner,
             },
         );
-        self.flush_gmcp_wire();
+        self.flush_gmcp_supports();
         Ok(())
     }
 
@@ -355,11 +359,8 @@ impl ScriptHost {
         state
             .gmcp_ready_callbacks
             .retain(|callback| callback.script_generation != script_generation);
-        state
-            .gmcp_unready_callbacks
-            .retain(|callback| callback.script_generation != script_generation);
         state.gmcp_desired.remove(&script_generation);
-        state.gmcp_wire_dirty = true;
+        state.gmcp_supports_dirty = true;
     }
 
     /// Read named Lua globals for shell bindings.
@@ -386,48 +387,74 @@ impl ScriptHost {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
-    /// Replace the host-owned GMCP baseline modules (module names, not specs).
-    pub(crate) fn set_gmcp_baseline(&mut self, modules: &[String]) {
+    /// Replace the host-owned GMCP baseline modules (full module specs).
+    pub(crate) fn set_gmcp_baseline(&mut self, specs: &[String]) {
+        let names = specs
+            .iter()
+            .map(|spec| gmcp_spec_name(spec))
+            .collect::<BTreeSet<_>>();
         let mut state = self.state.borrow_mut();
-        state.gmcp_baseline = modules.iter().cloned().collect();
-        state.gmcp_wire_dirty = true;
+        state.gmcp_baseline = names;
+        state.gmcp_baseline_specs = specs.to_vec();
+        state.gmcp_supports_dirty = true;
         drop(state);
-        self.flush_gmcp_wire();
+        self.flush_gmcp_supports();
     }
 
     /// Effective desired GMCP modules from the baseline and all script owners.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn effective_gmcp_modules(&self) -> Vec<String> {
         let state = self.state.borrow();
         desired_gmcp_set(&state).into_iter().collect()
     }
 
-    fn flush_gmcp_wire(&self) {
+    /// Effective desired GMCP module specs, preserving baseline versions.
+    pub(crate) fn effective_gmcp_specs(&self) -> Vec<String> {
+        effective_gmcp_specs_from_state(&self.state.borrow())
+    }
+
+    pub(crate) fn gmcp_snapshot(&self) -> GmcpSnapshot {
+        let state = self.state.borrow();
+        GmcpSnapshot {
+            ready: state.gmcp_ready,
+            raw: state.gmcp_raw.clone(),
+        }
+    }
+
+    pub(crate) fn seed_gmcp_cache(&mut self, raw: &HashMap<String, String>) {
+        for (module, payload) in raw {
+            if is_reserved_gmcp_module(module) {
+                continue;
+            }
+            let json = serde_json::from_str::<JsonValue>(payload).ok();
+            let value = self.decode_gmcp(module, payload, json.as_ref());
+            if let Some(value) = value
+                && let Err(error) = self.set_gmcp_value(module, value)
+            {
+                tracing::error!(module = %module, %error, "restore gmcp object");
+            }
+            self.state
+                .borrow_mut()
+                .gmcp_raw
+                .insert(module.clone(), payload.clone());
+        }
+    }
+
+    fn flush_gmcp_supports(&self) {
         let mut state = self.state.borrow_mut();
-        if !state.gmcp_ready || !state.gmcp_wire_dirty {
+        if !state.gmcp_ready || !state.gmcp_supports_dirty {
             return;
         }
-        let desired = desired_gmcp_set(&state);
-        let removed = state
-            .gmcp_wire
-            .difference(&desired)
-            .cloned()
-            .collect::<Vec<_>>();
-        let added = desired
-            .difference(&state.gmcp_wire)
-            .cloned()
-            .collect::<Vec<_>>();
-        for module in removed {
-            state.actions.push(ScriptAction::SendGmcp(
-                gmcp_protocol::core::supports_remove(&[module.as_str()]),
-            ));
+        let specs = effective_gmcp_specs_from_state(&state);
+        if state.gmcp_advertised_specs.as_deref() != Some(specs.as_slice()) {
+            state
+                .actions
+                .push(ScriptAction::SendGmcp(gmcp_protocol::core::supports_set(
+                    &specs,
+                )));
+            state.gmcp_advertised_specs = Some(specs);
         }
-        for module in added {
-            state.actions.push(ScriptAction::SendGmcp(
-                gmcp_protocol::core::supports_add_names(&[module.as_str()]),
-            ));
-        }
-        state.gmcp_wire = desired;
-        state.gmcp_wire_dirty = false;
+        state.gmcp_supports_dirty = false;
     }
 
     fn transition_gmcp_ready(&mut self) {
@@ -438,12 +465,11 @@ impl ScriptHost {
         {
             let mut state = self.state.borrow_mut();
             state.gmcp_ready = true;
-            let desired = desired_gmcp_set(&state);
-            state.gmcp_wire = desired;
-            state.gmcp_wire_dirty = false;
+            state.gmcp_supports_dirty = false;
+            state.gmcp_advertised_specs = Some(effective_gmcp_specs_from_state(&state));
         }
         self.run_gmcp_ready_callbacks();
-        self.flush_gmcp_wire();
+        self.flush_gmcp_supports();
     }
 
     fn transition_gmcp_unready(&mut self) {
@@ -453,11 +479,33 @@ impl ScriptHost {
         {
             let mut state = self.state.borrow_mut();
             state.gmcp_ready = false;
-            state.gmcp_wire.clear();
-            state.gmcp_wire_dirty = false;
+            state.gmcp_supports_dirty = false;
+            state.gmcp_advertised_specs = None;
         }
         self.clear_gmcp();
-        self.run_gmcp_unready_callbacks();
+    }
+
+    /// Mark a freshly replaced host ready on an already-live connection and
+    /// advertise its full effective module list with one Supports.Set.
+    pub(crate) fn activate_connected_gmcp(&mut self) -> Vec<ScriptAction> {
+        self.state.borrow_mut().actions.clear();
+        if !self.state.borrow().gmcp_ready {
+            let specs = self.effective_gmcp_specs();
+            {
+                let mut state = self.state.borrow_mut();
+                state.gmcp_ready = true;
+                state.gmcp_supports_dirty = false;
+                state.gmcp_advertised_specs = Some(specs.clone());
+                state
+                    .actions
+                    .push(ScriptAction::SendGmcp(gmcp_protocol::core::supports_set(
+                        &specs,
+                    )));
+            }
+            self.run_gmcp_ready_callbacks();
+            self.flush_gmcp_supports();
+        }
+        std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
     /// Run one line through the host and return its actions and mutation.
@@ -468,7 +516,7 @@ impl ScriptHost {
     ) -> (Vec<ScriptAction>, LineMutation) {
         self.state.borrow_mut().actions.clear();
         let mutation = self.run_triggers(text, is_prompt);
-        self.flush_gmcp_wire();
+        self.flush_gmcp_supports();
         let actions = std::mem::take(&mut self.state.borrow_mut().actions);
         (actions, mutation)
     }
@@ -488,7 +536,7 @@ impl ScriptHost {
             ScriptEvent::GmcpDisabled => self.transition_gmcp_unready(),
             ScriptEvent::Tick(now) => self.run_timers(*now),
         }
-        self.flush_gmcp_wire();
+        self.flush_gmcp_supports();
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
@@ -521,7 +569,7 @@ impl ScriptHost {
             false,
             None,
         );
-        self.flush_gmcp_wire();
+        self.flush_gmcp_supports();
         Some(std::mem::take(&mut self.state.borrow_mut().actions))
     }
 
@@ -665,15 +713,8 @@ impl ScriptHost {
         self.run_gmcp_phase_callbacks(callbacks, "ready");
     }
 
-    fn run_gmcp_unready_callbacks(&self) {
-        let callbacks = self.state.borrow().gmcp_unready_callbacks.clone();
-        self.run_gmcp_phase_callbacks(callbacks, "unready");
-    }
-
-    pub(crate) fn reset_connection(&mut self) -> Vec<ScriptAction> {
-        self.state.borrow_mut().actions.clear();
+    pub(crate) fn reset_connection(&mut self) {
         self.transition_gmcp_unready();
-        std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
     fn clear_gmcp(&self) {
@@ -721,8 +762,8 @@ impl ScriptHost {
                 state.actions.len(),
                 state.gmcp_callbacks.len(),
                 state.gmcp_ready_callbacks.len(),
-                state.gmcp_unready_callbacks.len(),
                 state.next_rule_id,
+                state.gmcp_supports_dirty,
             );
             (previous, snapshot)
         };
@@ -746,8 +787,8 @@ impl ScriptHost {
                     actions_len,
                     gmcp_callbacks_len,
                     gmcp_ready_callbacks_len,
-                    gmcp_unready_callbacks_len,
                     next_rule_id,
+                    gmcp_supports_dirty,
                 ) = snapshot;
                 state.triggers.truncate(triggers_len);
                 state.aliases.truncate(aliases_len);
@@ -757,11 +798,9 @@ impl ScriptHost {
                 state
                     .gmcp_ready_callbacks
                     .truncate(gmcp_ready_callbacks_len);
-                state
-                    .gmcp_unready_callbacks
-                    .truncate(gmcp_unready_callbacks_len);
                 state.gmcp_desired.remove(&script_generation);
                 state.next_rule_id = next_rule_id;
+                state.gmcp_supports_dirty = gmcp_supports_dirty;
                 state.script_banner = None;
                 None
             } else {
@@ -972,6 +1011,30 @@ fn default_gmcp_baseline_names() -> BTreeSet<String> {
         .collect()
 }
 
+fn default_gmcp_baseline_specs() -> Vec<String> {
+    gmcp_protocol::DEFAULT_MODULES
+        .iter()
+        .map(|module| format!("{} {}", module.name, module.version))
+        .collect()
+}
+
+fn gmcp_spec_name(spec: &str) -> String {
+    spec.split_once(' ')
+        .map_or(spec, |(name, _)| name)
+        .to_owned()
+}
+
+fn effective_gmcp_specs_from_state(state: &HostState) -> Vec<String> {
+    let mut specs = state.gmcp_baseline_specs.clone();
+    let mut known = state.gmcp_baseline.clone();
+    for module in desired_gmcp_set(state) {
+        if known.insert(module.clone()) {
+            specs.push(format!("{module} 1"));
+        }
+    }
+    specs
+}
+
 fn desired_gmcp_set(state: &HostState) -> BTreeSet<String> {
     let mut desired = state.gmcp_baseline.clone();
     for modules in state.gmcp_desired.values() {
@@ -1103,24 +1166,6 @@ fn install_gmcp_api(
     {
         let state = state.clone();
         gmcp.set(
-            "on_unready",
-            lua.create_function(move |_, callback: Function| {
-                let mut state = state.borrow_mut();
-                let source = state.current_source.clone();
-                let script_generation = state.current_script_generation.unwrap_or_default();
-                state.gmcp_unready_callbacks.push(GmcpPhaseCallback {
-                    script_generation,
-                    source,
-                    callback,
-                });
-                Ok(())
-            })?,
-        )?;
-    }
-
-    {
-        let state = state.clone();
-        gmcp.set(
             "is_ready",
             lua.create_function(move |_, _: Value| Ok(state.borrow().gmcp_ready))?,
         )?;
@@ -1139,7 +1184,7 @@ fn install_gmcp_api(
                     .entry(script_generation)
                     .or_default()
                     .insert(module);
-                state.gmcp_wire_dirty = true;
+                state.gmcp_supports_dirty = true;
                 Ok(())
             })?,
         )?;
@@ -1163,7 +1208,7 @@ fn install_gmcp_api(
                 if remove_owner {
                     state.gmcp_desired.remove(&script_generation);
                 }
-                state.gmcp_wire_dirty = true;
+                state.gmcp_supports_dirty = true;
                 Ok(())
             })?,
         )?;
@@ -1644,7 +1689,7 @@ mod tests {
         assert_eq!(
             host.on_event(&ScriptEvent::GmcpReady),
             [ScriptAction::SendGmcp(
-                "Core.Supports.Add [\"Group 1\"]".to_owned()
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
             )]
         );
     }
@@ -1678,7 +1723,7 @@ mod tests {
     }
 
     #[test]
-    fn gmcp_register_requires_ready() {
+    fn gmcp_register_at_load_is_allowed() {
         let mut host = ScriptHost::new().unwrap();
         assert!(
             host.load_source("gmcp.luau", r#"gmcp.register("Room")"#)
@@ -1699,7 +1744,7 @@ mod tests {
         assert_eq!(
             host.take_actions(),
             [ScriptAction::SendGmcp(
-                "Core.Supports.Add [\"Group 1\"]".to_owned()
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
             )]
         );
     }
@@ -1805,32 +1850,6 @@ mod tests {
     }
 
     #[test]
-    fn gmcp_on_unready_clears_object_and_runs_callbacks_once() {
-        let mut host = ScriptHost::new().unwrap();
-        host.load_source(
-            "gmcp.luau",
-            r#"
-                gmcp.on_unready(function()
-                    echo("unready:" .. tostring(gmcp.M))
-                end)
-                gmcp.on_ready(function() echo("ready") end)
-            "#,
-        )
-        .unwrap();
-
-        assert_eq!(
-            host.on_event(&ScriptEvent::GmcpReady),
-            [ScriptAction::Print("ready".to_owned())]
-        );
-        host.on_event(&gmcp("M", r#"{"value":1}"#));
-        assert_eq!(
-            host.on_event(&ScriptEvent::GmcpDisabled),
-            [ScriptAction::Print("unready:nil".to_owned())]
-        );
-        assert!(host.on_event(&ScriptEvent::GmcpDisabled).is_empty());
-    }
-
-    #[test]
     fn gmcp_ready_is_edge_triggered() {
         let mut host = ScriptHost::new().unwrap();
         host.load_source(
@@ -1914,7 +1933,7 @@ mod tests {
     }
 
     #[test]
-    fn gmcp_reload_and_unload_diff_owned_modules_without_flap() {
+    fn gmcp_reload_replaces_full_supports_string() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.luau");
         std::fs::write(
@@ -1941,10 +1960,10 @@ mod tests {
         host.reload(&path).unwrap();
         assert_eq!(
             host.take_actions(),
-            [
-                ScriptAction::SendGmcp("Core.Supports.Remove [\"Alpha\"]".to_owned()),
-                ScriptAction::SendGmcp("Core.Supports.Add [\"Beta 1\"]".to_owned()),
-            ]
+            [ScriptAction::SendGmcp(
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Beta 1\",\"Group 1\"]"
+                    .to_owned()
+            )]
         );
 
         std::fs::write(
@@ -1958,19 +1977,20 @@ mod tests {
         .unwrap();
         assert!(host.reload(&path).is_err());
         assert!(host.take_actions().is_empty());
-
-        host.unload(&path).unwrap();
         assert_eq!(
-            host.take_actions(),
-            [
-                ScriptAction::SendGmcp("Core.Supports.Remove [\"Beta\"]".to_owned()),
-                ScriptAction::SendGmcp("Core.Supports.Remove [\"Group\"]".to_owned()),
+            host.effective_gmcp_specs(),
+            vec![
+                "Core 1".to_owned(),
+                "Char 1".to_owned(),
+                "Room 1".to_owned(),
+                "Beta 1".to_owned(),
+                "Group 1".to_owned()
             ]
         );
     }
 
     #[test]
-    fn gmcp_unload_preserves_shared_and_baseline_modules() {
+    fn gmcp_reload_preserves_shared_and_baseline_modules() {
         let dir = tempfile::tempdir().unwrap();
         let first = dir.path().join("first.luau");
         let second = dir.path().join("second.luau");
@@ -1989,20 +2009,30 @@ mod tests {
         host.load(&second).unwrap();
         host.on_event(&ScriptEvent::GmcpReady);
 
-        host.unload(&first).unwrap();
+        std::fs::write(&first, "").unwrap();
+        host.reload(&first).unwrap();
         assert!(host.take_actions().is_empty());
 
-        host.unload(&second).unwrap();
+        std::fs::write(&second, "").unwrap();
+        host.reload(&second).unwrap();
         assert_eq!(
             host.take_actions(),
             [ScriptAction::SendGmcp(
-                "Core.Supports.Remove [\"Group\"]".to_owned()
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\"]".to_owned()
             )]
+        );
+        assert_eq!(
+            host.effective_gmcp_specs(),
+            vec![
+                "Core 1".to_owned(),
+                "Char 1".to_owned(),
+                "Room 1".to_owned()
+            ]
         );
     }
 
     #[test]
-    fn gmcp_runtime_registration_emits_net_delta_once() {
+    fn gmcp_runtime_registration_emits_full_supports_once() {
         let mut host = ScriptHost::new().unwrap();
         host.load_source(
             "gmcp.luau",
@@ -2023,27 +2053,9 @@ mod tests {
         assert_eq!(
             host.on_event(&line("add")),
             [ScriptAction::SendGmcp(
-                "Core.Supports.Add [\"Group 1\"]".to_owned()
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
             )]
         );
-    }
-
-    #[test]
-    fn gmcp_reset_connection_emits_unready_once() {
-        let mut host = ScriptHost::new().unwrap();
-        host.load_source(
-            "gmcp.luau",
-            r#"gmcp.on_unready(function() echo("unready") end)"#,
-        )
-        .unwrap();
-
-        assert!(host.reset_connection().is_empty());
-        host.on_event(&ScriptEvent::GmcpReady);
-        assert_eq!(
-            host.reset_connection(),
-            [ScriptAction::Print("unready".to_owned())]
-        );
-        assert!(host.reset_connection().is_empty());
     }
 
     #[test]
@@ -2370,7 +2382,7 @@ mod tests {
     }
 
     #[test]
-    fn unload_removes_all_registrations() {
+    fn reload_to_empty_removes_all_registrations() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.luau");
         std::fs::write(
@@ -2381,7 +2393,6 @@ mod tests {
                 after(0, function() echo("timer") end)
                 gmcp.receive("M", function() echo("gmcp") end)
                 gmcp.on_ready(function() echo("ready") end)
-                gmcp.on_unready(function() echo("unready") end)
             "#,
         )
         .unwrap();
@@ -2389,9 +2400,10 @@ mod tests {
         let mut host = ScriptHost::new().unwrap();
         host.load(&path).unwrap();
         assert_eq!(host.scripts().len(), 1);
-        host.unload(&path).unwrap();
+        std::fs::write(&path, "").unwrap();
+        host.reload(&path).unwrap();
 
-        assert!(host.scripts().is_empty());
+        assert_eq!(host.scripts().len(), 1);
         assert!(host.on_event(&line("hello")).is_empty());
         assert_eq!(host.on_input("go"), None);
         assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
@@ -2522,7 +2534,7 @@ mod tests {
     }
 
     #[test]
-    fn unload_removes_runtime_registrations() {
+    fn reload_to_empty_removes_runtime_registrations() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.luau");
         std::fs::write(
@@ -2538,7 +2550,8 @@ mod tests {
         let mut host = ScriptHost::new().unwrap();
         host.load(&path).unwrap();
         assert!(host.on_event(&line("go")).is_empty());
-        host.unload(&path).unwrap();
+        std::fs::write(&path, "").unwrap();
+        host.reload(&path).unwrap();
         assert_eq!(host.on_input("later"), None);
     }
 
@@ -2615,7 +2628,6 @@ mod tests {
                 after(0, function() echo("timer") end)
                 gmcp.receive("M", function() echo("gmcp") end)
                 gmcp.on_ready(function() echo("ready") end)
-                gmcp.on_unready(function() echo("unready") end)
                 gmcp.register("Group")
                 while true do end
             "#,

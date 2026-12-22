@@ -1,6 +1,6 @@
 -- MUME GMCP communication log and tell/narrate browser.
 --
--- Load with: /load mume/scripts/comms.luau
+-- Load with: /scripts load mume/scripts/comms.luau
 --
 -- Records every Comm.Channel.Text event in durable state (mume_comms_state),
 -- with views for player tells, group tells, and narrates. Retention is
@@ -10,8 +10,8 @@
 --   tells [player|group] [count]
 --   narrates [count]
 --
--- Count defaults to 10. Durable state survives /reload within a session; a
--- fresh VM resets it.
+-- Count defaults to 10. Durable state survives /scripts reload within a session;
+-- a fresh VM resets it.
 
 local STATE_VERSION = 1
 local DEFAULT_LIMIT = 10

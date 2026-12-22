@@ -9,24 +9,25 @@ cargo run -- --config mume/mume.toml
 Load them manually from the repo root:
 
 ```text
-/load mume/scripts/target.luau
-/load mume/scripts/room_chars.luau
-/load mume/scripts/shell_vars.luau
-/load mume/scripts/exits.luau
-/load mume/scripts/completion_hints.luau
-/load mume/scripts/combat.luau
-/load mume/scripts/herbs.luau
-/load mume/scripts/xp_per_kill.luau
-/load mume/scripts/comms.luau
+/scripts load mume/scripts/target.luau
+/scripts load mume/scripts/room_chars.luau
+/scripts load mume/scripts/shell_vars.luau
+/scripts load mume/scripts/exits.luau
+/scripts load mume/scripts/completion_hints.luau
+/scripts load mume/scripts/combat.luau
+/scripts load mume/scripts/herbs.luau
+/scripts load mume/scripts/xp_per_kill.luau
+/scripts load mume/scripts/comms.luau
 ```
 
 Most files are standalone; load any subset. `shell_vars.luau` requires
 `room_chars.luau` to be loaded first, and `completion_hints.luau` requires
 `exits.luau` to be loaded first. `comms.luau` relies on `shell_vars.luau`
-enabling the advertised channels in the MUME profile. `/load` rejects an
-already-loaded path; use `/reload <path>` to reload it and `/unload <path>` to
-remove its registrations. `/load` paths are relative to the client process working
-directory; config script paths are resolved relative to the config file.
+enabling the advertised channels in the MUME profile. `/scripts load` rejects an
+already-loaded path; use `/scripts reload <path>` to reload it, `/scripts
+reload-all` to rebuild the loaded set in order, or `/reset` to clear the VM.
+`/scripts load` paths are relative to the client process working directory;
+config script paths are resolved relative to the config file.
 
 | Script | What it does | Try |
 | --- | --- | --- |
@@ -44,8 +45,8 @@ directory; config script paths are resolved relative to the config file.
 
 `exits.luau` registers `Room.Info` and `Room.UpdateExits` and owns the current
 exit set. `Room.Info` replaces it, `Room.UpdateExits` merges changes with `false`
-removing an exit, and durable state in `mume_exits_state` survives `/reload`. A
-fresh load seeds from cached `Room.Info` when available.
+removing an exit, and durable state in `mume_exits_state` survives `/scripts
+reload`. A fresh load seeds from cached `Room.Info` when available.
 
 It also parses MMapper's hidden-door suffix appended to `Exits:`,
 `Exits(emulated):`, and detailed exit listing lines:
@@ -84,7 +85,7 @@ event in `mume_comms_state`, and exposes:
 Lists show the 10 most recent rows by default; add a positive count to show more
 (`tells 20`, `tells frodo 5`, `tells group 25`, `narrates 20`). Incoming NPC
 tells are saved but excluded from player tell lists. Durable state survives
-`/reload` within a session; a fresh VM resets it.
+`/scripts reload` within a session; a fresh VM resets it.
 
 ## Output convention
 
@@ -93,10 +94,10 @@ transcript text does not butt directly against it.
 
 GMCP registration is declarative and generation-owned. `gmcp.register` and
 `gmcp.unregister` may be called at load time or at runtime; registering adds the
-current script's desired module, and unloading or reloading removes or replaces
-that script's desire with net `Core.Supports.Add`/`Remove` changes. Baseline and
-other scripts' modules are preserved. `gmcp.on_ready` and `gmcp.on_unready`
-observe readiness transitions, `gmcp.is_ready()` queries the current connection,
+current script's desired module, and reloading removes or replaces that script's
+desire. The host preserves baseline and other scripts' modules and advertises
+the effective list with a full `Core.Supports.Set` message. `gmcp.on_ready`
+observes the ready transition, `gmcp.is_ready()` queries the current connection,
 and `gmcp.on_ready` runs immediately when GMCP is already ready. The MUME
 profile keeps only the generic Core/Char/Room baseline in `mume/mume.toml`;
 profile scripts declare their modules at load time so the initial handshake
@@ -128,15 +129,17 @@ preview surfaces. Explicit Tab and Shift-Tab completion always remains available
 cargo run -- --config mume/mume.toml
 ```
 
-Or at runtime while disconnected (disconnect first if connected):
+Or at runtime, disconnected or connected:
 
 ```text
 /config mume/mume.toml
 ```
 
 Script paths are resolved relative to the config file. Running
-`/config mume/mume.toml` loads the listed scripts into a fresh VM; use
-`/reload` to replace an individual loaded script.
+`/config mume/mume.toml` loads the listed scripts into a fresh VM. While
+connected it applies the shell config and scripts in place, keeps the current
+connection, and ignores the configured endpoint with a notice. Use `/scripts
+reload` to replace an individual loaded script.
 
 ```lua
 mume_char_status = "poisoned"
@@ -195,7 +198,8 @@ Notes:
 - Config-loaded scripts cannot `send` at load time; the action is ignored with a
   notice. Send from a trigger, timer, or other runtime callback.
 - `mume/mume.toml` auto-loads all nine sample scripts; `/config mume/mume.toml`
-  while disconnected installs a fresh VM and loads them from the config.
+  installs a fresh VM and loads them from the config, preserving a live
+  connection when already connected.
 
 ## Tests
 

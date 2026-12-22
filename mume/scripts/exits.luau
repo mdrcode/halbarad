@@ -7,7 +7,7 @@
 --   Exits(emulated): south, {down}. - d:boulder.
 --   South   - You can't distinguish a lot of details. - w:tangle.
 --
--- Durable state survives /reload:
+-- Durable state survives /scripts reload:
 --   mume_exits_state  { version, exits = {...}, hidden = {...} }
 --
 -- Interface:

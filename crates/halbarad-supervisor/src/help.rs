@@ -67,7 +67,8 @@ mod tests {
             "/config",
             "/connect",
             "/disconnect",
-            "/load",
+            "/reset",
+            "/scripts",
             "/prompt-echo",
             "F1",
         ] {

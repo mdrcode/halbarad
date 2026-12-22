@@ -1,9 +1,9 @@
 # Completion Hints
 
 **Status:** input core, model/shell wiring, script plumbing, and MUME room-exit
-state/hints implemented; script-unload clearing and further MUD extraction
+state/hints implemented; script reload/reset clearing and further MUD extraction
 remain future work
-**Last updated:** 2026-12-18
+**Last updated:** 2026-12-21
 **Related:** `plan/input-completion.md`, `plan/scripting-design-v1.md`,
 `plan/session-lifecycle.md`, `plan/architecture.md`
 **Code:** `crates/halbarad-input`, `crates/halbarad-shell`,
@@ -159,7 +159,7 @@ Use replace-all snapshots instead of registration plus expiry:
 - On room exit or unknown room state, the script pushes an empty or replacement
   snapshot. No TTL timer is involved.
 - The shell clears the snapshot on session reset/disconnect (`reset_session`).
-  Clearing on script unload/reload or profile switch still needs an explicit
+  Clearing on script reload/reset or profile switch still needs an explicit
   owner; see Open decisions and notes.
 - Completion configuration reloads may reset the learned corpus, but preserve
   the current hint snapshot because it belongs to the live session/room.
@@ -248,12 +248,12 @@ that is out of scope for this plan.
 
 ## Open decisions and notes
 
-- **Script unload/reload and profile-switch clearing (open):** session reset and
-  disconnect clear the snapshot, but clearing when scripts unload, reload, or
+- **Script reload/reset and profile-switch clearing (open):** session reset and
+  disconnect clear the snapshot, but clearing when scripts reload, reset, or
   the profile switches still needs an explicit owner. Options include supervisor
   clearing on script-set/profile changes, script-host teardown emitting a clear,
   or requiring scripts to clear explicitly. Recommended default: supervisor
-  clears on profile switch and script-set reload/unload.
+  clears on profile switch and script-set reload/reset.
 - **Hint priority tiers (deferred note):** v1 ranks matching hints ahead of
   learned candidates and preserves caller order within hints. Revisit an explicit
   priority field only if distinct hint classes later need relative ordering.
@@ -287,14 +287,14 @@ that is out of scope for this plan.
    - Add script/engine/shell action variants and mapping.
    - Expose the script hint setter and clear operation with malformed-payload
      error handling and whitespace validation.
-   - Cover snapshot conversion and empty clear; add unload/profile-reset
+   - Cover snapshot conversion and empty clear; add reload/config-reset
      clearing once the open ownership decision is settled.
 
 4. **MUD profile integration** — in progress
    - MUME `exits.luau` owns visible room exit state from `Room.Info` and
      `Room.UpdateExits`, parses MMapper hidden-door suffixes on exit summary and
      detailed listing lines, publishes `mume_exits_api.door_names()` and
-     `mume_exits_api.on_change`, and preserves state across `/reload`.
+     `mume_exits_api.on_change`, and preserves state across `/scripts reload`.
    - MUME `completion_hints.luau` consumes `mume_exits_api` and publishes door
      name hints scoped to the accepted door-action command prefixes
      (`o`/`op`/`ope`/`open`, `c`/`cl`/`clo`/`clos`/`close`, `p`/`pi`/`pic`/`pick`,

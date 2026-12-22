@@ -34,6 +34,15 @@ pub fn keepalive() -> String {
     KEEPALIVE.to_owned()
 }
 
+pub fn supports_set(specs: &[String]) -> String {
+    let modules = specs
+        .iter()
+        .map(|spec| format!("\"{spec}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("Core.Supports.Set [{modules}]")
+}
+
 pub fn supports_add(modules: &[super::Module]) -> String {
     let modules = modules
         .iter()
@@ -73,6 +82,14 @@ mod tests {
                 "Core.Hello {\"Client\":\"Halbarad\",\"Version\":\"1.2.3\"}".to_owned(),
                 "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\"]".to_owned()
             ]
+        );
+    }
+
+    #[test]
+    fn builds_supports_set_from_specs() {
+        assert_eq!(
+            supports_set(&["Core 1".to_owned(), "Group 1".to_owned()]),
+            "Core.Supports.Set [\"Core 1\",\"Group 1\"]"
         );
     }
 

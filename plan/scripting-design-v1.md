@@ -23,9 +23,9 @@ Halbarad v1 scripting is:
 - **Rust `regex` only** for rule matching
 - **no script-driven UI in v1**; scripts use transcript `echo`, desktop `notify`,
   and engine-owned GMCP/status
-- **script lifecycle** via `/load`, `/reload`, `/unload`, and `/scripts`, plus
-  config `scripts = [...]` startup and `/config <path>` loading while
-  disconnected; no discovery or watcher
+- **script lifecycle** via `/scripts` (`load`, `reload`, `reload-all`),
+  `/reset`, and `config scripts = [...]` startup/`/config <path>` loading;
+  no per-script unload, discovery, or watcher
 - **line-local output mutation**: triggers can gag, rewrite, append, and style
   the triggering line; prompt mutations are rejected
 - **no PCRE2**, no LuaJIT, no PUC Lua
@@ -48,7 +48,8 @@ post-v1 workstream.
 - host access to all server output and script-to-engine/engine-to-script actions
 - small, fixed host API
 - script errors and manual lifecycle
-- manual local script load/reload/unload lifecycle plus config `scripts = [...]`
+- manual local script load/reload/reload-all/reset lifecycle plus config
+  `scripts = [...]`
 - line-local output mutation (gag, rewrite, append, style spans)
 - runtime `notify` action
 - benchmark and sandbox tests
@@ -158,7 +159,7 @@ after the event; `ShellAction` carries presentation effects only.
 - `/connect` and `/config <path>` are rejected while a connection exists.
 - A new MUD gets a new `ScriptedEngine` and script host. After `/disconnect`,
   the next `/connect` or `/config <path>` installs a fresh VM; live globals,
-  closures, timers, and `/load`ed scripts do not survive the reconnect.
+  closures, timers, and `/scripts load`ed scripts do not survive the reconnect.
 - A prepared engine from a failed `/config <path>` endpoint connect is reused
   only by `/connect` to that configured endpoint.
 - See [session lifecycle](session-lifecycle.md) for the exact `/connect` vs
@@ -202,7 +203,7 @@ v1 host surface:
 - `trigger_literal`, `trigger_glob`, `alias`, `alias_literal`, `alias_glob`
 - `after`, `every` (tick-driven timers)
 - `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.is_ready`,
-  `gmcp.on_ready`, `gmcp.on_unready`, `gmcp.register`, `gmcp.unregister`
+  `gmcp.on_ready`, `gmcp.register`, `gmcp.unregister`
 - Lua globals assigned by scripts are readable as shell variables (B-069)
 
 The API names are implemented; the semantic boundary is stable.
@@ -231,36 +232,40 @@ gmcp.get_raw("Char.Vitals")
 gmcp.register("Room")          -- declarative; safe before or after ready
 gmcp.unregister("Room.Chars")  -- removes this script generation's desire
 gmcp.on_ready(function() echo("gmcp ready") end)
-gmcp.on_unready(function() echo("gmcp unready") end)
 ```
 
 `gmcp.register` and `gmcp.unregister` declare desired modules owned by the
 current script generation. The host combines the config baseline and all script
-generations and emits net `Core.Supports.Add`/`Core.Supports.Remove` changes.
-Engine-side module enablement remains controlled by `/gmcp <module> on|off`.
+generations and advertises the effective list with one full
+`Core.Supports.Set` message whenever it changes; module versions from the
+baseline are preserved and script-added modules use version 1. Engine-side
+module enablement remains controlled by `/gmcp <module> on|off`.
 
-- `receive`, `on_ready`, `on_unready`, `is_ready`, `get_raw`, `register`, and
-  `unregister` are reserved top-level keys; scripts should not replace the
-  `gmcp` table itself.
+- `receive`, `on_ready`, `is_ready`, `get_raw`, `register`, and `unregister`
+  are reserved top-level keys; scripts should not replace the `gmcp` table
+  itself.
 - `gmcp.register` / `gmcp.unregister` are declarative and may be called before
   or after ready. `unregister` removes only the current script's desire; a
   baseline or another script can keep the module advertised.
-- Script unload/reload removes or replaces its desired modules and emits only
-  the net wire delta. Failed reload keeps the old generation and subscriptions.
+- Script reload replaces its desired modules and sends a full Set only if the
+  effective list changed. Failed reload keeps the old generation, subscriptions,
+  and advertised list.
+- `/scripts reload-all`, connected `/config`, and `/reset` replace the VM and
+  advertise the new effective list with one full Set while preserving the live
+  connection's GMCP readiness and raw cache.
 - `gmcp.is_ready()` reports readiness for the current connection.
-- `gmcp.on_ready` runs immediately when GMCP is already ready, so `/load` during
-  a session still runs setup. `gmcp.on_unready` runs only on a later
-  ready -> unready edge.
-- Readiness transitions are edge-triggered: `GmcpReady` and `GmcpDisabled` or a
-  connection reset emit callbacks once; there are no duplicate events.
+- `gmcp.on_ready` runs immediately when GMCP is already ready; otherwise it runs
+  on the next ready edge. Readiness is edge-triggered, so duplicate `GmcpReady`
+  does not rerun callbacks. There is no `on_unready`; scripts guard callbacks
+  with `gmcp.is_ready()`.
 - `gmcp.receive` callbacks run in registration order before module triggers.
   GMCP payloads received while not ready are ignored.
 - Parse failures leave the previous object intact, preserve the raw payload, and
   call callbacks with `data = nil`.
 - Empty payloads clear the module subtree.
 - Payloads are limited to 1 MiB and 64 nesting levels.
-- `gmcp` object and raw state are cleared before ready/unready callbacks; API
-  functions are preserved.
+- `gmcp` object and raw state are cleared before ready callbacks; API functions
+  are preserved.
 - Callback errors are logged and do not stop later callbacks or triggers.
 - No new sandbox capabilities are introduced.
 
@@ -303,7 +308,7 @@ Pipeline:
 ```text
 user input
   -> shell/composer compound split
-  -> script lifecycle commands (/load, /reload, /unload, /scripts)
+  -> script lifecycle commands (/scripts load, reload, reload-all, /reset)
   -> alias matching
   -> engine/local-command handling
   -> outbound
@@ -331,9 +336,10 @@ aliases is not applicable unless alias expansion semantics are introduced
   during a line start on the next line.
 - GMCP is exposed as a decoded `gmcp` object, raw payload access, and
   module callbacks. Module triggers still run on the module name.
-- Reconnect keeps the VM, live state, and loaded records. `/load` adds scripts;
-  `/reload` replaces them; `/unload` removes registrations. Process restart
-  starts fresh.
+- Reconnect keeps the VM, live state, and loaded records. `/scripts load` adds
+  scripts; `/scripts reload` replaces one; `/scripts reload-all` rebuilds the
+  current set in a fresh VM; `/reset` clears the VM. Process restart starts
+  fresh.
 
 ## Script UI
 
@@ -379,10 +385,11 @@ capability design, which is deferred with B-058 package management.
 
 ## Persistence and packaging
 
-- v1 loads scripts through `/load <path>` at runtime and config
-  `scripts = [...]` at startup and `/config <path>` while disconnected, and
-  manages them with `/reload`, `/unload`, and `/scripts`. There is no
-  discovery, watcher, automatic startup-directory scan, or package manager.
+- v1 loads scripts through `/scripts load <path>` at runtime and config
+  `scripts = [...]` at startup or `/config <path>`, and manages them with
+  `/scripts reload`, `/scripts reload-all`, `/reset`, and `/scripts`. There is
+  no per-script unload, discovery, watcher, automatic startup-directory scan, or
+  package manager.
 - Package management is deferred: B-058.
 - B-058 owns the package manifest and capability model: `fs.read`, `fs.write`,
   `net`, `process`, `clipboard`, `secrets`, `gmcp.send`, default-deny
@@ -397,24 +404,32 @@ capability design, which is deferred with B-058 package management.
 
 ## Loading
 
-- `/load <path>` is a host-level local command. `ScriptedEngine` dispatches it
-  before alias matching; it never reaches the server. `/reload`, `/unload`, and
-  `/scripts` use the same path. Register them in local command help/completion.
-- `/load` paths are absolute or relative to the process working directory.
-  Config `scripts = [...]` paths resolve relative to the config file and load
-  on startup or `/config <path>` while disconnected; use `/reload` to replace
-  an already-loaded script.
+- `/scripts ...` is a host-level local command family. `ScriptedEngine` dispatches
+  it before alias matching; it never reaches the server. The subcommands are
+  `load <path>`, `reload <path>`, `reload-all`, and bare listing. `/reset` and
+  `/config` are app-level commands. Register them in local command
+  help/completion.
+- `/scripts load` paths are absolute or relative to the process working
+  directory. Config `scripts = [...]` paths resolve relative to the config file
+  and load on startup or `/config <path>`; use `/scripts reload` to replace an
+  already-loaded script.
 - The host compiles the file first. On failure it logs the error and leaves
   existing scripts untouched.
-- Loading the same canonical path twice is an error; use `/reload` to replace.
-- `/unload` removes the script's registrations. `/scripts` lists loaded scripts.
-- `/reload` compiles and executes the new generation before removing the old
-  one; a failed reload leaves the old script active.
+- Loading the same canonical path twice is an error; use `/scripts reload` to
+  replace.
+- `/scripts` lists loaded scripts and registration counts. There is no
+  per-script unload.
+- `/scripts reload` compiles and executes the new generation before removing the
+  old one; a failed reload leaves the old script active.
+- `/scripts reload-all` snapshots the loaded paths in load order, replaces the
+  VM, and reloads them in order; per-script failures become notices.
+- `/reset` replaces the VM with an empty one without changing the connection,
+  shell config, history, or loaded config path.
 - Config-script load-time `send` actions are ignored with a notice; runtime
-  `/load`/`/reload` actions forward normally.
+  `/scripts load`/`reload` actions forward normally.
 - A script may call `script_banner("...")` while loading. Successful lifecycle
   notices render as `Loaded: <path> [banner]`, `Reloaded: <path> [banner]`, or
-  `Unloaded: <path>`. Banners are single-line, trimmed, and optional.
+  `Reset: script VM cleared`. Banners are single-line, trimmed, and optional.
 
 ## Observability (deferred)
 
@@ -438,14 +453,17 @@ v1:
 - Script `echo` does not feed triggers; a trigger registered during a line
   starts on the next line.
 - GMCP is delivered as a decoded object, raw payload, and module callbacks.
-- `gmcp.register` / `gmcp.unregister` emit `Core.Supports.Add` / `Remove`,
-  including when `gmcp.on_ready` runs immediately during `/load`.
+- `gmcp.register` / `gmcp.unregister` update generation-owned desires and send
+  one full `Core.Supports.Set` when the effective list changes, including when
+  `gmcp.on_ready` runs immediately during `/scripts load`.
 - A Lua callback error is logged and the host continues.
-- `/load` compiles and registers a file; loading the same canonical path twice
-  is an error.
-- `/reload` replaces a loaded script; compile/execution failure leaves the old
-  script active.
-- `/unload` removes all registrations owned by the script.
+- `/scripts load` compiles and registers a file; loading the same canonical path
+  twice is an error.
+- `/scripts reload` replaces a loaded script; compile/execution failure leaves
+  the old script active.
+- `/scripts reload-all` rebuilds the current loaded set in original order and
+  includes ad-hoc scripts.
+- `/reset` clears all scripts and Lua state without disconnecting.
 - `/scripts` reports loaded paths and registration counts.
 - Failed load/reload logs the error and leaves existing scripts untouched.
 - Reconnect preserves host state; a new engine gets a fresh host.
@@ -466,8 +484,8 @@ Not v1:
    event.
 4. Implement literal/glob/Rust-regex rules and deterministic ordering.
 5. Add trigger/alias/timer host APIs.
-6. Add `/load`, `/reload`, `/unload`, and `/scripts`, local command
-   help/completion, and duplicate-path rejection.
+6. Add `/scripts` (`load`, `reload`, `reload-all`), `/reset`, connected
+   `/config`, local command help/completion, and duplicate-path rejection.
 7. Add limits and secret isolation. Done; capability checks are deferred to
    B-058.
 8. Add benchmarks and sandbox tests.

@@ -14,7 +14,7 @@ use super::event_loop;
 use super::help;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
-use super::scripts::load_config_scripts;
+use super::scripts::{apply_script_actions, load_config_scripts};
 
 #[derive(Default)]
 pub struct SupervisorConfig {
@@ -154,7 +154,7 @@ impl Supervisor {
                 .await
             {
                 Ok(notice) => {
-                    let _ = self.engine.reset_connection_actions();
+                    self.engine.reset_connection();
                     self.session_endpoint = new_endpoint.to_owned();
                     self.context.set_endpoint(new_endpoint);
                     Ok(notice)
@@ -201,11 +201,6 @@ impl Supervisor {
         ui: &mut S,
         path: PathBuf,
     ) -> anyhow::Result<()> {
-        if self.connection.is_connected() {
-            self.pending_notices
-                .push(already_connected_notice(&self.session_endpoint));
-            return Ok(());
-        }
         let loaded = match self.config_loader.as_ref() {
             Some(loader) => loader(&path),
             None => Err(anyhow::anyhow!("config loader is not configured")),
@@ -220,6 +215,49 @@ impl Supervisor {
         };
         help::apply(&mut new_config.shell);
         let configured_endpoint = new_config.endpoint.as_deref().map(normalize_endpoint);
+
+        if self.connection.is_connected() {
+            if let Some(endpoint) = configured_endpoint.as_deref()
+                && endpoint != self.session_endpoint
+            {
+                self.pending_notices.push(Notice::info(format!(
+                    "config endpoint {endpoint} ignored while connected to {}",
+                    self.session_endpoint
+                )));
+            }
+            let old_ready = match self.engine.reset_vm() {
+                Ok(ready) => ready,
+                Err(error) => {
+                    self.pending_notices
+                        .push(Notice::error(format!("reset failed: {error:#}")));
+                    return Ok(());
+                }
+            };
+            self.config = new_config;
+            ui.apply_config(self.config.shell.clone())
+                .map_err(boxed_error)?;
+            self.engine
+                .set_gmcp_baseline(self.config.gmcp_modules.as_deref());
+            self.pending_notices
+                .push(Notice::info(format!("Reloaded: {}", path.display())));
+            load_config_scripts(
+                &mut self.engine,
+                &mut self.connection,
+                &self.config.scripts,
+                false,
+                &mut self.pending_notices,
+            )
+            .await;
+            if old_ready {
+                let actions = self.engine.activate_connected_gmcp();
+                apply_script_actions(actions, &mut self.connection, &mut self.pending_notices)
+                    .await;
+            }
+            self.connection.set_gmcp_modules(self.engine.gmcp_modules());
+            self.repoll_shell_vars(ui);
+            return Ok(());
+        }
+
         let mut new_engine = match ScriptedEngine::new(TelnetEngine::new()) {
             Ok(engine) => engine,
             Err(error) => {
@@ -280,6 +318,29 @@ impl Supervisor {
         Ok(())
     }
 
+    async fn handle_reset<S: Shell>(&mut self, ui: &mut S) -> anyhow::Result<()> {
+        let old_ready = match self.engine.reset_vm() {
+            Ok(ready) => ready,
+            Err(error) => {
+                self.pending_notices
+                    .push(Notice::error(format!("reset failed: {error:#}")));
+                return Ok(());
+            }
+        };
+        if self.connection.is_connected() {
+            if old_ready {
+                let actions = self.engine.activate_connected_gmcp();
+                apply_script_actions(actions, &mut self.connection, &mut self.pending_notices)
+                    .await;
+            }
+            self.connection.set_gmcp_modules(self.engine.gmcp_modules());
+        }
+        self.repoll_shell_vars(ui);
+        self.pending_notices
+            .push(Notice::info("Reset: script VM cleared"));
+        Ok(())
+    }
+
     async fn run_loop<S: Shell>(&mut self) -> anyhow::Result<()> {
         let mut ui = match S::open(
             &self.session_endpoint,
@@ -326,6 +387,9 @@ impl Supervisor {
                     }
                     ShellOutcome::LoadConfig(path) => {
                         self.handle_load_config(&mut ui, path).await?;
+                    }
+                    ShellOutcome::Reset => {
+                        self.handle_reset(&mut ui).await?;
                     }
                     ShellOutcome::Connect(new_endpoint) => {
                         let new_endpoint = normalize_endpoint(&new_endpoint);
@@ -420,7 +484,8 @@ mod tests {
     use std::io;
     use std::sync::{Arc, Mutex};
 
-    use halbarad_connection::TerminalSize;
+    use halbarad_connection::{ConnectionEvent, TerminalSize};
+    use halbarad_engine::EngineEvent;
     use halbarad_input::{InputLine, InputLineFragment};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
     use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
@@ -903,6 +968,125 @@ mod tests {
         assert!(String::from_utf8_lossy(&bytes).contains("\"Group 1\""));
 
         let _ = supervisor.connection.close().await;
+        supervisor.user_state.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn connected_config_load_keeps_connection_and_sends_full_gmcp_supports() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("marker.luau");
+        std::fs::write(&script, r#"gmcp.register("Group")"#).unwrap();
+        let config_path = dir.path().join("profile.toml");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(&[255, 251, 201]).await.unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0u8; 512];
+            let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
+            while tokio::time::Instant::now() < deadline {
+                match tokio::time::timeout(
+                    tokio::time::Duration::from_millis(100),
+                    stream.read(&mut buffer),
+                )
+                .await
+                {
+                    Ok(Ok(0)) => break,
+                    Ok(Ok(read)) => {
+                        bytes.extend_from_slice(&buffer[..read]);
+                        if bytes
+                            .windows(b"\"Group 1\"".len())
+                            .any(|w| w == b"\"Group 1\"")
+                        {
+                            break;
+                        }
+                    }
+                    Ok(Err(_)) => break,
+                    Err(_) => {}
+                }
+            }
+            bytes
+        });
+
+        let mut connection = ConnectionSlot::disconnected();
+        connection
+            .connect_initial(&endpoint, None, Some(&[]))
+            .await
+            .unwrap();
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        loop {
+            let event =
+                tokio::time::timeout(tokio::time::Duration::from_secs(2), connection.next_event())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            let ready = matches!(event, ConnectionEvent::GmcpReady);
+            engine.apply(EngineEvent::Connection(event));
+            if ready {
+                break;
+            }
+        }
+
+        let loader_script = script.clone();
+        let loader_config = config_path.clone();
+        let loader = move |requested: &Path| {
+            assert_eq!(requested, loader_config.as_path());
+            Ok(test_config(
+                &loader_config,
+                Some("ignored.example:4242".to_owned()),
+                "MUTATED",
+                vec![loader_script.clone()],
+                None,
+            ))
+        };
+        let mut supervisor = Supervisor {
+            config: SupervisorConfig::default(),
+            config_loader: Some(Arc::new(loader)),
+            emitter: None,
+            engine,
+            connection,
+            engine_endpoint: Some(endpoint.clone()),
+            session_endpoint: endpoint.clone(),
+            context: ContextTracker::disconnected(),
+            epoch: Instant::now(),
+            pending_notices: Vec::new(),
+            user_state: UserStateService::spawn(),
+        };
+        let mut shell = RecordingShell {
+            recorder: Arc::new(Recorder::default()),
+        };
+
+        supervisor
+            .handle_load_config(&mut shell, config_path.clone())
+            .await
+            .unwrap();
+        assert!(supervisor.connection.is_connected());
+        assert_eq!(supervisor.session_endpoint, endpoint);
+        let notices = supervisor
+            .pending_notices
+            .iter()
+            .map(|notice| notice.text.as_str())
+            .collect::<Vec<_>>();
+        assert!(notices.iter().any(|text| text.starts_with("Reloaded: ")));
+        assert!(
+            notices
+                .iter()
+                .any(|text| { text.contains("ignored.example:4242") && text.contains(&endpoint) })
+        );
+
+        let bytes = tokio::time::timeout(tokio::time::Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&bytes)
+                .contains("Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]")
+        );
+
+        supervisor.connection.close().await.unwrap();
         supervisor.user_state.shutdown().await;
     }
 

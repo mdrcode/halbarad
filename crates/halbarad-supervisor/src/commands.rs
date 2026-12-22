@@ -56,10 +56,6 @@ pub(super) fn handle_submit<S: Shell>(
                     if args.is_empty() {
                         return Ok((Some(ShellOutcome::ShowConfig), submitted_line));
                     }
-                    if connection.is_connected() {
-                        apply_notice(ui, already_connected_notice(endpoint))?;
-                        continue;
-                    }
                     return Ok((
                         Some(ShellOutcome::LoadConfig(PathBuf::from(args))),
                         submitted_line,
@@ -90,13 +86,16 @@ pub(super) fn handle_submit<S: Shell>(
                     }
                     continue;
                 }
-                Command::Gmcp
-                | Command::Password
-                | Command::Quit
-                | Command::Load
-                | Command::Reload
-                | Command::Unload
-                | Command::Scripts => unreachable!("parse_for filters app commands"),
+                Command::Reset => {
+                    if args.is_empty() {
+                        return Ok((Some(ShellOutcome::Reset), submitted_line));
+                    }
+                    apply_notice(ui, usage_notice(Command::Reset))?;
+                    continue;
+                }
+                Command::Gmcp | Command::Password | Command::Quit | Command::Scripts => {
+                    unreachable!("parse_for filters app commands")
+                }
             }
         }
         for action in engine.apply(EngineEvent::Input(line)) {

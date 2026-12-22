@@ -242,7 +242,7 @@ fn trigger_send_reaches_connection() -> termlens::Result<()> {
 
     let mut terminal = harness()?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send_str(&format!("/scripts load {}", path.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
 
@@ -278,7 +278,7 @@ fn triggers_mutate_server_output() -> termlens::Result<()> {
 
     let mut terminal = harness()?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send_str(&format!("/scripts load {}", path.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
 
@@ -319,7 +319,7 @@ fn trigger_style_match_styles_only_the_matched_span_on_screen() -> termlens::Res
 
     let mut terminal = harness()?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send_str(&format!("/scripts load {}", path.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
 
@@ -394,7 +394,7 @@ fn prompt_mutations_are_rejected_on_rendered_screen() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     accepted_rx.recv_timeout(StdDuration::from_secs(5)).unwrap();
 
-    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send_str(&format!("/scripts load {}", path.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     advance_tx.send(()).unwrap();
@@ -465,7 +465,7 @@ fn diagnostics_retains_raw_lines_when_scripts_mutate_server_output() -> termlens
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     accepted_rx.recv_timeout(StdDuration::from_secs(5)).unwrap();
 
-    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send_str(&format!("/scripts load {}", path.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     send_tx.send(()).unwrap();
@@ -974,9 +974,9 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str(&format!("/load {}", room_chars.display()))?;
+    terminal.send_str(&format!("/scripts load {}", room_chars.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.send_str(&format!("/load {}", script.display()))?;
+    terminal.send_str(&format!("/scripts load {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:") && screen.contains("MUME GMCP"))?;
     terminal.send_str("script-gmcp-go")?;
@@ -1071,7 +1071,7 @@ fn scripted_gmcp_object_access_reaches_the_screen() -> termlens::Result<()> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send_str(&format!("/scripts load {}", path.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.send_str("script-gmcp-go")?;
@@ -1098,7 +1098,7 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     let mut terminal = silent_harness()?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str(&format!("/load {}", path.display()))?;
+    terminal.send_str(&format!("/scripts load {}", path.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.send_str("/password")?;
@@ -1644,7 +1644,7 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     terminal.send_str(&format!("/config {}", bindings.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("VAR:"))?;
-    terminal.send_str(&format!("/load {}", script.display()))?;
+    terminal.send_str(&format!("/scripts load {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
@@ -1751,7 +1751,7 @@ fn disconnect_then_reconnect_same_endpoint_starts_fresh_engine() -> termlens::Re
 
     let mut terminal = harness()?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str(&format!("/load {}", script.display()))?;
+    terminal.send_str(&format!("/scripts load {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
 
@@ -1824,14 +1824,21 @@ fn disconnect_while_disconnected_is_noop_and_notice_only() -> termlens::Result<(
 }
 
 #[test]
-fn config_path_while_connected_is_rejected() -> termlens::Result<()> {
+fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<()> {
     let active = common::echo_endpoint().to_string();
     let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("marker.luau");
+    std::fs::write(
+        &script,
+        r#"trigger_literal("echo: marker", function() echo("config script ran") end)"#,
+    )
+    .unwrap();
     let config = dir.path().join("other.toml");
     std::fs::write(
         &config,
         r#"
             endpoint = "other.example:4242"
+            scripts = ["marker.luau"]
 
             [shell.dock.content3]
             left = "MUTATED"
@@ -1847,22 +1854,63 @@ fn config_path_while_connected_is_rejected() -> termlens::Result<()> {
 
     terminal.send_str(&format!("/config {}", config.display()))?;
     terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
+    terminal.wait_until(|screen| screen.contains("MUTATED"))?;
+    assert!(terminal.screen().title().contains("MUTATED"));
     terminal.wait_until(|screen| {
-        screen.contains(&format!("already connected to {active}; disconnect first"))
+        screen.contains(&format!(
+            "config endpoint other.example:4242 ignored while connected to {active}"
+        ))
     })?;
-    let text = terminal.screen().full_text();
-    assert!(!text.contains("Reloaded:"));
-    assert!(!text.contains("MUTATED"));
-    assert!(!terminal.screen().title().contains("MUTATED"));
 
-    terminal.send_str("still connected")?;
+    terminal.send_str("echo: marker")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("echo: still connected"))?;
+    terminal.wait_until(|screen| screen.contains("config script ran"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
+    let active = common::echo_endpoint().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("marker.luau");
+    std::fs::write(
+        &script,
+        r#"trigger_literal("echo: marker", function() echo("before reset") end)"#,
+    )
+    .unwrap();
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {active}")))?;
+    terminal.send_str(&format!("/scripts load {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+
+    terminal.send_str("echo: marker")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("before reset"))?;
+
+    terminal.send_str("/reset")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Reset: script VM cleared"))?;
+    terminal.wait_until(|screen| screen.contains(&format!("Connection: {active}")))?;
+
+    terminal.send_str("/scripts")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("no scripts loaded"))?;
+
+    terminal.send_str("echo: marker")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: marker"))?;
     assert_eq!(
         terminal
             .screen()
             .full_text()
-            .matches("Halbarad shell")
+            .matches("before reset")
             .count(),
         1
     );
@@ -2017,7 +2065,7 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str(&format!("/load {}", script.display()))?;
+    terminal.send_str(&format!("/scripts load {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
     terminal.wait_until(|screen| screen.contains("VAR:poisoned"))?;
@@ -2112,7 +2160,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     assert!(!text.contains(&format!("Reloaded: {}", config.display())));
     assert!(!text.contains("auto script reloaded"));
     assert_eq!(terminal.screen().title(), "T:Auto");
-    terminal.send_str(&format!("/reload {}", script.display()))?;
+    terminal.send_str(&format!("/scripts reload {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("[reloaded]"))?;
     terminal.wait_until(|screen| screen.contains("auto script reloaded"))?;
@@ -2479,7 +2527,7 @@ fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
     {
         let mut terminal = echo_harness_with_home(home.path())?;
         terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-        terminal.send_str(&format!("/load {}", script.display()))?;
+        terminal.send_str(&format!("/scripts load {}", script.display()))?;
         terminal.send(Key::Enter)?;
         terminal.wait_until(|screen| screen.contains("Loaded:"))?;
 
