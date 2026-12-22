@@ -227,13 +227,24 @@ after two warm-up resizes:
 
 | Target | 80×24 p50 (range) | 120×40 p50 (range) |
 |---|---:|---:|
-| tmux 3.8a | 68.2 ms (50.0–71.1) | 67.2 ms (51.5–69.2) |
+| tmux 3.8a, detached | 68.2 ms (50.0–71.1) | 67.2 ms (51.5–69.2) |
 | Kitty 0.51.1, hidden | 44.8 ms (41.2–53.6) | 36.2 ms (30.7–47.6) |
+| Kitty 0.51.1, visible window | 47.1 ms (39.5–51.9) | 42.0 ms (27.8–48.8) |
+| iTerm2 3.7.10, visible window | 89.0 ms (85.1–89.7) | 66.0 ms (64.4–67.4) |
+
+The tmux and hidden-Kitty rows use headless targets: tmux had no attached client
+and Kitty used `--start-as=hidden`. The visible rows used an actual Kitty OS
+window and a disposable iTerm2 window (AppleScript `create window with default
+profile command ...`; iTerm2 updates `columns`/`rows` separately, so its table
+uses the final frame of each pair, after both dimensions were applied).
 
 The real-terminal timings are materially higher than the ~16 ms release sink
 measurement for 10k lines because the application is writing the full replay
-through a real PTY/terminal. The counting-terminal benchmark remains the
-deterministic regression signal; native measurements are manual target checks.
+through a real PTY/terminal; visible GUI windows can add further backpressure/
+rendering work. The trace still measures app-side frame construction, writes,
+and flush, not terminal paint/compositor work itself. The counting-terminal
+benchmark remains the deterministic regression signal; native measurements are
+manual target checks.
 
 ## Trace metrics
 
