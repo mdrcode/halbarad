@@ -146,6 +146,7 @@ struct Timer {
 pub(crate) struct GlobalJson {
     pub(crate) value: JsonValue,
     pub(crate) truncated: bool,
+    pub(crate) key_collision: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -568,6 +569,7 @@ impl ScriptHost {
         Ok(Some(GlobalJson {
             value,
             truncated: budget.truncated,
+            key_collision: budget.key_collision,
         }))
     }
 
@@ -1235,6 +1237,7 @@ struct JsonBudget {
     values_remaining: usize,
     string_bytes_remaining: usize,
     truncated: bool,
+    key_collision: bool,
 }
 
 impl JsonBudget {
@@ -1243,6 +1246,7 @@ impl JsonBudget {
             values_remaining: GLOBALS_JSON_MAX_VALUES,
             string_bytes_remaining: GLOBALS_JSON_MAX_STRING_BYTES,
             truncated: false,
+            key_collision: false,
         }
     }
 
@@ -1374,13 +1378,18 @@ fn lua_table_to_json(
                     budget.truncated = true;
                     break;
                 }
-                map.insert(
-                    lua_table_key_to_string(&key, budget),
-                    lua_value_to_json(&value, visiting, budget, depth + 1),
-                );
+                let key = lua_table_key_to_string(&key, budget);
+                if map.contains_key(&key) {
+                    budget.key_collision = true;
+                }
+                map.insert(key, lua_value_to_json(&value, visiting, budget, depth + 1));
             }
             if omitted {
-                map.insert(GLOBALS_JSON_TRUNCATED.to_owned(), truncated_marker());
+                let key = GLOBALS_JSON_TRUNCATED.to_owned();
+                if map.contains_key(&key) {
+                    budget.key_collision = true;
+                }
+                map.insert(key, truncated_marker());
             }
             JsonValue::Object(map)
         }

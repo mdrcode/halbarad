@@ -498,7 +498,11 @@ impl<E> ScriptedEngine<E> {
                 "{name}: {bytes} bytes JSON, {total_lines} line{line_suffix}"
             ));
         }
-        vec![EngineAction::Notice(output)]
+        let mut actions = vec![EngineAction::Notice(output)];
+        if snapshot.key_collision {
+            actions.push(lossy_json_warning(name));
+        }
+        actions
     }
 
     fn globals_export(&mut self, name: &str, path: &str) -> Vec<EngineAction> {
@@ -544,9 +548,13 @@ impl<E> ScriptedEngine<E> {
             let _ = std::fs::remove_file(path);
             return vec![EngineAction::Error(format!("export failed: {error}"))];
         }
-        vec![EngineAction::Notice(format!(
+        let mut actions = vec![EngineAction::Notice(format!(
             "Exported {name} to {path} ({bytes} bytes)"
-        ))]
+        ))];
+        if snapshot.key_collision {
+            actions.push(lossy_json_warning(name));
+        }
+        actions
     }
 
     fn scripts_command(&mut self, args: &str) -> Vec<EngineAction> {
@@ -613,6 +621,12 @@ impl<E> ScriptedEngine<E> {
             .display()
             .to_string()
     }
+}
+
+fn lossy_json_warning(name: &str) -> EngineAction {
+    EngineAction::Warning(format!(
+        "{name}: multiple Lua table keys map to one JSON key; JSON is lossy"
+    ))
 }
 
 fn split_whitespace_token(args: &str) -> (&str, &str) {
@@ -1570,6 +1584,52 @@ mod tests {
             [EngineAction::Error("global not found: missing".to_owned())]
         );
         assert!(!missing.exists());
+    }
+
+    #[test]
+    fn globals_show_and_export_warn_on_json_key_collisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let export = dir.path().join("collision.json");
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "globals.luau",
+                r#"
+                    collision = {}
+                    collision[1] = "integer"
+                    collision["1"] = "string"
+                    collision[true] = "boolean"
+                    collision["true"] = "boolean-string"
+                    local a, b = {}, {}
+                    collision[a] = "table-a"
+                    collision[b] = "table-b"
+                "#,
+            )
+            .unwrap();
+        let warning = EngineAction::Warning(
+            "collision: multiple Lua table keys map to one JSON key; JSON is lossy".to_owned(),
+        );
+
+        let actions = engine.apply(EngineEvent::Input("/globals show collision".to_owned()));
+        assert!(actions.contains(&warning));
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("collision = {")
+        )));
+
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/globals export collision {}",
+            export.display()
+        )));
+        assert!(actions.contains(&warning));
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Exported collision to ")
+        )));
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&export).unwrap()).unwrap();
+        assert_eq!(value.as_object().unwrap().len(), 3);
     }
 
     #[test]
