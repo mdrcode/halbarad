@@ -190,9 +190,10 @@ impl TelnetConnection {
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
                 }
-                TelnetEvent::GmcpReady => {
+                TelnetEvent::GmcpReady { advertised_specs } => {
                     self.emit(|| ProtocolEvent::new(Origin::Server, ProtocolKind::GmcpReady));
-                    self.events.push_back(ConnectionEvent::GmcpReady);
+                    self.events
+                        .push_back(ConnectionEvent::GmcpReady { advertised_specs });
                 }
                 TelnetEvent::GmcpDisabled => {
                     self.emit(|| ProtocolEvent::new(Origin::Server, ProtocolKind::GmcpDisabled));

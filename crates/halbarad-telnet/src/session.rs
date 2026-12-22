@@ -299,9 +299,9 @@ impl TelnetSession {
                     self.remote_offered.insert(option);
                     send_negotiation(Negotiation::Do, option, events);
                     if option == TelnetOption::Gmcp {
-                        send_gmcp_handshake(&self.gmcp, events);
+                        let advertised_specs = send_gmcp_handshake(&self.gmcp, events);
                         if newly_enabled {
-                            events.push(TelnetEvent::GmcpReady);
+                            events.push(TelnetEvent::GmcpReady { advertised_specs });
                         }
                     }
                     if newly_enabled && option == TelnetOption::SuppressGoAhead {
@@ -567,10 +567,12 @@ fn send_subnegotiation(option: TelnetOption, payload: &[u8], events: &mut Vec<Te
     });
 }
 
-fn send_gmcp_handshake(registry: &gmcp::Registry, events: &mut Vec<TelnetEvent>) {
+fn send_gmcp_handshake(registry: &gmcp::Registry, events: &mut Vec<TelnetEvent>) -> Vec<String> {
+    let advertised_specs = registry.specs();
     for payload in gmcp::core::handshake(env!("CARGO_PKG_VERSION"), registry) {
         send_subnegotiation(TelnetOption::Gmcp, payload.as_bytes(), events);
     }
+    advertised_specs
 }
 
 #[cfg(test)]
@@ -725,7 +727,21 @@ mod tests {
         let mut session = TelnetSession::new(SessionConfig::default());
         let events = session.feed(&[255, 251, 201]); // IAC WILL GMCP
         assert!(session.remote_enabled().contains(&TelnetOption::Gmcp));
-        assert!(events.contains(&TelnetEvent::GmcpReady));
+        let ready = events
+            .iter()
+            .find_map(|event| match event {
+                TelnetEvent::GmcpReady { advertised_specs } => Some(advertised_specs.as_slice()),
+                _ => None,
+            })
+            .expect("gmcp ready");
+        assert_eq!(
+            ready,
+            [
+                "Core 1".to_owned(),
+                "Char 1".to_owned(),
+                "Room 1".to_owned()
+            ]
+        );
 
         let mut codec = TelnetCodec::new();
         let mut decoded = Vec::new();
@@ -765,6 +781,11 @@ mod tests {
         let mut session = TelnetSession::new(SessionConfig::default());
         session.set_gmcp_modules(&["Core 1".to_owned(), "Group 1".to_owned()]);
         let events = session.feed(&[255, 251, 201]); // IAC WILL GMCP
+        assert!(events.iter().any(|event| matches!(
+            event,
+            TelnetEvent::GmcpReady { advertised_specs }
+                if advertised_specs == &["Core 1".to_owned(), "Group 1".to_owned()]
+        )));
 
         let mut codec = TelnetCodec::new();
         let mut decoded = Vec::new();
@@ -784,7 +805,8 @@ mod tests {
         assert!(
             session
                 .feed(&[255, 251, 201])
-                .contains(&TelnetEvent::GmcpReady)
+                .iter()
+                .any(|event| matches!(event, TelnetEvent::GmcpReady { .. }))
         );
 
         let events = session.feed(&[255, 252, 201]); // IAC WONT GMCP
@@ -795,7 +817,8 @@ mod tests {
         assert!(
             session
                 .feed(&[255, 251, 201])
-                .contains(&TelnetEvent::GmcpReady)
+                .iter()
+                .any(|event| matches!(event, TelnetEvent::GmcpReady { .. }))
         );
     }
 

@@ -42,7 +42,7 @@ pub enum TelnetEvent {
     /// MCCP compression started or stopped.
     Compression { enabled: bool, option: TelnetOption },
     /// GMCP negotiation completed and the client handshake was sent.
-    GmcpReady,
+    GmcpReady { advertised_specs: Vec<String> },
     /// GMCP was disabled by the peer.
     GmcpDisabled,
     /// Protocol-level error surfaced by a session layer.

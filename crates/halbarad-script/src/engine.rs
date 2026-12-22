@@ -215,7 +215,7 @@ impl<E> ScriptedEngine<E> {
                     payload: raw.clone(),
                     json: json.clone(),
                 }),
-                ConnectionEvent::GmcpReady => Some(ScriptEvent::GmcpReady),
+                ConnectionEvent::GmcpReady { .. } => Some(ScriptEvent::GmcpReady),
                 ConnectionEvent::GmcpDisabled => Some(ScriptEvent::GmcpDisabled),
                 _ => None,
             },
@@ -263,6 +263,13 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
             let mutated = mutation.apply(styled);
             let mut actions = self.engine.apply(event);
             apply_server_line_mutation(&mut actions, mutated);
+            actions.extend(script_actions.into_iter().map(map_action));
+            return actions;
+        }
+
+        if let EngineEvent::Connection(ConnectionEvent::GmcpReady { advertised_specs }) = &event {
+            let script_actions = self.host.on_gmcp_ready(advertised_specs.clone());
+            let mut actions = self.engine.apply(event);
             actions.extend(script_actions.into_iter().map(map_action));
             return actions;
         }
@@ -648,6 +655,15 @@ mod tests {
     use super::*;
     use halbarad_engine::TelnetEngine;
 
+    fn gmcp_ready() -> ConnectionEvent {
+        ConnectionEvent::GmcpReady {
+            advertised_specs: gmcp_protocol::DEFAULT_MODULES
+                .iter()
+                .map(|module| format!("{} {}", module.name, module.version))
+                .collect(),
+        }
+    }
+
     #[test]
     fn script_completion_hints_are_appended_to_engine_actions() {
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
@@ -910,7 +926,7 @@ mod tests {
                 .contains(&EngineAction::Print("1".to_owned()))
         );
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(gmcp_ready()));
         assert!(
             engine
                 .apply(line())
@@ -976,7 +992,33 @@ mod tests {
                 .any(|action| matches!(action, EngineAction::SendGmcp(_)))
         );
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        let actions = engine.apply(EngineEvent::Connection(gmcp_ready()));
+        assert!(actions.contains(&EngineAction::SendGmcp(
+            "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
+        )));
+    }
+
+    #[test]
+    fn gmcp_ready_corrects_modules_registered_before_queued_ready() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "late-gmcp.luau",
+                r#"trigger_literal("go", function() gmcp.register("Group") end)"#,
+            )
+            .unwrap();
+        engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
+            "go".to_owned(),
+        )));
+
+        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady {
+            advertised_specs: vec![
+                "Core 1".to_owned(),
+                "Char 1".to_owned(),
+                "Room 1".to_owned(),
+            ],
+        }));
         assert!(actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
         )));
@@ -1116,7 +1158,7 @@ mod tests {
                 "#,
             )
             .unwrap();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(gmcp_ready()));
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
 
         let actions = engine.apply(EngineEvent::Tick(10));
@@ -1164,7 +1206,7 @@ mod tests {
             "/scripts load {}",
             second.display()
         )));
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(gmcp_ready()));
 
         std::fs::write(&first, first_source.replace("old", "new")).unwrap();
         let actions = engine.apply(EngineEvent::Input("/scripts reload-all".to_owned()));
@@ -1206,7 +1248,7 @@ mod tests {
                 "#,
             )
             .unwrap();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(gmcp_ready()));
         engine.apply(EngineEvent::Connection(
             ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
         ));
@@ -1277,7 +1319,7 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        let actions = engine.apply(EngineEvent::Connection(gmcp_ready()));
         assert!(actions.contains(&EngineAction::Print("ready".to_owned())));
     }
 
@@ -1291,7 +1333,7 @@ mod tests {
                 r#"gmcp.receive("Char.Vitals", function(data) echo(tostring(data.hp)) end)"#,
             )
             .unwrap();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(gmcp_ready()));
 
         let actions = engine.apply(EngineEvent::Connection(
             ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
@@ -1309,7 +1351,7 @@ mod tests {
                 r#"trigger_literal("go", function() echo("kept") end)"#,
             )
             .unwrap();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(gmcp_ready()));
 
         engine.reset_connection();
 
@@ -1333,7 +1375,7 @@ mod tests {
                 "#,
             )
             .unwrap();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(gmcp_ready()));
 
         let actions = engine.apply(EngineEvent::Connection(
             ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),

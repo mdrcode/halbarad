@@ -64,11 +64,18 @@ impl Registry {
         }
     }
 
+    pub fn specs(&self) -> Vec<String> {
+        self.modules
+            .iter()
+            .map(|(name, version)| format!("{name} {version}"))
+            .collect()
+    }
+
     pub fn supports_set(&self) -> String {
         let modules = self
-            .modules
-            .iter()
-            .map(|(name, version)| format!("\"{name} {version}\""))
+            .specs()
+            .into_iter()
+            .map(|spec| format!("\"{spec}\""))
             .collect::<Vec<_>>()
             .join(",");
         format!("Core.Supports.Set [{modules}]")

@@ -96,6 +96,7 @@ impl SupervisorBuilder {
                 .connect_initial(endpoint, emitter.as_ref(), Some(&gmcp_modules))
                 .await?;
             pending_actions.extend(engine.connection_connected());
+            connection.set_gmcp_modules(engine.gmcp_modules());
         }
         let (session_endpoint, context) = match &endpoint {
             Some(endpoint) => (endpoint.clone(), ContextTracker::new(endpoint)),
@@ -156,6 +157,7 @@ impl Supervisor {
             Ok(notice) => {
                 let actions = self.engine.connection_connected();
                 self.pending_actions.extend(actions);
+                self.connection.set_gmcp_modules(self.engine.gmcp_modules());
                 self.session_endpoint = new_endpoint.to_owned();
                 self.context.set_endpoint(new_endpoint);
                 Ok(notice)
@@ -283,6 +285,7 @@ impl Supervisor {
             Ok(close_notice) => {
                 let actions = self.engine.connection_connected();
                 self.pending_actions.extend(actions);
+                self.connection.set_gmcp_modules(self.engine.gmcp_modules());
                 self.session_endpoint = configured_endpoint.clone();
                 self.context.set_endpoint(&configured_endpoint);
                 ui.reset_session(&configured_endpoint)
@@ -963,6 +966,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connect_hook_gmcp_registration_reaches_initial_handshake() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("hook.luau");
+        std::fs::write(
+            &script,
+            r#"connection.on_connect(function() gmcp.register("Group") end)"#,
+        )
+        .unwrap();
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine.load_script(&script).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(&[255, 251, 201]).await.unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0u8; 512];
+            let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
+            while tokio::time::Instant::now() < deadline {
+                match tokio::time::timeout(
+                    tokio::time::Duration::from_millis(100),
+                    stream.read(&mut buffer),
+                )
+                .await
+                {
+                    Ok(Ok(0)) => break,
+                    Ok(Ok(read)) => {
+                        bytes.extend_from_slice(&buffer[..read]);
+                        if bytes
+                            .windows(b"\"Group 1\"".len())
+                            .any(|w| w == b"\"Group 1\"")
+                        {
+                            break;
+                        }
+                    }
+                    Ok(Err(_)) => break,
+                    Err(_) => {}
+                }
+            }
+            bytes
+        });
+
+        let mut supervisor = Supervisor {
+            config: SupervisorConfig::default(),
+            config_loader: None,
+            emitter: None,
+            engine,
+            connection: ConnectionSlot::disconnected(),
+            session_endpoint: "disconnected".to_owned(),
+            context: ContextTracker::disconnected(),
+            epoch: Instant::now(),
+            pending_notices: Vec::new(),
+            pending_actions: Vec::new(),
+            user_state: UserStateService::spawn(),
+        };
+        supervisor.connect_endpoint(&endpoint).await.unwrap();
+        let _ = tokio::time::timeout(
+            tokio::time::Duration::from_secs(2),
+            supervisor.connection.next_event(),
+        )
+        .await;
+
+        let bytes = tokio::time::timeout(tokio::time::Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("\"Group 1\""));
+
+        let _ = supervisor.connection.close().await;
+        supervisor.user_state.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn connected_config_load_keeps_connection_and_routes_runtime_hook_actions() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("marker.luau");
@@ -1031,7 +1109,7 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap();
-            let ready = matches!(event, ConnectionEvent::GmcpReady);
+            let ready = matches!(event, ConnectionEvent::GmcpReady { .. });
             engine.apply(EngineEvent::Connection(event));
             if ready {
                 break;

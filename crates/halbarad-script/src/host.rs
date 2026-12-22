@@ -678,16 +678,17 @@ impl ScriptHost {
         state.gmcp_supports_dirty = false;
     }
 
-    fn transition_gmcp_ready(&mut self) {
+    fn transition_gmcp_ready(&mut self, advertised_specs: Option<Vec<String>>) {
         if self.state.borrow().gmcp_ready {
             return;
         }
         self.clear_gmcp();
         {
             let mut state = self.state.borrow_mut();
+            let effective_specs = effective_gmcp_specs_from_state(&state);
             state.gmcp_ready = true;
-            state.gmcp_supports_dirty = false;
-            state.gmcp_advertised_specs = Some(effective_gmcp_specs_from_state(&state));
+            state.gmcp_supports_dirty = true;
+            state.gmcp_advertised_specs = Some(advertised_specs.unwrap_or(effective_specs));
         }
         self.run_gmcp_ready_callbacks();
         self.flush_gmcp_supports();
@@ -727,6 +728,13 @@ impl ScriptHost {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
+    pub(crate) fn on_gmcp_ready(&mut self, advertised_specs: Vec<String>) -> Vec<ScriptAction> {
+        self.state.borrow_mut().clear_actions();
+        self.transition_gmcp_ready(Some(advertised_specs));
+        self.flush_gmcp_supports();
+        std::mem::take(&mut self.state.borrow_mut().actions)
+    }
+
     /// Run one line through the host and return its actions and mutation.
     pub(crate) fn on_line(
         &mut self,
@@ -751,7 +759,7 @@ impl ScriptHost {
                 payload,
                 json,
             } => self.on_gmcp(module, payload, json.as_ref()),
-            ScriptEvent::GmcpReady => self.transition_gmcp_ready(),
+            ScriptEvent::GmcpReady => self.transition_gmcp_ready(None),
             ScriptEvent::GmcpDisabled => self.transition_gmcp_unready(),
             ScriptEvent::Tick(now) => self.run_timers(*now),
         }
@@ -2196,6 +2204,41 @@ mod tests {
         assert_eq!(
             host.on_event(&line("check")),
             [ScriptAction::Print("nil".to_owned())]
+        );
+    }
+
+    #[test]
+    fn gmcp_ready_reconciles_mismatched_handshake_specs() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load_source("gmcp.luau", r#"gmcp.register("Group")"#)
+            .unwrap();
+
+        assert_eq!(
+            host.on_gmcp_ready(vec![
+                "Core 1".to_owned(),
+                "Char 1".to_owned(),
+                "Room 1".to_owned()
+            ]),
+            [ScriptAction::SendGmcp(
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn gmcp_ready_with_matching_handshake_sends_no_correction() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load_source("gmcp.luau", r#"gmcp.register("Group")"#)
+            .unwrap();
+
+        assert!(
+            host.on_gmcp_ready(vec![
+                "Core 1".to_owned(),
+                "Char 1".to_owned(),
+                "Room 1".to_owned(),
+                "Group 1".to_owned()
+            ])
+            .is_empty()
         );
     }
 

@@ -39,7 +39,7 @@ pub enum ConnectionEvent {
         json: Option<Value>,
     },
     /// GMCP negotiation completed and the handshake was sent.
-    GmcpReady,
+    GmcpReady { advertised_specs: Vec<String> },
     /// The peer disabled GMCP.
     GmcpDisabled,
     /// CHARSET negotiation selected a text encoding.

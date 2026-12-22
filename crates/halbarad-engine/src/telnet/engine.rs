@@ -121,7 +121,7 @@ impl TelnetEngine {
                 self.policy.ready_event()
             }
             ConnectionEvent::Echo { enabled, sga } => self.policy.echo_event(enabled, sga),
-            ConnectionEvent::GmcpReady => {
+            ConnectionEvent::GmcpReady { .. } => {
                 tracing::debug!("gmcp ready");
                 self.gmcp.ready()
             }
@@ -312,7 +312,9 @@ mod tests {
             enabled: true,
             sga: true,
         });
-        engine.apply_connection(ConnectionEvent::GmcpReady);
+        engine.apply_connection(ConnectionEvent::GmcpReady {
+            advertised_specs: Vec::new(),
+        });
         engine.apply_connection(gmcp(r#"Room.Info {"name":"On a hill"}"#));
         assert!(engine.is_ready());
         assert!(engine.echo().is_some());
@@ -471,7 +473,9 @@ mod tests {
     fn schedules_gmcp_keepalive_after_ready() {
         let mut engine = TelnetEngine::new();
         assert_eq!(
-            engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady)),
+            engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady {
+                advertised_specs: Vec::new()
+            })),
             [EngineAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
         );
         assert!(engine.apply(EngineEvent::Tick(0)).is_empty());
@@ -493,7 +497,9 @@ mod tests {
     #[test]
     fn gmcp_disable_resets_lifecycle() {
         let mut engine = TelnetEngine::new();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady {
+            advertised_specs: Vec::new(),
+        }));
         engine.apply_connection(gmcp(r#"Room.Info {"name":"On a hill"}"#));
         assert_eq!(engine.gmcp_module(), Some("Room.Info"));
         assert_eq!(
