@@ -151,6 +151,12 @@ transcript survives `/connect`, `/disconnect`, `/reset`, and `/config` for the
 lifetime of the shell. The shell exposes an on-demand `transcript_snapshot()`
 for future consumers such as AI context (B-011).
 
+**No resize, no scrollback clear.** `CSI 3J` is emitted only by deferred resize
+replay. If the terminal dimensions never change, history output and transcript
+retention remain append-only: pre-launch and session scrollback stay intact for
+the lifetime of the shell, and a resize event reporting unchanged dimensions is
+a no-op.
+
 ## Options considered
 
 ### A. Main-screen differential renderer — recommended
