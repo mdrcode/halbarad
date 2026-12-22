@@ -25,9 +25,16 @@
 - Luau triggers can mutate server output with `out:gag`, `out:replace`,
   `out:append`, `out:style`, and `out:style_match`. Prompt mutations are
   rejected.
+- Resize replay keeps a bounded in-memory logical transcript and rewraps the
+  newest lines when the terminal resizes. `[shell] transcript_lines` (default
+  10,000 logical lines, plus an 8 MiB content-byte cap) controls retention, and
+  `[shell] resize_replay_lines` (default 5,000 logical lines) bounds how much is
+  replayed.
 
 ### Fixed
 
+- Rapid terminal resize bursts coalesce queued resize events without losing
+  input or EventStream wakeups; no-resize output preserves native scrollback.
 - Local-only commands and aliases no longer clear the live server prompt.
 
 ### Changed
@@ -50,15 +57,17 @@
   `halbarad-diagnostics.log`. Defaults are `$XDG_CACHE_HOME/halbarad` or
   `~/.cache/halbarad` on Unix and `%LOCALAPPDATA%\halbarad\diagnostics` on
   Windows. User-facing storage docs live in `helpdocs/`.
-- Bare `/config` now reports `Config: <path>` or `no config loaded` without
-  reloading; `/config <path>` loads a config only while disconnected and
-  installs a fresh engine and scripts.
+- Bare `/config` reports `Config: <path>` or `no config loaded` without
+  reloading. `/config <path>` applies shell configuration and scripts in place;
+  while connected it replaces the VM, keeps the live connection, and ignores a
+  configured endpoint with a notice.
 - Combat-start detection now only sends a notification; it no longer echoes
   `Combat started` into the transcript or scrollback.
 - `/connect` is rejected while already connected with
   `already connected to <endpoint>; disconnect first`; bare `/connect` reports
   usage when disconnected.
-- Reconnecting after `/disconnect` starts a fresh engine and empty VM. A failed
+- `/connect` and `/disconnect` preserve the VM, scripts, timers, and globals;
+  `/reset` clears the VM and `/config <path>` replaces it. A failed
   `/config <path>` endpoint connect retains its prepared engine for a matching
   `/connect`.
 
