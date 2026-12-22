@@ -712,15 +712,11 @@ impl ScriptHost {
     pub(crate) fn activate_connected_gmcp(&mut self) -> Vec<ScriptAction> {
         self.state.borrow_mut().clear_actions();
         if !self.state.borrow().gmcp_ready {
-            let specs = self.effective_gmcp_specs();
             {
                 let mut state = self.state.borrow_mut();
                 state.gmcp_ready = true;
-                state.gmcp_supports_dirty = false;
-                state.gmcp_advertised_specs = Some(specs.clone());
-                state.push_action(ScriptAction::SendGmcp(gmcp_protocol::core::supports_set(
-                    &specs,
-                )));
+                state.gmcp_supports_dirty = true;
+                state.gmcp_advertised_specs = None;
             }
             self.run_gmcp_ready_callbacks();
             self.flush_gmcp_supports();
@@ -2204,6 +2200,49 @@ mod tests {
         assert_eq!(
             host.on_event(&line("check")),
             [ScriptAction::Print("nil".to_owned())]
+        );
+    }
+
+    #[test]
+    fn activate_connected_gmcp_emits_one_supports_set_after_ready_callbacks() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"
+                gmcp.on_ready(function()
+                    gmcp.register("Group")
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.activate_connected_gmcp(),
+            [ScriptAction::SendGmcp(
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn activate_connected_gmcp_emits_one_supports_set_after_ready_unregister() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load_source(
+            "gmcp.luau",
+            r#"
+                gmcp.register("Group")
+                gmcp.on_ready(function()
+                    gmcp.unregister("Group")
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.activate_connected_gmcp(),
+            [ScriptAction::SendGmcp(
+                "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\"]".to_owned()
+            )]
         );
     }
 

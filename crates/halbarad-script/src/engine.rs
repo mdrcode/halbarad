@@ -999,6 +999,36 @@ mod tests {
     }
 
     #[test]
+    fn reload_all_emits_single_supports_set_after_ready_callbacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gmcp.luau");
+        std::fs::write(
+            &path,
+            r#"gmcp.on_ready(function() gmcp.register("Group") end)"#,
+        )
+        .unwrap();
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine.load_script(&path).unwrap();
+        engine.apply(EngineEvent::Connection(gmcp_ready()));
+
+        let actions = engine.apply(EngineEvent::Input("/scripts reload-all".to_owned()));
+        let supports = actions
+            .iter()
+            .filter_map(|action| match action {
+                EngineAction::SendGmcp(text) if text.starts_with("Core.Supports.Set") => {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            supports,
+            ["Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"]
+        );
+    }
+
+    #[test]
     fn gmcp_ready_corrects_modules_registered_before_queued_ready() {
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         engine

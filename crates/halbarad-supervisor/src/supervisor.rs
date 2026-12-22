@@ -1181,9 +1181,6 @@ mod tests {
                     text: "connect-hint".to_owned(),
                     commands: Vec::new(),
                 }]),
-                EngineAction::SendGmcp(
-                    "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned(),
-                ),
                 EngineAction::SubmitInput("ready-send".to_owned()),
                 EngineAction::Notify {
                     title: None,
@@ -1193,6 +1190,9 @@ mod tests {
                     text: "ready-hint".to_owned(),
                     commands: Vec::new(),
                 }]),
+                EngineAction::SendGmcp(
+                    "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned(),
+                ),
             ]
         );
 
