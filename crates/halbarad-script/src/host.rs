@@ -553,6 +553,24 @@ impl ScriptHost {
         names
     }
 
+    /// Clear a script global by setting it to nil. Returns false when absent.
+    pub(crate) fn clear_global(&self, name: &str) -> Result<bool, String> {
+        if self.baseline_globals.contains(name) {
+            return Err(format!("cannot clear standard or host API global: {name}"));
+        }
+        let globals = self.lua.globals();
+        let value = globals
+            .raw_get::<Value>(name)
+            .map_err(|error| error.to_string())?;
+        if matches!(value, Value::Nil) {
+            return Ok(false);
+        }
+        globals
+            .raw_set(name, Value::Nil)
+            .map_err(|error| error.to_string())?;
+        Ok(true)
+    }
+
     /// JSON encoding of a global's current value; `None` when absent or nil.
     pub(crate) fn global_json(&self, name: &str) -> Result<Option<GlobalJson>, String> {
         let value = self

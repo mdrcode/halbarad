@@ -430,6 +430,14 @@ impl<E> ScriptedEngine<E> {
                     self.globals_export(name, path)
                 }
             }
+            "clear" => {
+                let (name, extra) = split_whitespace_token(rest);
+                if name.is_empty() || !extra.is_empty() {
+                    vec![EngineAction::Usage(Command::Globals)]
+                } else {
+                    self.globals_clear(name)
+                }
+            }
             _ => vec![EngineAction::Usage(Command::Globals)],
         }
     }
@@ -503,6 +511,14 @@ impl<E> ScriptedEngine<E> {
             actions.push(lossy_json_warning(name));
         }
         actions
+    }
+
+    fn globals_clear(&self, name: &str) -> Vec<EngineAction> {
+        match self.host.clear_global(name) {
+            Ok(true) => vec![EngineAction::Notice(format!("Cleared {name}"))],
+            Ok(false) => vec![EngineAction::Error(format!("global not found: {name}"))],
+            Err(error) => vec![EngineAction::Error(format!("clear failed: {error}"))],
+        }
     }
 
     fn globals_export(&mut self, name: &str, path: &str) -> Vec<EngineAction> {
@@ -1574,6 +1590,52 @@ mod tests {
             [EngineAction::Error("global not found: missing".to_owned())]
         );
         assert!(!missing.exists());
+    }
+
+    #[test]
+    fn globals_clear_removes_script_global_and_protects_host_globals() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "globals.luau",
+                r#"
+                    transient = { value = 1 }
+                    kept = 2
+                "#,
+            )
+            .unwrap();
+
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals clear transient".to_owned())),
+            [EngineAction::Notice("Cleared transient".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals list".to_owned())),
+            [EngineAction::Notice("globals: kept".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals show transient".to_owned())),
+            [EngineAction::Error(
+                "global not found: transient".to_owned()
+            )]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals clear transient".to_owned())),
+            [EngineAction::Error(
+                "global not found: transient".to_owned()
+            )]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals clear gmcp".to_owned())),
+            [EngineAction::Error(
+                "clear failed: cannot clear standard or host API global: gmcp".to_owned()
+            )]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals clear kept extra".to_owned())),
+            [EngineAction::Usage(Command::Globals)]
+        );
     }
 
     #[test]

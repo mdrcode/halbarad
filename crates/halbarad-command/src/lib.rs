@@ -91,8 +91,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         command: Command::Globals,
         owner: CommandOwner::Script,
         name: "/globals",
-        args: "list|show <name>|export <name> <path>",
-        description: "inspect or export Lua globals",
+        args: "list|show <name>|export <name> <path>|clear <name>",
+        description: "inspect, export, or clear Lua globals",
     },
     CommandSpec {
         command: Command::Scripts,
@@ -175,6 +175,10 @@ mod tests {
             Some((Command::Globals, "export state out/state.json"))
         );
         assert_eq!(
+            Command::parse_for(CommandOwner::Script, "/globals clear state"),
+            Some((Command::Globals, "clear state"))
+        );
+        assert_eq!(
             Command::parse_for(CommandOwner::App, "/reset"),
             Some((Command::Reset, ""))
         );
@@ -212,7 +216,7 @@ mod tests {
         assert_eq!(Command::Reset.usage(), "/reset");
         assert_eq!(
             Command::Globals.usage(),
-            "/globals list|show <name>|export <name> <path>"
+            "/globals list|show <name>|export <name> <path>|clear <name>"
         );
         assert_eq!(
             Command::Scripts.usage(),
