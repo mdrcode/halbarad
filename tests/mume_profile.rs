@@ -10,6 +10,15 @@ use halbarad_connection::{ConnectionEvent, ServerLine, ServerPrompt};
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
 use halbarad_script::ScriptedEngine;
 
+fn gmcp_ready() -> EngineEvent {
+    EngineEvent::Connection(ConnectionEvent::GmcpReady {
+        advertised_specs: halbarad_connection::telnet::gmcp::DEFAULT_MODULES
+            .iter()
+            .map(|module| format!("{} {}", module.name, module.version))
+            .collect(),
+    })
+}
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
 }
@@ -137,7 +146,7 @@ fn mume_profile_scripts_register_gmcp_modules_at_load_time() {
 fn mume_shell_vars_provider_sets_bindings_from_gmcp() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_shell_vars(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -200,7 +209,7 @@ fn mume_shell_vars_provider_sets_bindings_from_gmcp() {
 fn mume_room_chars_does_not_filter_colliding_group_ids() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_room_chars(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -223,7 +232,7 @@ fn mume_room_chars_does_not_filter_colliding_group_ids() {
 fn mume_room_chars_filters_only_labelled_group_members() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_room_chars(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -252,7 +261,7 @@ fn mume_room_chars_filters_only_labelled_group_members() {
 fn mume_room_chars_uses_the_category_order() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_room_chars(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -272,7 +281,7 @@ fn mume_room_chars_uses_the_category_order() {
 fn mume_char_critical_lists_urgent_conditions_only() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_shell_vars(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -303,7 +312,7 @@ fn mume_char_critical_lists_urgent_conditions_only() {
 fn mume_room_chars_state_survives_reload() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_shell_vars(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -326,7 +335,7 @@ fn mume_room_chars_state_survives_reload() {
 fn mume_shell_vars_state_survives_reload() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_shell_vars(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -365,7 +374,7 @@ fn mume_shell_vars_state_survives_reload() {
 fn mume_shell_vars_provider_enables_channels_once() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_shell_vars(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
     let list = EngineEvent::Connection(
         ConnectionEvent::gmcp(br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#).unwrap(),
     );
@@ -436,7 +445,7 @@ fn mume_herbs_script_appends_short_names() {
 fn mume_xp_per_kill_script_attributes_xp() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     engine.load_script(script_path("xp_per_kill.luau")).unwrap();
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -501,7 +510,7 @@ fn mume_xp_per_kill_script_attributes_xp() {
 
     engine.apply(gmcp("Char.Vitals {\"xp\":5000}"));
     engine.apply(gmcp("Core.Goodbye"));
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
     engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
     engine.apply(gmcp("Char.Vitals {\"xp\":5100}"));
     engine.apply(line(share));
@@ -578,7 +587,7 @@ fn mume_xp_per_kill_script_attributes_xp() {
 fn combat_script_detects_not_fighting_to_fighting_transition() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     engine.load_script(script_path("combat.luau")).unwrap();
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -623,7 +632,7 @@ fn combat_script_detects_not_fighting_to_fighting_transition() {
 fn mume_completion_hints_tracks_room_door_names() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_completion_hints(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -676,7 +685,7 @@ fn mume_completion_hints_tracks_room_door_names() {
 fn mume_exits_parses_mmapper_hidden_door_suffixes() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_completion_hints(&mut engine);
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -734,7 +743,7 @@ fn mume_exits_parses_mmapper_hidden_door_suffixes() {
 #[test]
 fn mume_completion_hints_seeds_from_cached_room_info_on_load() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -753,7 +762,7 @@ fn mume_completion_hints_seeds_from_cached_room_info_on_load() {
 fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     engine.load_script(script_path("comms.luau")).unwrap();
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -885,7 +894,7 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
 fn mume_comms_script_defaults_to_ten_rows_and_accepts_count() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     engine.load_script(script_path("comms.luau")).unwrap();
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
@@ -917,7 +926,7 @@ fn mume_comms_script_defaults_to_ten_rows_and_accepts_count() {
 fn mume_comms_script_limits_player_history_to_ten_by_default() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     engine.load_script(script_path("comms.luau")).unwrap();
-    engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady));
+    engine.apply(gmcp_ready());
 
     let gmcp =
         |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());

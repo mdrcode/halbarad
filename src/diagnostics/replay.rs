@@ -141,6 +141,13 @@ pub struct ReplaySource {
     encoding: CharacterEncoding,
 }
 
+fn default_gmcp_specs() -> Vec<String> {
+    halbarad_connection::telnet::gmcp::DEFAULT_MODULES
+        .iter()
+        .map(|module| format!("{} {}", module.name, module.version))
+        .collect()
+}
+
 impl ReplaySource {
     pub fn new() -> Self {
         Self {
@@ -190,7 +197,9 @@ impl ReplaySource {
                 .map(ConnectionEvent::Charset)
                 .into_iter()
                 .collect(),
-            "gmcp_ready" => vec![ConnectionEvent::GmcpReady],
+            "gmcp_ready" => vec![ConnectionEvent::GmcpReady {
+                advertised_specs: default_gmcp_specs(),
+            }],
             "gmcp_disabled" => vec![ConnectionEvent::GmcpDisabled],
             "subnegotiation" => {
                 let option = meta_i64(meta.as_ref(), "option_byte")
