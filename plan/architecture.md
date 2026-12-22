@@ -175,10 +175,6 @@ retention remain append-only: pre-launch and session scrollback stay intact for
 the lifetime of the shell, and a resize event reporting unchanged dimensions is
 a no-op.
 
-Queued resize events are coalesced in the terminal shell input path: consecutive
-already-ready resize events collapse to the latest one, while non-resize events
-are preserved in order for the next input step.
-
 ## Options considered
 
 ### A. Main-screen differential renderer — recommended

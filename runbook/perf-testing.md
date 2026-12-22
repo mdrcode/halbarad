@@ -138,8 +138,8 @@ Defaults: 60 events over a 1,000-line transcript with the replay limit set to
 1,000 logical lines, alternating 80×24 and 120×40. It reports retained
 transcript lines, the replay limit, total time, per-replay percentiles, replay
 throughput, and per-replay output/allocation counts. This measures renderer
-replay throughput under rapid successive resizes; it does not include
-event-loop coalescing or terminal delivery.
+replay throughput under rapid successive resizes; it does not include event-loop
+input handling or terminal delivery.
 
 ### Transcript recording
 

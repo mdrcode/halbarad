@@ -8,7 +8,6 @@ use futures_util::StreamExt;
 use halbarad_connection::TerminalSize;
 use halbarad_renderer::TerminalGuard;
 use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
-use tokio::sync::mpsc::{self, UnboundedReceiver, error::TryRecvError};
 
 use crate::{Shell, ShellError};
 
@@ -24,70 +23,15 @@ use super::submit::{ShellInput, submit};
 
 type PendingHistory = Pin<Box<dyn Future<Output = Result<Vec<String>, ()>> + Send>>;
 
-const MAX_RESIZE_DRAIN: usize = 64;
-
-enum ReadyInput {
-    Event(io::Result<Event>),
-    Empty,
-    Disconnected,
-}
-
-struct CoalescedInput {
-    result: io::Result<Event>,
-    pending: Option<io::Result<Event>>,
-    eof: bool,
-}
-
-fn coalesce_ready_resizes(
-    first: io::Result<Event>,
-    mut next_ready: impl FnMut() -> ReadyInput,
-) -> CoalescedInput {
-    let mut latest = match first {
-        Ok(Event::Resize(cols, rows)) => Event::Resize(cols, rows),
-        other => {
-            return CoalescedInput {
-                result: other,
-                pending: None,
-                eof: false,
-            };
-        }
-    };
-    let mut pending = None;
-    let mut eof = false;
-    for _ in 0..MAX_RESIZE_DRAIN {
-        match next_ready() {
-            ReadyInput::Empty => break,
-            ReadyInput::Disconnected => {
-                eof = true;
-                break;
-            }
-            ReadyInput::Event(Ok(Event::Resize(cols, rows))) => {
-                latest = Event::Resize(cols, rows);
-            }
-            ReadyInput::Event(other) => {
-                pending = Some(other);
-                break;
-            }
-        }
-    }
-    CoalescedInput {
-        result: Ok(latest),
-        pending,
-        eof,
-    }
-}
-
 /// Terminal UI surface: shell state, renderer, and terminal input stream.
 pub struct TerminalShell {
     state: ShellState,
-    inputs: UnboundedReceiver<io::Result<Event>>,
+    inputs: EventStream,
     user_state: Option<UserStateHandle>,
     context: UserContext,
     context_initialized: bool,
     history_generation: u64,
     pending_history: Option<(u64, PendingHistory)>,
-    pending_input: Option<io::Result<Event>>,
-    input_eof: bool,
     _guard: TerminalGuard,
 }
 
@@ -104,34 +48,14 @@ impl Shell for TerminalShell {
         let mut state = ShellState::new(endpoint, config)?;
         let banner = state.banner_text();
         state.push_text(&banner)?;
-        let (input_sender, inputs) = mpsc::unbounded_channel();
-        let mut input_stream = EventStream::new();
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    biased;
-                    event = input_stream.next() => {
-                        let Some(event) = event else {
-                            break;
-                        };
-                        if input_sender.send(event).is_err() {
-                            break;
-                        }
-                    }
-                    _ = input_sender.closed() => break,
-                }
-            }
-        });
         Ok(Self {
             state,
-            inputs,
+            inputs: EventStream::new(),
             user_state,
             context: UserContext::Disconnected,
             context_initialized: false,
             history_generation: 0,
             pending_history: None,
-            pending_input: None,
-            input_eof: false,
             _guard: guard,
         })
     }
@@ -145,21 +69,37 @@ impl Shell for TerminalShell {
     }
 
     async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
-        if self.input_eof {
-            return None;
+        let Self {
+            state,
+            inputs,
+            pending_history,
+            history_generation,
+            ..
+        } = self;
+        loop {
+            let Some((generation, future)) = pending_history.as_mut() else {
+                return inputs.next().await;
+            };
+            let generation = *generation;
+            let result = tokio::select! {
+                biased;
+                result = future.as_mut() => Some(result),
+                event = inputs.next() => return event,
+            };
+            *pending_history = None;
+            if generation == *history_generation
+                && let Some(Ok(mut entries)) = result
+            {
+                let local = state
+                    .input
+                    .model
+                    .history_entries()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                entries.extend(local);
+                state.replace_history(entries);
+            }
         }
-        if let Some(event) = self.pending_input.take() {
-            return Some(event);
-        }
-        let first = self.next_stream_input().await?;
-        let coalesced = coalesce_ready_resizes(first, || match self.inputs.try_recv() {
-            Ok(event) => ReadyInput::Event(event),
-            Err(TryRecvError::Empty) => ReadyInput::Empty,
-            Err(TryRecvError::Disconnected) => ReadyInput::Disconnected,
-        });
-        self.pending_input = coalesced.pending;
-        self.input_eof = coalesced.eof;
-        Some(coalesced.result)
     }
 
     fn apply_action(&mut self, action: ShellAction) -> Result<(), ShellError> {
@@ -296,42 +236,6 @@ impl Shell for TerminalShell {
     }
 }
 
-impl TerminalShell {
-    async fn next_stream_input(&mut self) -> Option<io::Result<Event>> {
-        let Self {
-            state,
-            inputs,
-            pending_history,
-            history_generation,
-            ..
-        } = self;
-        loop {
-            let Some((generation, future)) = pending_history.as_mut() else {
-                return inputs.recv().await;
-            };
-            let generation = *generation;
-            let result = tokio::select! {
-                biased;
-                result = future.as_mut() => Some(result),
-                event = inputs.recv() => return event,
-            };
-            *pending_history = None;
-            if generation == *history_generation
-                && let Some(Ok(mut entries)) = result
-            {
-                let local = state
-                    .input
-                    .model
-                    .history_entries()
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
-                entries.extend(local);
-                state.replace_history(entries);
-            }
-        }
-    }
-}
-
 impl ContextAware for TerminalShell {
     fn context_changed(&mut self, context: &UserContext) {
         if self.context_initialized && self.context == *context {
@@ -361,8 +265,6 @@ fn content_rows(terminal_rows: u16, dock_rows: usize) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-
     use super::*;
 
     #[test]
@@ -370,74 +272,5 @@ mod tests {
         assert_eq!(content_rows(30, 5), 25);
         assert_eq!(content_rows(5, 30), 1);
         assert_eq!(content_rows(1, 0), 1);
-    }
-
-    #[test]
-    fn coalesces_consecutive_ready_resizes_and_stashes_next_event() {
-        let mut ready = VecDeque::from([
-            ReadyInput::Event(Ok(Event::Resize(90, 30))),
-            ReadyInput::Event(Ok(Event::Resize(80, 24))),
-            ReadyInput::Event(Ok(Event::FocusGained)),
-            ReadyInput::Event(Ok(Event::Resize(70, 20))),
-        ]);
-        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || {
-            ready.pop_front().unwrap_or(ReadyInput::Empty)
-        });
-
-        assert!(matches!(&coalesced.result, Ok(Event::Resize(80, 24))));
-        assert!(matches!(coalesced.pending, Some(Ok(Event::FocusGained))));
-        assert!(!coalesced.eof);
-        assert_eq!(ready.len(), 1);
-    }
-
-    #[test]
-    fn non_resize_input_is_not_coalesced() {
-        let mut polled = false;
-        let coalesced = coalesce_ready_resizes(Ok(Event::FocusGained), || {
-            polled = true;
-            ReadyInput::Event(Ok(Event::Resize(1, 1)))
-        });
-
-        assert!(matches!(&coalesced.result, Ok(Event::FocusGained)));
-        assert!(!polled);
-        assert!(coalesced.pending.is_none());
-        assert!(!coalesced.eof);
-    }
-
-    #[test]
-    fn resize_coalescing_leaves_events_beyond_the_drain_budget() {
-        let mut ready: VecDeque<ReadyInput> = (1..=MAX_RESIZE_DRAIN + 2)
-            .map(|index| ReadyInput::Event(Ok(Event::Resize(index as u16, 24))))
-            .collect();
-        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(0, 24)), || {
-            ready.pop_front().unwrap_or(ReadyInput::Empty)
-        });
-
-        assert!(matches!(
-            &coalesced.result,
-            Ok(Event::Resize(value, 24)) if *value == MAX_RESIZE_DRAIN as u16
-        ));
-        assert!(coalesced.pending.is_none());
-        assert!(!coalesced.eof);
-        assert_eq!(ready.len(), 2);
-    }
-
-    #[test]
-    fn resize_coalescing_preserves_errors_and_eof() {
-        let mut ready = VecDeque::from([ReadyInput::Event(Err(io::Error::other("input failed")))]);
-        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || {
-            ready.pop_front().unwrap_or(ReadyInput::Empty)
-        });
-        assert!(matches!(&coalesced.result, Ok(Event::Resize(100, 30))));
-        assert!(matches!(coalesced.pending, Some(Err(_))));
-        assert!(!coalesced.eof);
-
-        let mut ready = VecDeque::from([ReadyInput::Disconnected]);
-        let coalesced = coalesce_ready_resizes(Ok(Event::Resize(100, 30)), || {
-            ready.pop_front().unwrap_or(ReadyInput::Empty)
-        });
-        assert!(matches!(&coalesced.result, Ok(Event::Resize(100, 30))));
-        assert!(coalesced.pending.is_none());
-        assert!(coalesced.eof);
     }
 }

@@ -33,8 +33,8 @@
 
 ### Fixed
 
-- Rapid terminal resize bursts coalesce queued resize events without losing
-  input or EventStream wakeups; no-resize output preserves native scrollback.
+- Rapid terminal resize bursts preserve input and the final frame; no-resize
+  output preserves native scrollback.
 - Local-only commands and aliases no longer clear the live server prompt.
 
 ### Changed

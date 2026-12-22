@@ -12,7 +12,7 @@ halbarad-connection = { path = "../halbarad-connection" }
 halbarad-input = { path = "../halbarad-input" }
 halbarad-renderer = { path = "../halbarad-renderer" }
 halbarad-user-state = { path = "../halbarad-user-state" }
-tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time", "sync"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
 toml.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
