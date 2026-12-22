@@ -79,6 +79,10 @@ each run by changing the row status and appending a dated note below.
 
 ## Result log
 
+- **2026-12-22** — Resize replay verified on `feat/logical-transcript-replay`:
+  tmux 3.8a and headless Kitty 0.51.1, `stream 40` at 100×30 resized to 80×24
+  (`kitten @ resize-os-window ... --unit=cells`). Full scrollback contained
+  each history line once with one composer and status row; no stale dock rows.
 - **2026-12-13** — Full native smoke on `main` at `bfea9a5` (after
   `feat/scripting-v1` merge). termlens `cargo test --test tui_pty`: 32 passed.
   tmux 3.8a headless: startup, `stream 5000`, resize 100×30 → 80×24,

@@ -478,7 +478,7 @@ impl ShellState {
         let dock = self.compose();
         self.view
             .renderer
-            .push_history_with_live(&lines, dock.lines, Some(dock.cursor))?;
+            .push_history_with_live(lines, dock.lines, Some(dock.cursor))?;
         Ok(())
     }
 

@@ -1226,6 +1226,14 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     assert!(!text.contains("hunter2"));
     assert!(!text.contains("LEAK"));
 
+    terminal.resize_and_wait(100, 30, |screen| {
+        screen.size() == (100, 30) && screen.contains("secret input ended")
+    })?;
+    let text = terminal.screen().full_text();
+    assert!(text.contains("secret input ended"));
+    assert!(!text.contains("hunter2"));
+    assert!(!text.contains("LEAK"));
+
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
@@ -1241,7 +1249,11 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("stream 00009"))?;
 
-    terminal.resize_and_wait(120, 40, |screen| screen.size() == (120, 40))?;
+    let screen = terminal.resize_and_wait(120, 40, |screen| {
+        screen.size() == (120, 40) && screen.contains("stream 00009")
+    })?;
+    let text = screen.text();
+    assert_eq!(text.matches("connected:").count(), 1, "{text}");
     terminal.send_str("stream 3")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("bulk stream: 3 lines"))?;
@@ -1260,6 +1272,32 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
     assert_eq!(screen.size(), (80, 24));
     assert!(screen.row_text(23).trim().is_empty());
     assert!(screen.full_text().contains("bulk stream: 2 lines"));
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn shrink_resize_replays_transcript_without_stale_dock_row() -> termlens::Result<()> {
+    let mut terminal = echo_builder_with_home(&fresh_home_dir())
+        .size(100, 30)
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("stream 40")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("bulk stream: 40 lines"))?;
+
+    let screen = terminal.resize_and_wait(80, 24, |screen| {
+        screen.size() == (80, 24) && screen.contains("stream 00039")
+    })?;
+    let text = screen.text();
+    assert!(text.contains("stream 00039"), "{text}");
+    assert!(text.contains("bulk stream: 40 lines"), "{text}");
+    assert_eq!(text.matches('❯').count(), 1, "{text}");
+    assert_eq!(text.matches("connected:").count(), 1, "{text}");
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;

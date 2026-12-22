@@ -137,8 +137,19 @@ rows and drop them from both the screen and scrollback.
 ### App-owned logical transcript
 
 Terminal scrollback is the user-facing history, but it is not queryable by the
-app. Keep a logical transcript for AI context, search, diagnostics, and replay.
-The two are related, not identical.
+app. `PinnedRenderer` keeps a bounded `LogicalTranscript` of finished logical
+lines as committed, before width wrapping: default limits are 10,000 lines and
+8 MiB of line-content bytes, with oldest-first eviction. Lines retain SGR and
+OSC sequences so replay can rewrap them at a new width. The live dock, stream
+partials, and secret input are never part of the transcript.
+
+On a terminal size change, the renderer defers work until the next render, then
+clears the viewport and scrollback (`CSI 3J`), replays the retained transcript
+at the new width, and redraws the dock and cursor in one synchronized frame.
+This intentionally drops terminal scrollback that predates Halbarad; the
+transcript survives `/connect`, `/disconnect`, `/reset`, and `/config` for the
+lifetime of the shell. The shell exposes an on-demand `transcript_snapshot()`
+for future consumers such as AI context (B-011).
 
 ## Options considered
 
@@ -173,7 +184,8 @@ The two are related, not identical.
   depend on renderer, shell, engine, connection, or app.
 - `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`,
   `CrosstermTerminal`, `PinnedRenderer` (fixed bottom dock, history accounting,
-  native scrollback, resize redraw), `TerminalGuard` (raw mode, bracketed paste,
+  native scrollback, bounded logical transcript, deferred resize replay),
+  `LogicalTranscript`/`TranscriptSnapshot`, `TerminalGuard` (raw mode, bracketed paste,
   focus tracking), synchronized-output constants, `HelpPane`, and the dock
   rendering contract (`DockContent`, `DockLayout`, `DockOrder`, `DockSlot`,
   `DockView`, `render_dock`). Alternate-screen overlays are not implemented

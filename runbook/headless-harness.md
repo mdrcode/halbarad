@@ -27,7 +27,8 @@ Coverage:
 - `stream` output reaching the screen
 - masked `/password` input not reaching the rendered screen
 - `/quit` exit status
-- resize growth/shrink with the dock at the new bottom and history retained
+- resize growth/shrink with the dock at the new bottom and history replayed
+  from the logical transcript
 - multiline paste rendering/submission
 - character-at-a-time ECHO+SGA raw key input
 
@@ -39,6 +40,10 @@ terminal control sequences, paints the screen, and exits cleanly.
 
 What this does not prove: native iTerm2/Terminal.app behavior, native reflow, or
 multiplexer differences. Termlens uses a VT emulator; it is not a GUI terminal.
+Termlens deliberately keeps its own copy of scrolled rows across ED 3
+(`CSI 3J`), so after a clear-and-replay resize `Screen::full_text()` can include
+both pre-replay and replayed history. Assert visible-screen behavior with
+`Screen::text()` in PTY tests and verify full scrollback in tmux/Kitty.
 
 ## Tier 2 — optional: tmux layout/scrollback check
 

@@ -16,6 +16,7 @@ mod terminal;
 
 pub use actions::ShellAction;
 pub use config::{InputRow, NotificationConfig, NotificationWhen, ShellBindings, ShellConfig};
+pub use halbarad_renderer::TranscriptSnapshot;
 pub use keymap::Keymap;
 pub use notice::{Notice, NoticeLevel};
 pub use prompt_echo::PromptEchoPolicy;

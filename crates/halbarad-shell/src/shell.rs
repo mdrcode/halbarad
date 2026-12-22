@@ -4,6 +4,7 @@ use std::future::Future;
 use std::io;
 
 use halbarad_connection::TerminalSize;
+use halbarad_renderer::TranscriptSnapshot;
 use halbarad_user_state::{ContextAware, SubmittedLine, UserStateHandle};
 
 use crate::{PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};
@@ -43,6 +44,8 @@ pub trait Shell: ContextAware {
     fn set_shell_vars(&mut self, values: BTreeMap<String, String>) -> bool;
 
     fn tick_busy(&mut self) -> bool;
+
+    fn transcript_snapshot(&self) -> TranscriptSnapshot;
 
     fn finish_submit(&mut self, input_submitted: bool);
 

@@ -598,6 +598,10 @@ mod tests {
             false
         }
 
+        fn transcript_snapshot(&self) -> halbarad_shell::TranscriptSnapshot {
+            halbarad_shell::TranscriptSnapshot::default()
+        }
+
         fn finish_submit(&mut self, _input_submitted: bool) {}
 
         fn record_submitted_line(

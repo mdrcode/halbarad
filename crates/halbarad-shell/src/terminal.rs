@@ -139,6 +139,10 @@ impl Shell for TerminalShell {
         self.state.tick_busy()
     }
 
+    fn transcript_snapshot(&self) -> halbarad_renderer::TranscriptSnapshot {
+        self.state.view.renderer.transcript().snapshot()
+    }
+
     fn handle_input(&mut self, event: Self::InputEvent) -> Result<ShellInput, ShellError> {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -184,7 +188,7 @@ impl Shell for TerminalShell {
                 self.state.refresh_preview_after_paste(&text);
             }
             Event::Resize(_, _) => {
-                self.state.view.renderer.resize()?;
+                self.state.view.renderer.refresh_size()?;
             }
             Event::FocusGained => self.state.set_focus(true),
             Event::FocusLost => self.state.set_focus(false),
@@ -222,7 +226,7 @@ impl Shell for TerminalShell {
         self.state.refresh_bound_title()?;
         let remaining = self.state.view.stream.finish();
         if !remaining.is_empty() {
-            self.state.view.renderer.push_history(&remaining)?;
+            self.state.view.renderer.push_history(remaining)?;
         }
         self.state.view.renderer.clear_live()?;
         let mut out = io::stdout();
