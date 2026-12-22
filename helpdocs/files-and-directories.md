@@ -5,7 +5,7 @@ Halbarad separates its files into three locations with different purposes:
 | Location | Purpose | Safe to delete? |
 |---|---|---|
 | **Diagnostics** | Disposable diagnostic data: replay journal and session database (`halbarad-diagnostics.db`), and diagnostic logging | Yes |
-| **App home** | Durable user state: preferences, profiles, and input history | No; delete only to reset user state |
+| **App home** | Durable user state: input history (preferences and profiles are future work) | No; delete only to reset user state |
 | **MUD logs** | Human-readable session logs that players keep to revisit or share | No, unless you want to discard those logs |
 
 MUD logs are sometimes simply called **logs** by MUD players. They are separate from Halbarad's diagnostic files: the diagnostics directory contains machine-oriented replay and debugging data, while MUD logs are plain, readable records for players.
@@ -44,12 +44,13 @@ The app home is the durable location for user-owned application state. Its layou
 
 ```text
 halbarad.db        # durable user-state database: input history
-config.toml        # user-owned preferences and configuration
 ```
 
 User-state records are keyed by server endpoint and, when known, character name. That keeps input history separate between characters on the same server.
 
-- Back up this directory to preserve your preferences and history.
+You may keep a configuration TOML file anywhere, including in this directory, but Halbarad does not yet auto-discover `config.toml`. Pass it explicitly with `--config <path>` or load it with `/config <path>`; see [Configuration](configuration.md).
+
+- Back up this directory to preserve your input history; back up your configuration file wherever you keep it.
 - Do not delete it unless you intend to reset user state.
 - Configuration files are user-owned and may be edited by hand; the user-state database is managed by Halbarad.
 
@@ -69,7 +70,7 @@ Halbarad creates managed storage directories with private permissions (`0700`) a
 |---|---|---|---|
 | **Diagnostics directory** (`halbarad-diagnostics.db` and `.log`) | Session journal, replay metadata, and diagnostic tracing | May include server output and submitted input; treat as private | Stop Halbarad and delete the directory |
 | **App home** (`halbarad.db`) | Durable input history, expanded commands, and endpoint/character context | Personal history; secret input is never recorded, but treat the database as private | Remove the directory only to reset user state |
-| **Configuration** (`config.toml` or the path passed to `--config`/`/config`) | User-owned preferences and script references | User-managed | Edit or remove the file directly |
+| **Configuration file** (path passed with `--config`/`/config`) | User-owned preferences and script references | User-managed | Edit or remove the file directly |
 | **MUD logs directory** (when saving is implemented) | Player-readable session output | May contain private messages, account details, or other sensitive content; treat as private | Delete individual log files or the directory |
 
 ## Current availability
@@ -77,7 +78,7 @@ Halbarad creates managed storage directories with private permissions (`0700`) a
 | Location | Status in this build |
 |---|---|
 | **Diagnostics** | Active: the session database and diagnostic tracing log are written here |
-| **App home** | Active: the durable user-state database (`halbarad.db`) stores input history. Configuration is currently loaded from the path passed with `--config` or `/config`; preference file layout is still under development |
+| **App home** | Active: the durable user-state database (`halbarad.db`) stores input history. Configuration is currently loaded from the path passed with `--config` or `/config`; there is no automatic `config.toml` discovery yet |
 | **MUD logs** | Path is defined; saving player-readable MUD logs is not yet available |
 
 ## Changing locations
@@ -131,10 +132,10 @@ HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 
 ## Backing up and cleaning up
 
-- **Back up:** the app home and MUD logs directory.
+- **Back up:** the app home directory, your configuration file (wherever you keep it), and the MUD logs directory.
 - **Optional to back up:** diagnostics; it is disposable and can be regenerated or discarded.
-- **Clear diagnostics:** exit Halbarad and remove the diagnostics directory. This does not affect preferences, persistent state, or MUD logs.
-- **Reset user state:** remove the app home directory. This discards preferences and saved state.
+- **Clear diagnostics:** exit Halbarad and remove the diagnostics directory. This does not affect configuration, persistent user state, or MUD logs.
+- **Reset user state:** remove the app home directory. This discards saved input history; your configuration file is separate.
 - **Delete MUD logs:** remove individual log files or the logs directory. This discards player-readable logs only.
 
 ## Inspecting diagnostics sessions

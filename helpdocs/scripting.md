@@ -91,7 +91,9 @@ and glob triggers do not create captures for triggers.
 
 Aliases use the first matching registration in registration order. A literal
 alias matches its pattern as a prefix followed by whitespace or end-of-line,
-and passes the trailing whitespace-separated arguments in `matches`:
+and passes the trailing whitespace-separated arguments in `matches`. Regex
+aliases receive their capture groups in `matches`; glob aliases receive an
+empty `matches` table.
 
 ```lua
 alias_literal("t", function(matches)
@@ -118,6 +120,11 @@ end)
 multiple triggers mutate the same line, rewrites use the last value and appends
 accumulate.
 
+`style` and `style_match` accept a table of styling attributes: `fg`/`bg`
+(`default`, `#rrggbb`, color names such as `red`, or bright variants such as
+`bright-red`) and booleans `bold`, `dim`, `italic`, `underline`, and `reverse`.
+A style table with no attributes raises a script error.
+
 ## Host actions
 
 | Function | Effect |
@@ -130,12 +137,14 @@ accumulate.
 | `completions.replace_hints(hints)` | Replace the session-scoped completion hints |
 
 `script_banner` may only be called while the script is loading. The last call
-wins; an empty string clears the banner.
+wins; an empty string clears the banner; multiline values raise a script error.
+
+`notify` is runtime-only: calls made while a script is loading are ignored.
 
 ### Completion hints
 
-Scripts can contribute temporary completion hints without adding them to the
-learned completion corpus:
+`completions.replace_hints` contributes temporary completion hints without
+adding them to the learned completion corpus:
 
 ```lua
 completions.replace_hints({
@@ -153,11 +162,14 @@ accepts.
 
 `completions.replace_hints({})` clears the session's hints. The latest call
 replaces the whole snapshot; an identical replacement preserves active Tab and
-carousel state. Hints are cleared on session reset/disconnect. Malformed table
-shapes raise a script error; entries containing whitespace are ignored with a
-warning, and entries containing the configured compound delimiter are ignored
-by the shell with a warning. Hints are session memory only: submitting a line
-that uses a hint still learns that token through normal history completion.
+carousel state. Hints are cleared on session reset/disconnect, but `/reset`,
+`/scripts reload`, `/scripts reload-all`, and `/config` do not currently clear
+an existing snapshot; call `completions.replace_hints({})` when you need an
+explicit reset. Malformed table shapes raise a script error; entries containing
+whitespace are ignored with a warning, and entries containing the configured
+compound delimiter are ignored by the shell with a warning. Hints are session
+memory only: submitting a line that uses a hint still learns that token through
+normal history completion.
 
 Config-loaded scripts cannot call `send` while loading; that action is ignored
 with a notice. Send from a trigger, alias, timer, or other runtime callback
@@ -195,7 +207,8 @@ configured baseline with all script desires and advertises the effective list
 with a full `Core.Supports.Set` whenever it changes. `gmcp.on_ready` runs
 immediately if GMCP is already ready when the script loads; otherwise it runs on
 the next GMCP-ready event. `gmcp.is_ready()` reports readiness for callbacks and
-timers; payloads received while not ready are ignored.
+timers; payloads received while not ready are ignored. There is no
+`gmcp.on_unready`; use `gmcp.is_ready()` in callbacks and timers.
 
 ## Connection hooks
 
@@ -214,9 +227,10 @@ necessarily ready; if registered while already connected, it runs immediately.
 server/transport loss, after GMCP state has been reset, so callbacks observe
 `connection.is_connected() == false` and `gmcp.is_ready() == false`. Failed
 connect attempts and `/quit` do not fire `on_disconnect`. Hooks belong to the
-script generation and are removed on reload or VM replacement. `/reset` preserves
-the current connection while clearing scripts; `/config` and `/disconnect` do
-not discard the VM on their own.
+script generation and are removed on reload or VM replacement. `/reset` clears
+the VM while preserving the current connection; `/disconnect` keeps the VM and
+scripts while closing the transport; `/config <path>` replaces the VM and its
+hooks, keeping the current connection when connected.
 
 ## Globals and communication between scripts
 
@@ -290,6 +304,15 @@ undefined behavior.
 Scripts run in a sandbox without filesystem, network, process, or module-loading
 APIs (`io`, `os`, `package`, `require`, and similar globals are unavailable).
 Callbacks are synchronous and timers are driven by the client tick clock.
+
+Runtime limits:
+
+- VM memory is limited to 64 MiB.
+- Script loading has a 1 second time limit; callbacks have a 100 ms time limit.
+- At most 1,024 active timers can exist. A tick runs at most 256 timer
+  callbacks within a 100 ms budget; remaining due timers are deferred.
+- Mutated display lines are capped at 4,096 graphemes.
+- Incoming GMCP JSON payloads are capped at 1 MiB and 64 levels of nesting.
 
 A script error is reported without stopping the client or other scripts.
 Actions already emitted by the callback remain in effect. Compile or load
