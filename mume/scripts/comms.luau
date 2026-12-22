@@ -402,10 +402,8 @@ if gmcp and gmcp.receive then
     end)
 end
 
-if gmcp and gmcp.on_ready then
-    gmcp.on_ready(function()
-        gmcp.register("Comm.Channel")
-    end)
+if gmcp and gmcp.register then
+    gmcp.register("Comm.Channel")
 end
 
 script_banner("tells [player|group] [count]; narrates [count]")

@@ -62,7 +62,13 @@ fn mume_profile_parses_with_modules_and_relative_scripts() {
         .canonicalize()
         .unwrap();
     let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
-    assert_eq!(document.gmcp_modules.as_ref().map(Vec::len), Some(6));
+    assert_eq!(
+        document
+            .gmcp_modules
+            .as_ref()
+            .map(|modules| modules.iter().map(String::as_str).collect::<Vec<_>>()),
+        Some(vec!["Core 1", "Char 1", "Room 1"])
+    );
     assert_eq!(
         document.scripts,
         [
@@ -94,6 +100,37 @@ fn mume_profile_parses_with_modules_and_relative_scripts() {
         document.shell.notifications.when,
         halbarad_shell::NotificationWhen::Background
     );
+}
+
+#[test]
+fn mume_profile_scripts_register_gmcp_modules_at_load_time() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .unwrap();
+    let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    for script in &document.scripts {
+        engine.load_script(script).unwrap();
+    }
+
+    let modules = engine.gmcp_modules();
+    for expected in [
+        "Core 1",
+        "Char 1",
+        "Room 1",
+        "Char.Name 1",
+        "Char.Vitals 1",
+        "Comm.Channel 1",
+        "Group 1",
+        "Room.Chars 1",
+        "Room.Info 1",
+        "Room.UpdateExits 1",
+    ] {
+        assert!(
+            modules.iter().any(|spec| spec == expected),
+            "missing {expected} in effective modules: {modules:?}"
+        );
+    }
 }
 
 #[test]

@@ -97,7 +97,10 @@ current script's desired module, and unloading or reloading removes or replaces
 that script's desire with net `Core.Supports.Add`/`Remove` changes. Baseline and
 other scripts' modules are preserved. `gmcp.on_ready` and `gmcp.on_unready`
 observe readiness transitions, `gmcp.is_ready()` queries the current connection,
-and `gmcp.on_ready` runs immediately when GMCP is already ready.
+and `gmcp.on_ready` runs immediately when GMCP is already ready. The MUME
+profile keeps only the generic Core/Char/Room baseline in `mume/mume.toml`;
+profile scripts declare their modules at load time so the initial handshake
+includes them.
 
 ## Shell dock and bindings
 

@@ -30,10 +30,8 @@ local function announce_start(opponent)
     notify("Combat", message)
 end
 
-if gmcp and gmcp.on_ready then
-    gmcp.on_ready(function()
-        gmcp.register("Char.Vitals")
-    end)
+if gmcp and gmcp.register then
+    gmcp.register("Char.Vitals")
 end
 
 if gmcp and gmcp.receive then

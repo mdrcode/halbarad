@@ -129,11 +129,9 @@ local function notify()
     end
 end
 
-if gmcp and gmcp.on_ready then
-    gmcp.on_ready(function()
-        gmcp.register("Room.Info")
-        gmcp.register("Room.UpdateExits")
-    end)
+if gmcp and gmcp.register then
+    gmcp.register("Room.Info")
+    gmcp.register("Room.UpdateExits")
 end
 
 if gmcp and gmcp.receive then

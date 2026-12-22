@@ -178,11 +178,9 @@ if gmcp and gmcp.receive then
     end)
 end
 
-if gmcp and gmcp.on_ready then
-    gmcp.on_ready(function()
-        gmcp.register("Char.Vitals")
-        gmcp.register("Char.Name")
-    end)
+if gmcp and gmcp.register then
+    gmcp.register("Char.Vitals")
+    gmcp.register("Char.Name")
 end
 
 alias_literal("kills", function(matches)
