@@ -6,6 +6,14 @@ pub struct InputHistory {
     draft: Option<String>,
 }
 
+#[derive(Debug)]
+pub(crate) struct NavigationSnapshot {
+    entry: String,
+    index: usize,
+    len: usize,
+    draft: Option<String>,
+}
+
 impl InputHistory {
     pub fn new() -> Self {
         Self::default()
@@ -76,20 +84,38 @@ impl InputHistory {
         self.index.is_some()
     }
 
-    pub(crate) fn navigation_snapshot(&self) -> Option<(String, Option<String>)> {
+    pub(crate) fn navigation_snapshot(&self) -> Option<NavigationSnapshot> {
         let index = self.index?;
-        Some((self.entries.get(index)?.clone(), self.draft.clone()))
+        Some(NavigationSnapshot {
+            entry: self.entries.get(index)?.clone(),
+            index,
+            len: self.entries.len(),
+            draft: self.draft.clone(),
+        })
     }
 
-    pub(crate) fn restore_navigation(&mut self, entry: &str, draft: Option<String>) -> bool {
-        let Some(index) = self
-            .entries
-            .iter()
-            .rposition(|candidate| candidate == entry)
-        else {
+    pub(crate) fn restore_navigation(&mut self, snapshot: NavigationSnapshot) -> bool {
+        let NavigationSnapshot {
+            entry,
+            index,
+            len,
+            draft,
+        } = snapshot;
+        let expected = self.entries.len().saturating_sub(len).saturating_add(index);
+        let selected = if self.entries.get(expected) == Some(&entry) {
+            Some(expected)
+        } else {
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(_, candidate)| *candidate == &entry)
+                .min_by_key(|(candidate_index, _)| (*candidate_index).abs_diff(expected))
+                .map(|(candidate_index, _)| candidate_index)
+        };
+        let Some(selected) = selected else {
             return false;
         };
-        self.index = Some(index);
+        self.index = Some(selected);
         self.draft = draft;
         true
     }

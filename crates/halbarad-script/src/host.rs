@@ -1229,6 +1229,11 @@ fn validate_gmcp_module(module: &str) -> mlua::Result<()> {
             "invalid GMCP module name".to_owned(),
         ));
     }
+    if is_reserved_gmcp_module(module) {
+        return Err(mlua::Error::RuntimeError(format!(
+            "GMCP module {module} uses a reserved key"
+        )));
+    }
     Ok(())
 }
 
@@ -2325,6 +2330,19 @@ mod tests {
                 "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
             )]
         );
+    }
+
+    #[test]
+    fn gmcp_register_rejects_reserved_api_keys() {
+        let mut host = ScriptHost::new(0).unwrap();
+        let error = host
+            .load_source("register.luau", r#"gmcp.register("receive.Foo")"#)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("uses a reserved key"));
+        let error = host
+            .load_source("unregister.luau", r#"gmcp.unregister("receive")"#)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("uses a reserved key"));
     }
 
     #[test]

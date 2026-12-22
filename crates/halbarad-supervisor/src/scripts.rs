@@ -17,7 +17,8 @@ pub(super) async fn load_config_scripts(
     for script in scripts {
         match engine.load_script_split(script) {
             Ok(loaded) => {
-                apply_config_load_actions(loaded.actions, connection, notices).await;
+                apply_config_load_actions(loaded.actions, connection, notices, runtime_actions)
+                    .await;
                 runtime_actions.extend(loaded.callback_actions);
             }
             Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
@@ -29,6 +30,7 @@ pub(super) async fn apply_config_load_actions(
     actions: impl IntoIterator<Item = EngineAction>,
     connection: &mut ConnectionSlot,
     notices: &mut Vec<Notice>,
+    runtime_actions: &mut Vec<EngineAction>,
 ) {
     for action in actions {
         match action {
@@ -55,6 +57,9 @@ pub(super) async fn apply_config_load_actions(
                 notices.push(Notice::warning(format!(
                     "script send ignored during config load: {text}"
                 )));
+            }
+            EngineAction::ReplaceHints(hints) => {
+                runtime_actions.push(EngineAction::ReplaceHints(hints));
             }
             // Startup notifications are intentionally dropped; `notify` is runtime-only.
             EngineAction::Notify { .. } => {}
@@ -89,6 +94,41 @@ mod tests {
         assert!(notices.contains(&Notice::warning(
             "script gmcp ignored during config load: Char.Vitals {}"
         )));
+    }
+
+    #[tokio::test]
+    async fn config_script_completion_hints_are_routed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hints.luau");
+        std::fs::write(
+            &path,
+            r#"completions.replace_hints({ { text = "door", commands = { "open" } } })"#,
+        )
+        .unwrap();
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut connection = ConnectionSlot::disconnected();
+        let mut notices = Vec::new();
+        let mut runtime_actions = Vec::new();
+
+        load_config_scripts(
+            &mut engine,
+            &mut connection,
+            &[path],
+            &mut notices,
+            &mut runtime_actions,
+        )
+        .await;
+
+        assert_eq!(
+            runtime_actions,
+            [EngineAction::ReplaceHints(vec![
+                halbarad_engine::CompletionHint {
+                    text: "door".to_owned(),
+                    commands: vec!["open".to_owned()],
+                }
+            ])]
+        );
     }
 
     #[tokio::test]

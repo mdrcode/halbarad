@@ -227,12 +227,15 @@ impl InputModel {
     ) {
         let navigation = self.history.navigation_snapshot();
         let recalled = self.history_recalled;
+        let draft_recalled = self.history_draft_recalled;
         self.history.replace_entries(entries);
         self.reset_transient();
         self.reload_completion(syntax, seed_words);
         self.history_recalled = recalled;
-        if let Some((entry, draft)) = navigation {
-            self.history.restore_navigation(&entry, draft);
+        if let Some(navigation) = navigation
+            && self.history.restore_navigation(navigation)
+        {
+            self.history_draft_recalled = draft_recalled;
         }
     }
 
@@ -1113,6 +1116,47 @@ mod tests {
 
         input.tab(&syntax, 8);
         assert_eq!(input.text(), "one");
+    }
+
+    #[test]
+    fn history_replacement_preserves_duplicate_navigation_position() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("look", &syntax);
+        input.record_history("north", &syntax);
+        input.record_history("look", &syntax);
+        input.recall_previous();
+        input.recall_previous();
+        input.recall_previous();
+        assert_eq!(input.text(), "look");
+
+        input.replace_history(
+            ["old", "look", "north", "look"].map(str::to_owned),
+            &syntax,
+            std::iter::empty(),
+        );
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "old");
+    }
+
+    #[test]
+    fn history_replacement_preserves_draft_recall_provenance() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("look", &syntax);
+        input.recall_previous();
+        input.replace_history(["north".to_owned()], &syntax, std::iter::empty());
+        input.recall_previous();
+        input.replace_history(
+            ["old".to_owned(), "north".to_owned()],
+            &syntax,
+            std::iter::empty(),
+        );
+
+        input.recall_next();
+        assert_eq!(input.text(), "look");
+        assert!(input.take_recalled_history());
     }
 
     #[test]
