@@ -627,7 +627,7 @@ impl ScriptHost {
     }
 
     /// Effective desired GMCP modules from the baseline and all script owners.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn effective_gmcp_modules(&self) -> Vec<String> {
         let state = self.state.borrow();
         desired_gmcp_set(&state).into_iter().collect()
@@ -1181,7 +1181,7 @@ fn default_gmcp_baseline_names() -> BTreeSet<String> {
         .collect()
 }
 
-fn default_gmcp_baseline_specs() -> Vec<String> {
+pub(crate) fn default_gmcp_baseline_specs() -> Vec<String> {
     gmcp_protocol::DEFAULT_MODULES
         .iter()
         .map(|module| format!("{} {}", module.name, module.version))
@@ -1820,7 +1820,7 @@ fn sequence_values(table: &Table, context: &str) -> mlua::Result<Vec<Value>> {
         let (key, _) = entry?;
         let valid = match key {
             Value::Integer(index) => {
-                index >= 1 && usize::try_from(index).map_or(false, |index| index <= len)
+                index >= 1 && usize::try_from(index).is_ok_and(|index| index <= len)
             }
             Value::Number(number) => number >= 1.0 && number.fract() == 0.0 && number <= len as f64,
             _ => false,

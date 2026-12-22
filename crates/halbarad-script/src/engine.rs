@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
+use crate::host::default_gmcp_baseline_specs;
 use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent, ScriptHost};
 use halbarad_command::{Command, CommandOwner};
 use halbarad_connection::ConnectionEvent;
-use halbarad_connection::telnet::gmcp as gmcp_protocol;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
@@ -636,13 +636,6 @@ fn split_whitespace_token(args: &str) -> (&str, &str) {
     }
 }
 
-fn default_gmcp_baseline_specs() -> Vec<String> {
-    gmcp_protocol::DEFAULT_MODULES
-        .iter()
-        .map(|module| format!("{} {}", module.name, module.version))
-        .collect()
-}
-
 fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineAction {
     let mut text = format!("{verb}: {path}");
     if let Some(banner) = banner.filter(|banner| !banner.is_empty()) {
@@ -671,10 +664,7 @@ mod tests {
 
     fn gmcp_ready() -> ConnectionEvent {
         ConnectionEvent::GmcpReady {
-            advertised_specs: gmcp_protocol::DEFAULT_MODULES
-                .iter()
-                .map(|module| format!("{} {}", module.name, module.version))
-                .collect(),
+            advertised_specs: default_gmcp_baseline_specs(),
         }
     }
 

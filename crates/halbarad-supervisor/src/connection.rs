@@ -4,7 +4,6 @@ use std::sync::Arc;
 use halbarad_connection::{
     ConnectionEvent, ProtocolEmitter, SessionEndDetail, TelnetConnection, TerminalSize,
 };
-use halbarad_shell::Notice;
 
 pub(crate) struct ConnectionSlot {
     connection: Option<Box<TelnetConnection>>,
@@ -19,7 +18,7 @@ impl ConnectionSlot {
         self.connection.is_some()
     }
 
-    pub(crate) async fn connect_initial(
+    pub(crate) async fn connect(
         &mut self,
         endpoint: &str,
         emitter: Option<&Arc<dyn ProtocolEmitter>>,
@@ -27,25 +26,6 @@ impl ConnectionSlot {
     ) -> io::Result<()> {
         *self = connect_transport(endpoint, emitter, gmcp_modules).await?;
         Ok(())
-    }
-
-    pub(crate) async fn switch(
-        &mut self,
-        new_endpoint: &str,
-        emitter: Option<&Arc<dyn ProtocolEmitter>>,
-        gmcp_modules: Option<&[String]>,
-    ) -> Result<Option<Notice>, Notice> {
-        match connect_transport(new_endpoint, emitter, gmcp_modules).await {
-            Ok(new_connection) => {
-                let close_error = self
-                    .close_with_detail(SessionEndDetail::Switched)
-                    .await
-                    .err();
-                *self = new_connection;
-                Ok(close_error.map(|error| Notice::error(format!("disconnect failed: {error}"))))
-            }
-            Err(error) => Err(Notice::error(format!("connect failed: {error}"))),
-        }
     }
 }
 
@@ -156,7 +136,7 @@ mod tests {
         });
 
         let mut slot = ConnectionSlot::disconnected();
-        slot.connect_initial(&endpoint, None, None).await.unwrap();
+        slot.connect(&endpoint, None, None).await.unwrap();
         assert!(slot.is_connected());
 
         slot.close().await.unwrap();

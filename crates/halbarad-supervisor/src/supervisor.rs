@@ -93,7 +93,7 @@ impl SupervisorBuilder {
         if let Some(endpoint) = &endpoint {
             let gmcp_modules = engine.gmcp_modules();
             connection
-                .connect_initial(endpoint, emitter.as_ref(), Some(&gmcp_modules))
+                .connect(endpoint, emitter.as_ref(), Some(&gmcp_modules))
                 .await?;
             pending_actions.extend(engine.connection_connected());
             connection.set_gmcp_modules(engine.gmcp_modules());
@@ -143,7 +143,7 @@ impl Supervisor {
         ui.set_shell_vars(values);
     }
 
-    async fn connect_endpoint(&mut self, new_endpoint: &str) -> Result<Option<Notice>, Notice> {
+    async fn connect_endpoint(&mut self, new_endpoint: &str) -> Result<(), Notice> {
         if self.connection.is_connected() {
             return Err(already_connected_notice(&self.session_endpoint));
         }
@@ -151,18 +151,18 @@ impl Supervisor {
         self.engine.reset_connection();
         match self
             .connection
-            .switch(new_endpoint, self.emitter.as_ref(), Some(&gmcp_modules))
+            .connect(new_endpoint, self.emitter.as_ref(), Some(&gmcp_modules))
             .await
         {
-            Ok(notice) => {
+            Ok(()) => {
                 let actions = self.engine.connection_connected();
                 self.pending_actions.extend(actions);
                 self.connection.set_gmcp_modules(self.engine.gmcp_modules());
                 self.session_endpoint = new_endpoint.to_owned();
                 self.context.set_endpoint(new_endpoint);
-                Ok(notice)
+                Ok(())
             }
-            Err(notice) => Err(notice),
+            Err(error) => Err(Notice::error(format!("connect failed: {error}"))),
         }
     }
 
@@ -276,14 +276,14 @@ impl Supervisor {
         let gmcp_modules = self.engine.gmcp_modules();
         match self
             .connection
-            .switch(
+            .connect(
                 &configured_endpoint,
                 self.emitter.as_ref(),
                 Some(&gmcp_modules),
             )
             .await
         {
-            Ok(close_notice) => {
+            Ok(()) => {
                 let actions = self.engine.connection_connected();
                 self.pending_actions.extend(actions);
                 self.connection.set_gmcp_modules(self.engine.gmcp_modules());
@@ -292,12 +292,10 @@ impl Supervisor {
                 ui.reset_session(&configured_endpoint)
                     .map_err(boxed_error)?;
                 ui.context_changed(self.context.current());
-                if let Some(notice) = close_notice {
-                    self.pending_notices.push(notice);
-                }
             }
-            Err(notice) => {
-                self.pending_notices.push(notice);
+            Err(error) => {
+                self.pending_notices
+                    .push(Notice::error(format!("connect failed: {error}")));
             }
         }
         Ok(())
@@ -383,13 +381,10 @@ impl Supervisor {
                                 .push(already_connected_notice(&self.session_endpoint));
                         } else {
                             match self.connect_endpoint(&new_endpoint).await {
-                                Ok(close_notice) => {
+                                Ok(()) => {
                                     ui.reset_session(&new_endpoint).map_err(boxed_error)?;
                                     ui.context_changed(self.context.current());
                                     self.repoll_shell_vars(&mut ui);
-                                    if let Some(notice) = close_notice {
-                                        self.pending_notices.push(notice);
-                                    }
                                 }
                                 Err(notice) => self.pending_notices.push(notice),
                             }
@@ -636,8 +631,10 @@ mod tests {
         scripts: Vec<PathBuf>,
         gmcp_modules: Option<Vec<String>>,
     ) -> SupervisorConfig {
-        let mut shell = ShellConfig::default();
-        shell.banner = banner.to_owned();
+        let shell = ShellConfig {
+            banner: banner.to_owned(),
+            ..ShellConfig::default()
+        };
         SupervisorConfig {
             shell,
             scripts,
@@ -1100,7 +1097,7 @@ mod tests {
 
         let mut connection = ConnectionSlot::disconnected();
         connection
-            .connect_initial(&endpoint, None, Some(&[]))
+            .connect(&endpoint, None, Some(&[]))
             .await
             .unwrap();
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
