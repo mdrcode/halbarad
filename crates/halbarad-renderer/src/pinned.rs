@@ -786,6 +786,48 @@ mod tests {
     }
 
     #[test]
+    fn normal_output_never_clears_scrollback_without_a_resize() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 6)).unwrap();
+        let startup = renderer.terminal.take();
+        assert_eq!(startup, "\x1b[r\x1b[2J\x1b[H");
+        assert!(!startup.contains("\x1b[3J"));
+
+        renderer
+            .push_history(vec!["one".to_owned(), "two".to_owned()])
+            .unwrap();
+        renderer
+            .set_live_with_cursor(vec!["dock".to_owned()], LiveCursor { row: 0, col: 2 })
+            .unwrap();
+        renderer
+            .push_history_with_live(vec!["three".to_owned()], vec!["dock2".to_owned()], None)
+            .unwrap();
+        renderer.set_live(vec!["compose".to_owned()]).unwrap();
+
+        let output = renderer.terminal.take();
+        assert!(!output.contains("\x1b[3J"), "{output:?}");
+        assert!(!output.contains("\x1b[2J"), "{output:?}");
+        assert_eq!(renderer.transcript().len(), 3);
+    }
+
+    #[test]
+    fn unchanged_resize_is_a_noop_and_preserves_scrollback() {
+        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        renderer.terminal.take();
+        renderer.push_history(vec!["one".to_owned()]).unwrap();
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.terminal.take();
+
+        renderer.refresh_size().unwrap();
+        assert_eq!(renderer.terminal.take(), "");
+
+        renderer.set_live(vec!["next".to_owned()]).unwrap();
+        let output = renderer.terminal.take();
+        assert_eq!(output, frame("\x1b[10;1H\x1b[0J\x1b[10;1H\x1b[0Jnext"));
+        assert!(!output.contains("\x1b[3J"), "{output:?}");
+        assert!(!output.contains("\x1b[2J"), "{output:?}");
+    }
+
+    #[test]
     fn transcript_records_finished_lines_but_not_live_dock() {
         let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
