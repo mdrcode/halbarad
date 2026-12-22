@@ -744,7 +744,16 @@ fn shift_tab_cycles_completion_candidates_backwards() -> termlens::Result<()> {
 
 #[test]
 fn tab_completes_using_preceding_words_and_resets_after_compound() -> termlens::Result<()> {
-    let mut terminal = harness()?;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(&config, "[shell]\ncompletion_ghost_first_word_chars = 1\n").unwrap();
+    let mut terminal = plain_builder_with_home(&fresh_home_dir())
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            common::echo_endpoint(),
+        ])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str("k smuggler")?;
@@ -758,18 +767,25 @@ fn tab_completes_using_preceding_words_and_resets_after_compound() -> termlens::
     terminal.wait_until(|screen| screen.contains("echo: south"))?;
 
     terminal.send_str("k s")?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("k smuggler") && !screen.row_text(19).contains("smuggler")
+    })?;
     terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(19).contains("smuggler"))?;
-    terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(20).contains("k smuggler"))?;
+    terminal.send_str("!")?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("k smuggler!"))?;
 
     terminal.send(Key::Ctrl('u'))?;
     terminal.send_str("x s; s")?;
-    terminal.send(Key::Tab)?;
-    terminal.wait_until(|screen| screen.row_text(19).contains("south"))?;
-    terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| {
-        screen.row_text(20).contains("x s; south") && !screen.row_text(20).contains("x s; smuggler")
+        screen.row_text(20).contains("x s; south")
+            && !screen.row_text(20).contains("x s; smuggler")
+            && !screen.row_text(19).contains("south")
+    })?;
+    terminal.send(Key::Tab)?;
+    terminal.send_str("!")?;
+    terminal.wait_until(|screen| {
+        screen.row_text(20).contains("x s; south!")
+            && !screen.row_text(20).contains("x s; smuggler")
     })?;
 
     terminal.send(Key::Ctrl('c'))?;
@@ -948,10 +964,13 @@ fn tab_completes_local_commands() -> termlens::Result<()> {
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str("/pro")?;
-    terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| {
-        screen.row_text(19).contains("/prompt-echo") && screen.row_text(20).contains("/prompt-echo")
+        screen.row_text(20).contains("/prompt-echo")
+            && !screen.row_text(19).contains("/prompt-echo")
     })?;
+    terminal.send(Key::Tab)?;
+    terminal.send_str("!")?;
+    terminal.wait_until(|screen| screen.row_text(20).contains("/prompt-echo!"))?;
 
     terminal.send(Key::Ctrl('c'))?;
     assert!(terminal.wait_exit()?.success());

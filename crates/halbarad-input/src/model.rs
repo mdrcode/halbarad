@@ -218,17 +218,22 @@ impl InputModel {
     }
 
     /// Replace persisted history and rebuild completion vocabulary from it.
+    /// Preserves active navigation when the recalled entry is still present.
     pub fn replace_history<'a>(
         &mut self,
         entries: impl IntoIterator<Item = String>,
         syntax: &InputSyntax,
         seed_words: impl IntoIterator<Item = &'a str>,
     ) {
+        let navigation = self.history.navigation_snapshot();
         let recalled = self.history_recalled;
         self.history.replace_entries(entries);
         self.reset_transient();
         self.reload_completion(syntax, seed_words);
         self.history_recalled = recalled;
+        if let Some((entry, draft)) = navigation {
+            self.history.restore_navigation(&entry, draft);
+        }
     }
 
     /// Reset learned completion state, seed explicit words, then learn history.
@@ -1087,6 +1092,27 @@ mod tests {
         assert!(!input.is_history_navigating());
         let text = input.text().to_owned();
         assert_eq!(input.history.previous_entry(&text), None);
+    }
+
+    #[test]
+    fn history_replacement_preserves_active_navigation_when_entry_remains() {
+        let mut input = InputModel::new();
+        let syntax = syntax();
+        input.record_history("one", &syntax);
+        input.record_history("two", &syntax);
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "two");
+        assert!(input.is_history_navigating());
+
+        input.replace_history(
+            ["zero", "one", "two"].map(str::to_owned),
+            &syntax,
+            std::iter::empty(),
+        );
+        assert!(input.is_history_navigating());
+
+        input.tab(&syntax, 8);
+        assert_eq!(input.text(), "one");
     }
 
     #[test]

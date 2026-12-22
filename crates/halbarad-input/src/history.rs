@@ -76,6 +76,24 @@ impl InputHistory {
         self.index.is_some()
     }
 
+    pub(crate) fn navigation_snapshot(&self) -> Option<(String, Option<String>)> {
+        let index = self.index?;
+        Some((self.entries.get(index)?.clone(), self.draft.clone()))
+    }
+
+    pub(crate) fn restore_navigation(&mut self, entry: &str, draft: Option<String>) -> bool {
+        let Some(index) = self
+            .entries
+            .iter()
+            .rposition(|candidate| candidate == entry)
+        else {
+            return false;
+        };
+        self.index = Some(index);
+        self.draft = draft;
+        true
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(String::as_str)
     }

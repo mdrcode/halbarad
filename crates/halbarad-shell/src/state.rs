@@ -87,6 +87,9 @@ impl ShellState {
             &syntax,
             self.config.completions.iter().map(String::as_str),
         );
+        if !self.input.model.is_empty() {
+            self.refresh_completion_preview();
+        }
     }
 
     pub(super) fn reset_session(
@@ -628,6 +631,21 @@ mod tests {
         state.input.model.set_text("hi");
         state.refresh_completion_preview();
         assert!(state.input.model.completion().is_none());
+    }
+
+    #[test]
+    fn replace_history_preserves_completion_preview_for_current_input() {
+        let mut config = ShellConfig::default();
+        config.completions = vec!["/prompt-echo".to_owned()];
+        let mut state = ShellState::new("a:1", config).unwrap();
+        state.input.model.set_text("/pro");
+        state.refresh_completion_preview();
+        assert!(state.input.model.completion().is_some());
+
+        state.replace_history(Vec::new());
+
+        assert_eq!(state.input.model.text(), "/pro");
+        assert!(state.input.model.completion().is_some());
     }
 
     #[test]
