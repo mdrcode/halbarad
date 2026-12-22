@@ -12,6 +12,7 @@ pub enum Command {
     Config,
     Connect,
     Disconnect,
+    Globals,
     Gmcp,
     Password,
     PromptEcho,
@@ -87,6 +88,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         description: "reset the script VM",
     },
     CommandSpec {
+        command: Command::Globals,
+        owner: CommandOwner::Script,
+        name: "/globals",
+        args: "list|show <name>|export <name> <path>",
+        description: "inspect or export Lua globals",
+    },
+    CommandSpec {
         command: Command::Scripts,
         owner: CommandOwner::Script,
         name: "/scripts",
@@ -159,6 +167,14 @@ mod tests {
             Some((Command::Scripts, "load scripts/foo bar.luau"))
         );
         assert_eq!(
+            Command::parse_for(CommandOwner::Script, "/globals show mume_state"),
+            Some((Command::Globals, "show mume_state"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::Script, "/globals export state out/state.json"),
+            Some((Command::Globals, "export state out/state.json"))
+        );
+        assert_eq!(
             Command::parse_for(CommandOwner::App, "/reset"),
             Some((Command::Reset, ""))
         );
@@ -194,6 +210,10 @@ mod tests {
         assert_eq!(Command::Connect.usage(), "/connect <endpoint>");
         assert_eq!(Command::Disconnect.usage(), "/disconnect");
         assert_eq!(Command::Reset.usage(), "/reset");
+        assert_eq!(
+            Command::Globals.usage(),
+            "/globals list|show <name>|export <name> <path>"
+        );
         assert_eq!(
             Command::Scripts.usage(),
             "/scripts [load <path>|reload <path>|reload-all]"

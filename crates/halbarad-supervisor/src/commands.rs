@@ -93,7 +93,11 @@ pub(super) fn handle_submit<S: Shell>(
                     apply_notice(ui, usage_notice(Command::Reset))?;
                     continue;
                 }
-                Command::Gmcp | Command::Password | Command::Quit | Command::Scripts => {
+                Command::Globals
+                | Command::Gmcp
+                | Command::Password
+                | Command::Quit
+                | Command::Scripts => {
                     unreachable!("parse_for filters app commands")
                 }
             }

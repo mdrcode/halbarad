@@ -67,6 +67,7 @@ mod tests {
             "/config",
             "/connect",
             "/disconnect",
+            "/globals",
             "/reset",
             "/scripts",
             "/prompt-echo",

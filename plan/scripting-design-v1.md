@@ -436,8 +436,19 @@ capability design, which is deferred with B-058 package management.
 - `/scripts ...` is a host-level local command family. `ScriptedEngine` dispatches
   it before alias matching; it never reaches the server. The subcommands are
   `load <path>`, `reload <path>`, `reload-all`, and bare listing. `/reset` and
-  `/config` are app-level commands. Register them in local command
-  help/completion.
+   `/config` are app-level commands. Register them in local command
+   help/completion.
+- `/globals ...` is a host-level local command family in `ScriptedEngine`:
+  `list` (sorted script-defined names on one line, excluding standard and host
+  globals), `show <name>` (pretty JSON up to 20 lines plus total line and JSON
+  byte-size status), and `export <name> <path>` (full pretty JSON with trailing
+   newline, path relative to process cwd). Missing globals error; values have no
+   secret redaction. Tables serialize as JSON arrays/objects; cycles, excessive
+   depth, and non-JSON values use placeholder strings. Serialization is capped
+   at 10,000 values and 2 MiB of string data: `show` emits `"<truncated>"` and
+   reports the budget, while `export` errors and refuses to write. Export also
+   refuses to overwrite an existing file. Overwriting standard or host API
+   globals is unsupported and undefined behavior.
 - `/scripts load` paths are absolute or relative to the process working
   directory. Config `scripts = [...]` paths resolve relative to the config file
   and load on startup or `/config <path>`; use `/scripts reload` to replace an
@@ -497,6 +508,8 @@ v1:
   includes ad-hoc scripts.
 - `/reset` clears all scripts and Lua state without disconnecting.
 - `/scripts` reports loaded paths and registration counts.
+- `/globals list` lists script-defined names on one row; `show` pretty-prints
+  JSON with truncation and size status; `export` writes JSON to a file.
 - Failed load/reload logs the error and leaves existing scripts untouched.
 - Reconnect preserves host state; a new engine gets a fresh host.
 
@@ -534,8 +547,9 @@ tunable; limit violations are callback errors unless the VM is unusable.
 Tracked in `plan/backlog.md`: B-058 package management/capabilities, B-059
 portability/PUC Lua, B-060 matcher prefilters, B-062 alias-expansion premise,
 B-064 scripting observability, B-066/B-067/B-068 lifecycle follow-ups, B-081
-fixture ownership, and B-082 Lua global inspection/clearing. Output-mutation
-limits remain unscheduled; see `plan/archive/scripting-output-mutation.md`.
+fixture ownership, and B-082 named-global clearing (inspection/export
+implemented). Output-mutation limits remain unscheduled; see
+`plan/archive/scripting-output-mutation.md`.
 
 ## Fast follow
 

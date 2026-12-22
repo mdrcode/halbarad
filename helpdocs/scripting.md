@@ -25,6 +25,9 @@ paths are absolute or relative to the client process's working directory.
 | `/scripts reload <path>` | Replace a loaded script; a failed reload leaves the old script active |
 | `/scripts reload-all` | Rebuild the VM and reload the currently loaded set in order |
 | `/reset` | Clear the script VM without disconnecting |
+| `/globals list` | List script-defined globals on one line |
+| `/globals show <name>` | Pretty-print a global as JSON, truncated to fit a screen |
+| `/globals export <name> <path>` | Write a global's full JSON value to a file |
 
 There is no per-script unload. `/scripts reload-all` rebuilds the currently
 loaded set (including ad-hoc scripts); `/reset` clears the whole VM; `/config
@@ -244,7 +247,38 @@ Keep one owner per global: the owning script replaces its state or API, and
 other scripts read it from the global when needed instead of caching references
 across reloads. If a script needs to notify another script about changes, expose
 a listener interface from the owner rather than storing callbacks in another
-script's private state.
+ script's private state.
+
+## Inspecting globals
+
+`/globals list` prints the names of script-defined globals on one row, sorted
+alphabetically. Standard Lua globals and host API tables/functions (`echo`,
+`gmcp`, `connection`, and similar) are excluded from the listing.
+
+`/globals show <name>` pretty-prints the current value as JSON prefixed with
+`<name> = `. Output is limited to 20 JSON lines; when truncated it reports how
+many lines were shown out of the total and the full serialized JSON byte size.
+Non-truncated output reports the JSON byte size and line count. `/globals export
+<name> <path>` writes the full pretty-printed JSON value plus a trailing newline
+to `<path>`, resolved relative to the client process's working directory.
+`show` and `export` can name any global, including host tables such as `gmcp`;
+missing or nil globals report `global not found: <name>`.
+
+JSON encoding maps strings, numbers, booleans, and tables directly. Tables with
+contiguous integer keys `1..n` become arrays; other tables become objects with
+keys stringified. Cycles become `"<cycle>"`, excessive nesting becomes
+`"<max-depth>"`, non-finite numbers become strings, and non-JSON values use
+placeholders such as `"<function>"`, `"<userdata>"`, `"<thread>"`, `"<buffer>"`,
+ and `"<vector>"`. Serialization is capped at 10,000 values and 2 MiB of string
+ data; `show` marks the cut with `"<truncated>"` and reports `serialization budget
+ reached`, while `export` refuses the write with an error. Export also refuses
+ to overwrite an existing file. Globals are shown and exported without
+ redaction; do not store secrets in script globals if you share screenshots or
+ exports.
+
+Scripts must not overwrite standard Lua globals or host API globals (`echo`,
+`gmcp`, `connection`, `completions`, and similar); doing so is unsupported and
+undefined behavior.
 
 ## Runtime limits and errors
 

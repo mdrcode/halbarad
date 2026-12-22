@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -35,6 +35,10 @@ const GMCP_RESERVED_KEYS: &[&str] = &[
 const MAX_TIMERS: usize = 1024;
 const MAX_TIMER_CALLBACKS_PER_TICK: usize = 256;
 const TIMER_TICK_BUDGET: Duration = Duration::from_millis(100);
+const GLOBALS_JSON_MAX_DEPTH: usize = 64;
+const GLOBALS_JSON_MAX_VALUES: usize = 10_000;
+const GLOBALS_JSON_MAX_STRING_BYTES: usize = 2 * 1024 * 1024;
+const GLOBALS_JSON_TRUNCATED: &str = "<truncated>";
 
 #[derive(Clone)]
 struct GmcpCallback {
@@ -94,6 +98,12 @@ struct Timer {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct GlobalJson {
+    pub(crate) value: JsonValue,
+    pub(crate) truncated: bool,
+}
+
+#[derive(Clone, Debug)]
 struct ScriptRecord {
     path: PathBuf,
     script_generation: u64,
@@ -126,6 +136,7 @@ pub(crate) struct ScriptHost {
     state: Rc<RefCell<HostState>>,
     loaded: HashMap<PathBuf, ScriptRecord>,
     load_order: Vec<PathBuf>,
+    baseline_globals: BTreeSet<String>,
     next_script_generation: u64,
     gmcp: Table,
     started: Instant,
@@ -184,11 +195,13 @@ impl ScriptHost {
             .context("install connection table")?;
         install_api(&lua, &state, &gmcp, started, Arc::clone(&deadline_ms))?;
         install_connection_api(&lua, &state, &connection, started, Arc::clone(&deadline_ms))?;
+        let baseline_globals = snapshot_global_names(&lua);
         Ok(Self {
             lua,
             state,
             loaded: HashMap::new(),
             load_order: Vec::new(),
+            baseline_globals,
             next_script_generation: 1,
             gmcp,
             started,
@@ -382,6 +395,48 @@ impl ScriptHost {
             .retain(|callback| callback.script_generation != script_generation);
         state.gmcp_desired.remove(&script_generation);
         state.gmcp_supports_dirty = true;
+    }
+
+    /// Script-defined global names, excluding standard and host API globals.
+    pub(crate) fn script_global_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for entry in self.lua.globals().pairs::<Value, Value>() {
+            let Ok((key, value)) = entry else {
+                continue;
+            };
+            if matches!(value, Value::Nil) {
+                continue;
+            }
+            let Value::String(key) = key else {
+                continue;
+            };
+            let key = key.to_string_lossy().to_string();
+            if !self.baseline_globals.contains(&key) {
+                names.push(key);
+            }
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// JSON encoding of a global's current value; `None` when absent or nil.
+    pub(crate) fn global_json(&self, name: &str) -> Result<Option<GlobalJson>, String> {
+        let value = self
+            .lua
+            .globals()
+            .raw_get::<Value>(name)
+            .map_err(|error| error.to_string())?;
+        if matches!(value, Value::Nil) {
+            return Ok(None);
+        }
+        let mut visiting = HashSet::new();
+        let mut budget = JsonBudget::new();
+        let value = lua_value_to_json(&value, &mut visiting, &mut budget, 0);
+        Ok(Some(GlobalJson {
+            value,
+            truncated: budget.truncated,
+        }))
     }
 
     /// Read named Lua globals for shell bindings.
@@ -1140,6 +1195,205 @@ fn validate_gmcp_module(module: &str) -> mlua::Result<()> {
         ));
     }
     Ok(())
+}
+
+fn snapshot_global_names(lua: &Lua) -> BTreeSet<String> {
+    lua.globals()
+        .pairs::<Value, Value>()
+        .filter_map(|entry| entry.ok())
+        .filter_map(|(key, _)| match key {
+            Value::String(name) => Some(name.to_string_lossy().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+struct JsonBudget {
+    values_remaining: usize,
+    string_bytes_remaining: usize,
+    truncated: bool,
+}
+
+impl JsonBudget {
+    fn new() -> Self {
+        Self {
+            values_remaining: GLOBALS_JSON_MAX_VALUES,
+            string_bytes_remaining: GLOBALS_JSON_MAX_STRING_BYTES,
+            truncated: false,
+        }
+    }
+
+    fn take_value(&mut self) -> bool {
+        if self.values_remaining == 0 {
+            self.truncated = true;
+            false
+        } else {
+            self.values_remaining -= 1;
+            true
+        }
+    }
+
+    fn take_string(&mut self, text: &str) -> Option<String> {
+        if text.len() > self.string_bytes_remaining {
+            self.string_bytes_remaining = 0;
+            self.truncated = true;
+            None
+        } else {
+            self.string_bytes_remaining -= text.len();
+            Some(text.to_owned())
+        }
+    }
+}
+
+fn truncated_marker() -> JsonValue {
+    JsonValue::String(GLOBALS_JSON_TRUNCATED.to_owned())
+}
+
+fn lua_value_to_json(
+    value: &Value,
+    visiting: &mut HashSet<usize>,
+    budget: &mut JsonBudget,
+    depth: usize,
+) -> JsonValue {
+    if !budget.take_value() {
+        return truncated_marker();
+    }
+    match value {
+        Value::Nil => JsonValue::Null,
+        Value::Boolean(value) => JsonValue::Bool(*value),
+        Value::Integer(value) => JsonValue::Number((*value).into()),
+        Value::Number(value) => serde_json::Number::from_f64(*value)
+            .map(JsonValue::Number)
+            .unwrap_or_else(|| JsonValue::String(format!("<{value}>"))),
+        Value::String(value) => {
+            let text = value.to_string_lossy().to_string();
+            budget
+                .take_string(&text)
+                .map_or_else(truncated_marker, JsonValue::String)
+        }
+        Value::Table(table) => lua_table_to_json(table, visiting, budget, depth),
+        Value::Vector(_) => JsonValue::String("<vector>".to_owned()),
+        other => JsonValue::String(format!("<{}>", other.type_name())),
+    }
+}
+
+fn lua_table_to_json(
+    table: &Table,
+    visiting: &mut HashSet<usize>,
+    budget: &mut JsonBudget,
+    depth: usize,
+) -> JsonValue {
+    if depth >= GLOBALS_JSON_MAX_DEPTH {
+        return JsonValue::String("<max-depth>".to_owned());
+    }
+    let pointer = table.to_pointer() as usize;
+    if !visiting.insert(pointer) {
+        return JsonValue::String("<cycle>".to_owned());
+    }
+
+    let max_entries = budget.values_remaining.max(1);
+    let mut entries = Vec::new();
+    let mut omitted_entries = false;
+    for entry in table.pairs::<Value, Value>() {
+        if entries.len() >= max_entries {
+            omitted_entries = true;
+            budget.truncated = true;
+            break;
+        }
+        match entry {
+            Ok(entry) => entries.push(entry),
+            Err(_) => {
+                visiting.remove(&pointer);
+                return JsonValue::String("<error>".to_owned());
+            }
+        }
+    }
+
+    let json = if entries.is_empty() {
+        JsonValue::Object(serde_json::Map::new())
+    } else {
+        let mut is_array = true;
+        let mut max_index = 0usize;
+        for (key, _) in &entries {
+            if let Some(index) = lua_table_index(key) {
+                max_index = max_index.max(index);
+            } else {
+                is_array = false;
+            }
+        }
+        if is_array && max_index == entries.len() {
+            let mut slots = vec![None; max_index];
+            for (key, value) in entries {
+                if let Some(index) = lua_table_index(&key) {
+                    slots[index - 1] = Some(value);
+                }
+            }
+            let mut values = Vec::new();
+            let mut omitted = omitted_entries;
+            for value in slots.into_iter().flatten() {
+                if budget.values_remaining == 0 {
+                    omitted = true;
+                    budget.truncated = true;
+                    break;
+                }
+                values.push(lua_value_to_json(&value, visiting, budget, depth + 1));
+            }
+            if omitted {
+                values.push(truncated_marker());
+            }
+            JsonValue::Array(values)
+        } else {
+            let mut map = serde_json::Map::new();
+            let mut omitted = omitted_entries;
+            for (key, value) in entries {
+                if budget.values_remaining == 0 {
+                    omitted = true;
+                    budget.truncated = true;
+                    break;
+                }
+                map.insert(
+                    lua_table_key_to_string(&key, budget),
+                    lua_value_to_json(&value, visiting, budget, depth + 1),
+                );
+            }
+            if omitted {
+                map.insert(GLOBALS_JSON_TRUNCATED.to_owned(), truncated_marker());
+            }
+            JsonValue::Object(map)
+        }
+    };
+    visiting.remove(&pointer);
+    json
+}
+
+fn lua_table_index(key: &Value) -> Option<usize> {
+    match key {
+        Value::Integer(index) => usize::try_from(*index).ok().filter(|index| *index >= 1),
+        Value::Number(number)
+            if number.is_finite()
+                && number.fract() == 0.0
+                && *number >= 1.0
+                && *number <= usize::MAX as f64 =>
+        {
+            Some(*number as usize)
+        }
+        _ => None,
+    }
+}
+
+fn lua_table_key_to_string(key: &Value, budget: &mut JsonBudget) -> String {
+    match key {
+        Value::String(key) => {
+            let text = key.to_string_lossy().to_string();
+            budget
+                .take_string(&text)
+                .unwrap_or_else(|| GLOBALS_JSON_TRUNCATED.to_owned())
+        }
+        Value::Integer(key) => key.to_string(),
+        Value::Number(key) => key.to_string(),
+        Value::Boolean(key) => key.to_string(),
+        other => format!("<{}>", other.type_name()),
+    }
 }
 
 fn json_to_lua(lua: &Lua, value: &JsonValue, depth: usize) -> mlua::Result<Value> {

@@ -257,6 +257,95 @@ fn trigger_send_reaches_connection() -> termlens::Result<()> {
 }
 
 #[test]
+fn globals_commands_render_list_show_export_and_refuse_overwrite() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("globals.luau");
+    std::fs::write(
+        &script,
+        r#"
+            answer = 42
+            mume_xp_per_kill = { orc = 12, troll = 30 }
+        "#,
+    )
+    .unwrap();
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/scripts load {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+
+    terminal.send_str("/globals list")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("globals: answer, mume_xp_per_kill"))?;
+
+    terminal.send_str("/globals show mume_xp_per_kill")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| {
+        screen.contains("mume_xp_per_kill = {")
+            && screen.contains("\"orc\": 12")
+            && screen.contains("\"troll\": 30")
+            && screen.contains("bytes JSON")
+    })?;
+
+    let export = dir.path().join("state.json");
+    terminal.send_str(&format!(
+        "/globals export mume_xp_per_kill {}",
+        export.display()
+    ))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Exported mume_xp_per_kill to "))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&export).unwrap()).unwrap();
+    assert_eq!(value["orc"], 12);
+    assert_eq!(value["troll"], 30);
+
+    terminal.send_str(&format!(
+        "/globals export mume_xp_per_kill {}",
+        export.display()
+    ))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("export failed: file already exists"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&export).unwrap()).unwrap();
+    assert_eq!(value["orc"], 12);
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn globals_show_truncation_renders_status_on_screen() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("big.luau");
+    let mut source = String::from("big = {");
+    for index in 1..=30 {
+        source.push_str(&format!("k{index:02} = {index}, "));
+    }
+    source.push('}');
+    std::fs::write(&script, source).unwrap();
+
+    let mut terminal = harness()?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str(&format!("/scripts load {}", script.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+
+    terminal.send_str("/globals show big")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| {
+        screen.contains("... truncated: showing 20 of ") && screen.contains("bytes JSON total")
+    })?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn triggers_mutate_server_output() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mutate.luau");

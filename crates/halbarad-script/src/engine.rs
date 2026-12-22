@@ -7,6 +7,8 @@ use halbarad_connection::ConnectionEvent;
 use halbarad_connection::telnet::gmcp as gmcp_protocol;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 
+const GLOBALS_SHOW_MAX_LINES: usize = 20;
+
 /// Engine decorator that gives a `ScriptHost` every engine event.
 pub struct ScriptedEngine<E> {
     engine: E,
@@ -258,6 +260,7 @@ impl<E> ScriptedEngine<E> {
     fn script_command(&mut self, line: &str) -> Option<Vec<EngineAction>> {
         let (command, args) = Command::parse_for(CommandOwner::Script, line)?;
         Some(match command {
+            Command::Globals => self.globals_command(args),
             Command::Scripts => self.scripts_command(args),
             _ => return None,
         })
@@ -332,6 +335,148 @@ impl<E> ScriptedEngine<E> {
         actions
     }
 
+    fn globals_command(&mut self, args: &str) -> Vec<EngineAction> {
+        if args.is_empty() {
+            return vec![EngineAction::Usage(Command::Globals)];
+        }
+        let (subcommand, rest) = split_whitespace_token(args);
+        match subcommand {
+            "list" if rest.is_empty() => self.globals_list(),
+            "show" => {
+                let (name, extra) = split_whitespace_token(rest);
+                if name.is_empty() || !extra.is_empty() {
+                    vec![EngineAction::Usage(Command::Globals)]
+                } else {
+                    self.globals_show(name)
+                }
+            }
+            "export" => {
+                let (name, path) = split_whitespace_token(rest);
+                if name.is_empty() || path.is_empty() {
+                    vec![EngineAction::Usage(Command::Globals)]
+                } else {
+                    self.globals_export(name, path)
+                }
+            }
+            _ => vec![EngineAction::Usage(Command::Globals)],
+        }
+    }
+
+    fn globals_list(&self) -> Vec<EngineAction> {
+        let names = self.host.script_global_names();
+        if names.is_empty() {
+            vec![EngineAction::Notice("no globals".to_owned())]
+        } else {
+            vec![EngineAction::Notice(format!(
+                "globals: {}",
+                names.join(", ")
+            ))]
+        }
+    }
+
+    fn globals_show(&self, name: &str) -> Vec<EngineAction> {
+        let snapshot = match self.host.global_json(name) {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => {
+                return vec![EngineAction::Error(format!("global not found: {name}"))];
+            }
+            Err(error) => {
+                return vec![EngineAction::Error(format!("show failed: {error}"))];
+            }
+        };
+        let json = match serde_json::to_string_pretty(&snapshot.value) {
+            Ok(json) => json,
+            Err(error) => {
+                return vec![EngineAction::Error(format!("show failed: {error}"))];
+            }
+        };
+        let bytes = json.len();
+        let lines = json.lines().collect::<Vec<_>>();
+        let total_lines = lines.len();
+        let shown = total_lines.min(GLOBALS_SHOW_MAX_LINES);
+        let mut output = String::new();
+        for (index, line) in lines.iter().take(shown).enumerate() {
+            if index > 0 {
+                output.push('\n');
+            }
+            if index == 0 {
+                output.push_str(name);
+                output.push_str(" = ");
+            }
+            output.push_str(line);
+        }
+        output.push('\n');
+        let line_suffix = if total_lines == 1 { "" } else { "s" };
+        if shown < total_lines {
+            if snapshot.truncated {
+                output.push_str(&format!(
+                    "... truncated: showing {shown} of {total_lines} partial lines; {bytes} bytes JSON (serialization budget reached)"
+                ));
+            } else {
+                output.push_str(&format!(
+                    "... truncated: showing {shown} of {total_lines} lines; {bytes} bytes JSON total"
+                ));
+            }
+        } else if snapshot.truncated {
+            output.push_str(&format!(
+                "{name}: {bytes} bytes JSON, {total_lines} line{line_suffix}; serialization budget reached"
+            ));
+        } else {
+            output.push_str(&format!(
+                "{name}: {bytes} bytes JSON, {total_lines} line{line_suffix}"
+            ));
+        }
+        vec![EngineAction::Notice(output)]
+    }
+
+    fn globals_export(&mut self, name: &str, path: &str) -> Vec<EngineAction> {
+        let snapshot = match self.host.global_json(name) {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => {
+                return vec![EngineAction::Error(format!("global not found: {name}"))];
+            }
+            Err(error) => {
+                return vec![EngineAction::Error(format!("export failed: {error}"))];
+            }
+        };
+        if snapshot.truncated {
+            return vec![EngineAction::Error(
+                "export failed: value exceeds JSON serialization budget".to_owned(),
+            )];
+        }
+        let mut json = match serde_json::to_string_pretty(&snapshot.value) {
+            Ok(json) => json,
+            Err(error) => {
+                return vec![EngineAction::Error(format!("export failed: {error}"))];
+            }
+        };
+        json.push('\n');
+        let bytes = json.len();
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return vec![EngineAction::Error(format!(
+                    "export failed: file already exists: {path}"
+                ))];
+            }
+            Err(error) => {
+                return vec![EngineAction::Error(format!("export failed: {error}"))];
+            }
+        };
+        if let Err(error) = std::io::Write::write_all(&mut file, json.as_bytes()) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return vec![EngineAction::Error(format!("export failed: {error}"))];
+        }
+        vec![EngineAction::Notice(format!(
+            "Exported {name} to {path} ({bytes} bytes)"
+        ))]
+    }
+
     fn scripts_command(&mut self, args: &str) -> Vec<EngineAction> {
         if args.is_empty() {
             return self.list_scripts();
@@ -387,6 +532,13 @@ impl<E> ScriptedEngine<E> {
             .unwrap_or_else(|| path.to_path_buf())
             .display()
             .to_string()
+    }
+}
+
+fn split_whitespace_token(args: &str) -> (&str, &str) {
+    match args.find(char::is_whitespace) {
+        Some(index) => (&args[..index], args[index..].trim()),
+        None => (args, ""),
     }
 }
 
@@ -1179,6 +1331,177 @@ mod tests {
             "one two".to_owned(),
         )));
         assert!(actions.contains(&EngineAction::Print("one \x1b[1mtwo\x1b[0m".to_owned())));
+    }
+
+    #[test]
+    fn globals_list_show_and_export_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals list".to_owned())),
+            [EngineAction::Notice("no globals".to_owned())]
+        );
+        engine
+            .host_mut()
+            .load_source(
+                "globals.luau",
+                r#"
+                    answer = 42
+                    mume_state = { hp = 42, tags = { "a", "b" }, nested = { ok = true } }
+                    callback = function() end
+                "#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Input("/globals list".to_owned()));
+        assert_eq!(
+            actions,
+            [EngineAction::Notice(
+                "globals: answer, callback, mume_state".to_owned()
+            )]
+        );
+
+        let actions = engine.apply(EngineEvent::Input("/globals show mume_state".to_owned()));
+        let [EngineAction::Notice(text)] = actions.as_slice() else {
+            panic!("expected one notice, got {actions:?}");
+        };
+        assert!(text.starts_with("mume_state = {\n"));
+        assert!(text.contains("\"hp\": 42"));
+        assert!(text.contains("\"tags\": [\n    \"a\",\n    \"b\"\n  ]"));
+        assert!(text.contains("bytes JSON"));
+
+        let export = dir.path().join("state.json");
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/globals export mume_state {}",
+            export.display()
+        )));
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Notice(text)]
+                if text.starts_with("Exported mume_state to ") && text.contains("bytes")
+        ));
+        let contents = std::fs::read_to_string(&export).unwrap();
+        assert!(contents.ends_with('\n'));
+        let value: serde_json::Value = serde_json::from_str(&contents).unwrap();
+        assert_eq!(value["hp"], 42);
+        assert_eq!(value["tags"], serde_json::json!(["a", "b"]));
+        assert_eq!(value["nested"]["ok"], true);
+
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/globals export mume_state {}",
+            export.display()
+        )));
+        assert_eq!(
+            actions,
+            [EngineAction::Error(format!(
+                "export failed: file already exists: {}",
+                export.display()
+            ))]
+        );
+        assert_eq!(std::fs::read_to_string(&export).unwrap(), contents);
+
+        let missing = dir.path().join("missing.json");
+        assert_eq!(
+            engine.apply(EngineEvent::Input(format!(
+                "/globals export missing {}",
+                missing.display()
+            ))),
+            [EngineAction::Error("global not found: missing".to_owned())]
+        );
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn globals_show_truncates_cycles_and_rejects_bad_usage() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut source = String::from("big = {");
+        for index in 1..=30 {
+            source.push_str(&format!("k{index:02} = {index}, "));
+        }
+        source.push_str("}; cycle = {}; cycle.self = cycle");
+        engine
+            .host_mut()
+            .load_source("globals.luau", &source)
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Input("/globals show big".to_owned()));
+        let [EngineAction::Notice(text)] = actions.as_slice() else {
+            panic!("expected one notice, got {actions:?}");
+        };
+        assert_eq!(text.lines().count(), GLOBALS_SHOW_MAX_LINES + 1);
+        assert!(text.contains("... truncated: showing 20 of "));
+        assert!(text.contains("bytes JSON total"));
+
+        let actions = engine.apply(EngineEvent::Input("/globals show cycle".to_owned()));
+        let [EngineAction::Notice(text)] = actions.as_slice() else {
+            panic!("expected one notice, got {actions:?}");
+        };
+        assert!(text.contains("\"<cycle>\""));
+
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals show missing".to_owned())),
+            [EngineAction::Error("global not found: missing".to_owned())]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals".to_owned())),
+            [EngineAction::Usage(Command::Globals)]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals list extra".to_owned())),
+            [EngineAction::Usage(Command::Globals)]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals show".to_owned())),
+            [EngineAction::Usage(Command::Globals)]
+        );
+        assert_eq!(
+            engine.apply(EngineEvent::Input("/globals export name".to_owned())),
+            [EngineAction::Usage(Command::Globals)]
+        );
+    }
+
+    #[test]
+    fn globals_serialization_budget_marks_show_and_fails_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "budget.luau",
+                r#"
+                    huge = {}
+                    for i = 1, 10001 do huge[i] = i end
+                    huge_string = string.rep("x", 3 * 1024 * 1024)
+                "#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(EngineEvent::Input("/globals show huge".to_owned()));
+        let [EngineAction::Notice(text)] = actions.as_slice() else {
+            panic!("expected one notice, got {actions:?}");
+        };
+        assert!(text.contains("partial lines"));
+        assert!(text.contains("serialization budget reached"));
+
+        let export = dir.path().join("huge.json");
+        let actions = engine.apply(EngineEvent::Input(format!(
+            "/globals export huge {}",
+            export.display()
+        )));
+        assert_eq!(
+            actions,
+            [EngineAction::Error(
+                "export failed: value exceeds JSON serialization budget".to_owned()
+            )]
+        );
+        assert!(!export.exists());
+
+        let actions = engine.apply(EngineEvent::Input("/globals show huge_string".to_owned()));
+        let [EngineAction::Notice(text)] = actions.as_slice() else {
+            panic!("expected one notice, got {actions:?}");
+        };
+        assert!(text.starts_with("huge_string = \"<truncated>\""));
+        assert!(text.contains("serialization budget reached"));
     }
 
     #[test]
