@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use halbarad_connection::{ProtocolEmitter, SessionEndDetail};
-use halbarad_engine::{Engine, TelnetEngine};
+use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
 use halbarad_user_state::{ContextTracker, UserStateService};
@@ -38,6 +38,7 @@ pub struct Supervisor {
     context: ContextTracker,
     epoch: Instant,
     pending_notices: Vec<Notice>,
+    pending_actions: Vec<EngineAction>,
     user_state: UserStateService,
 }
 
@@ -76,6 +77,7 @@ impl SupervisorBuilder {
         let mut connection = ConnectionSlot::disconnected();
         help::apply(&mut config.shell);
         let mut pending_notices = Vec::new();
+        let mut pending_actions = Vec::new();
         if let Some(path) = &config.config_path {
             pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
         }
@@ -92,6 +94,7 @@ impl SupervisorBuilder {
             connection
                 .connect_initial(endpoint, emitter.as_ref(), Some(&gmcp_modules))
                 .await?;
+            pending_actions.extend(engine.connection_connected());
         }
         let (session_endpoint, context) = match &endpoint {
             Some(endpoint) => (endpoint.clone(), ContextTracker::new(endpoint)),
@@ -108,6 +111,7 @@ impl SupervisorBuilder {
             context,
             epoch,
             pending_notices,
+            pending_actions,
             user_state: UserStateService::spawn(),
         })
     }
@@ -142,13 +146,15 @@ impl Supervisor {
             return Err(already_connected_notice(&self.session_endpoint));
         }
         let gmcp_modules = self.engine.gmcp_modules();
+        self.engine.reset_connection();
         match self
             .connection
             .switch(new_endpoint, self.emitter.as_ref(), Some(&gmcp_modules))
             .await
         {
             Ok(notice) => {
-                self.engine.reset_connection();
+                let actions = self.engine.connection_connected();
+                self.pending_actions.extend(actions);
                 self.session_endpoint = new_endpoint.to_owned();
                 self.context.set_endpoint(new_endpoint);
                 Ok(notice)
@@ -273,6 +279,8 @@ impl Supervisor {
             .await
         {
             Ok(close_notice) => {
+                let actions = self.engine.connection_connected();
+                self.pending_actions.extend(actions);
                 self.session_endpoint = configured_endpoint.clone();
                 self.context.set_endpoint(&configured_endpoint);
                 ui.reset_session(&configured_endpoint)
@@ -349,6 +357,7 @@ impl Supervisor {
                     &mut self.context,
                     &self.session_endpoint,
                     self.epoch,
+                    &mut self.pending_actions,
                 )
                 .await?;
                 match outcome {
@@ -393,7 +402,8 @@ impl Supervisor {
                                 self.pending_notices
                                     .push(Notice::error(format!("disconnect failed: {error}")));
                             }
-                            self.engine.reset_connection();
+                            let actions = self.engine.connection_disconnected();
+                            self.pending_actions.extend(actions);
                             self.session_endpoint = "disconnected".to_owned();
                             self.context.disconnect();
                             ui.reset_session("disconnected").map_err(boxed_error)?;
@@ -412,7 +422,8 @@ impl Supervisor {
                                 "connection close failed after server disconnect"
                             );
                         }
-                        self.engine.reset_connection();
+                        let actions = self.engine.connection_disconnected();
+                        self.pending_actions.extend(actions);
                         self.session_endpoint = "disconnected".to_owned();
                         self.context.disconnect();
                         ui.reset_session("disconnected").map_err(boxed_error)?;
@@ -814,6 +825,7 @@ mod tests {
             context: ContextTracker::disconnected(),
             epoch: old_epoch,
             pending_notices: Vec::new(),
+            pending_actions: Vec::new(),
             user_state: UserStateService::spawn(),
         };
 
@@ -929,6 +941,7 @@ mod tests {
             context: ContextTracker::disconnected(),
             epoch: Instant::now(),
             pending_notices: Vec::new(),
+            pending_actions: Vec::new(),
             user_state: UserStateService::spawn(),
         };
 
@@ -1029,6 +1042,7 @@ mod tests {
             context: ContextTracker::disconnected(),
             epoch: Instant::now(),
             pending_notices: Vec::new(),
+            pending_actions: Vec::new(),
             user_state: UserStateService::spawn(),
         };
         let mut shell = RecordingShell {
@@ -1091,6 +1105,7 @@ mod tests {
             context: ContextTracker::disconnected(),
             epoch: old_epoch,
             pending_notices: Vec::new(),
+            pending_actions: Vec::new(),
             user_state: UserStateService::spawn(),
         };
 

@@ -1,6 +1,6 @@
 # Session and Script Lifecycle
 
-**Status:** implemented; open follow-ups are B-068 and connection hooks B-101
+**Status:** implemented; open follow-up is B-068
 **Last updated:** 2026-12-21
 **Related:** `plan/scripting-design-v1.md`, `plan/gmcp-lifecycle.md`,
 `plan/archive/shell-variables.md`, `plan/archive/persistent-shell.md`,
@@ -243,6 +243,7 @@ Every registration needs an owner:
 - timers (`after`, `every`)
 - GMCP receive callbacks
 - GMCP ready callbacks
+- connection connect and disconnect callbacks (`connection.on_connect` / `connection.on_disconnect`)
 - desired GMCP module subscriptions (`gmcp.register` / `gmcp.unregister`)
 
 `echo`, `send`, and `send_gmcp` are actions, not registrations; they do not need
@@ -357,12 +358,12 @@ Script lifecycle:
 - `/scripts` reports canonical paths and counts
 - relative and absolute paths resolve consistently
 - disconnect/reconnect and server-drop reconnect retain the VM and scripts
+- connection hooks fire once per transport edge with GMCP reset before
+  `on_disconnect` and immediate `on_connect` for scripts registered while connected
 
 ## Open issues
 
 - B-068: optional script teardown hook for reload/reset cleanup (no unload hook).
-- B-101: connection open/close callbacks (`connection.is_connected`,
-  `on_connect`, `on_disconnect`) remain queued separately from GMCP readiness.
 
 ## Accepted limitations
 
@@ -379,7 +380,8 @@ Script lifecycle:
   connection-loss states; `gmcp.is_ready()` is false without a ready connection.
 - Connect/disconnect do not reset or replace the VM; use `/reset` or `/config`
   to clear or replace scripts and profile state.
-- Connection-level open/close script callbacks are deferred to B-101.
+- Connection hooks run on transport edges, not GMCP readiness edges; they are
+  generation-owned and do not fire on `/quit`.
 
 ## Deferred
 

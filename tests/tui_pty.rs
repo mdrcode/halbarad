@@ -1750,7 +1750,11 @@ fn disconnect_then_reconnect_same_endpoint_keeps_vm() -> termlens::Result<()> {
     let script = dir.path().join("marker.luau");
     std::fs::write(
         &script,
-        r#"trigger_literal("echo: marker", function() echo("script ran") end)"#,
+        r#"
+            connection.on_connect(function() echo("hook connected") end)
+            connection.on_disconnect(function() echo("hook disconnected") end)
+            trigger_literal("echo: marker", function() echo("script ran") end)
+        "#,
     )
     .unwrap();
 
@@ -1759,15 +1763,18 @@ fn disconnect_then_reconnect_same_endpoint_keeps_vm() -> termlens::Result<()> {
     terminal.send_str(&format!("/scripts load {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+    terminal.wait_until(|screen| screen.contains("hook connected"))?;
 
     terminal.send_str("/disconnect")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+    terminal.wait_until(|screen| screen.contains("hook disconnected"))?;
     terminal.send_str(&format!("/connect {}", common::echo_endpoint()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| {
         screen.contains(&format!("Connection: {}", common::echo_endpoint()))
     })?;
+    terminal.wait_until(|screen| screen.full_text().matches("hook connected").count() >= 2)?;
 
     terminal.send_str("echo: marker")?;
     terminal.send(Key::Enter)?;
@@ -1803,7 +1810,11 @@ fn server_disconnect_keeps_shell_and_vm_for_reconnect() -> termlens::Result<()> 
     let script = dir.path().join("marker.luau");
     std::fs::write(
         &script,
-        r#"trigger_literal("script marker", function() echo("vm kept") end)"#,
+        r#"
+            connection.on_connect(function() echo("hook connected") end)
+            connection.on_disconnect(function() echo("hook disconnected") end)
+            trigger_literal("script marker", function() echo("vm kept") end)
+        "#,
     )
     .unwrap();
 
@@ -1818,13 +1829,16 @@ fn server_disconnect_keeps_shell_and_vm_for_reconnect() -> termlens::Result<()> 
     terminal.send(Key::Enter)?;
     accepted_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+    terminal.wait_until(|screen| screen.contains("hook connected"))?;
     close_first.send(()).unwrap();
     terminal.wait_until(|screen| screen.contains("connection lost"))?;
     terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
+    terminal.wait_until(|screen| screen.contains("hook disconnected"))?;
 
     terminal.send_str(&format!("/connect {endpoint}"))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+    terminal.wait_until(|screen| screen.full_text().matches("hook connected").count() >= 2)?;
     terminal.wait_until(|screen| screen.contains("vm kept"))?;
 
     terminal.send_str("/quit")?;
@@ -1891,7 +1905,10 @@ fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<(
     let script = dir.path().join("marker.luau");
     std::fs::write(
         &script,
-        r#"trigger_literal("echo: marker", function() echo("config script ran") end)"#,
+        r#"
+            connection.on_connect(function() echo("config connect hook") end)
+            trigger_literal("echo: marker", function() echo("config script ran") end)
+        "#,
     )
     .unwrap();
     let config = dir.path().join("other.toml");
@@ -1924,6 +1941,7 @@ fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<(
         ))
     })?;
 
+    terminal.wait_until(|screen| screen.contains("config connect hook"))?;
     terminal.send_str("echo: marker")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("config script ran"))?;
@@ -1998,6 +2016,7 @@ fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
         &script,
         r#"
             send_gmcp("Char.Vitals {}")
+            connection.on_connect(function() echo("config connect hook") end)
             gmcp.on_ready(function()
                 echo("prepared gmcp ready")
             end)
@@ -2022,6 +2041,12 @@ fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
         screen.contains("script gmcp ignored during config load: Char.Vitals {}")
     })?;
     terminal.wait_until(|screen| screen.contains("Loaded: gmcp.luau"))?;
+    assert!(
+        !terminal
+            .screen()
+            .full_text()
+            .contains("config connect hook")
+    );
     assert_eq!(
         terminal
             .screen()
@@ -2054,6 +2079,7 @@ fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
     terminal.send_str(&format!("/connect {endpoint}"))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
+    terminal.wait_until(|screen| screen.contains("config connect hook"))?;
     terminal.wait_until(|screen| screen.contains("prepared gmcp ready"))?;
 
     terminal.send_str("/quit")?;
@@ -2261,8 +2287,18 @@ fn config_endpoint_auto_connects() -> termlens::Result<()> {
     });
 
     let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("hook.luau");
+    std::fs::write(
+        &script,
+        r#"connection.on_connect(function() echo("startup hook connected") end)"#,
+    )
+    .unwrap();
     let config = dir.path().join("mume.toml");
-    std::fs::write(&config, format!("endpoint = \"{address}\"\n")).unwrap();
+    std::fs::write(
+        &config,
+        format!("endpoint = \"{address}\"\nscripts = [\"hook.luau\"]\n"),
+    )
+    .unwrap();
 
     let mut terminal = builder()
         .size(80, 24)
@@ -2272,6 +2308,7 @@ fn config_endpoint_auto_connects() -> termlens::Result<()> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("startup hook connected"))?;
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());

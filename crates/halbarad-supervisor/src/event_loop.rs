@@ -30,6 +30,7 @@ pub(super) async fn run<S: Shell>(
     context: &mut ContextTracker,
     endpoint: &str,
     started: Instant,
+    pending_actions: &mut Vec<EngineAction>,
 ) -> anyhow::Result<ShellOutcome> {
     let mut probe = LatencyProbe::default();
     let mut outbound = Outbound::default();
@@ -41,6 +42,24 @@ pub(super) async fn run<S: Shell>(
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     while running {
+        if !pending_actions.is_empty() {
+            let actions = std::mem::take(pending_actions);
+            if matches!(
+                apply_actions(ui, context, actions, &mut outbound, &mut dirty)?,
+                ActionOutcome::Quit
+            ) {
+                outcome = ShellOutcome::Quit;
+                running = false;
+            }
+            if running {
+                flush_input(&mut outbound, connection).await?;
+                connection.set_gmcp_modules(engine.gmcp_modules());
+                flush_gmcp(&mut outbound, connection).await?;
+            }
+        }
+        if !running {
+            break;
+        }
         if ui.drain_persistence_warning().map_err(boxed_error)? {
             dirty = true;
         }

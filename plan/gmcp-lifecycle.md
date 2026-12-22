@@ -1,6 +1,6 @@
 # GMCP Lifecycle and Subscriptions
 
-**Status:** implemented; B-101 connection hooks remain queued separately
+**Status:** implemented; connection hooks are tracked separately in B-101
 **Last updated:** 2026-12-21
 **Related:** `plan/backlog.md` B-067, B-093, B-095, B-101,
 `plan/scripting-design-v1.md`, `plan/session-lifecycle.md`,
@@ -30,8 +30,8 @@ This subsumes:
 
 Explicitly out of scope:
 
-- script connection open/close callbacks (`connection.on_connect` /
-  `connection.on_disconnect`), tracked as B-101
+- (implemented separately in B-101) script connection open/close callbacks
+  (`connection.on_connect` / `connection.on_disconnect`)
 - script unload and `on_unload`
 - per-script teardown callbacks (reworked under B-068 as a future reload/reset
   question)
@@ -151,8 +151,8 @@ gmcp.on_ready(function() ... end)
 - Scripts that call `gmcp.register` inside `gmcp.on_ready` still work; top-level
   registration is preferred so modules join the initial handshake.
 
-Connection open/close callbacks are not part of this pass; they are tracked as
-B-101.
+Connection open/close callbacks are implemented separately in B-101 and follow
+transport edges rather than GMCP readiness edges.
 
 ## Engine/supervisor plumbing
 
@@ -188,7 +188,7 @@ timers are co-owned.
 - `after`/`every` callbacks continue to run on engine ticks while disconnected.
 - They run with `gmcp.is_ready() == false`; GMCP-aware scripts guard their
   callbacks with `gmcp.is_ready()` when they want quiet disconnected time.
-  Connection-level hooks for non-GMCP scripts are B-101.
+  Connection-level hooks for non-GMCP scripts are implemented in B-101.
 - `/connect` and `/disconnect` retain the VM and its timers. `/config` and
   `/scripts reload-all` replace the VM, and `/reset` clears it, dropping old
   timers while loading fresh scripts.
@@ -238,4 +238,4 @@ timers are co-owned.
 - `/scripts reload-all`, connected `/config`, and `/reset` share VM replacement:
   fresh host, preserved connection GMCP cache/readiness, and one full
   `Core.Supports.Set`.
-- Connection open/close script callbacks remain deferred to B-101.
+- Connection open/close script callbacks follow transport edges in B-101.

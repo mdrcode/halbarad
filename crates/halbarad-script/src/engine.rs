@@ -90,9 +90,11 @@ impl<E> ScriptedEngine<E> {
     /// Returns whether the replaced VM's connection had GMCP ready.
     pub fn reset_vm(&mut self) -> anyhow::Result<bool> {
         let snapshot = self.host.gmcp_snapshot();
+        let connected = self.host.connection_connected();
         let mut host = ScriptHost::new()?;
         host.set_gmcp_baseline(&self.gmcp_baseline_specs);
         host.seed_gmcp_cache(&snapshot.raw);
+        host.set_connection_connected(connected);
         self.host = host;
         Ok(snapshot.ready)
     }
@@ -101,6 +103,28 @@ impl<E> ScriptedEngine<E> {
     pub fn activate_connected_gmcp(&mut self) -> Vec<EngineAction> {
         self.host
             .activate_connected_gmcp()
+            .into_iter()
+            .map(map_action)
+            .collect()
+    }
+
+    /// Mark the current connection open and run connection.on_connect hooks.
+    pub fn connection_connected(&mut self) -> Vec<EngineAction> {
+        self.host
+            .connect_connection()
+            .into_iter()
+            .map(map_action)
+            .collect()
+    }
+
+    /// Reset connection-scoped state and run connection.on_disconnect hooks.
+    pub fn connection_disconnected(&mut self) -> Vec<EngineAction>
+    where
+        E: Engine,
+    {
+        self.engine.reset_connection();
+        self.host
+            .disconnect_connection()
             .into_iter()
             .map(map_action)
             .collect()
@@ -976,6 +1000,29 @@ mod tests {
                 )))
                 .contains(&EngineAction::Print("true:10".to_owned()))
         );
+    }
+
+    #[test]
+    fn reset_vm_preserves_connection_state_and_runs_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hooks.luau");
+        std::fs::write(
+            &path,
+            r#"
+                connection.on_connect(function() echo("late connect") end)
+                connection.on_disconnect(function() echo("disconnect hook") end)
+            "#,
+        )
+        .unwrap();
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let _ = engine.connection_connected();
+        assert!(!engine.reset_vm().unwrap());
+        let actions = engine.load_script(&path).unwrap();
+        assert!(actions.contains(&EngineAction::Print("late connect".to_owned())));
+        let actions = engine.connection_disconnected();
+        assert!(actions.contains(&EngineAction::Print("disconnect hook".to_owned())));
+        assert!(engine.connection_disconnected().is_empty());
     }
 
     #[test]

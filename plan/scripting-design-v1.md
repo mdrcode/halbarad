@@ -89,8 +89,9 @@ flowchart LR
 The host has two primary message types:
 
 - **`ScriptEvent`**: the host receives server lines, prompts, decoded GMCP
-  module data plus raw payload, GMCP ready/disabled, and ticks. Raw Telnet bytes
-  and other connection lifecycle events are not exposed in v1.
+  module data plus raw payload, GMCP ready/disabled, and ticks. Connection
+  lifecycle is exposed separately through `connection.on_connect` /
+  `connection.on_disconnect`; raw Telnet bytes remain unexposed.
 - **`ScriptAction`**: the host returns typed actions to the composition:
   `Print`, `SendInput`, `SendGmcp`, `Notify`, and `Error`. `SendInput` sends a
   final line, `SendGmcp` sends a module message, and `Notify` requests a
@@ -203,6 +204,7 @@ v1 host surface:
 - `after`, `every` (tick-driven timers)
 - `gmcp` decoded object, `gmcp.receive`, `gmcp.get_raw`, `gmcp.is_ready`,
   `gmcp.on_ready`, `gmcp.register`, `gmcp.unregister`
+- `connection.is_connected`, `connection.on_connect`, `connection.on_disconnect`
 - Lua globals assigned by scripts are readable as shell variables (B-069)
 
 The API names are implemented; the semantic boundary is stable.
@@ -267,6 +269,34 @@ module enablement remains controlled by `/gmcp <module> on|off`.
   are preserved.
 - Callback errors are logged and do not stop later callbacks or triggers.
 - No new sandbox capabilities are introduced.
+
+## Connection hooks
+
+Transport lifecycle is exposed separately from GMCP readiness:
+
+```lua
+connection.is_connected()
+connection.on_connect(function() echo("connected") end)
+connection.on_disconnect(function() echo("disconnected") end)
+```
+
+- `connection.is_connected()` reports whether the current transport is open.
+- `connection.on_connect` fires once on each disconnected -> connected edge,
+  after transport success and connection-scoped reset, while GMCP may still be
+  unready. If registered while already connected, it runs immediately.
+- `connection.on_disconnect` fires once on each connected -> disconnected edge
+  for manual `/disconnect` or remote EOF/transport loss, after transport close
+  and connection-scoped GMCP reset, so callbacks observe
+  `connection.is_connected() == false` and `gmcp.is_ready() == false` with an
+  empty GMCP cache.
+- Failed `/connect` attempts do not fire either hook; `/quit` does not fire
+  `on_disconnect` (a future separate `on_quit` hook would own that edge).
+- Callbacks are generation-owned and removed by reload/VM replacement. A fresh
+  VM created while connected inherits connected state, so scripts loaded into it
+  see `connection.is_connected() == true`; `/reset` clears scripts/globals while
+  preserving transport state.
+- Hook actions use the normal script action path. Hook errors are reported
+  without stopping later callbacks.
 
 ## Rules and matching
 
@@ -456,6 +486,9 @@ v1:
   one full `Core.Supports.Set` when the effective list changes, including when
   `gmcp.on_ready` runs immediately during `/scripts load`.
 - A Lua callback error is logged and the host continues.
+- Connection hooks fire once per transport edge, preserve generation ownership,
+  reset GMCP state before `on_disconnect`, and run immediately for scripts loaded
+  while connected.
 - `/scripts load` compiles and registers a file; loading the same canonical path
   twice is an error.
 - `/scripts reload` replaces a loaded script; compile/execution failure leaves

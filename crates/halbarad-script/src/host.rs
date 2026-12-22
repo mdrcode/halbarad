@@ -51,6 +51,13 @@ struct GmcpPhaseCallback {
     callback: Function,
 }
 
+#[derive(Clone)]
+struct ConnectionPhaseCallback {
+    script_generation: u64,
+    source: String,
+    callback: Function,
+}
+
 #[derive(Default)]
 struct HostState {
     actions: Vec<ScriptAction>,
@@ -59,6 +66,9 @@ struct HostState {
     timers: Vec<Timer>,
     gmcp_callbacks: Vec<GmcpCallback>,
     gmcp_ready_callbacks: Vec<GmcpPhaseCallback>,
+    connection_connected: bool,
+    connection_connect_callbacks: Vec<ConnectionPhaseCallback>,
+    connection_disconnect_callbacks: Vec<ConnectionPhaseCallback>,
     gmcp_baseline: BTreeSet<String>,
     gmcp_baseline_specs: Vec<String>,
     gmcp_desired: BTreeMap<u64, BTreeSet<String>>,
@@ -168,7 +178,12 @@ impl ScriptHost {
         lua.globals()
             .set("gmcp", &gmcp)
             .context("install gmcp table")?;
+        let connection = lua.create_table().context("create connection table")?;
+        lua.globals()
+            .set("connection", &connection)
+            .context("install connection table")?;
         install_api(&lua, &state, &gmcp, started, Arc::clone(&deadline_ms))?;
+        install_connection_api(&lua, &state, &connection, started, Arc::clone(&deadline_ms))?;
         Ok(Self {
             lua,
             state,
@@ -358,6 +373,12 @@ impl ScriptHost {
             .retain(|callback| callback.script_generation != script_generation);
         state
             .gmcp_ready_callbacks
+            .retain(|callback| callback.script_generation != script_generation);
+        state
+            .connection_connect_callbacks
+            .retain(|callback| callback.script_generation != script_generation);
+        state
+            .connection_disconnect_callbacks
             .retain(|callback| callback.script_generation != script_generation);
         state.gmcp_desired.remove(&script_generation);
         state.gmcp_supports_dirty = true;
@@ -713,8 +734,67 @@ impl ScriptHost {
         self.run_gmcp_phase_callbacks(callbacks, "ready");
     }
 
+    fn run_connection_phase_callbacks(&self, callbacks: Vec<ConnectionPhaseCallback>, phase: &str) {
+        for callback in callbacks {
+            let _timeout = self.timeout(CALLBACK_TIME_LIMIT);
+            let previous = self.enter_script(callback.script_generation, &callback.source);
+            let result = callback.callback.call::<()>(());
+            self.leave_script(previous);
+            if let Err(error) = result {
+                tracing::error!(
+                    source = %callback.source,
+                    %error,
+                    phase,
+                    "connection phase callback failed"
+                );
+                self.state
+                    .borrow_mut()
+                    .actions
+                    .push(ScriptAction::Error(format!(
+                        "connection {phase} callback failed: {}: {error}",
+                        callback.source
+                    )));
+            }
+        }
+    }
+
+    pub(crate) fn connection_connected(&self) -> bool {
+        self.state.borrow().connection_connected
+    }
+
+    pub(crate) fn set_connection_connected(&mut self, connected: bool) {
+        self.state.borrow_mut().connection_connected = connected;
+    }
+
+    /// Transition from disconnected to connected once and run connect hooks.
+    pub(crate) fn connect_connection(&mut self) -> Vec<ScriptAction> {
+        self.state.borrow_mut().actions.clear();
+        if self.state.borrow().connection_connected {
+            return Vec::new();
+        }
+        self.state.borrow_mut().connection_connected = true;
+        let callbacks = self.state.borrow().connection_connect_callbacks.clone();
+        self.run_connection_phase_callbacks(callbacks, "connect");
+        std::mem::take(&mut self.state.borrow_mut().actions)
+    }
+
+    /// Transition from connected to disconnected once, resetting connection-
+    /// scoped GMCP state before running disconnect hooks.
+    pub(crate) fn disconnect_connection(&mut self) -> Vec<ScriptAction> {
+        self.state.borrow_mut().actions.clear();
+        if !self.state.borrow().connection_connected {
+            return Vec::new();
+        }
+        self.transition_gmcp_unready();
+        self.state.borrow_mut().connection_connected = false;
+        let callbacks = self.state.borrow().connection_disconnect_callbacks.clone();
+        self.run_connection_phase_callbacks(callbacks, "disconnect");
+        std::mem::take(&mut self.state.borrow_mut().actions)
+    }
+
     pub(crate) fn reset_connection(&mut self) {
         self.transition_gmcp_unready();
+        self.state.borrow_mut().connection_connected = false;
     }
 
     fn clear_gmcp(&self) {
@@ -762,6 +842,8 @@ impl ScriptHost {
                 state.actions.len(),
                 state.gmcp_callbacks.len(),
                 state.gmcp_ready_callbacks.len(),
+                state.connection_connect_callbacks.len(),
+                state.connection_disconnect_callbacks.len(),
                 state.next_rule_id,
                 state.gmcp_supports_dirty,
             );
@@ -787,6 +869,8 @@ impl ScriptHost {
                     actions_len,
                     gmcp_callbacks_len,
                     gmcp_ready_callbacks_len,
+                    connection_connect_callbacks_len,
+                    connection_disconnect_callbacks_len,
                     next_rule_id,
                     gmcp_supports_dirty,
                 ) = snapshot;
@@ -798,6 +882,12 @@ impl ScriptHost {
                 state
                     .gmcp_ready_callbacks
                     .truncate(gmcp_ready_callbacks_len);
+                state
+                    .connection_connect_callbacks
+                    .truncate(connection_connect_callbacks_len);
+                state
+                    .connection_disconnect_callbacks
+                    .truncate(connection_disconnect_callbacks_len);
                 state.gmcp_desired.remove(&script_generation);
                 state.next_rule_id = next_rule_id;
                 state.gmcp_supports_dirty = gmcp_supports_dirty;
@@ -1220,6 +1310,122 @@ fn install_gmcp_api(
             "get_raw",
             lua.create_function(move |_, module: String| {
                 Ok(state.borrow().gmcp_raw.get(&module).cloned())
+            })?,
+        )?;
+    }
+
+    Ok(())
+}
+
+fn run_immediate_connection_callback(
+    state: &Rc<RefCell<HostState>>,
+    started: Instant,
+    deadline_ms: &Arc<AtomicU64>,
+    callback: Function,
+    source: String,
+    script_generation: u64,
+    phase: &str,
+) {
+    let now = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let limit = u64::try_from(CALLBACK_TIME_LIMIT.as_millis()).unwrap_or(u64::MAX);
+    deadline_ms.store(now.saturating_add(limit), Ordering::Relaxed);
+    let previous = {
+        let mut state = state.borrow_mut();
+        let previous = (
+            state.current_source.clone(),
+            state.current_script_generation,
+        );
+        state.current_source = source.clone();
+        state.current_script_generation = Some(script_generation);
+        previous
+    };
+    let result = callback.call::<()>(());
+    {
+        let mut state = state.borrow_mut();
+        state.current_source = previous.0;
+        state.current_script_generation = previous.1;
+    }
+    deadline_ms.store(u64::MAX, Ordering::Relaxed);
+    if let Err(error) = result {
+        tracing::error!(
+            source = %source,
+            %error,
+            phase,
+            "connection phase callback failed"
+        );
+        state.borrow_mut().actions.push(ScriptAction::Error(format!(
+            "connection {phase} callback failed: {source}: {error}"
+        )));
+    }
+}
+
+fn install_connection_api(
+    lua: &Lua,
+    state: &Rc<RefCell<HostState>>,
+    connection: &Table,
+    started: Instant,
+    deadline_ms: Arc<AtomicU64>,
+) -> anyhow::Result<()> {
+    {
+        let state = state.clone();
+        connection.set(
+            "is_connected",
+            lua.create_function(move |_, _: Value| Ok(state.borrow().connection_connected))?,
+        )?;
+    }
+
+    {
+        let state = state.clone();
+        let deadline_ms = Arc::clone(&deadline_ms);
+        connection.set(
+            "on_connect",
+            lua.create_function(move |_, callback: Function| {
+                let (source, script_generation, connected) = {
+                    let mut state = state.borrow_mut();
+                    let source = state.current_source.clone();
+                    let script_generation = state.current_script_generation.unwrap_or_default();
+                    let connected = state.connection_connected;
+                    state
+                        .connection_connect_callbacks
+                        .push(ConnectionPhaseCallback {
+                            script_generation,
+                            source: source.clone(),
+                            callback: callback.clone(),
+                        });
+                    (source, script_generation, connected)
+                };
+                if connected {
+                    run_immediate_connection_callback(
+                        &state,
+                        started,
+                        &deadline_ms,
+                        callback,
+                        source,
+                        script_generation,
+                        "connect",
+                    );
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let state = state.clone();
+        connection.set(
+            "on_disconnect",
+            lua.create_function(move |_, callback: Function| {
+                let mut state = state.borrow_mut();
+                let source = state.current_source.clone();
+                let script_generation = state.current_script_generation.unwrap_or_default();
+                state
+                    .connection_disconnect_callbacks
+                    .push(ConnectionPhaseCallback {
+                        script_generation,
+                        source,
+                        callback,
+                    });
+                Ok(())
             })?,
         )?;
     }
@@ -1847,6 +2053,115 @@ mod tests {
             host.on_event(&gmcp("M", "")),
             [ScriptAction::Print("nil:nil:".to_owned())]
         );
+    }
+
+    #[test]
+    fn connection_hooks_track_connect_and_disconnect_edges_once() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "conn.luau",
+            r#"
+                connection.on_connect(function()
+                    echo("connected:" .. tostring(connection.is_connected()) .. ":" .. tostring(gmcp.is_ready()))
+                end)
+                connection.on_disconnect(function()
+                    echo("disconnected:" .. tostring(connection.is_connected()) .. ":" .. tostring(gmcp.is_ready()))
+                end)
+                trigger_literal("state", function()
+                    echo(tostring(connection.is_connected()))
+                end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_event(&line("state")),
+            [ScriptAction::Print("false".to_owned())]
+        );
+        assert_eq!(
+            host.connect_connection(),
+            [ScriptAction::Print("connected:true:false".to_owned())]
+        );
+        assert!(host.connect_connection().is_empty());
+
+        host.on_event(&ScriptEvent::GmcpReady);
+        assert_eq!(
+            host.disconnect_connection(),
+            [ScriptAction::Print("disconnected:false:false".to_owned())]
+        );
+        assert!(host.disconnect_connection().is_empty());
+    }
+
+    #[test]
+    fn connection_hooks_are_generation_owned_and_roll_back_on_failed_load() {
+        let mut host = ScriptHost::new().unwrap();
+        assert!(
+            host.load_source(
+                "bad.luau",
+                r#"
+                    connection.on_connect(function() echo("bad-connect") end)
+                    connection.on_disconnect(function() echo("bad-disconnect") end)
+                    error("boom")
+                "#,
+            )
+            .is_err()
+        );
+        assert!(host.connect_connection().is_empty());
+        assert!(host.disconnect_connection().is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("conn.luau");
+        std::fs::write(
+            &path,
+            r#"
+                connection.on_connect(function() echo("connect") end)
+                connection.on_disconnect(function() echo("disconnect") end)
+            "#,
+        )
+        .unwrap();
+        host.load(&path).unwrap();
+        host.connect_connection();
+        host.take_actions();
+        std::fs::write(&path, "echo('no hooks')").unwrap();
+        host.reload(&path).unwrap();
+        host.take_actions();
+        assert!(host.disconnect_connection().is_empty());
+        assert!(host.connect_connection().is_empty());
+    }
+
+    #[test]
+    fn connection_on_connect_runs_immediately_when_connected() {
+        let mut host = ScriptHost::new().unwrap();
+        host.connect_connection();
+        host.load_source(
+            "late.luau",
+            r#"connection.on_connect(function() echo("late") end)"#,
+        )
+        .unwrap();
+        assert_eq!(
+            host.take_actions(),
+            [ScriptAction::Print("late".to_owned())]
+        );
+    }
+
+    #[test]
+    fn connection_hook_errors_do_not_stop_later_callbacks() {
+        let mut host = ScriptHost::new().unwrap();
+        host.load_source(
+            "hooks.luau",
+            r#"
+                connection.on_connect(function() error("boom") end)
+                connection.on_connect(function() echo("after") end)
+            "#,
+        )
+        .unwrap();
+        let actions = host.connect_connection();
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            ScriptAction::Error(text) if text.starts_with("connection connect callback failed: hooks.luau:")
+        ));
+        assert_eq!(actions[1], ScriptAction::Print("after".to_owned()));
     }
 
     #[test]

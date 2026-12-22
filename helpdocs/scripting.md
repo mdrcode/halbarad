@@ -77,6 +77,8 @@ server lines for the literal text `You feel hungry`, and turns local input
 | `every(ms, fn)` | `fn()` — repeating timer |
 | `gmcp.receive(module, fn)` | `fn(data, raw)` |
 | `gmcp.on_ready(fn)` | `fn()` |
+| `connection.on_connect(fn)` | `fn()` — transport connected |
+| `connection.on_disconnect(fn)` | `fn()` — transport closed or lost |
 
 Triggers run for every matching registration in registration order. Literal
 triggers match anywhere in the line; glob and regex triggers follow their
@@ -190,6 +192,27 @@ with a full `Core.Supports.Set` whenever it changes. `gmcp.on_ready` runs
 immediately if GMCP is already ready when the script loads; otherwise it runs on
 the next GMCP-ready event. `gmcp.is_ready()` reports readiness for callbacks and
 timers; payloads received while not ready are ignored.
+
+## Connection hooks
+
+Transport lifecycle is separate from GMCP readiness:
+
+```lua
+connection.is_connected()
+connection.on_connect(function() echo("connected") end)
+connection.on_disconnect(function() echo("disconnected") end)
+```
+
+`connection.is_connected()` reports whether the transport is currently open.
+`connection.on_connect` fires once after a successful connect, before GMCP is
+necessarily ready; if registered while already connected, it runs immediately.
+`connection.on_disconnect` fires once after manual `/disconnect` or remote
+server/transport loss, after GMCP state has been reset, so callbacks observe
+`connection.is_connected() == false` and `gmcp.is_ready() == false`. Failed
+connect attempts and `/quit` do not fire `on_disconnect`. Hooks belong to the
+script generation and are removed on reload or VM replacement. `/reset` preserves
+the current connection while clearing scripts; `/config` and `/disconnect` do
+not discard the VM on their own.
 
 ## Globals and communication between scripts
 
