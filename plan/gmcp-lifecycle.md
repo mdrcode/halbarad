@@ -172,8 +172,9 @@ transport edges rather than GMCP readiness edges.
    - `ScriptedEngine::reset_vm()` snapshots connection-owned GMCP readiness/cache,
      builds a fresh host with the configured baseline, seeds cached values, and
      returns whether the old host was ready.
-   - `activate_connected_gmcp()` marks the new host ready, emits one full
-     `Core.Supports.Set`, and runs ready callbacks.
+   - `activate_connected_gmcp()` marks the new host ready, runs ready
+     callbacks, and emits one full `Core.Supports.Set` for the final effective
+     list (including modules registered by those callbacks).
    - `halbarad-supervisor` uses this shared path for connected `/config` and
      `/reset`, and `ScriptedEngine` uses it for `/scripts reload-all`.
 

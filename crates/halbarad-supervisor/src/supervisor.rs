@@ -85,7 +85,6 @@ impl SupervisorBuilder {
             &mut engine,
             &mut connection,
             &config.scripts,
-            false,
             &mut pending_notices,
             &mut pending_actions,
         )
@@ -226,7 +225,6 @@ impl Supervisor {
                 &mut self.engine,
                 &mut self.connection,
                 &self.config.scripts,
-                false,
                 &mut self.pending_notices,
                 &mut self.pending_actions,
             )
@@ -262,7 +260,6 @@ impl Supervisor {
             &mut self.engine,
             &mut self.connection,
             &self.config.scripts,
-            false,
             &mut self.pending_notices,
             &mut self.pending_actions,
         )

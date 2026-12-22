@@ -385,14 +385,6 @@ impl ScriptHost {
         Ok(true)
     }
 
-    /// Whether the canonical path is already loaded.
-    pub(crate) fn is_loaded(&self, path: impl AsRef<Path>) -> bool {
-        let Ok(canonical) = fs::canonicalize(path) else {
-            return false;
-        };
-        self.loaded.contains_key(&canonical)
-    }
-
     /// Banner declared by a loaded script, if any.
     pub(crate) fn banner_for(&self, path: impl AsRef<Path>) -> Option<String> {
         let canonical = fs::canonicalize(path).ok()?;

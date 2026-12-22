@@ -28,6 +28,7 @@ paths are absolute or relative to the client process's working directory.
 | `/globals list` | List script-defined globals on one line |
 | `/globals show <name>` | Pretty-print a global as JSON, truncated to fit a screen |
 | `/globals export <name> <path>` | Write a global's full JSON value to a file |
+| `/globals clear <name>` | Remove a script-defined global |
 
 There is no per-script unload. `/scripts reload-all` rebuilds the currently
 loaded set (including ad-hoc scripts); `/reset` clears the whole VM; `/config
@@ -261,8 +262,11 @@ many lines were shown out of the total and the full serialized JSON byte size.
 Non-truncated output reports the JSON byte size and line count. `/globals export
 <name> <path>` writes the full pretty-printed JSON value plus a trailing newline
 to `<path>`, resolved relative to the client process's working directory.
-`show` and `export` can name any global, including host tables such as `gmcp`;
-missing or nil globals report `global not found: <name>`.
+`show` and `export` can name any global, including host tables such as `gmcp`.
+`/globals clear <name>` removes a script-defined global by setting it to `nil`;
+standard Lua globals and host API globals are protected and report `clear
+failed: cannot clear standard or host API global: <name>`. Missing or nil
+globals report `global not found: <name>`.
 
 JSON encoding maps strings, numbers, booleans, and tables directly. Tables with
 contiguous integer keys `1..n` become arrays; other tables become objects with
@@ -272,9 +276,10 @@ placeholders such as `"<function>"`, `"<userdata>"`, `"<thread>"`, `"<buffer>"`,
  and `"<vector>"`. Serialization is capped at 10,000 values and 2 MiB of string
  data; `show` marks the cut with `"<truncated>"` and reports `serialization budget
  reached`, while `export` refuses the write with an error. Export also refuses
- to overwrite an existing file. Globals are shown and exported without
- redaction; do not store secrets in script globals if you share screenshots or
- exports.
+ to overwrite an existing file. When multiple Lua table keys stringify to the
+ same JSON object key, `show` and `export` still write the JSON but emit a
+ lossy-encoding warning. Globals are shown and exported without redaction; do
+ not store secrets in script globals if you share screenshots or exports.
 
 Scripts must not overwrite standard Lua globals or host API globals (`echo`,
 `gmcp`, `connection`, `completions`, and similar); doing so is unsupported and

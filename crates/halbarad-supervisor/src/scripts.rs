@@ -11,17 +11,11 @@ pub(super) async fn load_config_scripts(
     engine: &mut ScriptedEngine<TelnetEngine>,
     connection: &mut ConnectionSlot,
     scripts: &[PathBuf],
-    reload_existing: bool,
     notices: &mut Vec<Notice>,
     runtime_actions: &mut Vec<EngineAction>,
 ) {
     for script in scripts {
-        let result = if reload_existing && engine.is_script_loaded(script) {
-            engine.reload_script_split(script)
-        } else {
-            engine.load_script_split(script)
-        };
-        match result {
+        match engine.load_script_split(script) {
             Ok(loaded) => {
                 apply_config_load_actions(loaded.actions, connection, notices).await;
                 runtime_actions.extend(loaded.callback_actions);
@@ -87,7 +81,6 @@ mod tests {
             &mut engine,
             &mut connection,
             &[path],
-            false,
             &mut notices,
             &mut Vec::new(),
         )
@@ -113,7 +106,6 @@ mod tests {
             &mut engine,
             &mut connection,
             &[path],
-            false,
             &mut notices,
             &mut Vec::new(),
         )

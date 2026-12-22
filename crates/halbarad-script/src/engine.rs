@@ -42,23 +42,15 @@ impl<E> ScriptedEngine<E> {
         self.load_script_inner(path.as_ref(), true)
     }
 
-    /// Whether a script path is currently loaded.
-    pub fn is_script_loaded(&self, path: impl AsRef<std::path::Path>) -> bool {
-        self.host.is_loaded(path)
-    }
-
-    /// Reload a loaded config-provided script.
+    /// Reload a loaded script.
     pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<EngineAction>, String> {
-        self.reload_script_inner(path.as_ref(), false)
-            .map(|loaded| loaded.actions)
-    }
-
-    /// Reload a script and separate immediate callback actions from load actions.
-    pub fn reload_script_split(
-        &mut self,
-        path: impl AsRef<Path>,
-    ) -> Result<ScriptLoadActions, String> {
-        self.reload_script_inner(path.as_ref(), true)
+        let path = path.as_ref();
+        match self.host.reload(path) {
+            Ok(banner) => Ok(self
+                .finish_script_load(path, "Reloaded", banner.as_deref(), false)
+                .actions),
+            Err(error) => Err(format!("{error:#}")),
+        }
     }
 
     fn load_script_inner(
@@ -80,25 +72,6 @@ impl<E> ScriptedEngine<E> {
                 ))
             }
             Ok(false) => Ok(ScriptLoadActions::default()),
-            Err(error) => Err(format!("{error:#}")),
-        }
-    }
-
-    fn reload_script_inner(
-        &mut self,
-        path: &Path,
-        capture_callback_actions: bool,
-    ) -> Result<ScriptLoadActions, String> {
-        let capture = capture_callback_actions.then(|| self.host.capture_callback_actions());
-        let result = self.host.reload(path);
-        drop(capture);
-        match result {
-            Ok(banner) => Ok(self.finish_script_load(
-                path,
-                "Reloaded",
-                banner.as_deref(),
-                capture_callback_actions,
-            )),
             Err(error) => Err(format!("{error:#}")),
         }
     }
