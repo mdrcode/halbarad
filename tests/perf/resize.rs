@@ -5,14 +5,15 @@ use std::time::Instant;
 
 use halbarad_input::wrap_to_width;
 use halbarad_renderer::{
-    DEFAULT_TRANSCRIPT_MAX_LINES, LogicalTranscript, PinnedRenderer, Size, Terminal,
+    DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, LogicalTranscript, PinnedRenderer,
+    Size, Terminal,
 };
 use serial_test::serial;
 use stats_alloc::Region;
 
 use crate::GLOBAL;
 
-const DEFAULT_REPLAY_LINES: &str = "0,100,1000,10000";
+const DEFAULT_REPLAY_LINES: &str = "0,100,1000,10000,50000,100000";
 const DEFAULT_REPLAY_STYLES: &str = "plain,ansi";
 const DEFAULT_REPLAY_SAMPLES: usize = 10;
 const DEFAULT_STORM_EVENTS: usize = 60;
@@ -253,8 +254,16 @@ fn measures_resize_replay() {
                 cols: 100,
                 rows: 30,
             });
-            let mut renderer = PinnedRenderer::new(terminal).unwrap();
-            renderer.push_history(lines(line_count, style)).unwrap();
+            let history = lines(line_count, style);
+            let max_lines = line_count.max(DEFAULT_TRANSCRIPT_MAX_LINES);
+            let max_bytes = history
+                .iter()
+                .map(String::len)
+                .sum::<usize>()
+                .max(DEFAULT_TRANSCRIPT_MAX_BYTES);
+            let mut renderer =
+                PinnedRenderer::with_transcript_limits(terminal, max_lines, max_bytes).unwrap();
+            renderer.push_history(history).unwrap();
             let retained = renderer.transcript().len();
 
             for target in [
@@ -293,10 +302,16 @@ fn measures_resize_storm() {
         cols: 100,
         rows: 30,
     });
-    let mut renderer = PinnedRenderer::new(terminal).unwrap();
-    renderer
-        .push_history(lines(line_count, LineStyle::Plain))
-        .unwrap();
+    let history = lines(line_count, LineStyle::Plain);
+    let max_lines = line_count.max(DEFAULT_TRANSCRIPT_MAX_LINES);
+    let max_bytes = history
+        .iter()
+        .map(String::len)
+        .sum::<usize>()
+        .max(DEFAULT_TRANSCRIPT_MAX_BYTES);
+    let mut renderer =
+        PinnedRenderer::with_transcript_limits(terminal, max_lines, max_bytes).unwrap();
+    renderer.push_history(history).unwrap();
 
     let dock = vec!["\x1b[36m\u{276f}\x1b[0m ".to_owned(), "status".to_owned()];
     let mut durations = Vec::with_capacity(events);

@@ -44,7 +44,14 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_protocol_event_ov
     | sed -n '/^protocol_event_/p'
 
 echo "== resize replay ($PROFILE) =="
-cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_resize_replay \
+# Keep the debug profile a short smoke; large retention cases run in release.
+if [ "$PROFILE" = debug ]; then
+    RESIZE_LINES="0,100,1000,10000"
+else
+    RESIZE_LINES="0,100,1000,10000,50000,100000"
+fi
+HALBARAD_PERF_RESIZE_LINES="$RESIZE_LINES" \
+    cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_resize_replay \
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^renderer_resize_replay:/p'
 

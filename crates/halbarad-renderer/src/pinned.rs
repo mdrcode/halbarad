@@ -76,7 +76,24 @@ impl<T: Terminal> PinnedRenderer<T> {
     ///
     /// Scrollback is not cleared. The app must call this only after deciding to
     /// take over the main screen.
-    pub fn new(mut terminal: T) -> Result<Self, PinnedError<T::Error>> {
+    pub fn new(terminal: T) -> Result<Self, PinnedError<T::Error>> {
+        Self::with_transcript(terminal, LogicalTranscript::default())
+    }
+
+    /// Create a pinned renderer with explicit logical-transcript retention
+    /// limits.
+    pub fn with_transcript_limits(
+        terminal: T,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> Result<Self, PinnedError<T::Error>> {
+        Self::with_transcript(terminal, LogicalTranscript::new(max_lines, max_bytes))
+    }
+
+    fn with_transcript(
+        mut terminal: T,
+        transcript: LogicalTranscript,
+    ) -> Result<Self, PinnedError<T::Error>> {
         let size = terminal.size()?;
         terminal.write_all(b"\x1b[r\x1b[2J\x1b[H")?;
         terminal.flush()?;
@@ -87,7 +104,7 @@ impl<T: Terminal> PinnedRenderer<T> {
             live: Vec::new(),
             dock_rows: 0,
             dock_cursor: None,
-            transcript: LogicalTranscript::default(),
+            transcript,
             resize_pending: false,
         })
     }
@@ -782,6 +799,26 @@ mod tests {
         assert_eq!(
             renderer.terminal.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Hone\r\ntwo\x1b[10;1H\x1b[0Jdock\x1b[10;3H")
+        );
+    }
+
+    #[test]
+    fn custom_transcript_limits_control_retention() {
+        let mut renderer =
+            PinnedRenderer::with_transcript_limits(MockTerminal::new(20, 10), 3, 100).unwrap();
+        renderer.terminal.take();
+        renderer
+            .push_history(
+                ["a", "b", "c", "d"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            )
+            .unwrap();
+
+        assert_eq!(
+            renderer.transcript().lines().collect::<Vec<_>>(),
+            vec!["b", "c", "d"]
         );
     }
 

@@ -101,18 +101,20 @@ byte/write volume without PTY or terminal-emulator cost.
 ### Replay cost
 
 ```sh
-HALBARAD_PERF_RESIZE_LINES=0,100,1000,10000 \
+HALBARAD_PERF_RESIZE_LINES=0,100,1000,10000,50000,100000 \
 HALBARAD_PERF_RESIZE_STYLES=plain,ansi \
 HALBARAD_PERF_RESIZE_SAMPLES=10 \
   cargo test --release --test perf measures_resize_replay \
   -- --ignored --nocapture
 ```
 
-Defaults are lines `0,100,1000,10000`, styles `plain,ansi`, and 10 samples per
-case. Each output line reports `renderer_resize_replay` duration percentiles,
-`retained` transcript lines, `wrapped_rows`, emitted `output_bytes`,
-`write_calls`, `allocations`, and `bytes_allocated` per replay at 80×24 and
-120×40.
+Defaults are lines `0,100,1000,10000,50000,100000`, styles `plain,ansi`, and
+10 samples per case. Each output line reports `renderer_resize_replay` duration
+percentiles, `retained` transcript lines, `wrapped_rows`, emitted
+`output_bytes`, `write_calls`, `allocations`, and `bytes_allocated` per replay
+at 80×24 and 120×40. The 50k/100k cases use explicit transcript limits so they
+are not truncated by the production 10,000-line / 8 MiB default; use release
+for those cases. `perf-testing.sh --debug` limits the debug smoke to 10k lines.
 
 ### Resize storm
 
@@ -168,15 +170,26 @@ Measured 2026-12-22 on `feat/logical-transcript-replay` (`a7aee4a`):
 | 10,000 lines, plain, 120×40 | 260672 | 271275 | 15173 | 15327 |
 | 10,000 lines, ansi, 80×24 | 282109 | 296474 | 16177 | 17448 |
 | 10,000 lines, ansi, 120×40 | 278268 | 279965 | 16430 | 17164 |
+| 50,000 lines, plain, 80×24 | — | — | 89929 | 100419 |
+| 50,000 lines, plain, 120×40 | — | — | 82022 | 88290 |
+| 50,000 lines, ansi, 80×24 | — | — | 85915 | 106755 |
+| 50,000 lines, ansi, 120×40 | — | — | 80565 | 102937 |
+| 100,000 lines, plain, 80×24 | — | — | 169837 | 199457 |
+| 100,000 lines, plain, 120×40 | — | — | 165876 | 175714 |
+| 100,000 lines, ansi, 80×24 | — | — | 170638 | 177165 |
+| 100,000 lines, ansi, 120×40 | — | — | 171845 | 185889 |
 | Storm, 60 events × 1,000 lines | 28011 | 42572 | 1592 | 1817 |
 | Transcript push, ns/line | 64 | — | 26 | — |
 | Long line 256 KiB @ 20 cols | 82839 | — | 5608 | — |
 
 The 10,000-line 80×24 case produces 20,000 wrapped rows, 930,026 output bytes,
 3,644 `write_all` calls, 33,654 allocations, and 4,325,022 allocated bytes per
-replay in both profiles (allocation counts are profile-independent). The main
-future optimization target is the chunked replay write count and row string
-allocation count; do not gate on a timing budget until a baseline is accepted.
+replay in both profiles (allocation counts are profile-independent). The
+100,000-line 80×24 case produces 200,000 wrapped rows, 9,300,016 output bytes,
+36,368 `write_all` calls, 336,378 allocations, and 41,673,742 allocated bytes
+per replay. The main future optimization target is the chunked replay write
+count and row string allocation count; do not gate on a timing budget until a
+baseline is accepted.
 
 ## Trace metrics
 
