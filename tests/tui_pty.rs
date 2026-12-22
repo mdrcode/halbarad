@@ -1250,7 +1250,9 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
     terminal.wait_until(|screen| screen.contains("stream 00009"))?;
 
     let screen = terminal.resize_and_wait(120, 40, |screen| {
-        screen.size() == (120, 40) && screen.contains("stream 00009")
+        screen.size() == (120, 40)
+            && screen.contains("stream 00009")
+            && screen.text().matches("connected:").count() == 1
     })?;
     let text = screen.text();
     assert_eq!(text.matches("connected:").count(), 1, "{text}");
@@ -1264,7 +1266,9 @@ fn resize_redraws_the_dock_at_the_new_bottom() -> termlens::Result<()> {
     assert!(screen.full_text().contains("bulk stream: 3 lines"));
     assert!(screen.full_text().contains("stream 00009"));
 
-    terminal.resize_and_wait(80, 24, |screen| screen.size() == (80, 24))?;
+    terminal.resize_and_wait(80, 24, |screen| {
+        screen.size() == (80, 24) && screen.text().matches("connected:").count() == 1
+    })?;
     terminal.send_str("stream 2")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("bulk stream: 2 lines"))?;
@@ -1291,12 +1295,56 @@ fn shrink_resize_replays_transcript_without_stale_dock_row() -> termlens::Result
     terminal.wait_until(|screen| screen.contains("bulk stream: 40 lines"))?;
 
     let screen = terminal.resize_and_wait(80, 24, |screen| {
-        screen.size() == (80, 24) && screen.contains("stream 00039")
+        screen.size() == (80, 24)
+            && screen.contains("stream 00039")
+            && screen.text().matches("connected:").count() == 1
     })?;
     let text = screen.text();
     assert!(text.contains("stream 00039"), "{text}");
     assert!(text.contains("bulk stream: 40 lines"), "{text}");
     assert_eq!(text.matches('❯').count(), 1, "{text}");
+    assert_eq!(text.matches("connected:").count(), 1, "{text}");
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn rapid_resize_burst_preserves_input_and_final_frame() -> termlens::Result<()> {
+    let mut terminal = echo_builder_with_home(&fresh_home_dir())
+        .size(100, 30)
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("stream 40")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("bulk stream: 40 lines"))?;
+
+    for (cols, rows) in [
+        (80, 24),
+        (120, 40),
+        (90, 28),
+        (110, 34),
+        (80, 24),
+        (120, 40),
+        (80, 24),
+        (120, 40),
+    ] {
+        terminal.resize(cols, rows)?;
+    }
+
+    terminal.send_str("after-burst")?;
+    terminal.send(Key::Enter)?;
+    let screen = terminal.resize_and_wait(80, 24, |screen| {
+        screen.size() == (80, 24)
+            && screen.contains("echo: after-burst")
+            && screen.text().matches("connected:").count() == 1
+    })?;
+    let text = screen.text();
+    assert!(text.contains("bulk stream: 40 lines"), "{text}");
+    assert!(text.contains("echo: after-burst"), "{text}");
     assert_eq!(text.matches("connected:").count(), 1, "{text}");
 
     terminal.send_str("/quit")?;
