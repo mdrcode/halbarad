@@ -14,7 +14,7 @@ latency has two layers:
    `shell_server_event_to_render`.
 
 The runbook also runs the separate diagnostics writer, protocol-event overhead,
-and server-flood keypress tests.
+resize-replay/transcript-recording, and server-flood keypress tests.
 
 ## Quick run
 
@@ -91,6 +91,92 @@ expensive in debug; use release for stable tails. Set
 against that p99 budget; when sweeping multiple rates, use a budget that is
 valid for every rate or gate a single rate. The flood starts only after the
 shell has rendered its first prompt, so startup backlog is not included.
+
+## Resize replay benchmarks
+
+Resize replay is measured against a counting terminal sink, so the numbers
+isolate renderer wrapping, row allocation, transcript replay, and emitted
+byte/write volume without PTY or terminal-emulator cost.
+
+### Replay cost
+
+```sh
+HALBARAD_PERF_RESIZE_LINES=0,100,1000,10000 \
+HALBARAD_PERF_RESIZE_STYLES=plain,ansi \
+HALBARAD_PERF_RESIZE_SAMPLES=10 \
+  cargo test --release --test perf measures_resize_replay \
+  -- --ignored --nocapture
+```
+
+Defaults are lines `0,100,1000,10000`, styles `plain,ansi`, and 10 samples per
+case. Each output line reports `renderer_resize_replay` duration percentiles,
+`retained` transcript lines, `wrapped_rows`, emitted `output_bytes`,
+`write_calls`, `allocations`, and `bytes_allocated` per replay at 80×24 and
+120×40.
+
+### Resize storm
+
+```sh
+cargo test --release --test perf measures_resize_storm -- --ignored --nocapture
+```
+
+Defaults: 60 events over a 1,000-line transcript, alternating 80×24 and 120×40.
+It reports total time, per-replay percentiles, replay throughput, and per-replay
+output/allocation counts. This measures renderer replay throughput under rapid
+successive resizes; it does not include event-loop coalescing or terminal
+delivery.
+
+### Transcript recording
+
+```sh
+cargo test --release --test perf measures_transcript_push -- --ignored --nocapture
+```
+
+Measures moving 100,000 prebuilt lines into a default-bounded transcript with
+line-cap eviction active; reports nanoseconds, allocations, and allocated bytes
+per line.
+
+### Long-line stress
+
+```sh
+HALBARAD_PERF_RESIZE_STRESS_BYTES=262144 \
+HALBARAD_PERF_RESIZE_STRESS_COLS=20 \
+  cargo test --release --test perf measures_resize_long_line \
+  -- --ignored --nocapture
+```
+
+The default stress case is a 256 KiB single line replayed at 20 columns. Set
+`HALBARAD_PERF_RESIZE_STRESS_BYTES=8388608` to probe the byte-retention bound.
+This intentionally exposes the distinction between the 8 MiB logical-line byte
+cap and expanded wrapped-row cost; do not run the full 8 MiB case as a routine
+smoke without expecting a large row expansion.
+
+### Resize replay baseline
+
+Measured 2026-12-22 on `feat/logical-transcript-replay` (`a7aee4a`):
+
+- Replay cases use `n=10`; storm uses 60 events over 1,000 lines.
+- All columns except storm totals and push rates are microseconds for replay
+  rows, or as noted.
+
+| Case | Debug p50 | Debug p99 | Release p50 | Release p99 |
+|---|---:|---:|---:|---:|
+| 0 lines, plain, 80×24 | 46 | 154 | 4 | 162 |
+| 100 lines, plain, 80×24 | 4058 | 5271 | 647 | 743 |
+| 1,000 lines, plain, 80×24 | 26370 | 26728 | 2666 | 3298 |
+| 10,000 lines, plain, 80×24 | 271914 | 300858 | 16024 | 16309 |
+| 10,000 lines, plain, 120×40 | 260672 | 271275 | 15173 | 15327 |
+| 10,000 lines, ansi, 80×24 | 282109 | 296474 | 16177 | 17448 |
+| 10,000 lines, ansi, 120×40 | 278268 | 279965 | 16430 | 17164 |
+| Storm, 60 events × 1,000 lines | 28011 | 42572 | 1592 | 1817 |
+| Transcript push, ns/line | 64 | — | 26 | — |
+| Long line 256 KiB @ 20 cols | 82839 | — | 5608 | — |
+
+The 10,000-line 80×24 case produces 20,000 wrapped rows, 930,026 output bytes,
+3,644 `write_all` calls, 33,654 allocations, and 4,325,022 allocated bytes per
+replay in both profiles (allocation counts are profile-independent). The main
+future optimization target is the chunked replay write count and row string
+allocation count; do not gate on a timing budget until a baseline is accepted.
 
 ## Trace metrics
 

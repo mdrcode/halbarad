@@ -1,4 +1,3 @@
-use std::alloc::System;
 use std::time::Instant;
 
 use halbarad_connection::telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetOption};
@@ -7,10 +6,9 @@ use halbarad_connection::{
     SessionEndReason, SessionStart,
 };
 use serial_test::serial;
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
+use stats_alloc::Region;
 
-#[global_allocator]
-static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+use crate::GLOBAL;
 
 const EVENTS: usize = 100_000;
 

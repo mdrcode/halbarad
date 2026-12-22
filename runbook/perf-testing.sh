@@ -43,6 +43,21 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_protocol_event_ov
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^protocol_event_/p'
 
+echo "== resize replay ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_resize_replay \
+    -- --ignored --nocapture 2>&1 \
+    | sed -n '/^renderer_resize_replay:/p'
+
+echo "== resize storm ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_resize_storm \
+    -- --ignored --nocapture 2>&1 \
+    | sed -n '/^renderer_resize_storm:/p'
+
+echo "== transcript push ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_transcript_push \
+    -- --ignored --nocapture 2>&1 \
+    | sed -n '/^transcript_push:/p'
+
 echo "== server flood ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_keypress_to_render_under_server_flood \
     -- --ignored --nocapture 2>&1 \

@@ -1,0 +1,429 @@
+use std::cell::RefCell;
+use std::convert::Infallible;
+use std::rc::Rc;
+use std::time::Instant;
+
+use halbarad_input::wrap_to_width;
+use halbarad_renderer::{
+    DEFAULT_TRANSCRIPT_MAX_LINES, LogicalTranscript, PinnedRenderer, Size, Terminal,
+};
+use serial_test::serial;
+use stats_alloc::Region;
+
+use crate::GLOBAL;
+
+const DEFAULT_REPLAY_LINES: &str = "0,100,1000,10000";
+const DEFAULT_REPLAY_STYLES: &str = "plain,ansi";
+const DEFAULT_REPLAY_SAMPLES: usize = 10;
+const DEFAULT_STORM_EVENTS: usize = 60;
+const DEFAULT_STORM_LINES: usize = 1_000;
+const DEFAULT_TRANSCRIPT_PUSH_LINES: usize = 100_000;
+const DEFAULT_LONG_LINE_BYTES: usize = 256 * 1024;
+const DEFAULT_LONG_LINE_COLS: u16 = 20;
+
+struct TerminalState {
+    size: Size,
+    bytes: u64,
+    write_calls: u64,
+    flushes: u64,
+}
+
+impl TerminalState {
+    fn reset_counts(&mut self) {
+        self.bytes = 0;
+        self.write_calls = 0;
+        self.flushes = 0;
+    }
+}
+
+type SharedTerminalState = Rc<RefCell<TerminalState>>;
+
+struct CountingTerminal {
+    state: SharedTerminalState,
+}
+
+impl CountingTerminal {
+    fn new(size: Size) -> (Self, SharedTerminalState) {
+        let state = Rc::new(RefCell::new(TerminalState {
+            size,
+            bytes: 0,
+            write_calls: 0,
+            flushes: 0,
+        }));
+        (
+            Self {
+                state: state.clone(),
+            },
+            state,
+        )
+    }
+}
+
+impl Terminal for CountingTerminal {
+    type Error = Infallible;
+
+    fn size(&mut self) -> Result<Size, Self::Error> {
+        Ok(self.state.borrow().size)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        let mut state = self.state.borrow_mut();
+        state.bytes += bytes.len() as u64;
+        state.write_calls += 1;
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        self.state.borrow_mut().flushes += 1;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineStyle {
+    Plain,
+    AnsiOsc,
+}
+
+impl LineStyle {
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "plain" => Some(Self::Plain),
+            "ansi" | "ansiosc" | "ansi_osc" => Some(Self::AnsiOsc),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::AnsiOsc => "ansi",
+        }
+    }
+}
+
+fn env_positive_usize(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .filter(|&value| value > 0)
+        .unwrap_or(default)
+}
+
+fn replay_line_counts() -> Vec<usize> {
+    let Some(raw) = std::env::var("HALBARAD_PERF_RESIZE_LINES").ok() else {
+        return DEFAULT_REPLAY_LINES
+            .split(',')
+            .filter_map(|value| value.trim().parse().ok())
+            .collect();
+    };
+    let parsed = raw
+        .split(',')
+        .filter_map(|value| value.trim().parse().ok())
+        .collect::<Vec<_>>();
+    if parsed.is_empty() {
+        DEFAULT_REPLAY_LINES
+            .split(',')
+            .filter_map(|value| value.trim().parse().ok())
+            .collect()
+    } else {
+        parsed
+    }
+}
+
+fn replay_styles() -> Vec<LineStyle> {
+    let Some(raw) = std::env::var("HALBARAD_PERF_RESIZE_STYLES").ok() else {
+        return DEFAULT_REPLAY_STYLES
+            .split(',')
+            .filter_map(LineStyle::parse)
+            .collect();
+    };
+    let parsed = raw
+        .split(',')
+        .filter_map(LineStyle::parse)
+        .collect::<Vec<_>>();
+    if parsed.is_empty() {
+        DEFAULT_REPLAY_STYLES
+            .split(',')
+            .filter_map(LineStyle::parse)
+            .collect()
+    } else {
+        parsed
+    }
+}
+
+fn lines(count: usize, style: LineStyle) -> Vec<String> {
+    (0..count)
+        .map(|index| match style {
+            LineStyle::Plain => format!(
+                "stream {index:05} | alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu"
+            ),
+            LineStyle::AnsiOsc if index % 10 == 0 => format!(
+                "stream {index:05} | \x1b[32malpha beta\x1b[0m \x1b]8;;https://example.com/{index}\x07link\x1b]8;;\x07 delta epsilon zeta eta theta iota kappa lambda mu nu"
+            ),
+            LineStyle::AnsiOsc => format!(
+                "stream {index:05} | \x1b[32malpha beta gamma\x1b[0m delta epsilon zeta eta theta iota kappa lambda mu nu"
+            ),
+        })
+        .collect()
+}
+
+fn percentile(samples: &[u64], quantile: f64) -> u64 {
+    let rank = ((samples.len() as f64 * quantile).ceil() as usize).saturating_sub(1);
+    samples[rank.min(samples.len() - 1)]
+}
+
+fn replay_at_size(
+    renderer: &mut PinnedRenderer<CountingTerminal>,
+    state: &SharedTerminalState,
+    target: Size,
+    samples: usize,
+) -> (Vec<u64>, f64, f64, f64, f64, f64) {
+    let dock = vec!["\x1b[36m\u{276f}\x1b[0m ".to_owned(), "status".to_owned()];
+    let other = if target.cols == 80 {
+        Size {
+            cols: 120,
+            rows: 40,
+        }
+    } else {
+        Size { cols: 80, rows: 24 }
+    };
+    let mut durations = Vec::with_capacity(samples);
+    let mut total_bytes = 0.0;
+    let mut total_writes = 0.0;
+    let mut total_flushes = 0.0;
+    let mut total_allocations = 0.0;
+    let mut total_allocated_bytes = 0.0;
+
+    for _ in 0..samples {
+        // Force a pending resize without counting the two size queries.
+        state.borrow_mut().size = other;
+        renderer.refresh_size().unwrap();
+        state.borrow_mut().size = target;
+        renderer.refresh_size().unwrap();
+        state.borrow_mut().reset_counts();
+
+        let live = dock.clone();
+        let region = Region::new(GLOBAL);
+        let started = Instant::now();
+        renderer.set_live(live).unwrap();
+        let elapsed = started.elapsed();
+        let stats = region.change();
+
+        durations.push(elapsed.as_micros() as u64);
+        let observed = state.borrow();
+        total_bytes += observed.bytes as f64;
+        total_writes += observed.write_calls as f64;
+        total_flushes += observed.flushes as f64;
+        total_allocations += stats.allocations as f64;
+        total_allocated_bytes += stats.bytes_allocated as f64;
+    }
+
+    let n = samples as f64;
+    (
+        durations,
+        total_bytes / n,
+        total_writes / n,
+        total_flushes / n,
+        total_allocations / n,
+        total_allocated_bytes / n,
+    )
+}
+
+fn report_durations(label: &str, durations: &mut [u64], extra: &str) {
+    durations.sort_unstable();
+    let p50 = percentile(durations, 0.50);
+    let p95 = percentile(durations, 0.95);
+    let p99 = percentile(durations, 0.99);
+    let max = durations[durations.len() - 1];
+    println!(
+        "{label}: n={} p50_duration_us={p50} p95_duration_us={p95} p99_duration_us={p99} max_duration_us={max}{extra}",
+        durations.len()
+    );
+}
+
+#[test]
+#[serial]
+#[ignore = "manual resize replay benchmark"]
+fn measures_resize_replay() {
+    let samples = env_positive_usize("HALBARAD_PERF_RESIZE_SAMPLES", DEFAULT_REPLAY_SAMPLES);
+    for line_count in replay_line_counts() {
+        for style in replay_styles() {
+            let (terminal, state) = CountingTerminal::new(Size {
+                cols: 100,
+                rows: 30,
+            });
+            let mut renderer = PinnedRenderer::new(terminal).unwrap();
+            renderer.push_history(lines(line_count, style)).unwrap();
+            let retained = renderer.transcript().len();
+
+            for target in [
+                Size { cols: 80, rows: 24 },
+                Size {
+                    cols: 120,
+                    rows: 40,
+                },
+            ] {
+                let wrapped_rows = renderer
+                    .transcript()
+                    .lines()
+                    .map(|line| wrap_to_width(line, target.cols as usize).len())
+                    .sum::<usize>();
+                let (mut durations, bytes, writes, flushes, allocations, allocated_bytes) =
+                    replay_at_size(&mut renderer, &state, target, samples);
+                let extra = format!(
+                    " lines={line_count} retained={retained} style={} cols={} terminal_rows={} wrapped_rows={wrapped_rows} output_bytes={bytes:.0} write_calls={writes:.1} flushes={flushes:.1} allocations={allocations:.1} bytes_allocated={allocated_bytes:.0}",
+                    style.as_str(),
+                    target.cols,
+                    target.rows,
+                );
+                report_durations("renderer_resize_replay", &mut durations, &extra);
+            }
+        }
+    }
+}
+
+#[test]
+#[serial]
+#[ignore = "manual resize storm benchmark"]
+fn measures_resize_storm() {
+    let events = env_positive_usize("HALBARAD_PERF_RESIZE_STORM_EVENTS", DEFAULT_STORM_EVENTS);
+    let line_count = env_positive_usize("HALBARAD_PERF_RESIZE_STORM_LINES", DEFAULT_STORM_LINES);
+    let (terminal, state) = CountingTerminal::new(Size {
+        cols: 100,
+        rows: 30,
+    });
+    let mut renderer = PinnedRenderer::new(terminal).unwrap();
+    renderer
+        .push_history(lines(line_count, LineStyle::Plain))
+        .unwrap();
+
+    let dock = vec!["\x1b[36m\u{276f}\x1b[0m ".to_owned(), "status".to_owned()];
+    let mut durations = Vec::with_capacity(events);
+    let mut total_bytes = 0.0;
+    let mut total_writes = 0.0;
+    let mut total_allocations = 0.0;
+    let total_started = Instant::now();
+
+    for event in 0..events {
+        let target = if event % 2 == 0 {
+            Size { cols: 80, rows: 24 }
+        } else {
+            Size {
+                cols: 120,
+                rows: 40,
+            }
+        };
+        state.borrow_mut().size = target;
+        renderer.refresh_size().unwrap();
+        state.borrow_mut().reset_counts();
+
+        let live = dock.clone();
+        let region = Region::new(GLOBAL);
+        let started = Instant::now();
+        renderer.set_live(live).unwrap();
+        let elapsed = started.elapsed();
+        let stats = region.change();
+
+        durations.push(elapsed.as_micros() as u64);
+        let observed = state.borrow();
+        total_bytes += observed.bytes as f64;
+        total_writes += observed.write_calls as f64;
+        total_allocations += stats.allocations as f64;
+    }
+
+    let total = total_started.elapsed();
+    let n = events as f64;
+    let replays_per_second = events as f64 / total.as_secs_f64();
+    durations.sort_unstable();
+    let p50 = percentile(&durations, 0.50);
+    let p95 = percentile(&durations, 0.95);
+    let p99 = percentile(&durations, 0.99);
+    let max = durations[durations.len() - 1];
+    println!(
+        "renderer_resize_storm: events={events} lines={line_count} total_duration_us={} p50_duration_us={p50} p95_duration_us={p95} p99_duration_us={p99} max_duration_us={max} replays_per_second={replays_per_second:.1} output_bytes_per_replay={:.0} write_calls_per_replay={:.1} allocations_per_replay={:.1}",
+        total.as_micros(),
+        total_bytes / n,
+        total_writes / n,
+        total_allocations / n,
+    );
+}
+
+#[test]
+#[serial]
+#[ignore = "manual transcript recording overhead measurement"]
+fn measures_transcript_push() {
+    let count = env_positive_usize(
+        "HALBARAD_PERF_TRANSCRIPT_LINES",
+        DEFAULT_TRANSCRIPT_PUSH_LINES,
+    );
+    let mut transcript = LogicalTranscript::default();
+    for index in 0..DEFAULT_TRANSCRIPT_MAX_LINES {
+        transcript.push(format!(
+            "line {index:05} | alpha beta gamma delta epsilon zeta eta theta"
+        ));
+    }
+    let pending = (0..count)
+        .map(|index| format!("line {index:05} | alpha beta gamma delta epsilon zeta eta theta"))
+        .collect::<Vec<_>>();
+
+    let region = Region::new(GLOBAL);
+    let started = Instant::now();
+    for line in pending {
+        transcript.push(line);
+    }
+    let elapsed = started.elapsed();
+    let stats = region.change();
+
+    let line_count = count as f64;
+    println!(
+        "transcript_push: lines={count} retained={} ns_per_line={} allocations_per_line={:.2} bytes_allocated_per_line={:.2}",
+        transcript.len(),
+        elapsed.as_nanos() / count as u128,
+        stats.allocations as f64 / line_count,
+        stats.bytes_allocated as f64 / line_count,
+    );
+}
+
+#[test]
+#[serial]
+#[ignore = "manual resize replay long-line stress measurement"]
+fn measures_resize_long_line() {
+    let bytes = env_positive_usize("HALBARAD_PERF_RESIZE_STRESS_BYTES", DEFAULT_LONG_LINE_BYTES);
+    let cols = u16::try_from(env_positive_usize(
+        "HALBARAD_PERF_RESIZE_STRESS_COLS",
+        DEFAULT_LONG_LINE_COLS as usize,
+    ))
+    .unwrap_or(DEFAULT_LONG_LINE_COLS)
+    .max(2);
+    let rows = 24;
+    let initial_cols = if cols == 80 { 81 } else { 80 };
+    let (terminal, state) = CountingTerminal::new(Size {
+        cols: initial_cols,
+        rows,
+    });
+    let mut renderer = PinnedRenderer::new(terminal).unwrap();
+    let line = "x".repeat(bytes);
+    let requested_rows = wrap_to_width(&line, cols as usize).len();
+    renderer.push_history(vec![line]).unwrap();
+    let retained = renderer.transcript().len();
+
+    state.borrow_mut().size = Size { cols, rows };
+    renderer.refresh_size().unwrap();
+    state.borrow_mut().reset_counts();
+
+    let region = Region::new(GLOBAL);
+    let started = Instant::now();
+    renderer.set_live(vec!["dock".to_owned()]).unwrap();
+    let elapsed = started.elapsed();
+    let stats = region.change();
+    let observed = state.borrow();
+    println!(
+        "resize_long_line: bytes={bytes} cols={cols} terminal_rows={rows} retained={retained} wrapped_rows={requested_rows} duration_us={} output_bytes={} write_calls={} allocations={} bytes_allocated={}",
+        elapsed.as_micros(),
+        observed.bytes,
+        observed.write_calls,
+        stats.allocations,
+        stats.bytes_allocated,
+    );
+}

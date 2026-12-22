@@ -787,6 +787,8 @@ dependencies = [
  "halbarad-diagnostics",
  "halbarad-engine",
  "halbarad-environment",
+ "halbarad-input",
+ "halbarad-renderer",
  "halbarad-script",
  "halbarad-shell",
  "halbarad-supervisor",
