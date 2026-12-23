@@ -72,6 +72,7 @@ impl PromptPolicy {
     pub(super) fn echo_event(&mut self, enabled: bool, sga: bool) -> Vec<EngineAction> {
         self.echo = Some(EchoMode { enabled, sga });
         if enabled && !sga {
+            tracing::debug!(enabled = enabled, sga = sga, "echo mode masked");
             self.secret = true;
             self.secret_from_prompt = false;
             self.character_mode = false;
@@ -82,6 +83,7 @@ impl PromptPolicy {
             ]
         } else if enabled {
             if self.secret && self.secret_from_prompt {
+                tracing::debug!(enabled = enabled, sga = sga, "echo mode masked");
                 self.character_mode = false;
                 vec![
                     EngineAction::Secret(true),
@@ -89,6 +91,7 @@ impl PromptPolicy {
                     EngineAction::Status(StatusEvent::EchoMasked),
                 ]
             } else {
+                tracing::debug!(enabled = enabled, sga = sga, "echo mode character");
                 self.secret = false;
                 self.secret_from_prompt = false;
                 self.character_mode = true;
@@ -99,6 +102,7 @@ impl PromptPolicy {
                 ]
             }
         } else {
+            tracing::debug!(enabled = enabled, sga = sga, "echo mode client");
             self.secret = false;
             self.secret_from_prompt = false;
             self.character_mode = false;
@@ -118,6 +122,7 @@ impl PromptPolicy {
     }
 
     pub(super) fn password_input(&mut self) -> Vec<EngineAction> {
+        tracing::debug!("password input requested");
         let mut actions = vec![EngineAction::ClearPrompt];
         if !self.secret {
             self.secret = true;

@@ -8,9 +8,7 @@ pub(super) fn format_status(event: StatusEvent) -> String {
         StatusEvent::EchoClient => "echo returned to client".to_owned(),
         StatusEvent::Gmcp(module) => format!("gmcp: {module}"),
         StatusEvent::Msdp { variables } => format!("msdp: {variables} variables"),
-        StatusEvent::MsdpMalformed => "msdp: malformed".to_owned(),
         StatusEvent::Mssp { variables } => format!("mssp: {variables} variables"),
-        StatusEvent::MsspMalformed => "mssp: malformed".to_owned(),
         StatusEvent::Telnet { option, bytes } => format!("telnet {option}: {bytes} bytes"),
         StatusEvent::Charset(encoding) => format!("charset: {encoding}"),
         StatusEvent::Compression { enabled, option } => format!(
@@ -18,7 +16,6 @@ pub(super) fn format_status(event: StatusEvent) -> String {
             if enabled { "enabled" } else { "disabled" }
         ),
         StatusEvent::PasswordInput => "password input (masked)".to_owned(),
-        StatusEvent::ProtocolError(message) => format!("telnet error: {message}"),
     }
 }
 
@@ -49,10 +46,6 @@ mod tests {
                 option: "MCCP2".to_owned(),
             }),
             "MCCP2 compression enabled"
-        );
-        assert_eq!(
-            format_status(StatusEvent::ProtocolError("bad stream".to_owned())),
-            "telnet error: bad stream"
         );
     }
 }

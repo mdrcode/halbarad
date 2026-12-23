@@ -103,14 +103,8 @@ impl TelnetEngine {
                 self.policy.ready_event()
             }
             ConnectionEvent::Echo { enabled, sga } => self.policy.echo_event(enabled, sga),
-            ConnectionEvent::GmcpReady { .. } => {
-                tracing::debug!("gmcp ready");
-                self.gmcp.ready()
-            }
-            ConnectionEvent::GmcpDisabled => {
-                tracing::debug!("gmcp disabled");
-                self.gmcp.disabled()
-            }
+            ConnectionEvent::GmcpReady { .. } => self.gmcp.ready(),
+            ConnectionEvent::GmcpDisabled => self.gmcp.disabled(),
             ConnectionEvent::Gmcp { module, raw, json } => {
                 self.last_option = Some(TelnetOption::Gmcp);
                 self.gmcp.handle_gmcp(&module, &raw, json.as_ref())
@@ -120,21 +114,34 @@ impl TelnetEngine {
                 if let Some(actions) = self.gmcp.handle_subnegotiation(option, &payload) {
                     return actions;
                 }
+                let bytes = payload.len();
+                tracing::trace!(
+                    option = %option,
+                    bytes,
+                    "unhandled telnet subnegotiation"
+                );
                 vec![EngineAction::Status(StatusEvent::Telnet {
                     option: option.to_string(),
-                    bytes: payload.len(),
+                    bytes,
                 })]
             }
             ConnectionEvent::Compression { enabled, option } => {
+                tracing::debug!(
+                    enabled = enabled,
+                    option = option.name(),
+                    "compression changed"
+                );
                 vec![EngineAction::Status(StatusEvent::Compression {
                     enabled,
                     option: option.name().to_owned(),
                 })]
             }
             ConnectionEvent::ProtocolError(message) => {
-                vec![EngineAction::Status(StatusEvent::ProtocolError(message))]
+                tracing::warn!(error = %message, "telnet protocol error");
+                vec![EngineAction::Warning(format!("telnet error: {message}"))]
             }
             ConnectionEvent::Charset(encoding) => {
+                tracing::debug!(encoding = %encoding, "charset negotiated");
                 vec![EngineAction::Status(StatusEvent::Charset(
                     encoding.to_string(),
                 ))]
@@ -477,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn forwards_typed_transport_status() {
+    fn forwards_compression_status_and_warns_on_protocol_errors() {
         let mut engine = TelnetEngine::new();
         assert_eq!(
             engine.apply_connection(ConnectionEvent::Compression {
@@ -493,9 +500,9 @@ mod tests {
             engine.apply_connection(ConnectionEvent::ProtocolError(
                 "decompression failed".to_owned()
             )),
-            [EngineAction::Status(StatusEvent::ProtocolError(
-                "decompression failed".to_owned()
-            ))]
+            [EngineAction::Warning(
+                "telnet error: decompression failed".to_owned()
+            )]
         );
     }
 
@@ -569,6 +576,29 @@ mod tests {
                 payload: msdp_payload.to_vec(),
             }),
             [EngineAction::Status(StatusEvent::Msdp { variables: 1 })]
+        );
+        assert_eq!(
+            engine.msdp().and_then(|msdp| msdp.get("HEALTH")),
+            Some(&msdp::MsdpValue::Scalar("100".to_owned()))
+        );
+
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Mssp,
+                payload: vec![mssp::VAR],
+            }),
+            []
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::Subnegotiation {
+                option: TelnetOption::Msdp,
+                payload: vec![msdp::VAR, b'B', b'A', b'D'],
+            }),
+            []
+        );
+        assert_eq!(
+            engine.mssp().and_then(|mssp| mssp.get("NAME")),
+            Some(["MUME".to_owned()].as_slice())
         );
         assert_eq!(
             engine.msdp().and_then(|msdp| msdp.get("HEALTH")),

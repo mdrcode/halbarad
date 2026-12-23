@@ -172,11 +172,13 @@ impl TelnetConnection {
                             payload = %String::from_utf8_lossy(&payload),
                             "gmcp payload"
                         );
-                    }
-                    if option == TelnetOption::Gmcp
-                        && let Some(event) = ConnectionEvent::gmcp(&payload)
-                    {
-                        self.events.push_back(event);
+                        if let Some(event) = ConnectionEvent::gmcp(&payload) {
+                            self.events.push_back(event);
+                        } else {
+                            tracing::warn!(bytes = payload.len(), "malformed gmcp subnegotiation");
+                            self.events
+                                .push_back(ConnectionEvent::Subnegotiation { option, payload });
+                        }
                     } else {
                         self.events
                             .push_back(ConnectionEvent::Subnegotiation { option, payload });

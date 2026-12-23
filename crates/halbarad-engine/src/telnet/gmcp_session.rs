@@ -24,12 +24,14 @@ impl GmcpSession {
     }
 
     pub(super) fn ready(&mut self) -> Vec<EngineAction> {
+        tracing::debug!("gmcp ready");
         self.ready = true;
         self.keepalive_at = None;
         vec![EngineAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
     }
 
     pub(super) fn disabled(&mut self) -> Vec<EngineAction> {
+        tracing::debug!("gmcp disabled");
         self.ready = false;
         self.keepalive_at = None;
         vec![EngineAction::Status(StatusEvent::Gmcp(
@@ -75,6 +77,7 @@ impl GmcpSession {
             if !reason.is_empty() {
                 actions.push(EngineAction::EngineOutput(format!("{reason}\n")));
             }
+            tracing::info!(module = gmcp::core::GOODBYE, "server closing");
             actions.push(EngineAction::Status(StatusEvent::ServerClosing));
         }
         actions
@@ -88,22 +91,26 @@ impl GmcpSession {
         if option == TelnetOption::Msdp {
             if let Some(message) = msdp::parse(payload) {
                 let count = message.variables.len();
+                tracing::trace!(variables = count, "msdp parsed");
                 self.msdp = Some(message);
                 return Some(vec![EngineAction::Status(StatusEvent::Msdp {
                     variables: count,
                 })]);
             }
-            return Some(vec![EngineAction::Status(StatusEvent::MsdpMalformed)]);
+            tracing::warn!(option = ?option, bytes = payload.len(), "malformed MSDP payload");
+            return Some(Vec::new());
         }
         if option == TelnetOption::Mssp {
             if let Some(message) = mssp::parse(payload) {
                 let count = message.variables.len();
+                tracing::trace!(variables = count, "mssp parsed");
                 self.mssp = Some(message);
                 return Some(vec![EngineAction::Status(StatusEvent::Mssp {
                     variables: count,
                 })]);
             }
-            return Some(vec![EngineAction::Status(StatusEvent::MsspMalformed)]);
+            tracing::warn!(option = ?option, bytes = payload.len(), "malformed MSSP payload");
+            return Some(Vec::new());
         }
         None
     }
