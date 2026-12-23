@@ -79,17 +79,10 @@ pub struct PinnedRenderer<T: Terminal> {
 impl<T: Terminal> PinnedRenderer<T> {
     /// Create a pinned renderer and clear the visible screen.
     ///
-    /// Scrollback is not cleared. The app must call this only after deciding to
-    /// take over the main screen.
-    pub fn new(terminal: T) -> Result<Self, PinnedError<T::Error>> {
-        Self::with_replay_window(terminal, DEFAULT_RESIZE_REPLAY_LINES)
-    }
-
-    /// Create a pinned renderer with an explicit resize replay window.
-    pub fn with_replay_window(
-        mut terminal: T,
-        resize_replay_lines: usize,
-    ) -> Result<Self, PinnedError<T::Error>> {
+    /// `resize_replay_lines` is the maximum number of newest logical transcript
+    /// lines replayed on a resize. Scrollback is not cleared. The app must call
+    /// this only after deciding to take over the main screen.
+    pub fn new(mut terminal: T, resize_replay_lines: usize) -> Result<Self, PinnedError<T::Error>> {
         let size = terminal.size()?;
         terminal.write_all(b"\x1b[r\x1b[2J\x1b[H")?;
         terminal.flush()?;
@@ -115,8 +108,8 @@ impl<T: Terminal> PinnedRenderer<T> {
         self.resize_replay_lines
     }
 
-    /// Replace the resize replay window for the next resize replay.
-    pub fn set_replay_window(&mut self, resize_replay_lines: usize) {
+    /// Set the maximum number of newest logical transcript lines replayed on resize.
+    pub fn set_replay_lines(&mut self, resize_replay_lines: usize) {
         self.resize_replay_lines = resize_replay_lines;
     }
 
@@ -534,7 +527,7 @@ mod tests {
     impl TestRenderer {
         fn new(terminal: MockTerminal) -> Result<Self, PinnedError<Infallible>> {
             Ok(Self {
-                renderer: PinnedRenderer::new(terminal)?,
+                renderer: PinnedRenderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES)?,
                 transcript: Transcript::default(),
             })
         }
@@ -545,7 +538,7 @@ mod tests {
             max_bytes: usize,
         ) -> Self {
             Self {
-                renderer: PinnedRenderer::new(terminal).unwrap(),
+                renderer: PinnedRenderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap(),
                 transcript: Transcript::new(max_lines, max_bytes),
             }
         }
@@ -557,8 +550,7 @@ mod tests {
             resize_replay_lines: usize,
         ) -> Self {
             Self {
-                renderer: PinnedRenderer::with_replay_window(terminal, resize_replay_lines)
-                    .unwrap(),
+                renderer: PinnedRenderer::new(terminal, resize_replay_lines).unwrap(),
                 transcript: Transcript::new(max_lines, max_bytes),
             }
         }
@@ -569,7 +561,7 @@ mod tests {
 
         fn set_limits(&mut self, max_lines: usize, max_bytes: usize, replay_lines: usize) {
             self.transcript.set_limits(max_lines, max_bytes);
-            self.renderer.set_replay_window(replay_lines);
+            self.renderer.set_replay_lines(replay_lines);
         }
 
         fn push_history(&mut self, lines: Vec<String>) -> Result<(), PinnedError<Infallible>> {

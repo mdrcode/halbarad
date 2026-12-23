@@ -35,10 +35,7 @@ impl ViewState {
         config: &ShellConfig,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         Ok(Self {
-            renderer: PinnedRenderer::with_replay_window(
-                CrosstermTerminal::new(),
-                config.resize_replay_lines,
-            )?,
+            renderer: PinnedRenderer::new(CrosstermTerminal::new(), config.resize_replay_lines)?,
             help: HelpPane::new(config.help.clone()),
             script_output: OutputLineBuffer::new(),
             status: format!("connected: {endpoint}"),
@@ -50,8 +47,8 @@ impl ViewState {
         })
     }
 
-    pub(super) fn set_replay_window(&mut self, config: &ShellConfig) {
-        self.renderer.set_replay_window(config.resize_replay_lines);
+    pub(super) fn set_replay_lines(&mut self, config: &ShellConfig) {
+        self.renderer.set_replay_lines(config.resize_replay_lines);
     }
 
     pub(crate) fn reset_session(&mut self, endpoint: &str) {

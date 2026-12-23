@@ -1,4 +1,4 @@
-use halbarad_renderer::{CrosstermTerminal, PinnedRenderer};
+use halbarad_renderer::{CrosstermTerminal, DEFAULT_RESIZE_REPLAY_LINES, PinnedRenderer};
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
 
 fn lines(values: impl IntoIterator<Item = String>) -> Vec<TranscriptLine> {
@@ -9,7 +9,7 @@ fn lines(values: impl IntoIterator<Item = String>) -> Vec<TranscriptLine> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut renderer = PinnedRenderer::new(CrosstermTerminal::new())?;
+    let mut renderer = PinnedRenderer::new(CrosstermTerminal::new(), DEFAULT_RESIZE_REPLAY_LINES)?;
     let mut transcript = Transcript::default();
 
     let history = lines((0..18).map(|index| format!("history {index}")));

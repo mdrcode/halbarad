@@ -66,7 +66,7 @@ impl ShellState {
             self.view.help.set_lines(config.help.clone());
         }
         self.config = config;
-        self.view.set_replay_window(&self.config);
+        self.view.set_replay_lines(&self.config);
         self.reload_completion();
         if !self.input.model.is_empty() {
             self.refresh_completion_preview();

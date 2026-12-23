@@ -272,8 +272,7 @@ fn measures_resize_replay() {
                 .max(DEFAULT_TRANSCRIPT_MAX_BYTES);
             let resize_replay_lines = line_count;
             let mut transcript = Transcript::new(max_lines, max_bytes);
-            let mut renderer =
-                PinnedRenderer::with_replay_window(terminal, resize_replay_lines).unwrap();
+            let mut renderer = PinnedRenderer::new(terminal, resize_replay_lines).unwrap();
             let history = transcript_lines(history);
             let committed = transcript.commit(history).unwrap();
             renderer
@@ -327,7 +326,7 @@ fn measures_resize_storm() {
         .max(DEFAULT_TRANSCRIPT_MAX_BYTES);
     let resize_replay_lines = line_count;
     let mut transcript = Transcript::new(max_lines, max_bytes);
-    let mut renderer = PinnedRenderer::with_replay_window(terminal, resize_replay_lines).unwrap();
+    let mut renderer = PinnedRenderer::new(terminal, resize_replay_lines).unwrap();
     let history = transcript_lines(history);
     let committed = transcript.commit(history).unwrap();
     renderer
@@ -449,8 +448,7 @@ fn measures_resize_long_line() {
     });
     let mut transcript =
         Transcript::new(DEFAULT_TRANSCRIPT_MAX_LINES, DEFAULT_TRANSCRIPT_MAX_BYTES);
-    let mut renderer =
-        PinnedRenderer::with_replay_window(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap();
+    let mut renderer = PinnedRenderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap();
     let line = "x".repeat(bytes);
     let requested_rows = wrap_to_width(&line, cols as usize).len();
     let lines = transcript_lines(vec![line]);
