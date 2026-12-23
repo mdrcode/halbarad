@@ -159,11 +159,11 @@ The shell is the single presentation commit scheduler. It commits typed lines
 to a borrowed `&mut Transcript` before presentation; `Transcript::commit`
 returns a bound `TranscriptCommit` delta that includes every newly committed
 line, even when retention evicts it immediately. The shell then composes the
-dock and passes the delta plus `&Transcript` to `PinnedRenderer::present`. The
+dock and passes the delta plus `&Transcript` to `PinnedRenderer::render`. The
 renderer never owns or mutates the transcript: it projects the committed delta,
 catches up any retained lines after its projection cursor on live-only updates,
 and replays retained history when a resize is pending. On a terminal size
-change, the renderer defers work until the next presentation or live update,
+change, the renderer defers work until the next render,
 then clears the viewport and scrollback (`CSI 3J`), replays at most the newest
 `[shell] resize_replay_lines` retained transcript lines (default 5,000) at the
 new width, and redraws the dock and cursor in one synchronized frame. Each

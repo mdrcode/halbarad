@@ -47,8 +47,8 @@ The first transcript extraction slice is implemented:
   `Transcript`, receive the `TranscriptCommit` delta, then present it to the
   renderer. All `LineKind` variants are produced at their shell commit points.
 - `PinnedRenderer` no longer owns a transcript or retention limits. Its
-  `present` method consumes the committed `TranscriptCommit` delta with a
-  borrowed `&Transcript`; live-only updates catch up retained lines after its
+  `render` method consumes an optional committed `TranscriptCommit` delta with
+  a borrowed `&Transcript`; live-only updates catch up retained lines after its
   projection cursor, and pending resizes replay retained history from the
   transcript. The shell does not branch on renderer replay state.
 - `NoticeLevel` lives in `halbarad-transcript` and is re-exported by
@@ -353,7 +353,7 @@ The first transcript extraction slice is implemented:
   `Shell` takes `&mut Transcript` for synchronous operations that may commit or
   replay (`open`, `apply_action`, `reset_session`, `render`, `handle_input`,
   `finish`) and no transcript for `apply_config`, `next_input`, and read-only
-  helpers. Shell commits lines first and calls `PinnedRenderer::present` with
+  helpers. Shell commits lines first and calls `PinnedRenderer::render` with
   the returned `TranscriptCommit` delta (`Some`) or `None` for a dock-only
   update, always borrowing `&Transcript` to catch up retained lines or resolve
   a pending resize. The renderer tracks its projection cursor and owns

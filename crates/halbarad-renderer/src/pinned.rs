@@ -135,8 +135,8 @@ impl<T: Terminal> PinnedRenderer<T> {
 
     /// Re-read the terminal size and mark the layout for replay.
     ///
-    /// No output is emitted here. The next presentation or live update clears
-    /// the screen and scrollback, replays the newest resize-window logical
+    /// No output is emitted here. The next render clears the screen and
+    /// scrollback, replays the newest resize-window logical
     /// transcript lines wrapped at the new width, and redraws the dock at the
     /// new bottom in one synchronized frame.
     pub fn refresh_size(&mut self) -> Result<(), PinnedError<T::Error>> {
@@ -148,7 +148,7 @@ impl<T: Terminal> PinnedRenderer<T> {
         Ok(())
     }
 
-    /// Present an optional committed delta plus the live dock.
+    /// Render an optional committed delta plus the live dock.
     ///
     /// Pass `Some(committed)` after committing transcript lines, or `None` for
     /// a dock-only update. The transcript has already bound `committed` to
@@ -157,7 +157,7 @@ impl<T: Terminal> PinnedRenderer<T> {
     /// lines, or replays the retained transcript after a resize. Commit
     /// outcomes include lines that retention immediately evicted, so live
     /// output is not hidden by `transcript_lines = 0` or an oversized line.
-    pub fn present(
+    pub fn render(
         &mut self,
         transcript: &Transcript,
         committed: Option<&TranscriptCommit>,
@@ -581,7 +581,7 @@ mod tests {
             let live = self.renderer.live.clone();
             let cursor = self.renderer.dock_cursor;
             self.renderer
-                .present(&self.transcript, Some(&committed), live, cursor)
+                .render(&self.transcript, Some(&committed), live, cursor)
         }
 
         fn push_history_with_live(
@@ -596,11 +596,11 @@ mod tests {
                 .collect::<Vec<_>>();
             let committed = self.transcript.commit(lines).unwrap();
             self.renderer
-                .present(&self.transcript, Some(&committed), live, cursor)
+                .render(&self.transcript, Some(&committed), live, cursor)
         }
 
         fn set_live(&mut self, lines: Vec<String>) -> Result<(), PinnedError<Infallible>> {
-            self.renderer.present(&self.transcript, None, lines, None)
+            self.renderer.render(&self.transcript, None, lines, None)
         }
 
         fn set_live_with_cursor(
@@ -609,7 +609,7 @@ mod tests {
             cursor: LiveCursor,
         ) -> Result<(), PinnedError<Infallible>> {
             self.renderer
-                .present(&self.transcript, None, lines, Some(cursor))
+                .render(&self.transcript, None, lines, Some(cursor))
         }
     }
 
@@ -1142,7 +1142,7 @@ mod tests {
     }
 
     #[test]
-    fn live_update_catches_up_retained_lines_committed_without_present() {
+    fn live_update_catches_up_retained_lines_committed_without_render() {
         let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
 
@@ -1160,7 +1160,7 @@ mod tests {
     }
 
     #[test]
-    fn present_renders_missed_retained_lines_before_delta() {
+    fn render_catches_up_missed_retained_lines_before_delta() {
         let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.terminal.take();

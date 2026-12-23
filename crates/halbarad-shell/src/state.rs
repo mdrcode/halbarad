@@ -102,7 +102,7 @@ impl ShellState {
         self.flush_pending_output(transcript)?;
         self.view
             .renderer
-            .present(transcript, None, Vec::new(), None)?;
+            .render(transcript, None, Vec::new(), None)?;
 
         self.input.reset_session();
         self.pending_prompt = None;
@@ -521,7 +521,7 @@ impl ShellState {
         let dock = self.compose();
         self.view
             .renderer
-            .present(transcript, Some(&committed), dock.lines, Some(dock.cursor))?;
+            .render(transcript, Some(&committed), dock.lines, Some(dock.cursor))?;
         Ok(())
     }
 
