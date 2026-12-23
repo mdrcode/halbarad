@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use halbarad_protocol::{ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart};
+use halbarad_protocol::{ProtocolObservation, SessionEndDetail, SessionStart};
 use halbarad_telnet::{OutboundFrame, TelnetOption};
 use sea_orm::{
     ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
@@ -45,8 +45,7 @@ pub(crate) enum Command {
     },
     End {
         session_uuid: String,
-        reason: SessionEndReason,
-        detail: Option<SessionEndDetail>,
+        detail: SessionEndDetail,
         ended_at_micros: i64,
     },
     Flush {
@@ -271,7 +270,6 @@ async fn write_batch(
                         }
                         Command::End {
                             session_uuid,
-                            reason,
                             detail,
                             ended_at_micros,
                         } => {
@@ -283,10 +281,8 @@ async fn write_batch(
                             sessions::ActiveModel {
                                 id: Set(state.id),
                                 ended_at: Set(Some(ended_at_micros)),
-                                end_reason: Set(Some(reason.as_str().to_owned())),
-                                end_detail: Set(
-                                    detail.map(|detail| detail.as_str().to_owned())
-                                ),
+                                end_reason: Set(Some(detail.reason().as_str().to_owned())),
+                                end_detail: Set(Some(detail.as_str().to_owned())),
                                 event_count: Set(state.event_count),
                                 payload_bytes: Set(state.payload_bytes),
                                 ..Default::default()
@@ -300,17 +296,14 @@ async fn write_batch(
                         Command::Shutdown => {
                             flush_events(txn, &mut pending).await?;
                             let ended_at = now_micros();
+                            let detail = SessionEndDetail::Shutdown;
                             let open: Vec<SessionState> = next_seqs.values().copied().collect();
                             for state in open {
                                 sessions::ActiveModel {
                                     id: Set(state.id),
                                     ended_at: Set(Some(ended_at)),
-                                    end_reason: Set(Some(
-                                        SessionEndReason::Error.as_str().to_owned(),
-                                    )),
-                                    end_detail: Set(Some(
-                                        SessionEndDetail::Shutdown.as_str().to_owned(),
-                                    )),
+                                    end_reason: Set(Some(detail.reason().as_str().to_owned())),
+                                    end_detail: Set(Some(detail.as_str().to_owned())),
                                     event_count: Set(state.event_count),
                                     payload_bytes: Set(state.payload_bytes),
                                     ..Default::default()
@@ -624,8 +617,7 @@ mod tests {
         let _ = rx.try_recv();
         assert!(queue.enqueue(Command::End {
             session_uuid: "session".to_owned(),
-            reason: SessionEndReason::Normal,
-            detail: None,
+            detail: SessionEndDetail::Closed,
             ended_at_micros: 0,
         }));
         assert!(matches!(rx.try_recv(), Ok(Command::End { .. })));

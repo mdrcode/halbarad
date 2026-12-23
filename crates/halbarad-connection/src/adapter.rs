@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bytes::{Bytes, BytesMut};
 use halbarad_protocol::{
     ConnectionEvent, Origin, ProtocolEmitter, ProtocolObservation, ServerLine, ServerPrompt,
-    SessionEndDetail, SessionEndReason, SessionStart, TerminalSize,
+    SessionEndDetail, SessionStart, TerminalSize,
 };
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
@@ -31,7 +31,6 @@ pub struct TelnetConnection {
     encoding: CharacterEncoding,
     emitter: Option<Arc<dyn ProtocolEmitter>>,
     session_id: Option<String>,
-    session_end_reason: SessionEndReason,
     session_end_detail: Option<SessionEndDetail>,
     gmcp_modules: Option<Vec<String>>,
 }
@@ -48,7 +47,6 @@ impl TelnetConnection {
             encoding: CharacterEncoding::Utf8,
             emitter: None,
             session_id: None,
-            session_end_reason: SessionEndReason::Normal,
             session_end_detail: None,
             gmcp_modules: None,
         }
@@ -82,9 +80,9 @@ impl TelnetConnection {
         }
     }
 
-    fn end_journal_session(&mut self, reason: SessionEndReason, detail: Option<SessionEndDetail>) {
+    fn end_journal_session(&mut self, detail: SessionEndDetail) {
         if let (Some(emitter), Some(session_id)) = (&self.emitter, self.session_id.take()) {
-            emitter.end_session(&session_id, reason, detail);
+            emitter.end_session(&session_id, detail);
         }
     }
 
@@ -97,13 +95,11 @@ impl TelnetConnection {
         };
         let result = stream.write_all(bytes).await;
         if result.is_err() {
-            self.session_end_reason = SessionEndReason::Error;
             self.session_end_detail = Some(SessionEndDetail::WriteError);
             return result;
         }
         let result = stream.flush().await;
         if result.is_err() {
-            self.session_end_reason = SessionEndReason::Error;
             self.session_end_detail = Some(SessionEndDetail::WriteError);
         }
         result
@@ -313,7 +309,6 @@ impl TelnetConnection {
         self.input.clear();
         self.output.clear();
         self.events.clear();
-        self.session_end_reason = SessionEndReason::Normal;
         self.session_end_detail = None;
         self.session_id = self.emitter.as_ref().and_then(|emitter| {
             emitter.start_session(SessionStart {
@@ -324,12 +319,8 @@ impl TelnetConnection {
 
         let events = self.session.start();
         if let Err(error) = self.handle_events(events).await {
-            self.session_end_reason = SessionEndReason::Error;
             self.session_end_detail = Some(SessionEndDetail::HandshakeError);
-            self.end_journal_session(
-                SessionEndReason::Error,
-                Some(SessionEndDetail::HandshakeError),
-            );
+            self.end_journal_session(SessionEndDetail::HandshakeError);
             return Err(error);
         }
         Ok(())
@@ -399,7 +390,6 @@ impl TelnetConnection {
                 let events = self.session.feed(&bytes);
                 if let Err(error) = self.handle_events(events).await {
                     tracing::warn!(%error, "connection event handling failed");
-                    self.session_end_reason = SessionEndReason::Error;
                     self.session_end_detail
                         .get_or_insert(SessionEndDetail::WriteError);
                     return None;
@@ -425,7 +415,6 @@ impl TelnetConnection {
                 Ok(_) => {}
                 Err(error) => {
                     tracing::warn!(%error, "connection read failed");
-                    self.session_end_reason = SessionEndReason::Error;
                     self.session_end_detail = Some(SessionEndDetail::ReadError);
                     return None;
                 }
@@ -450,8 +439,8 @@ impl TelnetConnection {
     }
 
     async fn close_inner(&mut self, detail: SessionEndDetail) -> io::Result<()> {
-        let detail = self.session_end_detail.or(Some(detail));
-        self.end_journal_session(self.session_end_reason, detail);
+        let detail = self.session_end_detail.unwrap_or(detail);
+        self.end_journal_session(detail);
         if let Some(mut stream) = self.stream.take() {
             let _ = stream.shutdown().await;
         }
@@ -745,11 +734,9 @@ mod emitter_tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use halbarad_protocol::{
-        ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
-    };
+    use halbarad_protocol::{ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart};
 
-    type EndedSession = (String, SessionEndReason, Option<SessionEndDetail>);
+    type EndedSession = (String, SessionEndDetail);
 
     #[derive(Clone, Default)]
     struct EmitterSink {
@@ -769,16 +756,11 @@ mod emitter_tests {
                 .push((session_id.to_owned(), event));
         }
 
-        fn end_session(
-            &self,
-            session_id: &str,
-            reason: SessionEndReason,
-            detail: Option<SessionEndDetail>,
-        ) {
+        fn end_session(&self, session_id: &str, detail: SessionEndDetail) {
             self.ended
                 .lock()
                 .unwrap()
-                .push((session_id.to_owned(), reason, detail));
+                .push((session_id.to_owned(), detail));
         }
     }
 
@@ -863,23 +845,19 @@ mod emitter_tests {
     }
 
     #[tokio::test]
-    async fn close_preserves_error_end_reason() {
+    async fn close_preserves_error_end_detail() {
         let emitter = EmitterSink::default();
         let mut connection = TelnetConnection::new();
         connection.set_protocol_emitter(Some(Arc::new(emitter.clone())));
         connection.session_id = Some("session".to_owned());
-        connection.session_end_reason = SessionEndReason::Error;
+        connection.session_end_detail = Some(SessionEndDetail::WriteError);
 
         connection.close().await.unwrap();
 
         let ended = emitter.ended.lock().unwrap();
         assert_eq!(
             ended.as_slice(),
-            [(
-                "session".to_owned(),
-                SessionEndReason::Error,
-                Some(SessionEndDetail::Closed)
-            )]
+            [("session".to_owned(), SessionEndDetail::WriteError)]
         );
     }
 
@@ -895,11 +873,7 @@ mod emitter_tests {
         let ended = emitter.ended.lock().unwrap();
         assert_eq!(
             ended.as_slice(),
-            [(
-                "session".to_owned(),
-                SessionEndReason::Normal,
-                Some(SessionEndDetail::Closed)
-            )]
+            [("session".to_owned(), SessionEndDetail::Closed)]
         );
         assert!(connection.session_id.is_none());
     }

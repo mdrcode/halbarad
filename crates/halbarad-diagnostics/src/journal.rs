@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use halbarad_protocol::{
-    ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
-};
+use halbarad_protocol::{ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart};
 use uuid::Uuid;
 
 use crate::util::now_micros;
@@ -38,18 +36,12 @@ impl ProtocolEmitter for ProtocolLogicalJournal {
         });
     }
 
-    fn end_session(
-        &self,
-        session_id: &str,
-        reason: SessionEndReason,
-        detail: Option<SessionEndDetail>,
-    ) {
+    fn end_session(&self, session_id: &str, detail: SessionEndDetail) {
         let Some(queue) = self.inner.as_ref() else {
             return;
         };
         queue.enqueue(Command::End {
             session_uuid: session_id.to_owned(),
-            reason,
             detail,
             ended_at_micros: now_micros(),
         });

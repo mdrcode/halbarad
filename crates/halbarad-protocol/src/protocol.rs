@@ -128,7 +128,7 @@ pub struct SessionStart {
     pub client_version: String,
 }
 
-/// Why a session ended. Crashes never call this; their rows stay open.
+/// Outcome of a session end, derived from [`SessionEndDetail`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionEndReason {
     Normal,
@@ -144,7 +144,11 @@ impl SessionEndReason {
     }
 }
 
-/// More specific cause for a session end, stored separately from its outcome.
+/// Why a session ended. Crashes never call this; their rows stay open.
+///
+/// This is the only session-end value supplied by callers; the outcome
+/// ([`SessionEndReason`]) is derived from it so the two stored columns cannot
+/// contradict each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionEndDetail {
     Closed,
@@ -160,6 +164,20 @@ pub enum SessionEndDetail {
 }
 
 impl SessionEndDetail {
+    pub fn reason(self) -> SessionEndReason {
+        match self {
+            Self::Closed | Self::Quit | Self::Disconnect | Self::ServerEof => {
+                SessionEndReason::Normal
+            }
+            Self::ReadError
+            | Self::WriteError
+            | Self::HandshakeError
+            | Self::Shutdown
+            | Self::Reaped
+            | Self::Error => SessionEndReason::Error,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Closed => "closed",
@@ -183,10 +201,5 @@ impl SessionEndDetail {
 pub trait ProtocolEmitter: Send + Sync {
     fn start_session(&self, start: SessionStart) -> Option<String>;
     fn emit(&self, session_id: &str, observation: ProtocolObservation);
-    fn end_session(
-        &self,
-        session_id: &str,
-        reason: SessionEndReason,
-        detail: Option<SessionEndDetail>,
-    );
+    fn end_session(&self, session_id: &str, detail: SessionEndDetail);
 }

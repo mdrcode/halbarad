@@ -1,4 +1,5 @@
 use anyhow::Result;
+use halbarad_protocol::SessionEndDetail;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, Value};
 use tracing::info;
 
@@ -27,7 +28,7 @@ WHERE ended_at IS NOT NULL
   )";
 
 const REAP_OPEN_SQL: &str = "UPDATE sessions
-SET ended_at = ?, end_reason = 'error', end_detail = 'reaped'
+SET ended_at = ?, end_reason = ?, end_detail = ?
 WHERE ended_at IS NULL";
 
 /// Prune completed sessions by age and count without loading them into memory.
@@ -54,10 +55,15 @@ pub(crate) async fn prune(db: &DatabaseConnection, config: &RetentionConfig) -> 
 /// This runs before the current process starts a session, so any open row is
 /// stale. It assumes a single diagnostics process per database.
 pub(crate) async fn reap_open_sessions(db: &DatabaseConnection) -> Result<u64> {
+    let detail = SessionEndDetail::Reaped;
     let statement = Statement::from_sql_and_values(
         db.get_database_backend(),
         REAP_OPEN_SQL,
-        [Value::BigInt(Some(now_micros()))],
+        [
+            Value::BigInt(Some(now_micros())),
+            Value::from(detail.reason().as_str()),
+            Value::from(detail.as_str()),
+        ],
     );
     let reaped = db.execute(statement).await?.rows_affected();
     if reaped > 0 {

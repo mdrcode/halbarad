@@ -26,8 +26,7 @@ mod tests {
     use std::sync::Arc;
 
     use halbarad_protocol::{
-        Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason,
-        SessionStart,
+        Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -66,7 +65,7 @@ mod tests {
                 payload: b"hello".to_vec().into(),
             },
         );
-        diagnostics.end_session(&id, SessionEndReason::Normal, Some(SessionEndDetail::Quit));
+        diagnostics.end_session(&id, SessionEndDetail::Quit);
         diagnostics.flush().await;
 
         let db = diagnostics.db().unwrap();
@@ -231,7 +230,7 @@ mod tests {
                 payload: b"hello".to_vec().into(),
             },
         );
-        diagnostics.end_session(&id, SessionEndReason::Normal, None);
+        diagnostics.end_session(&id, SessionEndDetail::Closed);
         diagnostics.flush().await;
 
         let stats = diagnostics.stats();
@@ -314,7 +313,7 @@ mod tests {
                 payload: b"hello".to_vec().into(),
             },
         );
-        diagnostics.end_session(&id, SessionEndReason::Normal, None);
+        diagnostics.end_session(&id, SessionEndDetail::Closed);
         diagnostics.flush().await;
 
         let db = diagnostics.db().unwrap();
@@ -337,7 +336,7 @@ mod tests {
     async fn events_after_end_are_dropped() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.end_session(&id, SessionEndReason::Normal, None);
+        diagnostics.end_session(&id, SessionEndDetail::Closed);
         diagnostics.emit(
             &id,
             ProtocolObservation::ApplicationData {
@@ -373,7 +372,7 @@ mod tests {
                     payload: vec![b'x'; 128].into(),
                 },
             );
-            diagnostics.end_session(&id, SessionEndReason::Normal, None);
+            diagnostics.end_session(&id, SessionEndDetail::Closed);
             ids.push(id);
         }
         diagnostics.flush().await;
@@ -400,9 +399,9 @@ mod tests {
     async fn retention_removes_old_sessions_but_keeps_newest() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let first = start(&diagnostics);
-        diagnostics.end_session(&first, SessionEndReason::Normal, None);
+        diagnostics.end_session(&first, SessionEndDetail::Closed);
         let second = start(&diagnostics);
-        diagnostics.end_session(&second, SessionEndReason::Normal, None);
+        diagnostics.end_session(&second, SessionEndDetail::Closed);
         diagnostics.flush().await;
 
         let db = diagnostics.db().unwrap();
@@ -426,7 +425,7 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..3 {
             let id = start(&diagnostics);
-            diagnostics.end_session(&id, SessionEndReason::Normal, None);
+            diagnostics.end_session(&id, SessionEndDetail::Closed);
             ids.push(id);
         }
         diagnostics.flush().await;
@@ -479,7 +478,7 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use halbarad_protocol::{
-        Origin, ProtocolEmitter, ProtocolObservation, SessionEndReason, SessionStart,
+        Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ConnectionTrait, EntityTrait, Statement};
@@ -519,7 +518,7 @@ mod file_tests {
                 payload: b"hello".to_vec().into(),
             },
         );
-        diagnostics.end_session(&id, SessionEndReason::Normal, None);
+        diagnostics.end_session(&id, SessionEndDetail::Closed);
         diagnostics.flush().await;
 
         assert!(path.exists());

@@ -2,7 +2,7 @@ use std::process::Command;
 
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
 use halbarad_protocol::{
-    Origin, ProtocolEmitter, ProtocolObservation, SessionEndReason, SessionStart,
+    Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, TelnetOption};
 
@@ -63,7 +63,7 @@ async fn seed(url: &str) -> String {
             payload: b"Room.Info {\"name\":\"A dark room\"}".to_vec().into(),
         },
     );
-    diagnostics.end_session(&id, SessionEndReason::Normal, None);
+    diagnostics.end_session(&id, SessionEndDetail::Closed);
     diagnostics.flush().await;
     diagnostics.shutdown().await;
     id
