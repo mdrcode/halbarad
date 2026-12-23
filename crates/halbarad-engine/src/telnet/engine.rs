@@ -43,10 +43,6 @@ impl TelnetEngine {
         self.policy.echo()
     }
 
-    pub fn gmcp_module(&self) -> Option<&str> {
-        self.gmcp.module()
-    }
-
     pub fn msdp(&self) -> Option<&msdp::Msdp> {
         self.gmcp.msdp.as_ref()
     }
@@ -150,25 +146,11 @@ impl TelnetEngine {
         self.gmcp.tick(now)
     }
 
-    fn gmcp_command(&mut self, args: &str) -> Vec<EngineAction> {
-        let mut parts = args.split_whitespace();
-        let (Some(module), Some(state), None) = (parts.next(), parts.next(), parts.next()) else {
-            return vec![EngineAction::Usage(Command::Gmcp)];
-        };
-        match state {
-            "on" => self.gmcp.set_module(module, true),
-            "off" => self.gmcp.set_module(module, false),
-            _ => vec![EngineAction::Usage(Command::Gmcp)],
-        }
-    }
-
     fn apply_input(&mut self, line: &str) -> Vec<EngineAction> {
-        if let Some((command, args)) = Command::parse_for(CommandOwner::Engine, line) {
-            match command {
-                Command::Gmcp => return self.gmcp_command(args),
-                Command::Password if args.is_empty() => return self.policy.password_input(),
-                _ => {}
-            }
+        if let Some((Command::Password, args)) = Command::parse_for(CommandOwner::Engine, line)
+            && args.is_empty()
+        {
+            return self.policy.password_input();
         }
         let mut actions = self.policy.submit();
         actions.push(EngineAction::SubmitInput(line.to_owned()));
@@ -315,14 +297,12 @@ mod tests {
         engine.apply_connection(gmcp(r#"Room.Info {"name":"On a hill"}"#));
         assert!(engine.is_ready());
         assert!(engine.echo().is_some());
-        assert_eq!(engine.gmcp_module(), Some("Room.Info"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
 
         Engine::reset_connection(&mut engine);
 
         assert!(!engine.is_ready());
         assert!(engine.echo().is_none());
-        assert!(engine.gmcp_module().is_none());
         assert!(engine.msdp().is_none());
         assert!(engine.mssp().is_none());
         assert!(engine.last_option().is_none());
@@ -386,11 +366,10 @@ mod tests {
     }
 
     #[test]
-    fn raw_gmcp_updates_module_without_typed_actions() {
+    fn raw_gmcp_updates_last_option_without_actions() {
         let mut engine = TelnetEngine::new();
         let actions = engine.apply_connection(gmcp(r#"Room.Info {"num":123,"name":"On a hill"}"#));
         assert!(actions.is_empty());
-        assert_eq!(engine.gmcp_module(), Some("Room.Info"));
         assert_eq!(engine.last_option(), Some(TelnetOption::Gmcp));
     }
 
@@ -402,7 +381,6 @@ mod tests {
             actions,
             [EngineAction::GmcpCharName(Some("Helfric".to_owned()))]
         );
-        assert_eq!(engine.gmcp_module(), Some("Char.Name"));
     }
 
     #[test]
@@ -416,35 +394,6 @@ mod tests {
     }
 
     #[test]
-    fn toggles_gmcp_module_support() {
-        let mut engine = TelnetEngine::new();
-        let actions = engine.apply(EngineEvent::Input("/gmcp Room.Chars off".to_owned()));
-        assert!(actions.contains(&EngineAction::SendGmcp(
-            "Core.Supports.Remove [\"Room.Chars\"]".to_owned()
-        )));
-        assert!(actions.contains(&EngineAction::Notice("gmcp Room.Chars: off".to_owned())));
-
-        let actions = engine.apply(EngineEvent::Connection(gmcp(
-            r#"Room.Chars.Set [{"id":1,"name":"guard"}]"#,
-        )));
-        assert!(actions.is_empty());
-        assert_eq!(engine.gmcp_module(), Some("Room.Chars.Set"));
-
-        let actions = engine.apply(EngineEvent::Input("/gmcp Room.Chars on".to_owned()));
-        assert!(actions.contains(&EngineAction::SendGmcp(
-            "Core.Supports.Add [\"Room.Chars 1\"]".to_owned()
-        )));
-
-        let actions = engine.apply(EngineEvent::Input("/gmcp Core off".to_owned()));
-        assert_eq!(
-            actions,
-            [EngineAction::Warning(
-                "gmcp: Core cannot be disabled".to_owned()
-            )]
-        );
-    }
-
-    #[test]
     fn displays_core_goodbye_reason() {
         let mut engine = TelnetEngine::new();
         assert_eq!(
@@ -454,7 +403,6 @@ mod tests {
                 EngineAction::Status(StatusEvent::ServerClosing)
             ]
         );
-        assert_eq!(engine.gmcp_module(), Some("Core.Goodbye"));
     }
 
     #[test]
@@ -489,14 +437,12 @@ mod tests {
             advertised_specs: Vec::new(),
         }));
         engine.apply_connection(gmcp(r#"Room.Info {"name":"On a hill"}"#));
-        assert_eq!(engine.gmcp_module(), Some("Room.Info"));
         assert_eq!(
             engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled)),
             [EngineAction::Status(StatusEvent::Gmcp(
                 "disabled".to_owned()
             ))]
         );
-        assert!(engine.gmcp_module().is_none());
         assert!(
             engine
                 .apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS))

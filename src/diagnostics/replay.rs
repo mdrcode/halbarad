@@ -299,10 +299,9 @@ pub(super) fn render_engine(
 
 fn engine_state(engine: &TelnetEngine) -> String {
     format!(
-        "ready={} echo={} gmcp={:?} msdp={} mssp={}",
+        "ready={} echo={} msdp={} mssp={}",
         engine.is_ready(),
         echo_state(engine.echo()),
-        engine.gmcp_module(),
         engine.msdp().is_some(),
         engine.mssp().is_some(),
     )
@@ -327,7 +326,6 @@ fn engine_state_json(engine: &TelnetEngine) -> Value {
     json!({
         "ready": engine.is_ready(),
         "echo": echo_state(engine.echo()),
-        "gmcp": engine.gmcp_module(),
         "msdp": engine.msdp().is_some(),
         "mssp": engine.mssp().is_some(),
     })

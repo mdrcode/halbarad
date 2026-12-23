@@ -13,7 +13,6 @@ pub enum Command {
     Connect,
     Disconnect,
     Globals,
-    Gmcp,
     Password,
     PromptEcho,
     Quit,
@@ -31,13 +30,6 @@ pub struct CommandSpec {
 }
 
 pub const COMMANDS: &[CommandSpec] = &[
-    CommandSpec {
-        command: Command::Gmcp,
-        owner: CommandOwner::Engine,
-        name: "/gmcp",
-        args: "<module> on|off",
-        description: "toggle a GMCP module",
-    },
     CommandSpec {
         command: Command::Password,
         owner: CommandOwner::Engine,
@@ -145,10 +137,6 @@ mod tests {
         assert_eq!(
             Command::parse_for(CommandOwner::Engine, "/password"),
             Some((Command::Password, ""))
-        );
-        assert_eq!(
-            Command::parse_for(CommandOwner::Engine, "/gmcp Room.Chars off"),
-            Some((Command::Gmcp, "Room.Chars off"))
         );
         assert_eq!(
             Command::parse_for(CommandOwner::App, "/config a/b c.toml"),

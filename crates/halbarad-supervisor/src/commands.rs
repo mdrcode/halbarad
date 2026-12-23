@@ -102,7 +102,7 @@ pub(super) fn handle_submit<S: Shell>(
                     apply_notice(ui, usage_notice(Command::Quit), transcript)?;
                     continue;
                 }
-                Command::Globals | Command::Gmcp | Command::Password | Command::Scripts => {
+                Command::Globals | Command::Password | Command::Scripts => {
                     unreachable!("parse_for filters app commands")
                 }
             }

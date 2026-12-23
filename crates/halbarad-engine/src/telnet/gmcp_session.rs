@@ -12,7 +12,6 @@ pub(super) const KEEPALIVE_INTERVAL_MS: u64 = 60_000;
 
 #[derive(Debug, Default)]
 pub(super) struct GmcpSession {
-    pub(super) module: Option<String>,
     pub(super) ready: bool,
     pub(super) keepalive_at: Option<u64>,
     pub(super) msdp: Option<msdp::Msdp>,
@@ -24,31 +23,6 @@ impl GmcpSession {
         *self = Self::default();
     }
 
-    pub(super) fn module(&self) -> Option<&str> {
-        self.module.as_deref()
-    }
-
-    pub(super) fn set_module(&mut self, name: &str, enabled: bool) -> Vec<EngineAction> {
-        if name.eq_ignore_ascii_case("Core") && !enabled {
-            return vec![EngineAction::Warning(
-                "gmcp: Core cannot be disabled".to_owned(),
-            )];
-        }
-        let mut actions = Vec::new();
-        if enabled {
-            actions.push(EngineAction::SendGmcp(gmcp::core::supports_add_names(&[
-                name,
-            ])));
-        } else {
-            actions.push(EngineAction::SendGmcp(gmcp::core::supports_remove(&[name])));
-        }
-        actions.push(EngineAction::Notice(format!(
-            "gmcp {name}: {}",
-            if enabled { "on" } else { "off" }
-        )));
-        actions
-    }
-
     pub(super) fn ready(&mut self) -> Vec<EngineAction> {
         self.ready = true;
         self.keepalive_at = None;
@@ -58,7 +32,6 @@ impl GmcpSession {
     pub(super) fn disabled(&mut self) -> Vec<EngineAction> {
         self.ready = false;
         self.keepalive_at = None;
-        self.module = None;
         vec![EngineAction::Status(StatusEvent::Gmcp(
             "disabled".to_owned(),
         ))]
@@ -90,7 +63,6 @@ impl GmcpSession {
         json: Option<&Value>,
     ) -> Vec<EngineAction> {
         tracing::trace!(module = %module, "gmcp message");
-        self.module = Some(module.to_owned());
         let mut actions = Vec::new();
         if module.eq_ignore_ascii_case(gmcp::char::NAME)
             && let Some(name) = gmcp::char::decode(raw, json)

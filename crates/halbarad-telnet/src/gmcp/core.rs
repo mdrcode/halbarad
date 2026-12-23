@@ -43,33 +43,6 @@ pub fn supports_set(specs: &[String]) -> String {
     format!("Core.Supports.Set [{modules}]")
 }
 
-pub fn supports_add(modules: &[super::Module]) -> String {
-    let modules = modules
-        .iter()
-        .map(|module| format!("\"{} {}\"", module.name, module.version))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("Core.Supports.Add [{modules}]")
-}
-
-pub fn supports_add_names(names: &[&str]) -> String {
-    let modules = names
-        .iter()
-        .map(|name| format!("\"{name} 1\""))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("Core.Supports.Add [{modules}]")
-}
-
-pub fn supports_remove(names: &[&str]) -> String {
-    let names = names
-        .iter()
-        .map(|name| format!("\"{name}\""))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("Core.Supports.Remove [{names}]")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
