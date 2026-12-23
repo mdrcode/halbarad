@@ -7,13 +7,6 @@ pub(super) enum Format {
     Json,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SimulateFormat {
-    State,
-    Actions,
-    Json,
-}
-
 pub(super) struct DiagnosticsCli {
     pub(super) db: Option<String>,
     pub(super) command: DiagnosticsCommand,
@@ -21,8 +14,7 @@ pub(super) struct DiagnosticsCli {
 
 pub(super) enum DiagnosticsCommand {
     List(ListArgs),
-    Replay(ReplayArgs),
-    Simulate(SimulateArgs),
+    Show(ShowArgs),
 }
 
 pub(super) struct ListArgs {
@@ -30,20 +22,11 @@ pub(super) struct ListArgs {
     pub(super) json: bool,
 }
 
-pub(super) struct ReplayArgs {
+pub(super) struct ShowArgs {
     pub(super) latest: bool,
     pub(super) format: Format,
     pub(super) client: bool,
-    pub(super) ansi: bool,
     pub(super) payload: bool,
-    pub(super) timing: bool,
-    pub(super) speed: f64,
-    pub(super) session: Option<String>,
-}
-
-pub(super) struct SimulateArgs {
-    pub(super) latest: bool,
-    pub(super) format: SimulateFormat,
     pub(super) session: Option<String>,
 }
 
@@ -69,8 +52,7 @@ impl DiagnosticsCli {
         let command_args = &rest[1..];
         let command = match command_name.as_str() {
             "list" => DiagnosticsCommand::List(ListArgs::parse(command_args)?),
-            "replay" => DiagnosticsCommand::Replay(ReplayArgs::parse(command_args)?),
-            "simulate" => DiagnosticsCommand::Simulate(SimulateArgs::parse(command_args)?),
+            "show" => DiagnosticsCommand::Show(ShowArgs::parse(command_args)?),
             other => bail!("unknown diagnostics command: {other}"),
         };
         Ok(Self { db, command })
@@ -106,16 +88,13 @@ impl ListArgs {
     }
 }
 
-impl ReplayArgs {
+impl ShowArgs {
     fn parse(args: &[String]) -> anyhow::Result<Self> {
         let mut parsed = Self {
             latest: false,
             format: Format::Transcript,
             client: false,
-            ansi: false,
             payload: false,
-            timing: false,
-            speed: 1.0,
             session: None,
         };
         let mut index = 0;
@@ -128,26 +107,13 @@ impl ReplayArgs {
                         Some("transcript") => Format::Transcript,
                         Some("events") => Format::Events,
                         Some("json") => Format::Json,
-                        Some(other) => bail!("unknown replay format: {other}"),
+                        Some(other) => bail!("unknown show format: {other}"),
                         None => bail!("--format requires transcript, events, or json"),
                     };
                 }
                 "--client" => parsed.client = true,
-                "--ansi" => parsed.ansi = true,
                 "--payload" => parsed.payload = true,
-                "--timing" => parsed.timing = true,
-                "--speed" => {
-                    index += 1;
-                    parsed.speed = args
-                        .get(index)
-                        .context("--speed requires a positive number")?
-                        .parse()
-                        .context("--speed requires a positive number")?;
-                    if parsed.speed <= 0.0 {
-                        bail!("--speed requires a positive number");
-                    }
-                }
-                value if value.starts_with('-') => bail!("unknown replay option: {value}"),
+                value if value.starts_with('-') => bail!("unknown show option: {value}"),
                 value => {
                     if parsed.session.is_some() {
                         bail!("multiple session UUIDs provided");
@@ -158,48 +124,9 @@ impl ReplayArgs {
             index += 1;
         }
         validate_selection(parsed.latest, parsed.session.as_deref())?;
-        if parsed.ansi && parsed.format != Format::Transcript {
-            bail!("--ansi requires --format transcript");
-        }
         if parsed.payload && parsed.format == Format::Transcript {
             bail!("--payload requires --format events or json");
         }
-        Ok(parsed)
-    }
-}
-
-impl SimulateArgs {
-    fn parse(args: &[String]) -> anyhow::Result<Self> {
-        let mut parsed = Self {
-            latest: false,
-            format: SimulateFormat::State,
-            session: None,
-        };
-        let mut index = 0;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--latest" => parsed.latest = true,
-                "--format" => {
-                    index += 1;
-                    parsed.format = match args.get(index).map(String::as_str) {
-                        Some("state") => SimulateFormat::State,
-                        Some("actions") => SimulateFormat::Actions,
-                        Some("json") => SimulateFormat::Json,
-                        Some(other) => bail!("unknown simulate format: {other}"),
-                        None => bail!("--format requires state, actions, or json"),
-                    };
-                }
-                value if value.starts_with('-') => bail!("unknown simulate option: {value}"),
-                value => {
-                    if parsed.session.is_some() {
-                        bail!("multiple session UUIDs provided");
-                    }
-                    parsed.session = Some(value.to_owned());
-                }
-            }
-            index += 1;
-        }
-        validate_selection(parsed.latest, parsed.session.as_deref())?;
         Ok(parsed)
     }
 }
@@ -220,25 +147,17 @@ pub(super) fn print_help() {
 
 Commands:
   list       List stored sessions
-  replay     Replay logical protocol events; no engine
-  simulate   Run the current engine over recorded server events
+  show       Show logical protocol events or a reconstructed transcript
 
 Global options:
   --db <path|url>       Diagnostics database override
   -h, --help            Show this help
 
-Replay options:
-  --latest              Replay the newest session
+Show options:
+  --latest              Show the newest session
   --format <format>     transcript (default), events, or json
   --client              Include client-origin events
-  --ansi                Emit raw server application bytes (transcript only)
   --payload             Include payload hex (events/json only)
-  --timing              Respect recorded event timing
-  --speed <factor>      Playback speed multiplier with --timing
-
-Simulate options:
-  --latest              Simulate the newest session
-  --format <format>     state (default), actions, or json
 
 List options:
   --limit <n>           Number of sessions, default 20
@@ -252,7 +171,7 @@ mod tests {
 
     #[test]
     fn parses_latest_and_format() {
-        let parsed = ReplayArgs::parse(&[
+        let parsed = ShowArgs::parse(&[
             "--latest".to_owned(),
             "--format".to_owned(),
             "json".to_owned(),
@@ -283,17 +202,17 @@ mod tests {
         ));
 
         let cli = DiagnosticsCli::parse(&[
-            "simulate".to_owned(),
+            "show".to_owned(),
             "--latest".to_owned(),
             "--format".to_owned(),
-            "actions".to_owned(),
+            "events".to_owned(),
         ])
         .unwrap();
         assert!(matches!(
             cli.command,
-            DiagnosticsCommand::Simulate(SimulateArgs {
+            DiagnosticsCommand::Show(ShowArgs {
                 latest: true,
-                format: SimulateFormat::Actions,
+                format: Format::Events,
                 ..
             })
         ));

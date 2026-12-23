@@ -144,7 +144,7 @@ If you need to inspect the replay journal, use the diagnostics commands:
 
 ```sh
 halbarad diagnostics list
-halbarad diagnostics replay --latest
+halbarad diagnostics show --latest
 ```
 
 If you have moved the diagnostics directory, `--db` or `HALBARAD_DIAGNOSTICS_DIR` points the diagnostics commands at the database.

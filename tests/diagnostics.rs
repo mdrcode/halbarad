@@ -86,7 +86,7 @@ async fn renders_transcript_from_stored_session() {
     let url = format!("sqlite://{}?mode=rwc", path.display());
     let id = seed(&url).await;
 
-    let output = diagnostics(&url, &["replay", "--latest"]);
+    let output = diagnostics(&url, &["show", "--latest"]);
     assert!(
         output.status.success(),
         "{}",
@@ -135,39 +135,11 @@ async fn emits_jsonl_without_payload_by_default() {
     let url = format!("sqlite://{}?mode=rwc", path.display());
     seed(&url).await;
 
-    let output = diagnostics(&url, &["replay", "--latest", "--format", "json"]);
+    let output = diagnostics(&url, &["show", "--latest", "--format", "json"]);
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(r#""preview":"red\n""#));
     assert!(!stdout.contains("payload_hex"));
-}
-
-#[tokio::test]
-async fn emits_engine_state() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("replay.db");
-    let url = format!("sqlite://{}?mode=rwc", path.display());
-    seed(&url).await;
-
-    let output = diagnostics(&url, &["simulate", "--latest", "--format", "state"]);
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("final state="));
-    assert!(stdout.contains("ready=true"));
-    assert!(stdout.contains(r#"gmcp=Some("Room.Info")"#));
-}
-
-#[tokio::test]
-async fn emits_engine_actions() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("replay.db");
-    let url = format!("sqlite://{}?mode=rwc", path.display());
-    seed(&url).await;
-
-    let output = diagnostics(&url, &["simulate", "--latest", "--format", "actions"]);
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("actions="));
 }
 
 #[tokio::test]
@@ -177,7 +149,7 @@ async fn unknown_session_fails() {
     let url = format!("sqlite://{}?mode=rwc", path.display());
     seed(&url).await;
 
-    let output = diagnostics(&url, &["replay", "missing-session"]);
+    let output = diagnostics(&url, &["show", "missing-session"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("session not found"));
 }

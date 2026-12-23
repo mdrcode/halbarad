@@ -108,14 +108,14 @@ blast radius is acceptable.
 
 ## Worked example: B-047 headless logical replay (initial scope)
 
-This example is retained as a historical planning artifact; B-047 later added
-the `simulate` engine state/actions mode.
+This example is retained as a historical planning artifact; B-047's `simulate`
+engine state/actions mode was later removed.
 
 ### Scope
 
-Read-only replay of a stored logical session: list sessions, load events, emit a
-canonical transcript, event/JSON stream, or engine state/actions. No TUI, no raw
-wire replay, no schema changes.
+Read-only inspection of a stored logical session: list sessions, load events,
+emit a canonical transcript or event/JSON stream. No TUI, no raw wire replay, no
+schema changes.
 
 ### Expected file diff
 
@@ -127,7 +127,7 @@ wire replay, no schema changes.
 | `src/main.rs` | `halbarad diagnostics` subcommand dispatch | +12 / −2 |
 | `Cargo.toml` | Root `serde_json` dependency | +1 |
 | `tests/diagnostics.rs` | CLI and transcript coverage | +180 |
-| `plan/diagnostics.md` | Replay semantics and examples | +40 |
+| `plan/diagnostics.md` | Inspection semantics and examples | +40 |
 | `plan/backlog.md` | Status updates | +2 / −2 |
 
 ### Explicitly untouched

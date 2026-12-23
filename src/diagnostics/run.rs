@@ -5,7 +5,8 @@ use halbarad_diagnostics::{ReplaySession, SessionStore};
 
 use super::cli::{DiagnosticsCli, DiagnosticsCommand, Format, print_help};
 use super::list::{print_session_list, print_session_list_json};
-use super::replay::{print_events, print_json, render_engine, render_transcript};
+use super::show::{print_events, print_json, render_transcript};
+
 pub async fn run(args: &[String]) -> anyhow::Result<()> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print_help();
@@ -27,17 +28,13 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
                 print_session_list(&mut out, &sessions)?;
             }
         }
-        DiagnosticsCommand::Replay(args) => {
+        DiagnosticsCommand::Show(args) => {
             let session = load_selected(&store, args.latest, args.session.as_deref()).await?;
             match args.format {
-                Format::Transcript => render_transcript(&mut out, &session, &args).await?,
+                Format::Transcript => render_transcript(&mut out, &session, &args)?,
                 Format::Events => print_events(&mut out, &session, &args)?,
                 Format::Json => print_json(&mut out, &session, &args)?,
             }
-        }
-        DiagnosticsCommand::Simulate(args) => {
-            let session = load_selected(&store, args.latest, args.session.as_deref()).await?;
-            render_engine(&mut out, &session, args.format)?;
         }
     }
     Ok(())

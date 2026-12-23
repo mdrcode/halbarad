@@ -1,27 +1,22 @@
 use std::io::Write;
-use std::time::Duration;
 
-use halbarad_connection::telnet::{CharacterEncoding, TelnetOption, prompt::ServerOutputBuffer};
-use halbarad_connection::{ConnectionEvent, ServerLine, ServerPrompt};
+use halbarad_connection::telnet::{CharacterEncoding, prompt::ServerOutputBuffer};
 use halbarad_diagnostics::ReplaySession;
-use halbarad_engine::{EchoMode, Engine, EngineEvent, TelnetEngine};
 use serde_json::{Map, Value, json};
 
-use super::cli::{ReplayArgs, SimulateFormat};
+use super::cli::ShowArgs;
 use super::format::{format_epoch, hex, seconds};
-pub(super) async fn render_transcript(
+
+pub(super) fn render_transcript(
     out: &mut impl Write,
     session: &ReplaySession,
-    args: &ReplayArgs,
+    args: &ShowArgs,
 ) -> anyhow::Result<()> {
     print_header(out, session)?;
     let mut output = ServerOutputBuffer::new();
     let mut encoding = CharacterEncoding::Utf8;
-    let mut previous = None;
 
     for event in &session.events {
-        wait_for_event(args, previous, event.recorded_at).await;
-        previous = Some(event.recorded_at);
         if !args.client && event.origin == "client" {
             continue;
         }
@@ -29,16 +24,12 @@ pub(super) async fn render_transcript(
         match event.kind.as_str() {
             "application_data" if event.origin == "server" => {
                 let payload = event.payload.as_deref().unwrap_or_default();
-                if args.ansi {
-                    out.write_all(payload)?;
-                } else {
-                    encoding = encoding_from_meta(meta.as_ref()).unwrap_or(encoding);
-                    let decoded = encoding.decode(payload);
-                    let mut lines = Vec::new();
-                    output.feed(&decoded, &mut lines);
-                    for line in lines {
-                        writeln!(out, "{}", line.text)?;
-                    }
+                encoding = encoding_from_meta(meta.as_ref()).unwrap_or(encoding);
+                let decoded = encoding.decode(payload);
+                let mut lines = Vec::new();
+                output.feed(&decoded, &mut lines);
+                for line in lines {
+                    writeln!(out, "{}", line.text)?;
                 }
             }
             "application_data" => {
@@ -56,7 +47,6 @@ pub(super) async fn render_transcript(
             }
             "command" => {
                 if matches!(meta_str(meta.as_ref(), "command"), Some("GA" | "GoAhead"))
-                    && !args.ansi
                     && let Some(prompt) = output.take_prompt()
                 {
                     writeln!(out, "[prompt] {}", prompt.text)?;
@@ -126,215 +116,16 @@ pub(super) async fn render_transcript(
         }
     }
 
-    if !args.ansi
-        && let Some(prompt) = output.snapshot_prompt()
-    {
+    if let Some(prompt) = output.snapshot_prompt() {
         writeln!(out, "[prompt] {}", prompt.text)?;
     }
     Ok(())
 }
 
-/// Projects stored logical events into the connection vocabulary consumed by
-/// the engine and, later, by TUI playback.
-pub struct ReplaySource {
-    output: ServerOutputBuffer,
-    encoding: CharacterEncoding,
-}
-
-fn default_gmcp_specs() -> Vec<String> {
-    halbarad_connection::telnet::gmcp::DEFAULT_MODULES
-        .iter()
-        .map(|module| format!("{} {}", module.name, module.version))
-        .collect()
-}
-
-impl ReplaySource {
-    pub fn new() -> Self {
-        Self {
-            output: ServerOutputBuffer::new(),
-            encoding: CharacterEncoding::Utf8,
-        }
-    }
-
-    pub fn connection_events(
-        &mut self,
-        event: &halbarad_diagnostics::protocol_logical::Model,
-    ) -> Vec<ConnectionEvent> {
-        let meta = parse_meta(event);
-        match event.kind.as_str() {
-            "application_data" if event.origin == "server" => {
-                let payload = event.payload.as_deref().unwrap_or_default();
-                self.encoding = encoding_from_meta(meta.as_ref()).unwrap_or(self.encoding);
-                let decoded = self.encoding.decode(payload);
-                let mut lines = Vec::new();
-                self.output.feed(&decoded, &mut lines);
-                lines
-                    .into_iter()
-                    .map(|line| {
-                        ConnectionEvent::ServerLine(ServerLine {
-                            text: line.text,
-                            generation: line.generation,
-                        })
-                    })
-                    .collect()
-            }
-            "command" if matches!(meta_str(meta.as_ref(), "command"), Some("GA" | "GoAhead")) => {
-                let mut events = Vec::new();
-                if let Some(prompt) = self.output.snapshot_prompt() {
-                    events.push(ConnectionEvent::ServerPrompt(ServerPrompt {
-                        text: prompt.text,
-                        generation: prompt.generation,
-                    }));
-                }
-                events.push(ConnectionEvent::Ready);
-                events
-            }
-            "echo" => vec![ConnectionEvent::Echo {
-                enabled: meta_bool(meta.as_ref(), "enabled").unwrap_or(false),
-                sga: meta_bool(meta.as_ref(), "sga").unwrap_or(false),
-            }],
-            "charset" => encoding_from_meta(meta.as_ref())
-                .map(ConnectionEvent::Charset)
-                .into_iter()
-                .collect(),
-            "gmcp_ready" => vec![ConnectionEvent::GmcpReady {
-                advertised_specs: default_gmcp_specs(),
-            }],
-            "gmcp_disabled" => vec![ConnectionEvent::GmcpDisabled],
-            "subnegotiation" => {
-                let option = meta_i64(meta.as_ref(), "option_byte")
-                    .map(|byte| TelnetOption::from_byte(byte as u8))
-                    .unwrap_or(TelnetOption::Other(0));
-                let payload = event.payload.clone().unwrap_or_default();
-                if option == TelnetOption::Gmcp
-                    && let Some(gmcp) = ConnectionEvent::gmcp(&payload)
-                {
-                    vec![gmcp]
-                } else {
-                    vec![ConnectionEvent::Subnegotiation { option, payload }]
-                }
-            }
-            "error" => vec![ConnectionEvent::ProtocolError(
-                meta_str(meta.as_ref(), "message")
-                    .unwrap_or("unknown error")
-                    .to_owned(),
-            )],
-            _ => Vec::new(),
-        }
-    }
-}
-
-impl Default for ReplaySource {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-pub(super) fn render_engine(
-    out: &mut impl Write,
-    session: &ReplaySession,
-    format: SimulateFormat,
-) -> anyhow::Result<()> {
-    print_header(out, session)?;
-    let mut source = ReplaySource::new();
-    let mut engine = TelnetEngine::new();
-    for event in &session.events {
-        if event.origin == "client" {
-            continue;
-        }
-        let projected = source.connection_events(event);
-        if projected.is_empty() {
-            continue;
-        }
-        let mut actions = Vec::new();
-        for connection_event in projected {
-            actions.extend(engine.apply(EngineEvent::Connection(connection_event)));
-        }
-        match format {
-            SimulateFormat::State => writeln!(
-                out,
-                "seq={} t=+{:.3}s kind={} state={}",
-                event.seq,
-                relative_seconds(session, event.recorded_at),
-                event.kind,
-                engine_state(&engine),
-            )?,
-            SimulateFormat::Actions => writeln!(
-                out,
-                "seq={} t=+{:.3}s kind={} actions={actions:?}",
-                event.seq,
-                relative_seconds(session, event.recorded_at),
-                event.kind,
-            )?,
-            SimulateFormat::Json => {
-                let actions: Vec<String> =
-                    actions.iter().map(|action| format!("{action:?}")).collect();
-                writeln!(
-                    out,
-                    "{}",
-                    json!({
-                        "seq": event.seq,
-                        "recorded_at": event.recorded_at,
-                        "kind": event.kind,
-                        "actions": actions,
-                        "state": engine_state_json(&engine),
-                    }),
-                )?;
-            }
-        }
-    }
-    match format {
-        SimulateFormat::State => writeln!(out, "final state={}", engine_state(&engine))?,
-        SimulateFormat::Actions => {}
-        SimulateFormat::Json => {
-            writeln!(
-                out,
-                "{}",
-                json!({ "final": true, "state": engine_state_json(&engine) }),
-            )?;
-        }
-    }
-    Ok(())
-}
-
-fn engine_state(engine: &TelnetEngine) -> String {
-    format!(
-        "ready={} echo={} msdp={} mssp={}",
-        engine.is_ready(),
-        echo_state(engine.echo()),
-        engine.msdp().is_some(),
-        engine.mssp().is_some(),
-    )
-}
-
-fn echo_state(echo: Option<EchoMode>) -> &'static str {
-    match echo {
-        None => "none",
-        Some(EchoMode { enabled: false, .. }) => "client",
-        Some(EchoMode {
-            enabled: true,
-            sga: false,
-        }) => "masked",
-        Some(EchoMode {
-            enabled: true,
-            sga: true,
-        }) => "character",
-    }
-}
-
-fn engine_state_json(engine: &TelnetEngine) -> Value {
-    json!({
-        "ready": engine.is_ready(),
-        "echo": echo_state(engine.echo()),
-        "msdp": engine.msdp().is_some(),
-        "mssp": engine.mssp().is_some(),
-    })
-}
-
 pub(super) fn print_events(
     out: &mut impl Write,
     session: &ReplaySession,
-    args: &ReplayArgs,
+    args: &ShowArgs,
 ) -> anyhow::Result<()> {
     print_header(out, session)?;
     for event in &session.events {
@@ -369,7 +160,7 @@ pub(super) fn print_events(
 pub(super) fn print_json(
     out: &mut impl Write,
     session: &ReplaySession,
-    args: &ReplayArgs,
+    args: &ShowArgs,
 ) -> anyhow::Result<()> {
     for event in &session.events {
         if !args.client && event.origin == "client" {
@@ -443,18 +234,6 @@ fn relative_seconds(session: &ReplaySession, recorded_at: i64) -> f64 {
     seconds(recorded_at - session.session.started_at)
 }
 
-async fn wait_for_event(args: &ReplayArgs, previous: Option<i64>, recorded_at: i64) {
-    if !args.timing {
-        return;
-    }
-    let Some(previous) = previous else {
-        return;
-    };
-    let delta = (recorded_at - previous).max(0) as f64 / args.speed;
-    let delay = delta.min(1_000_000.0) as u64;
-    tokio::time::sleep(Duration::from_micros(delay)).await;
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::cli::Format;
@@ -520,91 +299,23 @@ mod tests {
         }
     }
 
-    fn args() -> ReplayArgs {
-        ReplayArgs {
+    fn args() -> ShowArgs {
+        ShowArgs {
             latest: false,
             format: Format::Transcript,
             client: false,
-            ansi: false,
             payload: false,
-            timing: false,
-            speed: 1.0,
             session: Some("session".to_owned()),
         }
     }
 
-    #[tokio::test]
-    async fn renders_transcript_with_prompt() {
+    #[test]
+    fn renders_transcript_with_prompt() {
         let mut output = Vec::new();
-        render_transcript(&mut output, &session(), &args())
-            .await
-            .unwrap();
+        render_transcript(&mut output, &session(), &args()).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("red"));
         assert!(output.contains("[prompt] HP: 100> "));
-    }
-
-    #[test]
-    fn renders_engine_state() {
-        let mut output = Vec::new();
-        render_engine(&mut output, &session(), SimulateFormat::State).unwrap();
-        let output = String::from_utf8(output).unwrap();
-        assert!(output.contains("final state="));
-        assert!(output.contains("ready=true"));
-        assert!(output.contains("echo=none"));
-    }
-    #[test]
-    fn formats_echo_modes() {
-        assert_eq!(echo_state(None), "none");
-        assert_eq!(
-            echo_state(Some(EchoMode {
-                enabled: false,
-                sga: false
-            })),
-            "client"
-        );
-        assert_eq!(
-            echo_state(Some(EchoMode {
-                enabled: true,
-                sga: false
-            })),
-            "masked"
-        );
-        assert_eq!(
-            echo_state(Some(EchoMode {
-                enabled: true,
-                sga: true
-            })),
-            "character"
-        );
-    }
-
-    #[test]
-    fn renders_engine_actions_and_json() {
-        let mut actions = Vec::new();
-        render_engine(&mut actions, &session(), SimulateFormat::Actions).unwrap();
-        assert!(String::from_utf8(actions).unwrap().contains("actions="));
-
-        let mut json = Vec::new();
-        render_engine(&mut json, &session(), SimulateFormat::Json).unwrap();
-        let json = String::from_utf8(json).unwrap();
-        assert!(json.contains(r#""final":true"#));
-        assert!(json.contains(r#""state""#));
-    }
-
-    #[test]
-    fn projects_lines_prompts_and_readiness() {
-        let session = session();
-        let mut source = ReplaySource::new();
-        assert!(matches!(
-            source.connection_events(&session.events[0]).as_slice(),
-            [ConnectionEvent::ServerLine(_)]
-        ));
-        assert!(source.connection_events(&session.events[1]).is_empty());
-        assert!(matches!(
-            source.connection_events(&session.events[2]).as_slice(),
-            [ConnectionEvent::ServerPrompt(_), ConnectionEvent::Ready]
-        ));
     }
 
     #[test]

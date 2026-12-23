@@ -1,7 +1,7 @@
 # Architecture Review — Iteration 4
 
-**Status:** complete; findings not yet scheduled  
-**Baseline:** `4f8bd49`  
+**Status:** review complete; B-107 and B-108 actioned; remaining plan below
+**Baseline:** review `4f8bd49`; updated `a7f64d616d`
 **Related:** `plan/archive/architecture-iter3.md`, `plan/backlog.md`,
 `plan/archive/session-lifecycle.md`
 
@@ -16,6 +16,21 @@ The significant smells are on the **session/application boundary**: transport
 vocabulary, UI/shell responsibilities, script command policy, and terminal
 lifecycle are each accumulating multiple jobs.
 
+## Completed since review
+
+- **B-107:** removed `/gmcp`, `GmcpSession::set_module`, the unused
+  `Core.Supports.Add`/`Remove` helpers, and last-GMCP-module engine/replay state;
+  GMCP subscriptions remain host-owned.
+- **B-108:** removed `StatusEvent`, `EngineAction::Status`,
+  `ShellAction::Status`, shell status formatting, and `TelnetEngine::last_option`.
+  Protocol/session telemetry now uses source-level tracing; malformed protocol
+  and protocol errors emit warning traces, and protocol errors also emit user
+  warning notices. Shell-local `${app_status}` remains for connection,
+  prompt-echo, and secret-input UI state.
+- **Diagnostics CLI cleanup:** removed `simulate` and duplicate `ReplaySource`
+  engine projection, dropped transcript playback timing/raw-byte flags, and
+  renamed `replay` to read-only `show`; smell #6 is resolved.
+
 ## What holds up
 
 - `halbarad-transcript` is a true leaf crate with zero dependencies.
@@ -29,38 +44,25 @@ lifecycle are each accumulating multiple jobs.
 
 ## Significant smells
 
-### 1. `halbarad-connection` is a shared-core crate, not just a transport adapter
+### 1. Split sync vocabulary out of `halbarad-connection`
 
-`halbarad-engine` claims to be synchronous with no I/O or async, but depends on
-`halbarad-connection`, which brings in Tokio, `bytes`, TCP, and the async
-`TelnetConnection` (`crates/halbarad-engine/src/traits.rs:3`,
-`crates/halbarad-engine/Cargo.toml`).
+**Status: pending.** `halbarad-connection` currently combines the synchronous
+event/protocol vocabulary with the async TCP/Telnet adapter. `halbarad-engine`
+claims synchronous/no-I/O behavior but depends on `halbarad-connection`, pulling
+in Tokio, `bytes`, TCP, and `TelnetConnection`; `halbarad-shell`,
+`halbarad-script`, and `halbarad-diagnostics` also depend on it for event or
+protocol types. `halbarad-connection/src/lib.rs` additionally re-exports
+`halbarad-telnet` as `telnet`, so consumers reach protocol types through the
+adapter crate. B-108 removed `StatusEvent`, but the remaining vocabulary still
+lives in connection.
 
-`halbarad-shell` also depends on `halbarad-connection` only for data vocabulary
-(`ServerLine`, `ServerPrompt`, `StatusEvent`, `TerminalSize`) — see
-`crates/halbarad-shell/src/actions.rs:1`. It does not use the connection adapter.
-
-Other symptoms:
-
-- `StatusEvent` lives in `halbarad-connection/src/status.rs` even though the
-  connection adapter never produces it; engine produces it and shell formats it.
-  Already noted by **B-108**.
-- `halbarad-connection/src/lib.rs` re-exports all of `halbarad-telnet` as
-  `telnet`, so engine and the binary reach through connection for protocol types
-  (`halbarad_connection::telnet::...`) instead of depending directly on the
-  protocol core.
-- `halbarad-diagnostics` depends on both connection and telnet for protocol-event
-  vocabulary.
-
-**Impact:** transport changes pull in engine/shell/script/diagnostics; engine and
-shell cannot be reused with another transport or headlessly without transitively
-depending on Tokio/TCP; vocabulary ownership is unclear.
-
-**Action:** split a sync `halbarad-protocol`/`halbarad-events` vocabulary crate
-containing connection/event/status/protocol-emitter types and Telnet protocol
-vocabulary. Keep `halbarad-connection` as the async TCP adapter depending on it.
-Engine and shell depend on the vocabulary crate, not the async adapter. This is
-the highest-leverage dependency cleanup.
+**Action:** split the synchronous connection/protocol/event vocabulary into a
+transport-free crate (`halbarad-protocol`/`halbarad-events`; name TBD), keeping
+`halbarad-connection` as the async adapter. Move `ConnectionEvent`, `ServerLine`,
+`ServerPrompt`, `TerminalSize`, diagnostics protocol-emitter types, and the
+Telnet protocol vocabulary arrangement; engine, shell, script, and diagnostics
+depend on the vocabulary crate or directly on `halbarad-telnet`, not on the
+async adapter. This is a behavior-preserving dependency cleanup.
 
 ### 2. `halbarad-shell` is an application kernel behind a UI trait
 
@@ -173,37 +175,34 @@ boundary owned by shell/app, leaving renderer as a drawing sink. This is lower
 priority than the dependency and shell issues, but it will become painful as
 overlays arrive.
 
-### 6. Diagnostics replay duplicates the connection’s session-output projection
+### 6. Resolved: diagnostics replay projection duplication
 
-`src/diagnostics/replay.rs:139` defines `ReplaySource`, which reimplements
-projection from stored protocol events to
-`ConnectionEvent`/`ServerLine`/`ServerPrompt` using `ServerOutputBuffer`, charset
-changes, GA handling, and GMCP parsing. That mirrors logic already in
-`halbarad-connection/src/adapter.rs`.
+`src/diagnostics/replay.rs` (`ReplaySource`, `render_engine`, and `simulate`) was
+deleted. `diagnostics show` only reads the logical journal and reconstructs a
+transcript with `ServerOutputBuffer`; it does not run the engine or duplicate
+`ConnectionEvent` projection. `ServerOutputBuffer` still lives in
+`halbarad-telnet`; relocate it with the vocabulary split in smell #1 only if
+needed.
 
-Also, `ServerOutputBuffer` — a 659-line prompt/cell-grid emulator with SGR, CSI
-cursor movement, and grapheme widths — lives in `halbarad-telnet`, the low-level
-synchronous protocol crate.
+## Updated action plan
 
-**Impact:** replay can drift from live behavior when prompt/charset/event handling
-changes; protocol crate owns MUD presentation semantics; `ServerLine`/
-`ServerPrompt` types are duplicated between `halbarad-telnet` and
-`halbarad-connection`.
+1. **Pending** — Split sync connection/protocol vocabulary out of
+   `halbarad-connection` into a transport-free crate (smell #1). Leave
+   `halbarad-connection` as the async adapter; move event/Telnet/diagnostics
+   protocol vocabulary and decouple engine, shell, script, and diagnostics from
+   Tokio/TCP. `StatusEvent` is already removed by B-108.
+2. **Pending; B-109 open** — Move user-state persistence/history ownership out
+   of `Shell` (smell #2; concrete **B-109** subset).
+3. **Pending** — Move script command/file policy out of `ScriptedEngine`
+   (smell #3). Do this before the lifecycle refactor.
+4. **Pending; /gmcp decision done** — Centralize connection/VM/GMCP lifecycle
+   transitions (smell #4). Unblocked; preserve current lifecycle behavior with
+   regression coverage.
+5. **Deferred** — Move terminal mode/input ownership out of
+   `halbarad-renderer` (smell #5). Wait for overlays or alternate-screen work
+   (**B-010**).
 
-**Action:** extract a transport-neutral session-output projector used by both
-`TelnetConnection` and diagnostics replay, with one shared
-`ServerLine`/`ServerPrompt` vocabulary. This naturally fits the vocabulary split
-in smell #1.
-
-## Suggested priority
-
-1. Split shared event/protocol vocabulary from the async connection adapter.
-2. Move user-state persistence/history ownership out of `Shell`.
-3. Move script command/file policy out of `ScriptedEngine`.
-4. Centralize connection/VM/GMCP lifecycle transitions.
-5. Move terminal mode/input ownership out of `halbarad-renderer`.
-6. Consolidate prompt/session-output projection and diagnostics replay.
-
-**B-108** (StatusEvent ownership) and **B-109** (shell responsibilities) already
-overlap with #1 and #2; the vocabulary-vs-adapter split and script command-policy
-boundary are the main smells not clearly captured as standalone work.
+**B-107** and **B-108** are closed. **B-109** remains the umbrella audit for
+shell responsibilities and overlaps with step 2. The vocabulary-vs-adapter split
+(step 1) and script command-policy boundary remain the main smells not captured
+as standalone backlog items.

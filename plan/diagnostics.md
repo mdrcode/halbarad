@@ -1,7 +1,7 @@
 # Diagnostics
 
-**Status:** B-044 and B-047 implemented; logical protocol journal and headless
-replay
+**Status:** B-044 and B-047 implemented; logical protocol journal and read-only
+diagnostics CLI (`list`/`show`)
 **Last updated:** 2026-12-14
 **Related:** `plan/backlog.md` B-044/B-045/B-047/B-055/B-056/B-057, `plan/archive/diagnostics-performance.md`, `plan/architecture.md`
 **Crate:** `crates/halbarad-diagnostics`
@@ -27,7 +27,7 @@ history, aliases, and preferences belong in separate stores.
 - One session per connection.
 - Session metadata plus logical protocol events.
 - Background worker; gameplay never waits on the database.
-- SeaORM read access and headless replay CLI, including engine-state replay.
+- SeaORM read access and read-only diagnostics CLI (`list`/`show`).
 
 ### Deferred: recorded TUI session playback
 
@@ -92,37 +92,24 @@ start the writer, apply migrations, prune sessions, or mutate the database.
 ```sh
 halbarad diagnostics list
 halbarad diagnostics list --limit 50 --json
-halbarad diagnostics replay --latest
-halbarad diagnostics replay <session-uuid> --format transcript
-halbarad diagnostics replay --latest --format events --client
-halbarad diagnostics replay --latest --format json
-halbarad diagnostics simulate --latest --format state
-halbarad diagnostics simulate --latest --format actions
-halbarad diagnostics simulate --latest --format json
-halbarad diagnostics replay --latest --ansi
+halbarad diagnostics show --latest
+halbarad diagnostics show <session-uuid> --format transcript
+halbarad diagnostics show --latest --format events --client
+halbarad diagnostics show --latest --format json --payload
 ```
 
 - `list` shows recent sessions; `--json` emits a JSON array.
-- `replay` reads logical events only; it does not run the engine.
+- `show` reads logical events only; it does not run the engine.
   - `transcript` reconstructs lines and prompts with `ServerOutputBuffer`.
   - `events` emits one human-readable line per logical event.
   - `json` emits JSONL, one object per event.
-- `simulate` runs the current `TelnetEngine` over recorded server events.
-  - `state` prints a state snapshot per event and a final state.
-  - `actions` prints `EngineAction`s per event.
-  - `json` emits JSONL with actions and structured state.
-  - It does not simulate user input, local commands, or ticks.
-- `--client` includes client-origin events in replay; server events are the
-  default.
-- `--ansi` emits raw server application bytes and requires replay transcript.
-- `--payload` adds payload hex to replay events/JSON output.
-- `--timing`/`--speed` use recorded event timestamps.
+- `--client` includes client-origin events; server events are the default.
+- `--payload` adds payload hex to events/JSON output.
 - `--db` is a global session option accepting a path or SQLite URL; otherwise
   `HALBARAD_DIAGNOSTICS_DIR` and the platform diagnostics path are used.
 
-The replay library exposes `SessionStore`, `SessionSummary`, and `ReplaySession`
-from `halbarad-diagnostics`. `ReplaySource` projects stored events into
-`ConnectionEvent`s for headless engine simulation.
+The read API exposes `SessionStore`, `SessionSummary`, and `ReplaySession` from
+`halbarad-diagnostics`. The CLI does not run the engine or replay engine state.
 
 See [Diagnostics CLI](../runbook/diagnostics-cli.md) for command examples and format
 details.
@@ -308,16 +295,17 @@ RetentionConfig {
 - **Tracing log:** diagnostics directory; `halbarad-diagnostics.log`.
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
-- **Replay:** headless logical replay (B-047); recorded TUI playback later
-  (B-055) depends on the semantic journal (B-056); exact wire replay requires
-  B-045.
+- **Journal inspection:** read-only logical journal inspection via
+  `diagnostics show` (B-047); recorded TUI playback later (B-055) depends on
+  the semantic journal (B-056); exact wire replay requires B-045.
 
 ## Phases
 
 1. Crate, config, no-op service, SeaORM setup, migrations, in-memory SQLite tests. Done.
 2. Logical journaling in the connection adapter plus session lifecycle. Done.
 3. SeaORM read access. Done.
-4. Headless logical replay (B-047) implemented.
+4. Read-only logical journal inspection via `diagnostics show` (B-047)
+   implemented.
 5. Semantic/app event journal (B-056) and optional frame journal (B-057) deferred.
 6. Recorded TUI playback (B-055) and `ProtocolRawJournal` / exact wire replay
    (B-045) remain deferred.
@@ -325,8 +313,8 @@ RetentionConfig {
 
 ## Open questions
 
-### API and replay
+### API and journal inspection
 
-- Headless replay canonical comparison rules.
+- Transcript reconstruction semantics for `diagnostics show`.
 - Recorded TUI playback fidelity: semantic journal (B-056) versus optional
   frame journal (B-057), and which config/geometry context must be captured.
