@@ -4,15 +4,16 @@ mod config;
 mod keymap;
 mod notice;
 mod notification;
+mod output_line_buffer;
 mod prompt;
 mod prompt_echo;
 mod raw_input;
 mod shell;
 mod state;
 mod status;
-mod stream;
 mod submit;
 mod terminal;
+mod text;
 
 pub use actions::ShellAction;
 pub use config::{InputRow, NotificationConfig, NotificationWhen, ShellBindings, ShellConfig};

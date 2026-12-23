@@ -554,8 +554,17 @@ mod tests {
         }
 
         fn apply_action(&mut self, action: ShellAction) -> Result<(), halbarad_shell::ShellError> {
-            if let ShellAction::Notice(notice) = action {
-                self.recorder.push(format!("notice:{}", notice.text));
+            match action {
+                ShellAction::Notice(notice) => {
+                    self.recorder.push(format!("notice:{}", notice.text))
+                }
+                ShellAction::ScriptOutput(chunk) => self
+                    .recorder
+                    .push(format!("script:{}", chunk.trim_end_matches('\n'))),
+                ShellAction::EngineOutput(text) => self
+                    .recorder
+                    .push(format!("engine:{}", text.trim_end_matches('\n'))),
+                _ => {}
             }
             Ok(())
         }
@@ -733,7 +742,7 @@ mod tests {
         drop(listener);
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("script.luau");
-        std::fs::write(&script, r#"echo("script output")"#).unwrap();
+        std::fs::write(&script, r#"print("script output\n")"#).unwrap();
         let config = dir.path().join("shell.toml");
         let loader_config = config.clone();
         let loader_script = script.clone();
@@ -767,8 +776,8 @@ mod tests {
             .expect("Reloaded notice");
         let script_output = events
             .iter()
-            .position(|event| event == "notice:script output")
-            .expect("script output notice");
+            .position(|event| event == "script:script output")
+            .expect("script output stream");
         let loaded = events
             .iter()
             .position(|event| event == "notice:Loaded: script.luau")
@@ -777,7 +786,7 @@ mod tests {
             .iter()
             .position(|event| event.starts_with("notice:connect failed: "))
             .expect("connect failed notice");
-        assert!(reloaded < script_output && script_output < loaded && loaded < failed);
+        assert!(reloaded < loaded && loaded < failed && failed < script_output);
         assert!(
             !events
                 .iter()
@@ -1274,7 +1283,7 @@ mod tests {
     fn config_endpoint_success_resets_session_before_context_change() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("script.luau");
-        std::fs::write(&script, r#"echo("script output")"#).unwrap();
+        std::fs::write(&script, r#"print("script output\n")"#).unwrap();
         let config = dir.path().join("shell.toml");
         let recorder =
             install_recorder([format!("/config {}", config.display()), "/quit".to_owned()]);

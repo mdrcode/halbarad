@@ -59,7 +59,7 @@ fn print_lines(actions: &[EngineAction]) -> Vec<String> {
     actions
         .iter()
         .filter_map(|action| match action {
-            EngineAction::Print(text) => Some(text.clone()),
+            EngineAction::ScriptOutput(text) => Some(text.clone()),
             _ => None,
         })
         .collect()
@@ -395,19 +395,27 @@ fn mume_target_script_loads_and_sets_target() {
     let names = ["mume_target_status".to_owned()];
     assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
     let actions = engine.apply(EngineEvent::Input("t goblin".to_owned()));
-    assert!(actions.contains(&EngineAction::Print("🎯 Target set: goblin".to_owned())));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 Target set: goblin\n".to_owned()
+    )));
     assert_eq!(
         engine.shell_vars(&names)["mume_target_status"],
         "target: goblin"
     );
     let actions = engine.apply(EngineEvent::Input("bs".to_owned()));
-    assert!(actions.contains(&EngineAction::Print("> backstab goblin".to_owned())));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "> backstab goblin\n".to_owned()
+    )));
     assert!(actions.contains(&EngineAction::SubmitInput("backstab goblin".to_owned())));
     let actions = engine.apply(EngineEvent::Input("bs orc extra".to_owned()));
-    assert!(actions.contains(&EngineAction::Print("> backstab orc extra".to_owned())));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "> backstab orc extra\n".to_owned()
+    )));
     assert!(actions.contains(&EngineAction::SubmitInput("backstab orc extra".to_owned())));
     let actions = engine.apply(EngineEvent::Input("t0".to_owned()));
-    assert!(actions.contains(&EngineAction::Print("🎯 Target cleared.".to_owned())));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 Target cleared.\n".to_owned()
+    )));
     assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
 }
 
@@ -555,13 +563,17 @@ fn mume_xp_per_kill_script_attributes_xp() {
         .reload_script(script_path("xp_per_kill.luau"))
         .unwrap();
     let actions = engine.apply(EngineEvent::Input("kills 3".to_owned()));
-    assert!(actions.contains(&EngineAction::Print("Recent kills:".to_owned())));
-    assert!(actions.contains(&EngineAction::Print(" 1. A spirit [100 xp]".to_owned())));
-    assert!(actions.contains(&EngineAction::Print(" 2. A spirit [100 xp]".to_owned())));
-    assert!(actions.contains(&EngineAction::Print(
-        " 3. *an Elf* (k) [1.0k xp]".to_owned()
+    assert!(actions.contains(&EngineAction::ScriptOutput("Recent kills:\n".to_owned())));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        " 1. A spirit [100 xp]\n".to_owned()
     )));
-    assert!(actions.contains(&EngineAction::Print(String::new())));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        " 2. A spirit [100 xp]\n".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        " 3. *an Elf* (k) [1.0k xp]\n".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::ScriptOutput("\n".to_owned())));
 
     engine.apply(gmcp("Char.Vitals {\"xp\":6400}"));
     engine.apply(line(share));
@@ -572,8 +584,10 @@ fn mume_xp_per_kill_script_attributes_xp() {
 
     engine.apply(gmcp("Char.Name {\"name\":\"Other\"}"));
     let actions = engine.apply(EngineEvent::Input("kills".to_owned()));
-    assert!(actions.contains(&EngineAction::Print("No kills recorded.".to_owned())));
-    assert!(actions.contains(&EngineAction::Print(String::new())));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "No kills recorded.\n".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::ScriptOutput("\n".to_owned())));
 
     engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
     engine.apply(line(share));
@@ -605,7 +619,7 @@ fn combat_script_detects_not_fighting_to_fighting_transition() {
     assert!(
         !actions
             .iter()
-            .any(|action| matches!(action, EngineAction::Print(_)))
+            .any(|action| matches!(action, EngineAction::ScriptOutput(_)))
     );
 
     let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"fighting\"}"));
@@ -624,7 +638,7 @@ fn combat_script_detects_not_fighting_to_fighting_transition() {
     assert!(
         !actions
             .iter()
-            .any(|action| matches!(action, EngineAction::Print(_)))
+            .any(|action| matches!(action, EngineAction::ScriptOutput(_)))
     );
 }
 
@@ -801,10 +815,10 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     assert_eq!(
         print_lines(&actions),
         [
-            "Tell conversations (2):",
-            " 1. Sam (1 tell)",
-            " 2. Oryx (2 tells)",
-            "",
+            "Tell conversations (2):\n",
+            " 1. Sam (1 tell)\n",
+            " 2. Oryx (2 tells)\n",
+            "\n",
         ]
     );
 
@@ -812,10 +826,10 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     assert_eq!(
         print_lines(&actions),
         [
-            "Tells with Oryx (2):",
-            "Oryx tells you 'got it'",
-            "You tell Oryx: nod",
-            "",
+            "Tells with Oryx (2):\n",
+            "Oryx tells you 'got it'\n",
+            "You tell Oryx: nod\n",
+            "\n",
         ]
     );
 
@@ -823,26 +837,26 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     assert_eq!(
         print_lines(&actions),
         [
-            "Tells with Oryx (showing last 1 of 2):",
-            "You tell Oryx: nod",
-            "",
+            "Tells with Oryx (showing last 1 of 2):\n",
+            "You tell Oryx: nod\n",
+            "\n",
         ]
     );
 
     let actions = engine.apply(EngineEvent::Input("tells barliman".to_owned()));
     assert_eq!(
         print_lines(&actions),
-        ["No tells with barliman recorded.", ""]
+        ["No tells with barliman recorded.\n", "\n"]
     );
 
     let actions = engine.apply(EngineEvent::Input("tells group".to_owned()));
     assert_eq!(
         print_lines(&actions),
         [
-            "Group tells (2):",
-            "You tell the group: Move",
-            "Gandalf tells the group 'Wait'",
-            "",
+            "Group tells (2):\n",
+            "You tell the group: Move\n",
+            "Gandalf tells the group 'Wait'\n",
+            "\n",
         ]
     );
 
@@ -850,9 +864,9 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     assert_eq!(
         print_lines(&actions),
         [
-            "Group tells (showing last 1 of 2):",
-            "Gandalf tells the group 'Wait'",
-            "",
+            "Group tells (showing last 1 of 2):\n",
+            "Gandalf tells the group 'Wait'\n",
+            "\n",
         ]
     );
 
@@ -860,10 +874,10 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     assert_eq!(
         print_lines(&actions),
         [
-            "Narrates (2):",
-            "Elrond narrates 'Listen'",
-            "You narrate: Well met",
-            "",
+            "Narrates (2):\n",
+            "Elrond narrates 'Listen'\n",
+            "You narrate: Well met\n",
+            "\n",
         ]
     );
 
@@ -871,9 +885,9 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     assert_eq!(
         print_lines(&actions),
         [
-            "Narrates (showing last 1 of 2):",
-            "You narrate: Well met",
-            "",
+            "Narrates (showing last 1 of 2):\n",
+            "You narrate: Well met\n",
+            "\n",
         ]
     );
 
@@ -882,10 +896,10 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     assert_eq!(
         print_lines(&actions),
         [
-            "Tell conversations (2):",
-            " 1. Sam (1 tell)",
-            " 2. Oryx (2 tells)",
-            "",
+            "Tell conversations (2):\n",
+            " 1. Sam (1 tell)\n",
+            " 2. Oryx (2 tells)\n",
+            "\n",
         ]
     );
 }
@@ -908,18 +922,18 @@ fn mume_comms_script_defaults_to_ten_rows_and_accepts_count() {
     let actions = engine.apply(EngineEvent::Input("tells".to_owned()));
     let lines = print_lines(&actions);
     assert_eq!(lines.len(), 12);
-    assert_eq!(lines[0], "Tell conversations (showing 10 of 12):");
-    assert_eq!(lines[1], " 1. Player12 (1 tell)");
-    assert_eq!(lines[10], "10. Player03 (1 tell)");
-    assert_eq!(lines[11], "");
+    assert_eq!(lines[0], "Tell conversations (showing 10 of 12):\n");
+    assert_eq!(lines[1], " 1. Player12 (1 tell)\n");
+    assert_eq!(lines[10], "10. Player03 (1 tell)\n");
+    assert_eq!(lines[11], "\n");
 
     let actions = engine.apply(EngineEvent::Input("tells 12".to_owned()));
     let lines = print_lines(&actions);
     assert_eq!(lines.len(), 14);
-    assert_eq!(lines[0], "Tell conversations (12):");
-    assert_eq!(lines[1], " 1. Player12 (1 tell)");
-    assert_eq!(lines[12], "12. Player01 (1 tell)");
-    assert_eq!(lines[13], "");
+    assert_eq!(lines[0], "Tell conversations (12):\n");
+    assert_eq!(lines[1], " 1. Player12 (1 tell)\n");
+    assert_eq!(lines[12], "12. Player01 (1 tell)\n");
+    assert_eq!(lines[13], "\n");
 }
 
 #[test]
@@ -939,16 +953,16 @@ fn mume_comms_script_limits_player_history_to_ten_by_default() {
     let actions = engine.apply(EngineEvent::Input("tells frodo".to_owned()));
     let lines = print_lines(&actions);
     assert_eq!(lines.len(), 12);
-    assert_eq!(lines[0], "Tells with Frodo (showing last 10 of 12):");
-    assert_eq!(lines[1], "Frodo tells you 'm3'");
-    assert_eq!(lines[10], "Frodo tells you 'm12'");
-    assert_eq!(lines[11], "");
+    assert_eq!(lines[0], "Tells with Frodo (showing last 10 of 12):\n");
+    assert_eq!(lines[1], "Frodo tells you 'm3'\n");
+    assert_eq!(lines[10], "Frodo tells you 'm12'\n");
+    assert_eq!(lines[11], "\n");
 
     let actions = engine.apply(EngineEvent::Input("tells frodo 12".to_owned()));
     let lines = print_lines(&actions);
     assert_eq!(lines.len(), 14);
-    assert_eq!(lines[0], "Tells with Frodo (12):");
-    assert_eq!(lines[1], "Frodo tells you 'm1'");
-    assert_eq!(lines[12], "Frodo tells you 'm12'");
-    assert_eq!(lines[13], "");
+    assert_eq!(lines[0], "Tells with Frodo (12):\n");
+    assert_eq!(lines[1], "Frodo tells you 'm1'\n");
+    assert_eq!(lines[12], "Frodo tells you 'm12'\n");
+    assert_eq!(lines[13], "\n");
 }

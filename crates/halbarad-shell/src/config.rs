@@ -125,7 +125,7 @@ impl Default for ShellConfig {
             resize_replay_lines: DEFAULT_RESIZE_REPLAY_LINES,
             completions: Vec::new(),
             completion_preview: CompletionPreviewConfig::default(),
-            banner: "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.\n".to_owned(),
+            banner: "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.".to_owned(),
             help: Vec::new(),
             keymap: Keymap::default(),
         }

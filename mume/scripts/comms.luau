@@ -264,22 +264,22 @@ end
 local function print_tells_players(count)
     local players = sorted_tell_players()
     if #players == 0 then
-        echo("No tells recorded.")
-        echo("")
+        print("No tells recorded.\n")
+        print("\n")
         return
     end
     local shown = math.min(count, #players)
     if #players > shown then
-        echo(string.format("Tell conversations (showing %d of %d):", shown, #players))
+        print(string.format("Tell conversations (showing %d of %d):\n", shown, #players))
     else
-        echo(string.format("Tell conversations (%d):", #players))
+        print(string.format("Tell conversations (%d):\n", #players))
     end
     for index = 1, shown do
         local player = players[index]
         local noun = player.count == 1 and "tell" or "tells"
-        echo(string.format("%2d. %s (%d %s)", index, player.name, player.count, noun))
+        print(string.format("%2d. %s (%d %s)\n", index, player.name, player.count, noun))
     end
-    echo("")
+    print("\n")
 end
 
 local function print_tells_player(name, count)
@@ -292,39 +292,39 @@ local function print_tells_player(name, count)
         return other ~= nil and string.lower(other) == key
     end)
     if #list == 0 then
-        echo("No tells with " .. name .. " recorded.")
-        echo("")
+        print("No tells with " .. name .. " recorded.\n")
+        print("\n")
         return
     end
     local display = other_player(list[#list]) or name
     local window, shown, total = recent_window(list, count)
     if total > shown then
-        echo(string.format("Tells with %s (showing last %d of %d):", display, shown, total))
+        print(string.format("Tells with %s (showing last %d of %d):\n", display, shown, total))
     else
-        echo(string.format("Tells with %s (%d):", display, total))
+        print(string.format("Tells with %s (%d):\n", display, total))
     end
     for _, message in ipairs(window) do
-        echo(format_message(message))
+        print(format_message(message) .. "\n")
     end
-    echo("")
+    print("\n")
 end
 
 local function print_message_list(title, list, count, empty_text)
     if #list == 0 then
-        echo(empty_text)
-        echo("")
+        print(empty_text .. "\n")
+        print("\n")
         return
     end
     local window, shown, total = recent_window(list, count)
     if total > shown then
-        echo(string.format("%s (showing last %d of %d):", title, shown, total))
+        print(string.format("%s (showing last %d of %d):\n", title, shown, total))
     else
-        echo(string.format("%s (%d):", title, total))
+        print(string.format("%s (%d):\n", title, total))
     end
     for _, message in ipairs(window) do
-        echo(format_message(message))
+        print(format_message(message) .. "\n")
     end
-    echo("")
+    print("\n")
 end
 
 local function print_group_tells(count)
@@ -354,14 +354,14 @@ alias_literal("tells", function(matches)
         local value, numeric = parse_limit(token)
         if numeric then
             if value == nil or has_count then
-                echo("usage: tells [player|group] [count]")
+                print("usage: tells [player|group] [count]\n")
                 return
             end
             count = value
             has_count = true
         else
             if target ~= nil then
-                echo("usage: tells [player|group] [count]")
+                print("usage: tells [player|group] [count]\n")
                 return
             end
             target = token
@@ -379,13 +379,13 @@ end)
 alias_literal("narrates", function(matches)
     local count = DEFAULT_LIMIT
     if #matches > 1 then
-        echo("usage: narrates [count]")
+        print("usage: narrates [count]\n")
         return
     end
     if matches[1] ~= nil then
         local value, numeric = parse_limit(matches[1])
         if not numeric or value == nil then
-            echo("usage: narrates [count]")
+            print("usage: narrates [count]\n")
             return
         end
         count = value

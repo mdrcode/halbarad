@@ -46,9 +46,13 @@ pub(super) async fn apply_config_load_actions(
                     )));
                 }
             }
-            EngineAction::Print(text) | EngineAction::Notice(text) => {
-                notices.push(Notice::info(text));
+            EngineAction::ScriptOutput(text) => {
+                runtime_actions.push(EngineAction::ScriptOutput(text));
             }
+            EngineAction::EngineOutput(text) => {
+                runtime_actions.push(EngineAction::EngineOutput(text));
+            }
+            EngineAction::Notice(text) => notices.push(Notice::info(text)),
             EngineAction::Warning(text) => notices.push(Notice::warning(text)),
             EngineAction::Error(text) => notices.push(Notice::error(text)),
             EngineAction::Usage(command) => notices.push(usage_notice(command)),

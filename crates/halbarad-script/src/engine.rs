@@ -613,7 +613,7 @@ fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineActio
 
 fn map_action(action: ScriptAction) -> EngineAction {
     match action {
-        ScriptAction::Print(text) => EngineAction::Print(text),
+        ScriptAction::Print(text) => EngineAction::ScriptOutput(text),
         ScriptAction::SendInput(text) => EngineAction::SubmitInput(text),
         ScriptAction::SendGmcp(text) => EngineAction::SendGmcp(text),
         ScriptAction::Notify { title, body } => EngineAction::Notify { title, body },
@@ -685,7 +685,7 @@ mod tests {
                 "test.luau",
                 r#"
                     trigger_literal("hello", function()
-                        echo("script")
+                        print("script")
                         send("look")
                         notify("title", "body")
                     end)
@@ -695,7 +695,7 @@ mod tests {
 
         let actions = engine.apply(server_event("hello"));
 
-        assert!(actions.contains(&EngineAction::Print("script".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("script".to_owned())));
         assert!(actions.contains(&EngineAction::SubmitInput("look".to_owned())));
         assert!(actions.contains(&EngineAction::Notify {
             title: Some("title".to_owned()),
@@ -709,7 +709,7 @@ mod tests {
         let path = dir.path().join("script.luau");
         std::fs::write(
             &path,
-            "trigger_literal('hello', function() echo('loaded') end)",
+            "trigger_literal('hello', function() print('loaded') end)",
         )
         .unwrap();
 
@@ -724,7 +724,7 @@ mod tests {
         ));
 
         let actions = engine.apply(server_event("hello"));
-        assert!(actions.contains(&EngineAction::Print("loaded".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("loaded".to_owned())));
     }
 
     #[test]
@@ -733,7 +733,7 @@ mod tests {
         let path = dir.path().join("script.luau");
         std::fs::write(
             &path,
-            r#"trigger_literal("hello", function() echo("old") end)"#,
+            r#"trigger_literal("hello", function() print("old") end)"#,
         )
         .unwrap();
 
@@ -745,7 +745,7 @@ mod tests {
 
         std::fs::write(
             &path,
-            r#"trigger_literal("hello", function() echo("new") end)"#,
+            r#"trigger_literal("hello", function() print("new") end)"#,
         )
         .unwrap();
         let actions = engine.apply(EngineEvent::Input(format!(
@@ -757,8 +757,8 @@ mod tests {
             [EngineAction::Notice(text)] if text.starts_with("Reloaded: ")
         ));
         let actions = engine.apply(server_event("hello"));
-        assert!(actions.contains(&EngineAction::Print("new".to_owned())));
-        assert!(!actions.contains(&EngineAction::Print("old".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("new".to_owned())));
+        assert!(!actions.contains(&EngineAction::ScriptOutput("old".to_owned())));
     }
 
     #[test]
@@ -862,7 +862,7 @@ mod tests {
     fn lifecycle_commands_reject_unloaded_paths() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing.luau");
-        std::fs::write(&path, "echo('x')").unwrap();
+        std::fs::write(&path, "print('x')").unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         let actions = engine.apply(EngineEvent::Input(format!(
@@ -886,7 +886,7 @@ mod tests {
                     counter = (counter or 0)
                     trigger_literal("go", function()
                         counter = counter + 1
-                        echo(tostring(counter))
+                        print(tostring(counter))
                     end)
                 "#,
             )
@@ -896,20 +896,20 @@ mod tests {
         assert!(
             engine
                 .apply(line())
-                .contains(&EngineAction::Print("1".to_owned()))
+                .contains(&EngineAction::ScriptOutput("1".to_owned()))
         );
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
         engine.apply(EngineEvent::Connection(gmcp_ready()));
         assert!(
             engine
                 .apply(line())
-                .contains(&EngineAction::Print("2".to_owned()))
+                .contains(&EngineAction::ScriptOutput("2".to_owned()))
         );
 
         let mut fresh = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         let actions = fresh.apply(line());
-        assert!(!actions.contains(&EngineAction::Print("1".to_owned())));
-        assert!(!actions.contains(&EngineAction::Print("2".to_owned())));
+        assert!(!actions.contains(&EngineAction::ScriptOutput("1".to_owned())));
+        assert!(!actions.contains(&EngineAction::ScriptOutput("2".to_owned())));
     }
 
     #[test]
@@ -932,7 +932,7 @@ mod tests {
             .host_mut()
             .load_source(
                 "secret.luau",
-                r#"trigger_literal("hunter2", function() echo("leak") end)"#,
+                r#"trigger_literal("hunter2", function() print("leak") end)"#,
             )
             .unwrap();
 
@@ -940,7 +940,7 @@ mod tests {
         assert!(
             !actions
                 .iter()
-                .any(|action| matches!(action, EngineAction::Print(text) if text == "leak"))
+                .any(|action| matches!(action, EngineAction::ScriptOutput(text) if text == "leak"))
         );
     }
 
@@ -1032,7 +1032,7 @@ mod tests {
         let bad = dir.path().join("bad.luau");
         std::fs::write(
             &good,
-            r#"trigger_literal("good", function() echo("ok") end)"#,
+            r#"trigger_literal("good", function() print("ok") end)"#,
         )
         .unwrap();
         std::fs::write(&bad, r#"trigger_literal("bad", function() end"#).unwrap();
@@ -1055,7 +1055,7 @@ mod tests {
         assert!(
             engine
                 .apply(server_event("good"))
-                .contains(&EngineAction::Print("ok".to_owned()))
+                .contains(&EngineAction::ScriptOutput("ok".to_owned()))
         );
     }
 
@@ -1066,12 +1066,12 @@ mod tests {
             .host_mut()
             .load_source(
                 "test.luau",
-                r#"alias_literal("look", function() echo("alias") end)"#,
+                r#"alias_literal("look", function() print("alias") end)"#,
             )
             .unwrap();
 
         let actions = engine.apply(EngineEvent::Input("look".to_owned()));
-        assert_eq!(actions, [EngineAction::Print("alias".to_owned())]);
+        assert_eq!(actions, [EngineAction::ScriptOutput("alias".to_owned())]);
     }
 
     #[test]
@@ -1083,14 +1083,14 @@ mod tests {
                 "test.luau",
                 r#"
                     trigger_literal("go", function() send("look") end)
-                    alias_literal("look", function() echo("alias") end)
+                    alias_literal("look", function() print("alias") end)
                 "#,
             )
             .unwrap();
 
         let actions = engine.apply(server_event("go"));
         assert!(actions.contains(&EngineAction::SubmitInput("look".to_owned())));
-        assert!(!actions.contains(&EngineAction::Print("alias".to_owned())));
+        assert!(!actions.contains(&EngineAction::ScriptOutput("alias".to_owned())));
     }
 
     #[test]
@@ -1098,11 +1098,11 @@ mod tests {
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         engine
             .host_mut()
-            .load_source("test.luau", r#"after(10, function() echo("timer") end)"#)
+            .load_source("test.luau", r#"after(10, function() print("timer") end)"#)
             .unwrap();
 
         let actions = engine.apply(EngineEvent::Tick(10));
-        assert!(actions.contains(&EngineAction::Print("timer".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("timer".to_owned())));
     }
 
     #[test]
@@ -1148,7 +1148,7 @@ mod tests {
                 "timer.luau",
                 r#"
                     after(10, function()
-                        echo(tostring(gmcp.is_ready()) .. ":timer")
+                        print(tostring(gmcp.is_ready()) .. ":timer")
                     end)
                 "#,
             )
@@ -1157,14 +1157,14 @@ mod tests {
         engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
 
         let actions = engine.apply(EngineEvent::Tick(10));
-        assert!(actions.contains(&EngineAction::Print("false:timer".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("false:timer".to_owned())));
     }
 
     #[test]
     fn reload_all_preserves_script_clock_for_timers() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("timer.luau");
-        std::fs::write(&path, r#"after(5000, function() echo("timer") end)"#).unwrap();
+        std::fs::write(&path, r#"after(5000, function() print("timer") end)"#).unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         engine.apply(EngineEvent::Tick(300_000));
@@ -1173,7 +1173,7 @@ mod tests {
 
         assert!(engine.apply(EngineEvent::Tick(300_025)).is_empty());
         let actions = engine.apply(EngineEvent::Tick(305_000));
-        assert!(actions.contains(&EngineAction::Print("timer".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("timer".to_owned())));
     }
 
     #[test]
@@ -1184,10 +1184,10 @@ mod tests {
         let first_source = r#"
             shared = "old"
             gmcp.register("Group")
-            trigger_literal("x", function() echo(shared .. ":a") end)
+            trigger_literal("x", function() print(shared .. ":a") end)
         "#;
         let second_source = r#"
-            trigger_literal("y", function() echo((shared or "nil") .. ":b") end)
+            trigger_literal("y", function() print((shared or "nil") .. ":b") end)
         "#;
         std::fs::write(&first, first_source).unwrap();
         std::fs::write(&second, second_source).unwrap();
@@ -1221,9 +1221,9 @@ mod tests {
         )));
 
         let actions = engine.apply(server_event("x"));
-        assert!(actions.contains(&EngineAction::Print("new:a".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("new:a".to_owned())));
         let actions = engine.apply(server_event("y"));
-        assert!(actions.contains(&EngineAction::Print("new:b".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("new:b".to_owned())));
     }
 
     #[test]
@@ -1235,7 +1235,7 @@ mod tests {
                 "gmcp.luau",
                 r#"
                     gmcp.register("Group")
-                    trigger_literal("go", function() echo("kept") end)
+                    trigger_literal("go", function() print("kept") end)
                 "#,
             )
             .unwrap();
@@ -1254,21 +1254,21 @@ mod tests {
         assert!(
             !engine
                 .apply(server_event("go"))
-                .contains(&EngineAction::Print("kept".to_owned()))
+                .contains(&EngineAction::ScriptOutput("kept".to_owned()))
         );
         engine
             .host_mut()
             .load_source(
                 "check.luau",
                 r#"trigger_literal("check", function()
-                    echo(tostring(gmcp.is_ready()) .. ":" .. tostring(gmcp.Char.Vitals.hp))
+                    print(tostring(gmcp.is_ready()) .. ":" .. tostring(gmcp.Char.Vitals.hp))
                 end)"#,
             )
             .unwrap();
         assert!(
             engine
                 .apply(server_event("check"))
-                .contains(&EngineAction::Print("true:10".to_owned()))
+                .contains(&EngineAction::ScriptOutput("true:10".to_owned()))
         );
     }
 
@@ -1279,8 +1279,8 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-                connection.on_connect(function() echo("late connect") end)
-                connection.on_disconnect(function() echo("disconnect hook") end)
+                connection.on_connect(function() print("late connect") end)
+                connection.on_disconnect(function() print("disconnect hook") end)
             "#,
         )
         .unwrap();
@@ -1289,9 +1289,9 @@ mod tests {
         let _ = engine.connection_connected();
         assert!(!engine.reset_vm().unwrap());
         let actions = engine.load_script(&path).unwrap();
-        assert!(actions.contains(&EngineAction::Print("late connect".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("late connect".to_owned())));
         let actions = engine.connection_disconnected();
-        assert!(actions.contains(&EngineAction::Print("disconnect hook".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("disconnect hook".to_owned())));
         assert!(engine.connection_disconnected().is_empty());
     }
 
@@ -1302,12 +1302,12 @@ mod tests {
             .host_mut()
             .load_source(
                 "ready.luau",
-                r#"gmcp.on_ready(function() echo("ready") end)"#,
+                r#"gmcp.on_ready(function() print("ready") end)"#,
             )
             .unwrap();
 
         let actions = engine.apply(EngineEvent::Connection(gmcp_ready()));
-        assert!(actions.contains(&EngineAction::Print("ready".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("ready".to_owned())));
     }
 
     #[test]
@@ -1317,7 +1317,7 @@ mod tests {
             .host_mut()
             .load_source(
                 "vitals.luau",
-                r#"gmcp.receive("Char.Vitals", function(data) echo(tostring(data.hp)) end)"#,
+                r#"gmcp.receive("Char.Vitals", function(data) print(tostring(data.hp)) end)"#,
             )
             .unwrap();
         engine.apply(EngineEvent::Connection(gmcp_ready()));
@@ -1325,7 +1325,7 @@ mod tests {
         let actions = engine.apply(EngineEvent::Connection(
             ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
         ));
-        assert!(actions.contains(&EngineAction::Print("10".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("10".to_owned())));
     }
 
     #[test]
@@ -1335,7 +1335,7 @@ mod tests {
             .host_mut()
             .load_source(
                 "state.luau",
-                r#"trigger_literal("go", function() echo("kept") end)"#,
+                r#"trigger_literal("go", function() print("kept") end)"#,
             )
             .unwrap();
         engine.apply(EngineEvent::Connection(gmcp_ready()));
@@ -1343,7 +1343,7 @@ mod tests {
         engine.reset_connection();
 
         let actions = engine.apply(server_event("go"));
-        assert!(actions.contains(&EngineAction::Print("kept".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("kept".to_owned())));
     }
 
     #[test]
@@ -1355,7 +1355,7 @@ mod tests {
                 "test.luau",
                 r#"
                     trigger_literal("Char.Vitals", function()
-                        echo("gmcp")
+                        print("gmcp")
                     end)
                 "#,
             )
@@ -1366,7 +1366,7 @@ mod tests {
             ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
         ));
 
-        assert!(actions.contains(&EngineAction::Print("gmcp".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput("gmcp".to_owned())));
     }
 
     #[test]
@@ -1716,7 +1716,7 @@ mod tests {
                 r#"
                     trigger_literal("prompt", function(_, _, out)
                         if out:is_prompt() and not out:gag() then
-                            echo("prompt mutation rejected")
+                            print("prompt mutation rejected")
                         end
                     end)
                 "#,
@@ -1729,7 +1729,9 @@ mod tests {
                 generation: 1,
             },
         )));
-        assert!(actions.contains(&EngineAction::Print("prompt mutation rejected".to_owned())));
+        assert!(actions.contains(&EngineAction::ScriptOutput(
+            "prompt mutation rejected".to_owned()
+        )));
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::ServerPrompt(prompt) if prompt.text == "prompt"

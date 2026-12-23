@@ -1627,7 +1627,7 @@ fn install_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Res
     {
         let state = state.clone();
         globals.set(
-            "echo",
+            "print",
             lua.create_function(move |_, text: String| {
                 state.borrow_mut().push_action(ScriptAction::Print(text));
                 Ok(())
@@ -1949,7 +1949,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "timers.luau",
-            r#"for i = 1, 300 do after(0, function() echo("tick") end) end"#,
+            r#"for i = 1, 300 do after(0, function() print("tick") end) end"#,
         )
         .unwrap();
 
@@ -1966,7 +1966,7 @@ mod tests {
             "timers.luau",
             r#"
                 after(0, function() while true do end end)
-                after(0, function() echo("after") end)
+                after(0, function() print("after") end)
             "#,
         )
         .unwrap();
@@ -2012,9 +2012,9 @@ mod tests {
         host.load_source(
             "split.luau",
             r#"
-                echo("top")
+                print("top")
                 connection.on_connect(function()
-                    echo("hook")
+                    print("hook")
                     send("look")
                     notify("body")
                     completions.replace_hints({ { text = "hint" } })
@@ -2050,7 +2050,7 @@ mod tests {
         let result = host.load_source(
             "bad-split.luau",
             r#"
-                echo("before")
+                print("before")
                 connection.on_connect(function() send("ghost") end)
                 error("boom")
             "#,
@@ -2140,7 +2140,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
-            r#"gmcp.receive("M", function(data, raw) echo(tostring(data) .. ":" .. #raw) end)"#,
+            r#"gmcp.receive("M", function(data, raw) print(tostring(data) .. ":" .. #raw) end)"#,
         )
         .unwrap();
         host.on_event(&ScriptEvent::GmcpReady);
@@ -2158,18 +2158,18 @@ mod tests {
         host.load_source(
             "sandbox.luau",
             r#"
-                if io ~= nil then echo("io") end
-                if os ~= nil then echo("os") end
-                if package ~= nil then echo("package") end
-                if debug ~= nil then echo("debug") end
-                if require ~= nil then echo("require") end
-                if load ~= nil then echo("load") end
-                if dofile ~= nil then echo("dofile") end
-                if loadfile ~= nil then echo("loadfile") end
-                if loadstring ~= nil then echo("loadstring") end
-                if socket ~= nil then echo("socket") end
-                if process ~= nil then echo("process") end
-                if string.dump ~= nil then echo("string.dump") end
+                if io ~= nil then print("io") end
+                if os ~= nil then print("os") end
+                if package ~= nil then print("package") end
+                if debug ~= nil then print("debug") end
+                if require ~= nil then print("require") end
+                if load ~= nil then print("load") end
+                if dofile ~= nil then print("dofile") end
+                if loadfile ~= nil then print("loadfile") end
+                if loadstring ~= nil then print("loadstring") end
+                if socket ~= nil then print("socket") end
+                if process ~= nil then print("process") end
+                if string.dump ~= nil then print("string.dump") end
             "#,
         )
         .unwrap();
@@ -2206,9 +2206,9 @@ mod tests {
             "state.luau",
             r#"
                 marker = "kept"
-                trigger_literal("go", function() echo(marker) end)
-                trigger_literal("check", function() echo(tostring(gmcp.M)) end)
-                gmcp.receive("M", function() echo("data") end)
+                trigger_literal("go", function() print(marker) end)
+                trigger_literal("check", function() print(tostring(gmcp.M)) end)
+                gmcp.receive("M", function() print("data") end)
             "#,
         )
         .unwrap();
@@ -2353,7 +2353,7 @@ mod tests {
 
         host.load_source(
             "gmcp.luau",
-            r#"gmcp.receive("M", function() echo("ok") end)"#,
+            r#"gmcp.receive("M", function() print("ok") end)"#,
         )
         .unwrap();
         assert!(host.take_actions().is_empty());
@@ -2366,7 +2366,7 @@ mod tests {
             "gmcp.luau",
             r#"
                 gmcp.receive("Char.Vitals", function(data, raw)
-                    echo(gmcp.Char.Vitals.hp .. ":" .. data.mana .. ":" .. raw .. ":" .. gmcp.get_raw("Char.Vitals"))
+                    print(gmcp.Char.Vitals.hp .. ":" .. data.mana .. ":" .. raw .. ":" .. gmcp.get_raw("Char.Vitals"))
                 end)
             "#,
         )
@@ -2388,7 +2388,7 @@ mod tests {
             "gmcp.luau",
             r#"
                 gmcp.receive("Room.Info", function(data)
-                    echo(data.name .. ":" .. data.exits.north .. ":" .. data.tags[2] .. ":" .. tostring(data.missing))
+                    print(data.name .. ":" .. data.exits.north .. ":" .. data.tags[2] .. ":" .. tostring(data.missing))
                 end)
             "#,
         )
@@ -2411,7 +2411,7 @@ mod tests {
             "gmcp.luau",
             r#"
                 gmcp.receive("M", function(data, raw)
-                    echo(tostring(data and data.value) .. ":" .. tostring(gmcp.M.value) .. ":" .. raw)
+                    print(tostring(data and data.value) .. ":" .. tostring(gmcp.M.value) .. ":" .. raw)
                 end)
             "#,
         )
@@ -2432,7 +2432,7 @@ mod tests {
             "gmcp.luau",
             r#"
                 gmcp.receive("M", function(data, raw)
-                    echo(tostring(data) .. ":" .. tostring(gmcp.M) .. ":" .. raw)
+                    print(tostring(data) .. ":" .. tostring(gmcp.M) .. ":" .. raw)
                 end)
             "#,
         )
@@ -2452,13 +2452,13 @@ mod tests {
             "conn.luau",
             r#"
                 connection.on_connect(function()
-                    echo("connected:" .. tostring(connection.is_connected()) .. ":" .. tostring(gmcp.is_ready()))
+                    print("connected:" .. tostring(connection.is_connected()) .. ":" .. tostring(gmcp.is_ready()))
                 end)
                 connection.on_disconnect(function()
-                    echo("disconnected:" .. tostring(connection.is_connected()) .. ":" .. tostring(gmcp.is_ready()))
+                    print("disconnected:" .. tostring(connection.is_connected()) .. ":" .. tostring(gmcp.is_ready()))
                 end)
                 trigger_literal("state", function()
-                    echo(tostring(connection.is_connected()))
+                    print(tostring(connection.is_connected()))
                 end)
             "#,
         )
@@ -2489,8 +2489,8 @@ mod tests {
             host.load_source(
                 "bad.luau",
                 r#"
-                    connection.on_connect(function() echo("bad-connect") end)
-                    connection.on_disconnect(function() echo("bad-disconnect") end)
+                    connection.on_connect(function() print("bad-connect") end)
+                    connection.on_disconnect(function() print("bad-disconnect") end)
                     error("boom")
                 "#,
             )
@@ -2504,15 +2504,15 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-                connection.on_connect(function() echo("connect") end)
-                connection.on_disconnect(function() echo("disconnect") end)
+                connection.on_connect(function() print("connect") end)
+                connection.on_disconnect(function() print("disconnect") end)
             "#,
         )
         .unwrap();
         host.load(&path).unwrap();
         host.connect_connection();
         host.take_actions();
-        std::fs::write(&path, "echo('no hooks')").unwrap();
+        std::fs::write(&path, "print('no hooks')").unwrap();
         host.reload(&path).unwrap();
         host.take_actions();
         assert!(host.disconnect_connection().is_empty());
@@ -2525,7 +2525,7 @@ mod tests {
         host.connect_connection();
         host.load_source(
             "late.luau",
-            r#"connection.on_connect(function() echo("late") end)"#,
+            r#"connection.on_connect(function() print("late") end)"#,
         )
         .unwrap();
         assert_eq!(
@@ -2541,7 +2541,7 @@ mod tests {
             "hooks.luau",
             r#"
                 connection.on_connect(function() error("boom") end)
-                connection.on_connect(function() echo("after") end)
+                connection.on_connect(function() print("after") end)
             "#,
         )
         .unwrap();
@@ -2559,7 +2559,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
-            r#"gmcp.on_ready(function() echo("ready") end)"#,
+            r#"gmcp.on_ready(function() print("ready") end)"#,
         )
         .unwrap();
 
@@ -2576,8 +2576,8 @@ mod tests {
         host.load_source(
             "gmcp.luau",
             r#"
-                gmcp.receive("M", function() echo("received") end)
-                trigger_literal("raw", function() echo(tostring(gmcp.get_raw("M"))) end)
+                gmcp.receive("M", function() print("received") end)
+                trigger_literal("raw", function() print(tostring(gmcp.get_raw("M"))) end)
             "#,
         )
         .unwrap();
@@ -2596,7 +2596,7 @@ mod tests {
             "ready.luau",
             r#"
                 trigger_literal("check", function()
-                    echo(tostring(gmcp.is_ready()))
+                    print(tostring(gmcp.is_ready()))
                 end)
             "#,
         )
@@ -2768,7 +2768,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "gmcp.luau",
-            r#"gmcp.receive("M", function(data, raw) echo(tostring(data) .. ":" .. #raw) end)"#,
+            r#"gmcp.receive("M", function(data, raw) print(tostring(data) .. ":" .. #raw) end)"#,
         )
         .unwrap();
         host.on_event(&ScriptEvent::GmcpReady);
@@ -2787,7 +2787,7 @@ mod tests {
             "gmcp.luau",
             r#"
                 gmcp.receive("M", function() error("boom") end)
-                gmcp.receive("M", function() echo("after") end)
+                gmcp.receive("M", function() print("after") end)
             "#,
         )
         .unwrap();
@@ -2808,7 +2808,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "echo.luau",
-            r#"trigger_literal("marker", function() echo("marker") end)"#,
+            r#"trigger_literal("marker", function() print("marker") end)"#,
         )
         .unwrap();
 
@@ -2825,7 +2825,7 @@ mod tests {
             "reentrant.luau",
             r#"
                 trigger_literal("go", function()
-                    trigger_literal("later", function() echo("later") end)
+                    trigger_literal("later", function() print("later") end)
                 end)
             "#,
         )
@@ -2845,7 +2845,7 @@ mod tests {
             "test.luau",
             r#"
                 trigger("^say (\\w+)$", function(matches, line)
-                    echo(matches[1])
+                    print(matches[1])
                     send("look")
                 end)
             "#,
@@ -2898,7 +2898,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "tea.luau",
-            r#"alias_literal("tea", function() echo("tea") end)"#,
+            r#"alias_literal("tea", function() print("tea") end)"#,
         )
         .unwrap();
 
@@ -2920,7 +2920,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load_source(
             "args.luau",
-            r#"alias_literal("go", function(matches) echo(matches[1] .. "/" .. matches[2]) end)"#,
+            r#"alias_literal("go", function(matches) print(matches[1] .. "/" .. matches[2]) end)"#,
         )
         .unwrap();
 
@@ -2937,10 +2937,10 @@ mod tests {
             "test.luau",
             r#"
                 alias("^go (\\w+)$", function(matches, line)
-                    echo(matches[1])
+                    print(matches[1])
                     send(line)
                 end)
-                alias_literal("go", function() echo("second") end)
+                alias_literal("go", function() print("second") end)
             "#,
         )
         .unwrap();
@@ -2961,8 +2961,8 @@ mod tests {
         host.load_source(
             "test.luau",
             r#"
-                after(100, function() echo("once") end)
-                every(50, function() echo("tick") end)
+                after(100, function() print("once") end)
+                every(50, function() print("tick") end)
             "#,
         )
         .unwrap();
@@ -2995,8 +2995,8 @@ mod tests {
         host.load_source(
             "test.luau",
             r#"
-                trigger_literal("hello", function() echo("first") end)
-                trigger_literal("hello", function() echo("second") end)
+                trigger_literal("hello", function() print("first") end)
+                trigger_literal("hello", function() print("second") end)
             "#,
         )
         .unwrap();
@@ -3041,8 +3041,8 @@ mod tests {
     #[test]
     fn duplicate_source_is_rejected() {
         let mut host = ScriptHost::new(0).unwrap();
-        host.load_source("test.luau", "echo('loaded')").unwrap();
-        assert!(host.load_source("test.luau", "echo('again')").is_err());
+        host.load_source("test.luau", "print('loaded')").unwrap();
+        assert!(host.load_source("test.luau", "print('again')").is_err());
     }
 
     #[test]
@@ -3052,7 +3052,7 @@ mod tests {
             "test.luau",
             r#"
                 trigger_literal("hello", function() error("boom") end)
-                trigger_literal("hello", function() echo("after") end)
+                trigger_literal("hello", function() print("after") end)
             "#,
         )
         .unwrap();
@@ -3073,7 +3073,7 @@ mod tests {
         let path = dir.path().join("script.luau");
         std::fs::write(
             &path,
-            "trigger_literal('hello', function() echo('file') end)",
+            "trigger_literal('hello', function() print('file') end)",
         )
         .unwrap();
 
@@ -3093,11 +3093,11 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-                trigger_literal("hello", function() echo("trigger") end)
-                alias_literal("go", function() echo("alias") end)
-                after(0, function() echo("timer") end)
-                gmcp.receive("M", function() echo("gmcp") end)
-                gmcp.on_ready(function() echo("ready") end)
+                trigger_literal("hello", function() print("trigger") end)
+                alias_literal("go", function() print("alias") end)
+                after(0, function() print("timer") end)
+                gmcp.receive("M", function() print("gmcp") end)
+                gmcp.on_ready(function() print("ready") end)
             "#,
         )
         .unwrap();
@@ -3124,8 +3124,8 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-                trigger_literal("hello", function() echo("old") end)
-                after(10, function() echo("old timer") end)
+                trigger_literal("hello", function() print("old") end)
+                after(10, function() print("old timer") end)
             "#,
         )
         .unwrap();
@@ -3140,8 +3140,8 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-                trigger_literal("hello", function() echo("new") end)
-                after(10, function() echo("new timer") end)
+                trigger_literal("hello", function() print("new") end)
+                after(10, function() print("new timer") end)
             "#,
         )
         .unwrap();
@@ -3165,11 +3165,11 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-                trigger_literal("hello", function() echo("old trigger") end)
-                alias_literal("go", function() echo("old alias") end)
-                after(10, function() echo("old timer") end)
-                gmcp.receive("M", function() echo("old gmcp") end)
-                gmcp.on_ready(function() echo("old ready") end)
+                trigger_literal("hello", function() print("old trigger") end)
+                alias_literal("go", function() print("old alias") end)
+                after(10, function() print("old timer") end)
+                gmcp.receive("M", function() print("old gmcp") end)
+                gmcp.on_ready(function() print("old ready") end)
             "#,
         )
         .unwrap();
@@ -3180,11 +3180,11 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-                trigger_literal("hello", function() echo("new trigger") end)
-                alias_literal("go", function() echo("new alias") end)
-                after(10, function() echo("new timer") end)
-                gmcp.receive("M", function() echo("new gmcp") end)
-                gmcp.on_ready(function() echo("new ready") end)
+                trigger_literal("hello", function() print("new trigger") end)
+                alias_literal("go", function() print("new alias") end)
+                after(10, function() print("new timer") end)
+                gmcp.receive("M", function() print("new gmcp") end)
+                gmcp.on_ready(function() print("new ready") end)
             "#,
         )
         .unwrap();
@@ -3246,7 +3246,7 @@ mod tests {
             &path,
             r#"
                 trigger_literal("go", function()
-                    alias_literal("later", function() echo("later") end)
+                    alias_literal("later", function() print("later") end)
                 end)
             "#,
         )
@@ -3266,7 +3266,7 @@ mod tests {
         let path = dir.path().join("script.luau");
         std::fs::write(
             &path,
-            r#"trigger_literal("hello", function() echo("old") end)"#,
+            r#"trigger_literal("hello", function() print("old") end)"#,
         )
         .unwrap();
 
@@ -3283,7 +3283,7 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-                trigger_literal("new", function() echo("new") end)
+                trigger_literal("new", function() print("new") end)
                 error("boom")
             "#,
         )
@@ -3329,10 +3329,10 @@ mod tests {
         let result = host.load_source(
             "bad.luau",
             r#"
-                alias_literal("go", function() echo("alias") end)
-                after(0, function() echo("timer") end)
-                gmcp.receive("M", function() echo("gmcp") end)
-                gmcp.on_ready(function() echo("ready") end)
+                alias_literal("go", function() print("alias") end)
+                after(0, function() print("timer") end)
+                gmcp.receive("M", function() print("gmcp") end)
+                gmcp.on_ready(function() print("ready") end)
                 gmcp.register("Group")
                 while true do end
             "#,
@@ -3353,7 +3353,7 @@ mod tests {
             "loop.luau",
             r#"
                 trigger_literal("go", function() while true do end end)
-                trigger_literal("go", function() echo("after") end)
+                trigger_literal("go", function() print("after") end)
             "#,
         )
         .unwrap();
@@ -3393,11 +3393,11 @@ mod tests {
             "sandbox.luau",
             r#"
                 trigger_literal("sandbox", function()
-                    if os ~= nil then echo("os") end
-                    if io ~= nil then echo("io") end
-                    if package ~= nil then echo("package") end
-                    if debug ~= nil then echo("debug") end
-                    if require ~= nil then echo("require") end
+                    if os ~= nil then print("os") end
+                    if io ~= nil then print("io") end
+                    if package ~= nil then print("package") end
+                    if debug ~= nil then print("debug") end
+                    if require ~= nil then print("require") end
                 end)
             "#,
         )
@@ -3490,7 +3490,7 @@ mod tests {
                     completions.replace_hints({ { text = "good", commands = "open" } })
                 end)
                 trigger_literal("ok", function()
-                    echo("alive")
+                    print("alive")
                 end)
             "#,
         )

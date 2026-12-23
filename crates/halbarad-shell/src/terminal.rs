@@ -222,12 +222,8 @@ impl Shell for TerminalShell {
     }
 
     fn finish(&mut self) -> Result<(), ShellError> {
-        self.state.flush_notices()?;
+        self.state.flush_pending_output()?;
         self.state.refresh_bound_title()?;
-        let remaining = self.state.view.stream.finish();
-        if !remaining.is_empty() {
-            self.state.view.renderer.push_history(remaining)?;
-        }
         self.state.view.renderer.clear_live()?;
         let mut out = io::stdout();
         out.write_all(b"\r\n")?;

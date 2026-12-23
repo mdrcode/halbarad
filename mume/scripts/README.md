@@ -89,8 +89,9 @@ tells are saved but excluded from player tell lists. Durable state survives
 
 ## Output convention
 
-End meaningful command output with a blank line (`echo("")`) so later
-transcript text does not butt directly against it.
+`print(text)` does not add newlines automatically; include `\n` in every line
+you want to display. End meaningful command output with a blank line
+(`print("\n")`) so later transcript text does not butt directly against it.
 
 GMCP registration is declarative and generation-owned. `gmcp.register` and
 `gmcp.unregister` may be called at load time or at runtime; registering adds the

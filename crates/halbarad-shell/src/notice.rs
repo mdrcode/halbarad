@@ -40,22 +40,16 @@ impl Notice {
     }
 
     pub(crate) fn styled_lines(&self) -> Vec<String> {
-        if self.text.is_empty() {
-            return Vec::new();
-        }
         let style = match self.level {
             NoticeLevel::Info => None,
             NoticeLevel::Warning => Some(WARNING_STYLE),
             NoticeLevel::Error => Some(ERROR_STYLE),
         };
-        self.text
-            .split('\n')
-            .map(|line| {
-                let line = line.trim_end_matches('\r');
-                match style {
-                    Some(style) => format!("{style}{line}{RESET_STYLE}"),
-                    None => line.to_owned(),
-                }
+        crate::text::split_lines(&self.text)
+            .into_iter()
+            .map(|line| match style {
+                Some(style) => format!("{style}{line}{RESET_STYLE}"),
+                None => line.to_owned(),
             })
             .collect()
     }
@@ -124,6 +118,7 @@ mod tests {
             ["\x1b[33mcareful\x1b[0m", "\x1b[33magain\x1b[0m"]
         );
         assert_eq!(Notice::error("bad").styled_lines(), ["\x1b[31mbad\x1b[0m"]);
+        assert_eq!(Notice::info("plain\n").styled_lines(), ["plain"]);
         assert!(Notice::info("").styled_lines().is_empty());
     }
 

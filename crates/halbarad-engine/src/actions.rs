@@ -15,7 +15,10 @@ pub struct CompletionHint {
 /// this vocabulary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineAction {
-    Print(String),
+    /// Raw script output text; newlines must be present in the text.
+    ScriptOutput(String),
+    /// Complete engine-local output text.
+    EngineOutput(String),
     ServerPrompt(ServerPrompt),
     ServerLine(ServerLine),
     ClearPrompt,
@@ -27,8 +30,6 @@ pub enum EngineAction {
     /// GMCP `Char.Name` update: `Some(name)` identifies the character,
     /// `None` explicitly clears the active character.
     GmcpCharName(Option<String>),
-    StreamChunk(String),
-    EndStream,
     /// Send the supplied normal input line.
     SubmitInput(String),
     /// Send the current secret input.

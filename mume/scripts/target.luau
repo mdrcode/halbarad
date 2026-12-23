@@ -14,21 +14,21 @@ alias_literal("t", function(matches)
     local name = table.concat(matches, " ")
     if name == "" then
         if target then
-            echo("🎯 Target: " .. target)
+            print("🎯 Target: " .. target .. "\n")
         else
-            echo("🎯 No target set.")
+            print("🎯 No target set.\n")
         end
         return
     end
     target = name
     refresh_target_status()
-    echo("🎯 Target set: " .. target)
+    print("🎯 Target set: " .. target .. "\n")
 end)
 
 alias_literal("t0", function()
     target = nil
     refresh_target_status()
-    echo("🎯 Target cleared.")
+    print("🎯 Target cleared.\n")
 end)
 
 local function send_command(verb, matches)
@@ -37,11 +37,11 @@ local function send_command(verb, matches)
         name = target
     end
     if not name or name == "" then
-        echo("🎯 No target set. Use `t <name>` first.")
+        print("🎯 No target set. Use `t <name>` first.\n")
         return
     end
     local command = verb .. " " .. name
-    echo("> " .. command)
+    print("> " .. command .. "\n")
     send(command)
 end
 

@@ -149,7 +149,7 @@ impl Default for DockOrder {
 
 /// Content supplied by the shell for one dock frame.
 pub struct DockContent<'a> {
-    pub stream_partial: &'a str,
+    pub output_partial: &'a str,
     pub help: &'a mut HelpPane,
     pub composer: ComposerView,
     pub order: &'a DockOrder,
@@ -169,10 +169,10 @@ pub struct DockView {
 /// The shell supplies content, order, and policy; this function owns wrapping,
 /// row reservation, content-row rendering, help sizing, and cursor placement.
 pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> DockView {
-    let stream_rows = if content.stream_partial.is_empty() {
+    let output_rows = if content.output_partial.is_empty() {
         Vec::new()
     } else {
-        wrap_to_width(content.stream_partial, width)
+        wrap_to_width(content.output_partial, width)
     };
     let content_lines: [Option<String>; 4] =
         std::array::from_fn(|index| render_content_row(width, &content.layout.rows[index]));
@@ -192,11 +192,11 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
             .copied()
             .map(slot_rows)
             .sum::<usize>();
-    let reserved = stream_rows.len() + dock_rows;
+    let reserved = output_rows.len() + dock_rows;
     let max_help = height.saturating_sub(reserved + 1);
     let help_rows = content.help.render(width, max_help);
 
-    let mut lines = stream_rows;
+    let mut lines = output_rows;
     lines.extend(help_rows);
     if content.layout.blank_before {
         lines.push(String::new());
@@ -376,7 +376,7 @@ mod tests {
             40,
             10,
             DockContent {
-                stream_partial: "tail",
+                output_partial: "tail",
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -438,7 +438,7 @@ mod tests {
             40,
             10,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -477,7 +477,7 @@ mod tests {
             20,
             8,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -515,7 +515,7 @@ mod tests {
             20,
             6,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -551,7 +551,7 @@ mod tests {
             20,
             7,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -587,7 +587,7 @@ mod tests {
             20,
             8,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::new([
@@ -648,7 +648,7 @@ mod tests {
             20,
             7,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -684,7 +684,7 @@ mod tests {
             20,
             7,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -721,7 +721,7 @@ mod tests {
             20,
             7,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut HelpPane::new(Vec::new()),
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -762,7 +762,7 @@ mod tests {
             20,
             10,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -804,7 +804,7 @@ mod tests {
             20,
             10,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -844,7 +844,7 @@ mod tests {
             20,
             10,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -883,7 +883,7 @@ mod tests {
             5,
             10,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut help,
                 composer: composer(),
                 order: &DockOrder::default(),
@@ -916,7 +916,7 @@ mod tests {
             40,
             10,
             DockContent {
-                stream_partial: "",
+                output_partial: "",
                 help: &mut help,
                 composer: ComposerView {
                     lines: Vec::new(),

@@ -156,7 +156,7 @@ fn main() {
     );
     measure(
         "callback/captures",
-        r#"trigger("^say (\\w+)$", function(matches, line) echo(matches[1]) end)"#,
+        r#"trigger("^say (\\w+)$", function(matches, line) print(matches[1]) end)"#,
         &callback_lines,
         CALLBACK_WARMUP,
     );
@@ -170,7 +170,7 @@ fn main() {
                 for i = 1, 10000 do
                     sum = sum + i
                 end
-                echo(tostring(sum))
+                print(tostring(sum))
             end)
         "#,
         &compute_lines,

@@ -1,14 +1,14 @@
-/// Streaming text buffer for output that arrives in arbitrary chunks.
+/// Line assembly buffer for raw output that arrives in arbitrary chunks.
 ///
 /// Complete lines are drained by the application and committed to history; the
-/// partial tail stays in the dock until more data arrives or the stream ends.
+/// partial tail stays in the dock until more data arrives or the output ends.
 #[derive(Debug, Default)]
-pub struct StreamBuffer {
+pub struct OutputLineBuffer {
     complete: Vec<String>,
     partial: String,
 }
 
-impl StreamBuffer {
+impl OutputLineBuffer {
     pub fn new() -> Self {
         Self::default()
     }
@@ -38,12 +38,12 @@ impl StreamBuffer {
         std::mem::take(&mut self.complete)
     }
 
-    /// The incomplete tail of the stream.
+    /// The incomplete output line waiting for a newline.
     pub fn partial(&self) -> &str {
         &self.partial
     }
 
-    /// Finish the stream, returning any remaining partial line as complete.
+    /// Finish the output, returning any remaining partial line as complete.
     pub fn finish(&mut self) -> Vec<String> {
         if !self.partial.is_empty() {
             let mut line = std::mem::take(&mut self.partial);
@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn splits_across_chunks_and_drains_complete_lines() {
-        let mut stream = StreamBuffer::new();
+        let mut stream = OutputLineBuffer::new();
         stream.push_chunk("hel");
         stream.push_chunk("lo\nwor");
         assert_eq!(stream.partial(), "wor");
@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn handles_crlf_split_across_chunks() {
-        let mut stream = StreamBuffer::new();
+        let mut stream = OutputLineBuffer::new();
         stream.push_chunk("one\r");
         stream.push_chunk("\ntwo\r\n");
         assert_eq!(stream.take_complete(), ["one", "two"]);
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn finish_moves_partial_into_complete() {
-        let mut stream = StreamBuffer::new();
+        let mut stream = OutputLineBuffer::new();
         stream.push_chunk("one\ntwo");
         assert_eq!(stream.finish(), ["one", "two"]);
         assert_eq!(stream.partial(), "");
@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn empty_lines_are_preserved() {
-        let mut stream = StreamBuffer::new();
+        let mut stream = OutputLineBuffer::new();
         stream.push_chunk("one\n\nthree\n");
         assert_eq!(stream.take_complete(), ["one", "", "three"]);
     }

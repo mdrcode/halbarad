@@ -20,7 +20,8 @@ pub(super) fn apply_engine_action<S: Shell>(
     outbound: &mut Outbound,
 ) -> anyhow::Result<()> {
     match action {
-        EngineAction::Print(text) => present(ui, ShellAction::Print(text))?,
+        EngineAction::ScriptOutput(text) => present(ui, ShellAction::ScriptOutput(text))?,
+        EngineAction::EngineOutput(text) => present(ui, ShellAction::EngineOutput(text))?,
         EngineAction::ServerPrompt(prompt) => present(ui, ShellAction::ServerPrompt(prompt))?,
         EngineAction::ServerLine(line) => present(ui, ShellAction::ServerLine(line))?,
         EngineAction::ClearPrompt => present(ui, ShellAction::ClearPrompt)?,
@@ -36,8 +37,6 @@ pub(super) fn apply_engine_action<S: Shell>(
                 ui.context_changed(context.current());
             }
         }
-        EngineAction::StreamChunk(chunk) => present(ui, ShellAction::StreamChunk(chunk))?,
-        EngineAction::EndStream => present(ui, ShellAction::EndStream)?,
         EngineAction::Notify { title, body } => present(ui, ShellAction::Notify { title, body })?,
         EngineAction::Notice(text) => apply_notice(ui, Notice::info(text))?,
         EngineAction::Warning(text) => apply_notice(ui, Notice::warning(text))?,

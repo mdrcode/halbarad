@@ -50,13 +50,13 @@ Scripts do not have a package manager, module system, or `require`.
 script_banner("greet trigger; g <name> alias")
 
 trigger_literal("You feel hungry", function()
-    echo("You should find some food.")
+    print("You should find some food.\n")
 end)
 
 alias_literal("g", function(matches)
     local name = table.concat(matches, " ")
     if name == "" then
-        echo("usage: g <name>")
+        print("usage: g <name>\n")
         return
     end
     send("greet " .. name)
@@ -129,12 +129,17 @@ A style table with no attributes raises a script error.
 
 | Function | Effect |
 |---|---|
-| `echo(text)` | Print text locally; does not feed triggers |
+| `print(text)` | Write text locally without adding newlines; include `\n` where needed; does not feed triggers |
 | `send(text)` | Submit a line to the server; does not run local aliases |
 | `send_gmcp(text)` | Send a GMCP message to the server |
 | `notify(message)` / `notify(title, message)` | Send a desktop notification at runtime |
 | `script_banner(text)` | Set the one-line summary shown in load/reload notices |
 | `completions.replace_hints(hints)` | Replace the session-scoped completion hints |
+
+`print` replaces Luau's built-in `print` and accepts a single string. It writes
+raw output: newlines are only inserted where `text` contains `\n`, and partial
+lines stay in the live stream until a newline arrives or the session ends. An
+empty string prints nothing; use `print("\n")` for a blank line.
 
 `script_banner` may only be called while the script is loading. The last call
 wins; an empty string clears the banner; multiline values raise a script error.
@@ -194,7 +199,7 @@ end)
 
 gmcp.receive("Char.Vitals", function(data, raw)
     if data ~= nil then
-        echo("HP: " .. tostring(data.hp))
+        print("HP: " .. tostring(data.hp) .. "\n")
     end
 end)
 
@@ -216,8 +221,8 @@ Transport lifecycle is separate from GMCP readiness:
 
 ```lua
 connection.is_connected()
-connection.on_connect(function() echo("connected") end)
-connection.on_disconnect(function() echo("disconnected") end)
+connection.on_connect(function() print("connected\n") end)
+connection.on_disconnect(function() print("disconnected\n") end)
 ```
 
 `connection.is_connected()` reports whether the transport is currently open.
@@ -267,7 +272,7 @@ a listener interface from the owner rather than storing callbacks in another
 ## Inspecting globals
 
 `/globals list` prints the names of script-defined globals on one row, sorted
-alphabetically. Standard Lua globals and host API tables/functions (`echo`,
+alphabetically. Standard Lua globals and host API tables/functions (`print`,
 `gmcp`, `connection`, and similar) are excluded from the listing.
 
 `/globals show <name>` pretty-prints the current value as JSON prefixed with
@@ -295,7 +300,7 @@ placeholders such as `"<function>"`, `"<userdata>"`, `"<thread>"`, `"<buffer>"`,
  lossy-encoding warning. Globals are shown and exported without redaction; do
  not store secrets in script globals if you share screenshots or exports.
 
-Scripts must not overwrite standard Lua globals or host API globals (`echo`,
+Scripts must not overwrite standard Lua globals or host API globals (`print`,
 `gmcp`, `connection`, `completions`, and similar); doing so is unsupported and
 undefined behavior.
 

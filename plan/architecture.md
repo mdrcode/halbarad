@@ -216,7 +216,7 @@ a no-op.
   (B-010).
 - `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking and echo,
   secret/character mode lifecycle, keymap, character-mode encoding, submission
-  orchestration, `ShellInput`, `StreamBuffer`, and presentation actions
+  orchestration, `ShellInput`, `OutputLineBuffer`, and presentation actions
   (`ShellAction`, `Notice`). It does not depend on `halbarad-engine`; the
   supervisor translates engine actions into shell actions (B-083).
 - `halbarad-supervisor` owns composition and lifecycle: `supervisor.rs` outer

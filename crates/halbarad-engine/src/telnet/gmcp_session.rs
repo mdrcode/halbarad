@@ -101,7 +101,7 @@ impl GmcpSession {
             let reason = gmcp::core::goodbye_reason(raw, json)
                 .unwrap_or_else(|| raw.trim_matches('"').to_owned());
             if !reason.is_empty() {
-                actions.push(EngineAction::Print(reason));
+                actions.push(EngineAction::EngineOutput(format!("{reason}\n")));
             }
             actions.push(EngineAction::Status(StatusEvent::ServerClosing));
         }

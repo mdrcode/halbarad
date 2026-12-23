@@ -461,13 +461,14 @@ fn prompt_mutations_are_rejected_on_rendered_screen() -> termlens::Result<()> {
         &path,
         r#"
             trigger_literal("HP:", function(_, _, out)
-                echo("prompt results "
+                print("prompt results "
                     .. tostring(out:is_prompt())
                     .. tostring(out:gag())
                     .. tostring(out:append("!"))
                     .. tostring(out:replace("MUTATED"))
                     .. tostring(out:style({ bold = true }))
-                    .. tostring(out:style_match({ bold = true })))
+                    .. tostring(out:style_match({ bold = true }))
+                    .. "\n")
             end)
         "#,
     )
@@ -534,7 +535,7 @@ fn diagnostics_retains_raw_lines_when_scripts_mutate_server_output() -> termlens
             end)
             trigger_literal("RAW-HIDDEN", function(_, _, out)
                 out:gag()
-                echo("hidden-gagged")
+                print("hidden-gagged\n")
             end)
         "#,
     )
@@ -1166,7 +1167,7 @@ fn scripted_gmcp_object_access_reaches_the_screen() -> termlens::Result<()> {
     let path = dir.path().join("gmcp.luau");
     std::fs::write(
         &path,
-        r#"gmcp.receive("Char.Vitals", function(data) echo("gmcp hp " .. data.hp) end)"#,
+        r#"gmcp.receive("Char.Vitals", function(data) print("gmcp hp " .. data.hp .. "\n") end)"#,
     )
     .unwrap();
 
@@ -1199,7 +1200,7 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     let path = dir.path().join("secret.luau");
     std::fs::write(
         &path,
-        r#"trigger_literal("hunter2", function() echo("LEAK") end)"#,
+        r#"trigger_literal("hunter2", function() print("LEAK\n") end)"#,
     )
     .unwrap();
 
@@ -1984,9 +1985,9 @@ fn disconnect_then_reconnect_same_endpoint_keeps_vm() -> termlens::Result<()> {
     std::fs::write(
         &script,
         r#"
-            connection.on_connect(function() echo("hook connected") end)
-            connection.on_disconnect(function() echo("hook disconnected") end)
-            trigger_literal("echo: marker", function() echo("script ran") end)
+            connection.on_connect(function() print("hook connected\n") end)
+            connection.on_disconnect(function() print("hook disconnected\n") end)
+            trigger_literal("echo: marker", function() print("script ran\n") end)
         "#,
     )
     .unwrap();
@@ -2044,9 +2045,9 @@ fn server_disconnect_keeps_shell_and_vm_for_reconnect() -> termlens::Result<()> 
     std::fs::write(
         &script,
         r#"
-            connection.on_connect(function() echo("hook connected") end)
-            connection.on_disconnect(function() echo("hook disconnected") end)
-            trigger_literal("script marker", function() echo("vm kept") end)
+            connection.on_connect(function() print("hook connected\n") end)
+            connection.on_disconnect(function() print("hook disconnected\n") end)
+            trigger_literal("script marker", function() print("vm kept\n") end)
         "#,
     )
     .unwrap();
@@ -2139,8 +2140,8 @@ fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<(
     std::fs::write(
         &script,
         r#"
-            connection.on_connect(function() echo("config connect hook") end)
-            trigger_literal("echo: marker", function() echo("config script ran") end)
+            connection.on_connect(function() print("config connect hook\n") end)
+            trigger_literal("echo: marker", function() print("config script ran\n") end)
         "#,
     )
     .unwrap();
@@ -2192,7 +2193,7 @@ fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
     let script = dir.path().join("marker.luau");
     std::fs::write(
         &script,
-        r#"trigger_literal("echo: marker", function() echo("before reset") end)"#,
+        r#"trigger_literal("echo: marker", function() print("before reset\n") end)"#,
     )
     .unwrap();
 
@@ -2249,9 +2250,9 @@ fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
         &script,
         r#"
             send_gmcp("Char.Vitals {}")
-            connection.on_connect(function() echo("config connect hook") end)
+            connection.on_connect(function() print("config connect hook\n") end)
             gmcp.on_ready(function()
-                echo("prepared gmcp ready")
+                print("prepared gmcp ready\n")
             end)
         "#,
     )
@@ -2410,7 +2411,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
             mume_char_status = "auto"
             mume_room_chars = "auto room"
             mume_app_title = "Auto"
-            echo("auto script loaded")
+            print("auto script loaded\n")
         "#,
     )
     .unwrap();
@@ -2468,7 +2469,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
             mume_char_status = "reloaded"
             mume_room_chars = "reloaded room"
             mume_app_title = "Reloaded"
-            echo("auto script reloaded")
+            print("auto script reloaded\n")
         "#,
     )
     .unwrap();
@@ -2523,7 +2524,7 @@ fn config_endpoint_auto_connects() -> termlens::Result<()> {
     let script = dir.path().join("hook.luau");
     std::fs::write(
         &script,
-        r#"connection.on_connect(function() echo("startup hook connected") end)"#,
+        r#"connection.on_connect(function() print("startup hook connected\n") end)"#,
     )
     .unwrap();
     let config = dir.path().join("mume.toml");
@@ -2849,7 +2850,7 @@ fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
                 send("shoot bear")
                 send("look")
             end)
-            alias_literal("t", function() echo("local only") end)
+            alias_literal("t", function() print("local only\n") end)
             trigger_literal("echo: marker", function() send("from trigger") end)
         "#,
     )

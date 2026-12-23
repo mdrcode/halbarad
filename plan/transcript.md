@@ -154,18 +154,16 @@ state live elsewhere in shell/input modules, which is correct.
 ## Open questions / decisions needed
 
 1. **Final `LineKind` variants.**
-   Is `ScriptOutput` its own variant, or should script `echo()` map to
+   Is `ScriptOutput` its own variant, or should script `print()` map to
    `ClientNotice`? Is a separate `PromptEcho` kind useful, or should prompt echoes
    be `ServerOutput`? Should notice severity (`Info`/`Warning`/`Error`) be
    captured in metadata instead of only ANSI styling?
 
-2. **Splitting script `echo` from server output.**
-   Today `ScriptAction::Print` maps to `EngineAction::Print`, which is also used
-   for server lines, and then to `ShellAction::Print`. That conflates script
-   output with server output. To classify accurately we either add an
-   engine/shell action variant (for example `ScriptOutput`) or define a
-   deliberate coarse classification. This needs a decision before
-   `LineKind::ScriptOutput` can be trusted.
+2. **Classifying script and engine output.**
+   Script output is now `ShellAction::ScriptOutput` and engine-local output is
+   `ShellAction::EngineOutput`, so source provenance survives the supervisor
+   boundary. The remaining decision is how these map to `LineKind` variants and
+   where shell-owned banner, prompt-echo, and input-echo kinds are assigned.
 
 3. **User command display vs raw command.**
    A `UserCommand` transcript line is the display echo, not necessarily the exact

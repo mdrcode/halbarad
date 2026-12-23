@@ -11,7 +11,7 @@ use halbarad_renderer::{
 
 use crate::chrome::{blank_leader, completion_line, reverse_search_leader};
 use crate::config::{ShellConfig, expand_template};
-use crate::stream::StreamBuffer;
+use crate::output_line_buffer::OutputLineBuffer;
 
 use super::InputState;
 
@@ -20,7 +20,7 @@ const BUSY_TICKS_PER_FRAME: u8 = 8;
 pub(crate) struct ViewState {
     pub(crate) renderer: PinnedRenderer<CrosstermTerminal>,
     pub(crate) help: HelpPane,
-    pub(crate) stream: StreamBuffer,
+    pub(crate) script_output: OutputLineBuffer,
     pub(crate) status: String,
     pub(crate) ready: bool,
     pub(crate) busy_frame: usize,
@@ -42,7 +42,7 @@ impl ViewState {
                 config.resize_replay_lines,
             )?,
             help: HelpPane::new(config.help.clone()),
-            stream: StreamBuffer::new(),
+            script_output: OutputLineBuffer::new(),
             status: format!("connected: {endpoint}"),
             ready: true,
             busy_frame: 0,
@@ -254,7 +254,7 @@ impl ViewState {
             width,
             size.rows as usize,
             DockContent {
-                stream_partial: self.stream.partial(),
+                output_partial: self.script_output.partial(),
                 help: &mut self.help,
                 composer,
                 order: &config.dock_order,

@@ -97,11 +97,7 @@ impl ShellState {
         &mut self,
         endpoint: &str,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.flush_notices()?;
-        let remaining = self.view.stream.finish();
-        if !remaining.is_empty() {
-            self.push_history_lines(remaining)?;
-        }
+        self.flush_pending_output()?;
         self.view.renderer.clear_live()?;
 
         self.input.reset_session();
@@ -120,11 +116,10 @@ impl ShellState {
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         tracing::trace!(?action, "shell action");
         match action {
-            ShellAction::Print(text) => self.push_text(&text)?,
             ShellAction::ServerPrompt(prompt) => self.input.prompt.receive(prompt),
             ShellAction::ServerLine(line) => {
                 if !self.input.prompt.is_committed(line.generation) {
-                    self.push_text(&line.text)?;
+                    self.push_line(line.text)?;
                 }
             }
             ShellAction::ClearPrompt => self.input.prompt.clear(),
@@ -158,13 +153,8 @@ impl ShellState {
                     self.input.model.set_sensitive(false);
                 }
             }
-            ShellAction::StreamChunk(chunk) => self.apply_stream_chunk(&chunk)?,
-            ShellAction::EndStream => {
-                let remaining = self.view.stream.finish();
-                if !remaining.is_empty() {
-                    self.push_history_lines(remaining)?;
-                }
-            }
+            ShellAction::ScriptOutput(chunk) => self.apply_script_output(&chunk)?,
+            ShellAction::EngineOutput(text) => self.push_text(&text)?,
             ShellAction::Status(status) => self.view.status = format_status(status),
             ShellAction::Notice(notice) => self.enqueue_notice(notice),
             ShellAction::ReplaceHints(hints) => {
@@ -415,6 +405,17 @@ impl ShellState {
         self.push_history_lines_raw(lines)
     }
 
+    /// Flush queued notices and any partial script output through the normal
+    /// transcript commit path.
+    pub(super) fn flush_pending_output(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.flush_notices()?;
+        let remaining = self.view.script_output.finish();
+        if !remaining.is_empty() {
+            self.push_history_lines(remaining)?;
+        }
+        Ok(())
+    }
+
     fn take_notice_lines(&mut self) -> Vec<String> {
         if self.notices.is_empty() {
             return Vec::new();
@@ -438,24 +439,28 @@ impl ShellState {
         self.notification.note_keypress();
     }
 
-    pub(super) fn apply_stream_chunk(
-        &mut self,
-        chunk: &str,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.view.stream.push_chunk(chunk);
-        let complete = self.view.stream.take_complete();
+    fn apply_script_output(&mut self, chunk: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.view.script_output.push_chunk(chunk);
+        let complete = self.view.script_output.take_complete();
         if !complete.is_empty() {
             self.push_history_lines(complete)?;
         }
         Ok(())
     }
 
+    /// Split multi-line text into logical lines and commit it.
     pub(super) fn push_text(&mut self, text: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let lines = text
-            .split('\n')
-            .map(|line| line.trim_end_matches('\r').to_owned())
+        let lines = crate::text::split_lines(text)
+            .into_iter()
+            .map(str::to_owned)
             .collect::<Vec<_>>();
         self.push_history_lines(lines)?;
+        Ok(())
+    }
+
+    /// Commit one complete logical line, including an empty line.
+    pub(super) fn push_line(&mut self, line: String) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.push_history_lines(vec![line])?;
         Ok(())
     }
 
@@ -586,6 +591,63 @@ impl ShellState {
 mod tests {
     use super::*;
     use halbarad_connection::ServerPrompt;
+
+    #[test]
+    fn script_output_and_server_lines_commit_logical_lines() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        state
+            .apply(ShellAction::ScriptOutput("alpha\n".to_owned()))
+            .unwrap();
+        state
+            .apply(ShellAction::ScriptOutput(String::new()))
+            .unwrap();
+        state
+            .apply(ShellAction::ScriptOutput("beta\n\ngamma\n".to_owned()))
+            .unwrap();
+        state
+            .apply(ShellAction::ScriptOutput("frag".to_owned()))
+            .unwrap();
+        assert_eq!(state.view.script_output.partial(), "frag");
+        assert_eq!(
+            state.view.renderer.transcript().lines().collect::<Vec<_>>(),
+            ["alpha", "beta", "", "gamma"]
+        );
+
+        state
+            .apply(ShellAction::ScriptOutput("ment\n".to_owned()))
+            .unwrap();
+        state
+            .apply(ShellAction::ScriptOutput("\n".to_owned()))
+            .unwrap();
+        state
+            .apply(ShellAction::ServerLine(halbarad_connection::ServerLine {
+                text: String::new(),
+                generation: 1,
+            }))
+            .unwrap();
+
+        assert_eq!(
+            state.view.renderer.transcript().lines().collect::<Vec<_>>(),
+            ["alpha", "beta", "", "gamma", "fragment", "", ""]
+        );
+    }
+
+    #[test]
+    fn engine_output_commits_complete_lines_immediately() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        state
+            .apply(ShellAction::EngineOutput("single".to_owned()))
+            .unwrap();
+        state
+            .apply(ShellAction::EngineOutput("two\nlines\n".to_owned()))
+            .unwrap();
+
+        assert_eq!(
+            state.view.renderer.transcript().lines().collect::<Vec<_>>(),
+            ["single", "two", "lines"]
+        );
+        assert_eq!(state.view.script_output.partial(), "");
+    }
 
     #[test]
     fn replace_hints_filters_invalid_tokens_and_refreshes_preview() {
@@ -746,7 +808,7 @@ mod tests {
             text: "pending>".to_owned(),
             generation: 2,
         });
-        state.view.stream.push_chunk("partial");
+        state.view.script_output.push_chunk("partial");
         state.view.ready = false;
         state.view.busy_frame = 3;
         state.view.busy_ticks = 7;
@@ -762,7 +824,7 @@ mod tests {
         assert!(state.input.model.completion().is_none());
         assert_eq!(state.input.prompt.text(), None);
         assert!(state.pending_prompt.is_none());
-        assert_eq!(state.view.stream.partial(), "");
+        assert_eq!(state.view.script_output.partial(), "");
         assert!(state.view.ready);
         assert_eq!(state.view.busy_frame, 0);
         assert_eq!(state.view.busy_ticks, 0);
@@ -771,7 +833,7 @@ mod tests {
             ["earlier"]
         );
         assert!(!state.input.model.is_history_navigating());
-        assert!(state.view.last_transcript_blank);
+        assert!(!state.view.last_transcript_blank);
     }
 
     #[test]

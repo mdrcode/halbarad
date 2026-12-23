@@ -185,7 +185,7 @@ end
 
 alias_literal("kills", function(matches)
     if #matches > 1 then
-        echo("usage: kills [count]")
+        print("usage: kills [count]\n")
         return
     end
 
@@ -193,26 +193,26 @@ alias_literal("kills", function(matches)
     if matches[1] ~= nil then
         local requested = tonumber(matches[1])
         if requested == nil or requested < 1 or requested % 1 ~= 0 then
-            echo("usage: kills [count]")
+            print("usage: kills [count]\n")
             return
         end
         count = requested
     end
 
     if #state.recent_kills == 0 then
-        echo("No kills recorded.")
-        echo("")
+        print("No kills recorded.\n")
+        print("\n")
         return
     end
 
     count = math.min(count, #state.recent_kills)
-    echo("Recent kills:")
+    print("Recent kills:\n")
     for index = 1, count do
         local entry = state.recent_kills[index]
         local xp = entry.xp ~= nil and format_points(entry.xp) or "?"
-        echo(string.format("%2d. %s [%s xp]", index, entry.name, xp))
+        print(string.format("%2d. %s [%s xp]\n", index, entry.name, xp))
     end
-    echo("")
+    print("\n")
 end)
 
 trigger_literal("", function(_, line, out)

@@ -84,7 +84,6 @@ impl Engine for TelnetEngine {
 impl TelnetEngine {
     fn apply_connection(&mut self, event: ConnectionEvent) -> Vec<EngineAction> {
         match event {
-            ConnectionEvent::Chunk(chunk) => vec![EngineAction::StreamChunk(chunk)],
             ConnectionEvent::ServerLine(line) => {
                 tracing::trace!(line = %line.text, "server prompt line");
                 let secret = self.policy.note_line(&line.text);
@@ -330,15 +329,6 @@ mod tests {
     }
 
     #[test]
-    fn maps_chunks_to_stream_actions() {
-        let mut engine = TelnetEngine::new();
-        assert_eq!(
-            engine.apply_connection(ConnectionEvent::Chunk("partial".to_owned())),
-            [EngineAction::StreamChunk("partial".to_owned())]
-        );
-    }
-
-    #[test]
     fn commands_with_extra_arguments_fall_through_to_submission() {
         let mut engine = TelnetEngine::new();
         assert_eq!(
@@ -460,7 +450,7 @@ mod tests {
         assert_eq!(
             engine.apply_connection(gmcp(r#"Core.Goodbye "Goodbye, adventurer""#)),
             [
-                EngineAction::Print("Goodbye, adventurer".to_owned()),
+                EngineAction::EngineOutput("Goodbye, adventurer\n".to_owned()),
                 EngineAction::Status(StatusEvent::ServerClosing)
             ]
         );

@@ -9,7 +9,6 @@ use crate::notice::Notice;
 /// shell action vocabulary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellAction {
-    Print(String),
     ServerPrompt(ServerPrompt),
     ServerLine(ServerLine),
     ClearPrompt,
@@ -18,8 +17,10 @@ pub enum ShellAction {
     Secret(bool),
     /// Hide the composer and send input one keystroke at a time.
     CharacterMode(bool),
-    StreamChunk(String),
-    EndStream,
+    /// Raw script output text; newlines complete transcript lines.
+    ScriptOutput(String),
+    /// Complete engine-local output text; commits lines immediately.
+    EngineOutput(String),
     /// Request a desktop notification.
     Notify {
         title: Option<String>,
