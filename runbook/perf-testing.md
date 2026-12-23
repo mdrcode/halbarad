@@ -154,6 +154,22 @@ default-bounded transcript (10,000 logical lines) with line-count eviction, ID
 binding, and timestamp assignment active; reports nanoseconds, allocations,
 and allocated bytes per line.
 
+### Transcript retention truncation
+
+```sh
+HALBARAD_PERF_TRANSCRIPT_RETENTION_LINES=10000 \
+HALBARAD_PERF_TRANSCRIPT_CHURN_LINES=100000 \
+  cargo test --release --test perf measures_transcript_retention_truncation \
+  -- --ignored --nocapture
+```
+
+Compares a prefilled transcript at its retention limit (every timed push evicts
+the oldest line) against an otherwise identical transcript with enough capacity
+to grow without eviction. Reports per-line nanoseconds, allocations, allocated
+bytes, and the eviction delta. The growing baseline includes its own `VecDeque`
+growth allocation, so read it as a practical comparison rather than a pure
+microbenchmark of `pop_front`.
+
 ### Long-line stress
 
 ```sh

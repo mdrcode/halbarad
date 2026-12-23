@@ -414,6 +414,67 @@ fn measures_transcript_push() {
 
 #[test]
 #[serial]
+#[ignore = "manual transcript retention truncation overhead measurement"]
+fn measures_transcript_retention_truncation() {
+    let retention = env_positive_usize(
+        "HALBARAD_PERF_TRANSCRIPT_RETENTION_LINES",
+        DEFAULT_TRANSCRIPT_MAX_LINES,
+    );
+    let churn = env_positive_usize(
+        "HALBARAD_PERF_TRANSCRIPT_CHURN_LINES",
+        DEFAULT_TRANSCRIPT_PUSH_LINES,
+    );
+    let line = |index: usize| {
+        TranscriptLine::new(
+            format!("line {index:05} | alpha beta gamma delta epsilon zeta eta theta"),
+            LineKind::ServerOutput,
+        )
+    };
+
+    let mut evicting = Transcript::new(retention).unwrap();
+    for index in 0..retention {
+        evicting.push(line(index)).unwrap();
+    }
+    let pending = (0..churn).map(line).collect::<Vec<_>>();
+    let region = Region::new(GLOBAL);
+    let started = Instant::now();
+    for line in pending {
+        evicting.push(line).unwrap();
+    }
+    let evicting_elapsed = started.elapsed();
+    let evicting_stats = region.change();
+
+    let capacity = retention
+        .checked_add(churn)
+        .expect("transcript retention plus churn fits in usize");
+    let mut growing = Transcript::new(capacity).unwrap();
+    for index in 0..retention {
+        growing.push(line(index)).unwrap();
+    }
+    let pending = (0..churn).map(line).collect::<Vec<_>>();
+    let region = Region::new(GLOBAL);
+    let started = Instant::now();
+    for line in pending {
+        growing.push(line).unwrap();
+    }
+    let growing_elapsed = started.elapsed();
+    let growing_stats = region.change();
+
+    let line_count = churn as f64;
+    let evicting_ns = evicting_elapsed.as_nanos() / churn as u128;
+    let growing_ns = growing_elapsed.as_nanos() / churn as u128;
+    let delta_ns = evicting_ns as i128 - growing_ns as i128;
+    println!(
+        "transcript_retention_truncation: retention_lines={retention} churn_lines={churn} evicting_ns_per_line={evicting_ns} growing_ns_per_line={growing_ns} eviction_delta_ns_per_line={delta_ns} evicting_allocations_per_line={:.2} growing_allocations_per_line={:.2} evicting_bytes_allocated_per_line={:.2} growing_bytes_allocated_per_line={:.2}",
+        evicting_stats.allocations as f64 / line_count,
+        growing_stats.allocations as f64 / line_count,
+        evicting_stats.bytes_allocated as f64 / line_count,
+        growing_stats.bytes_allocated as f64 / line_count,
+    );
+}
+
+#[test]
+#[serial]
 #[ignore = "manual resize replay long-line stress measurement"]
 fn measures_resize_long_line() {
     let bytes = env_positive_usize("HALBARAD_PERF_RESIZE_STRESS_BYTES", DEFAULT_LONG_LINE_BYTES);

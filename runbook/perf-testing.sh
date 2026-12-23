@@ -62,10 +62,15 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_resize_storm \
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^renderer_resize_storm:/p'
 
-echo "== transcript push ($PROFILE) =="
-cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_transcript_push \
+ echo "== transcript push ($PROFILE) =="
+ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_transcript_push \
+     -- --ignored --nocapture 2>&1 \
+     | sed -n '/^transcript_push:/p'
+
+echo "== transcript retention truncation ($PROFILE) =="
+cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_transcript_retention_truncation \
     -- --ignored --nocapture 2>&1 \
-    | sed -n '/^transcript_push:/p'
+    | sed -n '/^transcript_retention_truncation:/p'
 
 echo "== server flood ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_keypress_to_render_under_server_flood \
