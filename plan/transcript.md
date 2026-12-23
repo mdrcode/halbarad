@@ -354,11 +354,10 @@ The first transcript extraction slice is implemented:
   replay (`open`, `apply_action`, `reset_session`, `render`, `handle_input`,
   `finish`) and no transcript for `apply_config`, `next_input`, and read-only
   helpers. Shell commits lines first and calls `PinnedRenderer::present` with
-  the returned `TranscriptCommit` delta and borrowed `&Transcript`; live-only
-  updates (`set_live_with_cursor`, `clear_live`) also borrow `&Transcript` to
-  catch up retained lines or resolve a pending resize. The renderer tracks its
-  projection cursor and owns replay/wrapping policy without exposing replay
-  state to the shell.
+  the returned `TranscriptCommit` delta (`Some`) or `None` for a dock-only
+  update, always borrowing `&Transcript` to catch up retained lines or resolve
+  a pending resize. The renderer tracks its projection cursor and owns
+  replay/wrapping policy without exposing replay state to the shell.
 
 ## Open questions
 

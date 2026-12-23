@@ -216,7 +216,7 @@ fn replay_at_size(
         let live = dock.clone();
         let region = Region::new(GLOBAL);
         let started = Instant::now();
-        renderer.set_live(transcript, live).unwrap();
+        renderer.present(transcript, None, live, None).unwrap();
         let elapsed = started.elapsed();
         let stats = region.change();
 
@@ -277,7 +277,7 @@ fn measures_resize_replay() {
             let history = transcript_lines(history);
             let committed = transcript.commit(history).unwrap();
             renderer
-                .present(&transcript, &committed, Vec::new(), None)
+                .present(&transcript, Some(&committed), Vec::new(), None)
                 .unwrap();
             let retained = transcript.len();
             let replayed_lines = retained.min(resize_replay_lines);
@@ -331,7 +331,7 @@ fn measures_resize_storm() {
     let history = transcript_lines(history);
     let committed = transcript.commit(history).unwrap();
     renderer
-        .present(&transcript, &committed, Vec::new(), None)
+        .present(&transcript, Some(&committed), Vec::new(), None)
         .unwrap();
     let retained = transcript.len();
 
@@ -358,7 +358,7 @@ fn measures_resize_storm() {
         let live = dock.clone();
         let region = Region::new(GLOBAL);
         let started = Instant::now();
-        renderer.set_live(&transcript, live).unwrap();
+        renderer.present(&transcript, None, live, None).unwrap();
         let elapsed = started.elapsed();
         let stats = region.change();
 
@@ -456,7 +456,7 @@ fn measures_resize_long_line() {
     let lines = transcript_lines(vec![line]);
     let committed = transcript.commit(lines).unwrap();
     renderer
-        .present(&transcript, &committed, Vec::new(), None)
+        .present(&transcript, Some(&committed), Vec::new(), None)
         .unwrap();
     let retained = transcript.len();
 
@@ -467,7 +467,7 @@ fn measures_resize_long_line() {
     let region = Region::new(GLOBAL);
     let started = Instant::now();
     renderer
-        .set_live(&transcript, vec!["dock".to_owned()])
+        .present(&transcript, None, vec!["dock".to_owned()], None)
         .unwrap();
     let elapsed = started.elapsed();
     let stats = region.change();

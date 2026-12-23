@@ -100,7 +100,9 @@ impl ShellState {
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         self.flush_pending_output(transcript)?;
-        self.view.renderer.clear_live(transcript)?;
+        self.view
+            .renderer
+            .present(transcript, None, Vec::new(), None)?;
 
         self.input.reset_session();
         self.pending_prompt = None;
@@ -519,7 +521,7 @@ impl ShellState {
         let dock = self.compose();
         self.view
             .renderer
-            .present(transcript, &committed, dock.lines, Some(dock.cursor))?;
+            .present(transcript, Some(&committed), dock.lines, Some(dock.cursor))?;
         Ok(())
     }
 

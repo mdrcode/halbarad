@@ -133,7 +133,7 @@ impl Shell for TerminalShell {
         self.state
             .view
             .renderer
-            .set_live_with_cursor(transcript, dock.lines, dock.cursor)?;
+            .present(transcript, None, dock.lines, Some(dock.cursor))?;
         Ok((rows, content_size))
     }
 
@@ -233,7 +233,10 @@ impl Shell for TerminalShell {
     fn finish(&mut self, transcript: &mut Transcript) -> Result<(), ShellError> {
         self.state.flush_pending_output(transcript)?;
         self.state.refresh_bound_title()?;
-        self.state.view.renderer.clear_live(transcript)?;
+        self.state
+            .view
+            .renderer
+            .present(transcript, None, Vec::new(), None)?;
         let mut out = io::stdout();
         out.write_all(b"\r\n")?;
         out.flush()?;
