@@ -404,10 +404,11 @@ fn measures_transcript_push() {
 
     let line_count = count as f64;
     println!(
-        "transcript_push: lines={count} retained_transcript_lines={} ns_per_line={} allocations_per_line={:.2} bytes_allocated_per_line={:.2}",
+        "transcript_push: lines={count} retained_transcript_lines={} ns_per_line={} alloc_calls_per_line={:.5} realloc_calls_per_line={:.5} bytes_allocated_per_line={:.2}",
         transcript.len(),
         elapsed.as_nanos() / count as u128,
         stats.allocations as f64 / line_count,
+        stats.reallocations as f64 / line_count,
         stats.bytes_allocated as f64 / line_count,
     );
 }
@@ -465,9 +466,11 @@ fn measures_transcript_retention_truncation() {
     let growing_ns = growing_elapsed.as_nanos() / churn as u128;
     let delta_ns = evicting_ns as i128 - growing_ns as i128;
     println!(
-        "transcript_retention_truncation: retention_lines={retention} churn_lines={churn} evicting_ns_per_line={evicting_ns} growing_ns_per_line={growing_ns} eviction_delta_ns_per_line={delta_ns} evicting_allocations_per_line={:.2} growing_allocations_per_line={:.2} evicting_bytes_allocated_per_line={:.2} growing_bytes_allocated_per_line={:.2}",
+        "transcript_retention_truncation: retention_lines={retention} churn_lines={churn} evicting_ns_per_line={evicting_ns} growing_ns_per_line={growing_ns} eviction_delta_ns_per_line={delta_ns} evicting_alloc_calls_per_line={:.5} growing_alloc_calls_per_line={:.5} evicting_realloc_calls_per_line={:.5} growing_realloc_calls_per_line={:.5} evicting_bytes_allocated_per_line={:.2} growing_bytes_allocated_per_line={:.2}",
         evicting_stats.allocations as f64 / line_count,
         growing_stats.allocations as f64 / line_count,
+        evicting_stats.reallocations as f64 / line_count,
+        growing_stats.reallocations as f64 / line_count,
         evicting_stats.bytes_allocated as f64 / line_count,
         growing_stats.bytes_allocated as f64 / line_count,
     );

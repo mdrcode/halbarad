@@ -151,8 +151,8 @@ cargo test --release --test perf measures_transcript_push -- --ignored --nocaptu
 
 Measures moving 100,000 prebuilt typed `TranscriptLine`s into a
 default-bounded transcript (10,000 logical lines) with line-count eviction, ID
-binding, and timestamp assignment active; reports nanoseconds, allocations,
-and allocated bytes per line.
+binding, and timestamp assignment active; reports nanoseconds, alloc and
+realloc call counts, and allocated bytes per line.
 
 ### Transcript retention truncation
 
@@ -165,10 +165,11 @@ HALBARAD_PERF_TRANSCRIPT_CHURN_LINES=100000 \
 
 Compares a prefilled transcript at its retention limit (every timed push evicts
 the oldest line) against an otherwise identical transcript with enough capacity
-to grow without eviction. Reports per-line nanoseconds, allocations, allocated
-bytes, and the eviction delta. The growing baseline includes its own `VecDeque`
-growth allocation, so read it as a practical comparison rather than a pure
-microbenchmark of `pop_front`.
+to grow without eviction. Reports per-line nanoseconds, alloc and realloc call
+counts, allocated bytes, and the eviction delta. The growing baseline includes
+its own `VecDeque` growth reallocations, so read it as a practical comparison
+rather than a pure microbenchmark of `pop_front`. Allocated bytes include the
+positive growth delta from reallocations.
 
 ### Long-line stress
 
