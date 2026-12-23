@@ -41,7 +41,10 @@ fn load(source: &str) -> (ScriptedEngine<NullEngine>, TempDir) {
         path.display()
     )));
     assert!(
-        matches!(actions.as_slice(), [EngineAction::Status(_)]),
+        actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded:")
+        )),
         "script failed to load: {actions:?}"
     );
     (engine, dir)

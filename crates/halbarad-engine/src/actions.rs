@@ -1,5 +1,5 @@
 use halbarad_command::Command;
-use halbarad_connection::{ServerLine, ServerPrompt, StatusEvent};
+use halbarad_connection::{ServerLine, ServerPrompt};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionHint {
@@ -49,7 +49,6 @@ pub enum EngineAction {
     Error(String),
     /// Invalid command usage; the app formats the warning.
     Usage(Command),
-    Status(StatusEvent),
     /// Replace the session-scoped completion hints supplied by scripts.
     ReplaceHints(Vec<CompletionHint>),
 }

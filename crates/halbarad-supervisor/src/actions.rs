@@ -54,7 +54,6 @@ pub(super) fn apply_engine_action<S: Shell>(
         EngineAction::Warning(text) => apply_notice(ui, Notice::warning(text), transcript)?,
         EngineAction::Error(text) => apply_notice(ui, Notice::error(text), transcript)?,
         EngineAction::Usage(command) => apply_notice(ui, usage_notice(command), transcript)?,
-        EngineAction::Status(status) => present(ui, ShellAction::Status(status), transcript)?,
         EngineAction::ReplaceHints(hints) => {
             let hints = hints.into_iter().map(input_completion_hint).collect();
             present(ui, ShellAction::ReplaceHints(hints), transcript)?;

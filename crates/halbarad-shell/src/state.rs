@@ -19,7 +19,6 @@ use super::config::ShellConfig;
 use super::keymap::InputAction;
 use super::notification::{NotificationOutcome, NotificationState};
 use super::prompt::LivePrompt;
-use super::status::format_status;
 pub(super) use input::{InputOutcome, InputState};
 use vars::ShellVars;
 pub(super) use view::ViewState;
@@ -161,7 +160,6 @@ impl ShellState {
             ShellAction::EngineOutput(text) => {
                 self.push_text(&text, LineKind::ServerOutput, transcript)?;
             }
-            ShellAction::Status(status) => self.view.status = format_status(status),
             ShellAction::Notice(notice) => self.enqueue_notice(notice),
             ShellAction::ReplaceHints(hints) => {
                 let hints = self.filter_hints(hints);

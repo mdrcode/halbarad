@@ -1,6 +1,5 @@
 //! GMCP lifecycle and non-gameplay extension state.
 
-use halbarad_connection::StatusEvent;
 use halbarad_connection::telnet::TelnetOption;
 use halbarad_connection::telnet::extensions::{msdp, mssp};
 use halbarad_connection::telnet::gmcp;
@@ -23,20 +22,16 @@ impl GmcpSession {
         *self = Self::default();
     }
 
-    pub(super) fn ready(&mut self) -> Vec<EngineAction> {
+    pub(super) fn ready(&mut self) {
         tracing::debug!("gmcp ready");
         self.ready = true;
         self.keepalive_at = None;
-        vec![EngineAction::Status(StatusEvent::Gmcp("ready".to_owned()))]
     }
 
-    pub(super) fn disabled(&mut self) -> Vec<EngineAction> {
+    pub(super) fn disabled(&mut self) {
         tracing::debug!("gmcp disabled");
         self.ready = false;
         self.keepalive_at = None;
-        vec![EngineAction::Status(StatusEvent::Gmcp(
-            "disabled".to_owned(),
-        ))]
     }
 
     pub(super) fn tick(&mut self, now: u64) -> Vec<EngineAction> {
@@ -78,7 +73,6 @@ impl GmcpSession {
                 actions.push(EngineAction::EngineOutput(format!("{reason}\n")));
             }
             tracing::info!(module = gmcp::core::GOODBYE, "server closing");
-            actions.push(EngineAction::Status(StatusEvent::ServerClosing));
         }
         actions
     }
@@ -93,9 +87,7 @@ impl GmcpSession {
                 let count = message.variables.len();
                 tracing::trace!(variables = count, "msdp parsed");
                 self.msdp = Some(message);
-                return Some(vec![EngineAction::Status(StatusEvent::Msdp {
-                    variables: count,
-                })]);
+                return Some(Vec::new());
             }
             tracing::warn!(option = ?option, bytes = payload.len(), "malformed MSDP payload");
             return Some(Vec::new());
@@ -105,9 +97,7 @@ impl GmcpSession {
                 let count = message.variables.len();
                 tracing::trace!(variables = count, "mssp parsed");
                 self.mssp = Some(message);
-                return Some(vec![EngineAction::Status(StatusEvent::Mssp {
-                    variables: count,
-                })]);
+                return Some(Vec::new());
             }
             tracing::warn!(option = ?option, bytes = payload.len(), "malformed MSSP payload");
             return Some(Vec::new());

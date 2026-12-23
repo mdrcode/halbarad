@@ -259,8 +259,8 @@ a no-op.
   (`Chunk`, `ServerPrompt`, `ServerLine`, `Ready`, `Echo`, `Gmcp`,
   `GmcpReady`, `GmcpDisabled`, `Charset`, `Compression`, `ProtocolError`,
   `Subnegotiation`), and the
-  shared diagnostics/status vocabulary (`ProtocolEmitter`, `ProtocolEvent`,
-  `StatusEvent`, `TerminalSize`). It re-exports `halbarad-telnet`.
+  shared diagnostics vocabulary (`ProtocolEmitter`, `ProtocolEvent`,
+  `TerminalSize`). It re-exports `halbarad-telnet`.
 - `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, triggers, aliases,
   timers, rule matching, and output-mutation APIs; the supervisor composes
   `ScriptedEngine<TelnetEngine>`.
@@ -277,7 +277,7 @@ a no-op.
   `halbarad-connection`) owns prompt replacement, cursor/cell grid handling,
   grapheme width, and prompt generations; the shell applies `/prompt-echo
   inline|separate|off` and commits live prompts by generation.
-- Secret/character modes, stream buffering, `Notice`/`StatusEvent` routing, and
+- Secret/character modes, stream buffering, `Notice` routing, and
   shell-variable polling are covered by their feature plans and
   [session lifecycle](archive/session-lifecycle.md); this document owns the stable
   layout and ownership boundaries above.

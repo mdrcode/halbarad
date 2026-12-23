@@ -43,9 +43,9 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 - Preserve transcript across `/connect`, `/disconnect`, `/reset`, `/config`; flush pending output where appropriate.
 
 ### 5. Presentation actions and notices
-- Apply `ShellAction`s: server prompts/lines, readiness, secret, character mode, script output, engine output, notices, status, notifications, completion hints.
+- Apply `ShellAction`s: server prompts/lines, readiness, secret, character mode, script output, engine output, notices, notifications, completion hints.
 - Own `NoticeQueue`, notice ANSI styling, severity preservation, and notice flushing.
-- Format `StatusEvent` into `app_status`; own user-facing status wording.
+- Own shell-local `app_status` wording for connection, prompt-echo, and secret-input state; protocol/session telemetry is logged instead of routed through shell status events.
 - Turn persistence warnings and password-sent events into notices.
 
 ### 6. Configuration and session lifecycle

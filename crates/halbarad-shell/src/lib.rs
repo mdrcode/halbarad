@@ -10,7 +10,6 @@ mod prompt_echo;
 mod raw_input;
 mod shell;
 mod state;
-mod status;
 mod submit;
 mod terminal;
 mod text;

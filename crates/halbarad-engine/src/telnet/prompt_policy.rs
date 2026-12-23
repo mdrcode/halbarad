@@ -1,7 +1,5 @@
 //! Readiness, echo, secret-input, and character-mode policy.
 
-use halbarad_connection::StatusEvent;
-
 use crate::actions::EngineAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +77,6 @@ impl PromptPolicy {
             vec![
                 EngineAction::Secret(true),
                 EngineAction::CharacterMode(false),
-                EngineAction::Status(StatusEvent::EchoMasked),
             ]
         } else if enabled {
             if self.secret && self.secret_from_prompt {
@@ -88,7 +85,6 @@ impl PromptPolicy {
                 vec![
                     EngineAction::Secret(true),
                     EngineAction::CharacterMode(false),
-                    EngineAction::Status(StatusEvent::EchoMasked),
                 ]
             } else {
                 tracing::debug!(enabled = enabled, sga = sga, "echo mode character");
@@ -98,7 +94,6 @@ impl PromptPolicy {
                 vec![
                     EngineAction::Secret(false),
                     EngineAction::CharacterMode(true),
-                    EngineAction::Status(StatusEvent::EchoCharacter),
                 ]
             }
         } else {
@@ -109,7 +104,6 @@ impl PromptPolicy {
             vec![
                 EngineAction::Secret(false),
                 EngineAction::CharacterMode(false),
-                EngineAction::Status(StatusEvent::EchoClient),
             ]
         }
     }
@@ -129,7 +123,6 @@ impl PromptPolicy {
             self.secret_from_prompt = true;
             actions.push(EngineAction::Secret(true));
         }
-        actions.push(EngineAction::Status(StatusEvent::PasswordInput));
         actions
     }
 
