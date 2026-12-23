@@ -217,20 +217,22 @@ a no-op.
   `InputLine`/`InputLineFragment` DTOs with compound splitting, grapheme-aware
   text operations, undo/redo, and ANSI SGR-aware width/wrapping. It does not
   depend on renderer, shell, engine, connection, or app.
-- `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`,
-  `CrosstermTerminal`, `Renderer` (fixed bottom dock, history accounting,
-  native scrollback, resize replay window and deferred replay), `TerminalGuard`
-  (raw mode, bracketed paste, focus tracking), synchronized-output constants,
-  `HelpPane`, and the dock rendering contract (`DockContent`, `DockLayout`,
-  `DockOrder`, `DockSlot`, `DockView`, `render_dock`). It consumes borrowed
-  `TranscriptLine`s/`Transcript` for display and replay but owns no transcript
-  storage or retention limits. Alternate-screen overlays are not implemented
+- `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`
+  output trait, `Size`, `Renderer` (fixed bottom dock, history accounting,
+  native scrollback, resize replay window and deferred replay),
+  synchronized-output constants, `HelpPane`, and the dock rendering contract
+  (`DockContent`, `DockLayout`, `DockOrder`, `DockSlot`, `DockView`,
+  `render_dock`). It consumes borrowed `TranscriptLine`s/`Transcript` for
+  display and replay but owns no transcript storage or retention limits, and it
+  has no crossterm dependency. Alternate-screen overlays are not implemented
   (B-010).
 - `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking and echo,
   secret/character mode lifecycle, keymap, character-mode encoding, submission
   orchestration, `ShellInput`, `OutputLineBuffer`, typed line commit scheduling
-  through a borrowed `&mut Transcript`, and presentation actions (`ShellAction`,
-  `Notice`). It does not depend on `halbarad-engine`; the supervisor translates
+  through a borrowed `&mut Transcript`, presentation actions (`ShellAction`,
+  `Notice`), and the terminal session (`TerminalSession` raw mode/bracketed
+  paste/focus guard, crossterm input stream, and `CrosstermTerminal` output
+  backend). It does not depend on `halbarad-engine`; the supervisor translates
   engine actions into shell actions (B-083).
 - `halbarad-supervisor` owns composition and lifecycle, including the live
   `Transcript`: `supervisor.rs` outer shell lifecycle, transcript ownership, and

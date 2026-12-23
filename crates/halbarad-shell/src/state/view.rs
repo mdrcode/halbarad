@@ -5,13 +5,13 @@ use std::error::Error;
 
 use halbarad_input::{ComposerView, LiveCursor};
 use halbarad_renderer::{
-    ContentRow, CrosstermTerminal, DockContent, DockLayout, DockView, HelpPane, Renderer,
-    render_dock,
+    ContentRow, DockContent, DockLayout, DockView, HelpPane, Renderer, render_dock,
 };
 
 use crate::chrome::{blank_leader, completion_line, reverse_search_leader};
 use crate::config::{ShellConfig, expand_template};
 use crate::output_line_buffer::OutputLineBuffer;
+use crate::terminal_session::CrosstermTerminal;
 
 use super::InputState;
 

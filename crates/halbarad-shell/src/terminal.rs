@@ -1,12 +1,11 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
-use futures_util::StreamExt;
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use halbarad_connection::TerminalSize;
-use halbarad_renderer::TerminalGuard;
 use halbarad_transcript::{LineKind, Transcript};
 
+use crate::terminal_session::TerminalSession;
 use crate::{Shell, ShellError};
 
 use super::actions::ShellAction;
@@ -18,11 +17,10 @@ use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
 use super::submit::{ShellInput, submit};
 
-/// Terminal UI surface: shell state, renderer, and terminal input stream.
+/// Terminal UI surface: shell state, renderer, and terminal input session.
 pub struct TerminalShell {
     state: ShellState,
-    inputs: EventStream,
-    _guard: TerminalGuard,
+    session: TerminalSession,
 }
 
 impl Shell for TerminalShell {
@@ -34,15 +32,11 @@ impl Shell for TerminalShell {
         transcript: &mut Transcript,
     ) -> Result<Self, ShellError> {
         tracing::info!(endpoint = %endpoint, "shell starting");
-        let guard = TerminalGuard::enter()?;
+        let session = TerminalSession::enter()?;
         let mut state = ShellState::new(endpoint, config)?;
         let banner = state.banner_text();
         state.push_text(&banner, LineKind::ClientBanner, transcript)?;
-        Ok(Self {
-            state,
-            inputs: EventStream::new(),
-            _guard: guard,
-        })
+        Ok(Self { state, session })
     }
 
     fn apply_config(&mut self, config: ShellConfig) -> Result<(), ShellError> {
@@ -66,7 +60,7 @@ impl Shell for TerminalShell {
     }
 
     async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
-        self.inputs.next().await
+        self.session.next_event().await
     }
 
     fn apply_action(

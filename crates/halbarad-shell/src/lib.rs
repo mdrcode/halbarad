@@ -12,6 +12,7 @@ mod shell;
 mod state;
 mod submit;
 mod terminal;
+mod terminal_session;
 mod text;
 
 pub use actions::ShellAction;

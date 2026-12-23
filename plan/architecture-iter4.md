@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 4
 
-**Status:** review complete; B-107 and B-108 actioned; remaining plan below
+**Status:** review complete; B-107, B-108, and smell #5 terminal ownership actioned; remaining plan below
 **Baseline:** review `4f8bd49`; updated `a7f64d616d`
 **Related:** `plan/archive/architecture-iter3.md`, `plan/backlog.md`,
 `plan/archive/session-lifecycle.md`
@@ -30,6 +30,10 @@ lifecycle are each accumulating multiple jobs.
 - **Diagnostics CLI cleanup:** removed `simulate` and duplicate `ReplaySource`
   engine projection, dropped transcript playback timing/raw-byte flags, and
   renamed `replay` to read-only `show`; smell #6 is resolved.
+- **Terminal session ownership:** moved `TerminalGuard`, the crossterm
+  `EventStream`, and the `CrosstermTerminal` output backend into shell's
+  `terminal_session` module; `halbarad-renderer` is now a crossterm-free drawing
+  sink (smell #5 resolved).
 
 ## What holds up
 
@@ -71,11 +75,12 @@ key handling, prompt echo, shell vars, busy ticking, and history updates
 (`crates/halbarad-shell/src/shell.rs:14`). It has no user-state supertrait or
 persistence methods.
 
-`TerminalShell` owns crossterm `EventStream` and the renderer/terminal guard; it
-no longer owns a `UserStateHandle`, pending history futures, `UserContext`, or a
-history generation. `ShellState` remains a large orchestration layer, and the
-shell crate also owns config parsing, keymaps, notifications, prompt state, and
-transcript scheduling.
+`TerminalShell` owns a shell-owned `TerminalSession` (crossterm event stream plus
+raw-mode/paste/focus guard) and uses the shell-owned `CrosstermTerminal` output
+backend; it no longer owns a `UserStateHandle`, pending history futures,
+`UserContext`, or a history generation. `ShellState` remains a large
+orchestration layer, and the shell crate also owns config parsing, keymaps,
+notifications, prompt state, and transcript scheduling.
 
 Persistence now lives at the supervisor/user-state boundary:
 
@@ -152,26 +157,18 @@ coordinator (or explicit transition method) that owns:
 
 Callers should request a transition, not manually interleave five side effects.
 
-### 5. Terminal lifecycle is split between renderer and shell
+### 5. Resolved: terminal session ownership moved to shell
 
-`TerminalGuard` — raw mode, bracketed paste, focus tracking — lives in
-`halbarad-renderer/src/lifecycle.rs:11`. The shell owns crossterm `EventStream`
-directly (`crates/halbarad-shell/src/terminal.rs:6`, `:30`), while the renderer’s
-`Terminal` trait is only an output sink
-(`crates/halbarad-renderer/src/traits.rs:5`).
+`crates/halbarad-shell/src/terminal_session.rs` now owns the crossterm
+`EventStream`, `TerminalSession` guard (raw mode, bracketed paste, focus
+tracking), and the `CrosstermTerminal` output backend. `halbarad-renderer`
+retains only the `Terminal` output trait, `Size`, and drawing primitives; its
+crossterm dependency is gone.
 
-So the renderer crate owns process terminal mode, while the shell owns terminal
-input and both crates depend on crossterm.
-
-**Impact:** headless/mock shell tests cannot exercise `TerminalShell` without
-real terminal behavior; alternate-screen overlays or platform terminal
-differences will require coordination across two crates; the renderer boundary is
-not actually “just output.”
-
-**Action:** move raw-mode/terminal-mode/input ownership into a terminal session
-boundary owned by shell/app, leaving renderer as a drawing sink. This is lower
-priority than the dependency and shell issues, but it will become painful as
-overlays arrive.
+**Impact:** renderer is now honestly a drawing sink; terminal mode and input
+ownership have one shell-owned home for future overlays or alternate backends.
+`TerminalShell` itself remains concrete; extracting a headless session trait can
+wait for a real test/frontend requirement.
 
 ### 6. Resolved: diagnostics replay projection duplication
 
@@ -198,9 +195,9 @@ needed.
 4. **Pending; /gmcp decision done** — Centralize connection/VM/GMCP lifecycle
    transitions (smell #4). Unblocked; preserve current lifecycle behavior with
    regression coverage.
-5. **Deferred** — Move terminal mode/input ownership out of
-   `halbarad-renderer` (smell #5). Wait for overlays or alternate-screen work
-   (**B-010**).
+5. **Done** — Moved terminal mode/input ownership and the crossterm backend
+   into shell `terminal_session`; renderer is now a crossterm-free drawing sink
+   (smell #5 resolved).
 
 **B-107** and **B-108** are closed. **B-109** remains the umbrella audit for
 shell responsibilities and overlaps with step 2. The vocabulary-vs-adapter split

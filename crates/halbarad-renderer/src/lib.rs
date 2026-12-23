@@ -8,7 +8,6 @@
 
 pub mod dock;
 pub mod help;
-pub mod lifecycle;
 pub mod renderer;
 pub mod terminal;
 pub mod traits;
@@ -18,9 +17,8 @@ pub use dock::{
     DockView, render_dock,
 };
 pub use help::HelpPane;
-pub use lifecycle::TerminalGuard;
 pub use renderer::{DEFAULT_RESIZE_REPLAY_LINES, RenderError, Renderer};
-pub use terminal::{CrosstermTerminal, Size};
+pub use terminal::Size;
 pub use traits::Terminal;
 
 /// Begin an atomic synchronized-output frame (`CSI ?2026h`).

@@ -873,7 +873,6 @@ dependencies = [
 name = "halbarad-renderer"
 version = "0.1.0"
 dependencies = [
- "crossterm",
  "halbarad-input",
  "halbarad-transcript",
 ]
