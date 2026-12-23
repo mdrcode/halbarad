@@ -13,6 +13,7 @@ use super::boxed_error;
 use super::connection::{ConnectionSlot, normalize_endpoint};
 use super::event_loop;
 use super::help;
+use super::history::HistoryCoordinator;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
 use super::scripts::load_config_scripts;
@@ -184,6 +185,7 @@ impl Supervisor {
         &mut self,
         ui: &mut S,
         path: PathBuf,
+        history: &mut HistoryCoordinator,
     ) -> anyhow::Result<()> {
         let loaded = match self.config_loader.as_ref() {
             Some(loader) => loader(&path),
@@ -296,7 +298,7 @@ impl Supervisor {
                 self.context.set_endpoint(&configured_endpoint);
                 ui.reset_session(&configured_endpoint, &mut self.transcript)
                     .map_err(boxed_error)?;
-                ui.context_changed(self.context.current());
+                history.sync(ui, self.context.current());
             }
             Err(error) => {
                 self.pending_notices
@@ -329,10 +331,10 @@ impl Supervisor {
     }
 
     async fn run_loop<S: Shell>(&mut self) -> anyhow::Result<()> {
+        let mut history = HistoryCoordinator::new(self.user_state.handle());
         let mut ui = match S::open(
             &self.session_endpoint,
             self.config.shell.clone(),
-            Some(self.user_state.handle()),
             &mut self.transcript,
         ) {
             Ok(ui) => ui,
@@ -352,7 +354,7 @@ impl Supervisor {
         };
 
         let lifecycle_result: anyhow::Result<()> = async {
-            ui.context_changed(self.context.current());
+            history.sync(&mut ui, self.context.current());
             self.repoll_shell_vars(&mut ui);
             loop {
                 let notices = std::mem::take(&mut self.pending_notices);
@@ -364,6 +366,7 @@ impl Supervisor {
                     &mut self.engine,
                     &mut self.connection,
                     &mut self.context,
+                    &mut history,
                     &self.session_endpoint,
                     self.epoch,
                     &mut self.pending_actions,
@@ -376,7 +379,7 @@ impl Supervisor {
                         self.handle_show_config();
                     }
                     ShellOutcome::LoadConfig(path) => {
-                        self.handle_load_config(&mut ui, path).await?;
+                        self.handle_load_config(&mut ui, path, &mut history).await?;
                     }
                     ShellOutcome::Reset => {
                         self.handle_reset(&mut ui).await?;
@@ -391,7 +394,7 @@ impl Supervisor {
                                 Ok(()) => {
                                     ui.reset_session(&new_endpoint, &mut self.transcript)
                                         .map_err(boxed_error)?;
-                                    ui.context_changed(self.context.current());
+                                    history.sync(&mut ui, self.context.current());
                                     self.repoll_shell_vars(&mut ui);
                                 }
                                 Err(notice) => self.pending_notices.push(notice),
@@ -416,7 +419,7 @@ impl Supervisor {
                             self.context.disconnect();
                             ui.reset_session("disconnected", &mut self.transcript)
                                 .map_err(boxed_error)?;
-                            ui.context_changed(self.context.current());
+                            history.sync(&mut ui, self.context.current());
                             self.repoll_shell_vars(&mut ui);
                         }
                     }
@@ -437,7 +440,7 @@ impl Supervisor {
                         self.context.disconnect();
                         ui.reset_session("disconnected", &mut self.transcript)
                             .map_err(boxed_error)?;
-                        ui.context_changed(self.context.current());
+                        history.sync(&mut ui, self.context.current());
                         self.repoll_shell_vars(&mut ui);
                         self.pending_notices
                             .push(Notice::warning("connection lost"));
@@ -502,7 +505,6 @@ mod tests {
     use halbarad_input::{InputLine, InputLineFragment};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
-    use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
 
     use super::*;
 
@@ -543,7 +545,6 @@ mod tests {
         fn open(
             endpoint: &str,
             _config: ShellConfig,
-            _user_state: Option<UserStateHandle>,
             _transcript: &mut halbarad_transcript::Transcript,
         ) -> Result<Self, halbarad_shell::ShellError> {
             let recorder = TEST_RECORDER
@@ -567,6 +568,12 @@ mod tests {
             self.recorder.push(format!("reset_session:{endpoint}"));
             Ok(())
         }
+
+        fn clear_history(&mut self) {
+            self.recorder.push("clear_history");
+        }
+
+        fn restore_history(&mut self, _entries: Vec<String>) {}
 
         async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
             self.recorder.inputs.lock().unwrap().pop_front().map(Ok)
@@ -638,26 +645,6 @@ mod tests {
         }
 
         fn finish_submit(&mut self, _input_submitted: bool) {}
-
-        fn record_submitted_line(
-            &self,
-            _submitted_line: SubmittedLine,
-        ) -> Result<(), halbarad_shell::ShellError> {
-            Ok(())
-        }
-
-        fn drain_persistence_warning(&mut self) -> Result<bool, halbarad_shell::ShellError> {
-            Ok(false)
-        }
-    }
-
-    impl ContextAware for RecordingShell {
-        fn context_changed(&mut self, context: &UserContext) {
-            self.recorder.push(format!(
-                "context_changed:{}",
-                context.endpoint().unwrap_or("none")
-            ));
-        }
     }
 
     fn test_config(
@@ -733,7 +720,7 @@ mod tests {
             events,
             [
                 "open:disconnected".to_owned(),
-                "context_changed:none".to_owned(),
+                "clear_history".to_owned(),
                 "apply_config:B ${endpoint}".to_owned(),
                 format!("notice:Reloaded: {}", config.display()),
                 format!("notice:Config: {}", config.display()),
@@ -754,7 +741,7 @@ mod tests {
             events,
             [
                 "open:disconnected".to_owned(),
-                "context_changed:none".to_owned(),
+                "clear_history".to_owned(),
                 "notice:no config loaded".to_owned(),
                 "finish".to_owned(),
             ]
@@ -792,7 +779,7 @@ mod tests {
             &events[..3],
             [
                 "open:disconnected",
-                "context_changed:none",
+                "clear_history",
                 "apply_config:B ${endpoint}"
             ]
         );
@@ -818,11 +805,12 @@ mod tests {
                 .iter()
                 .any(|event| event.starts_with("reset_session:"))
         );
-        assert!(
-            !events
+        assert_eq!(
+            events
                 .iter()
-                .any(|event| event.starts_with("context_changed:")
-                    && event != "context_changed:none")
+                .filter(|event| *event == "clear_history")
+                .count(),
+            1
         );
         assert_eq!(events.last().map(String::as_str), Some("finish"));
     }
@@ -1184,8 +1172,9 @@ mod tests {
             recorder: Arc::new(Recorder::default()),
         };
 
+        let mut history = HistoryCoordinator::new(supervisor.user_state.handle());
         supervisor
-            .handle_load_config(&mut shell, config_path.clone())
+            .handle_load_config(&mut shell, config_path.clone(), &mut history)
             .await
             .unwrap();
         assert!(supervisor.connection.is_connected());
@@ -1240,6 +1229,7 @@ mod tests {
             &mut supervisor.engine,
             &mut supervisor.connection,
             &mut supervisor.context,
+            &mut history,
             &endpoint,
             supervisor.epoch,
             &mut supervisor.pending_actions,
@@ -1312,7 +1302,7 @@ mod tests {
     }
 
     #[test]
-    fn config_endpoint_success_resets_session_before_context_change() {
+    fn config_endpoint_success_resets_session_before_history_clear() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("script.luau");
         std::fs::write(&script, r#"print("script output\n")"#).unwrap();
@@ -1365,16 +1355,16 @@ mod tests {
             .iter()
             .position(|event| event == &format!("reset_session:{endpoint}"))
             .expect("reset_session");
-        let context = events
+        let clear = events
             .iter()
-            .position(|event| event == &format!("context_changed:{endpoint}"))
-            .expect("context_changed");
-        assert!(apply < reset && reset < context);
+            .rposition(|event| event == "clear_history")
+            .expect("history clear");
+        assert!(apply < reset && reset < clear);
         let reloaded = events
             .iter()
             .position(|event| event.starts_with("notice:Reloaded: "))
             .expect("Reloaded notice");
-        assert!(context < reloaded);
+        assert!(clear < reloaded);
         assert_eq!(events.iter().filter(|event| *event == "finish").count(), 1);
         assert_eq!(
             events
@@ -1420,8 +1410,9 @@ mod tests {
         let mut shell = RecordingShell {
             recorder: Arc::new(Recorder::default()),
         };
+        let mut history = HistoryCoordinator::new(supervisor.user_state.handle());
         supervisor
-            .handle_load_config(&mut shell, config_path)
+            .handle_load_config(&mut shell, config_path, &mut history)
             .await
             .unwrap();
 

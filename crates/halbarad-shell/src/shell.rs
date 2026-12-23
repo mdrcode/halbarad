@@ -5,20 +5,18 @@ use std::io;
 
 use halbarad_connection::TerminalSize;
 use halbarad_transcript::Transcript;
-use halbarad_user_state::{ContextAware, SubmittedLine, UserStateHandle};
 
 use crate::{PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};
 
 pub type ShellError = Box<dyn Error + Send + Sync>;
 
 /// Interactive shell surface owned by the supervisor event loop.
-pub trait Shell: ContextAware {
+pub trait Shell {
     type InputEvent;
 
     fn open(
         endpoint: &str,
         config: ShellConfig,
-        user_state: Option<UserStateHandle>,
         transcript: &mut Transcript,
     ) -> Result<Self, ShellError>
     where
@@ -31,6 +29,12 @@ pub trait Shell: ContextAware {
         endpoint: &str,
         transcript: &mut Transcript,
     ) -> Result<(), ShellError>;
+
+    /// Clear live and restored input history for a context transition.
+    fn clear_history(&mut self);
+
+    /// Apply older restored history below the live session entries.
+    fn restore_history(&mut self, entries: Vec<String>);
 
     fn next_input(&mut self) -> impl Future<Output = Option<io::Result<Self::InputEvent>>> + Send;
 
@@ -59,8 +63,4 @@ pub trait Shell: ContextAware {
     fn tick_busy(&mut self) -> bool;
 
     fn finish_submit(&mut self, input_submitted: bool);
-
-    fn record_submitted_line(&self, submitted_line: SubmittedLine) -> Result<(), ShellError>;
-
-    fn drain_persistence_warning(&mut self) -> Result<bool, ShellError>;
 }

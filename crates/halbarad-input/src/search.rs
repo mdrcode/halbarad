@@ -7,6 +7,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::InputHistory;
 
 /// Active incremental reverse search over submitted input history.
+///
+/// `displayed` is an age from newest, so restoring older history does not
+/// shift the active match.
 #[derive(Debug, Default)]
 pub(crate) struct HistorySearch {
     query: String,
@@ -31,7 +34,7 @@ impl HistorySearch {
     }
 
     pub(crate) fn displayed_entry<'a>(&self, history: &'a InputHistory) -> Option<&'a str> {
-        self.displayed.and_then(|index| history.entry(index))
+        self.displayed.and_then(|age| history.entry_age(age))
     }
 
     pub(crate) fn highlight(&self) -> Option<Range<usize>> {
@@ -70,11 +73,11 @@ impl HistorySearch {
         let Some(current) = self.displayed else {
             return;
         };
-        for index in (0..current).rev() {
-            if let Some(entry) = history.entry(index)
+        for age in (current + 1)..history.len() {
+            if let Some(entry) = history.entry_age(age)
                 && let Some(span) = match_span(entry, &self.query)
             {
-                self.displayed = Some(index);
+                self.displayed = Some(age);
                 self.highlight = Some(span);
                 return;
             }
@@ -84,11 +87,11 @@ impl HistorySearch {
     /// Find the newest entry matching the query, keeping the last displayed
     /// entry when the query fails.
     fn recompute(&mut self, history: &InputHistory) {
-        for index in (0..history.len()).rev() {
-            if let Some(entry) = history.entry(index)
+        for age in 0..history.len() {
+            if let Some(entry) = history.entry_age(age)
                 && let Some(span) = match_span(entry, &self.query)
             {
-                self.displayed = Some(index);
+                self.displayed = Some(age);
                 self.matched = true;
                 self.highlight = Some(span);
                 return;

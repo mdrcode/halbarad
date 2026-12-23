@@ -1,11 +1,5 @@
 use crate::UserContext;
 
-/// A component that reacts to the active endpoint/character context.
-pub trait ContextAware {
-    /// Update the active context.
-    fn context_changed(&mut self, context: &UserContext);
-}
-
 /// Tracks the active endpoint and character for user-state persistence.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContextTracker {

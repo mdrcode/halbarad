@@ -1,4 +1,6 @@
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -88,39 +90,56 @@ impl UserStateHandle {
         }
     }
 
-    pub async fn recent_raw_history(&self, context: &UserContext) -> anyhow::Result<Vec<String>> {
+    /// Enqueue a history load synchronously and return the response future.
+    ///
+    /// Sending before returning establishes that the snapshot precedes any
+    /// records enqueued later for the same context, so restored history is
+    /// strictly older than the live session layer.
+    pub fn start_history_load(
+        &self,
+        context: &UserContext,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<Vec<String>>> + Send + 'static>> {
         let (reply, response) = oneshot::channel();
-        match self.sender.try_send(UserStateCommand::LoadHistory {
+        if let Err(error) = self.sender.try_send(UserStateCommand::LoadHistory {
             context: context.clone(),
             reply,
         }) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                tracing::warn!("user-state command queue is full; history load skipped");
-                set_warning(&self.warning, READ_WARNING);
-                return Err(anyhow::anyhow!("user-state command queue is full"));
-            }
-            Err(TrySendError::Closed(_)) => {
-                tracing::warn!("user-state service unavailable; history load skipped");
-                set_warning(&self.warning, READ_WARNING);
-                return Err(anyhow::anyhow!("user-state service unavailable"));
-            }
-        }
-        match response.await {
-            Ok(result) => {
-                if result.is_err() {
-                    set_warning(&self.warning, READ_WARNING);
+            let message = match error {
+                TrySendError::Full(_) => {
+                    tracing::warn!("user-state command queue is full; history load skipped");
+                    "user-state command queue is full"
                 }
-                result
-            }
-            Err(_) => {
-                tracing::warn!("user-state service stopped before answering history load");
-                set_warning(&self.warning, READ_WARNING);
-                Err(anyhow::anyhow!(
-                    "user-state service stopped before answering history load"
-                ))
-            }
+                TrySendError::Closed(_) => {
+                    tracing::warn!("user-state service unavailable; history load skipped");
+                    "user-state service unavailable"
+                }
+            };
+            set_warning(&self.warning, READ_WARNING);
+            let error = anyhow::anyhow!(message);
+            return Box::pin(async move { Err(error) });
         }
+        let warning = Arc::clone(&self.warning);
+        Box::pin(async move {
+            match response.await {
+                Ok(result) => {
+                    if result.is_err() {
+                        set_warning(&warning, READ_WARNING);
+                    }
+                    result
+                }
+                Err(_) => {
+                    tracing::warn!("user-state service stopped before answering history load");
+                    set_warning(&warning, READ_WARNING);
+                    Err(anyhow::anyhow!(
+                        "user-state service stopped before answering history load"
+                    ))
+                }
+            }
+        })
+    }
+
+    pub async fn load_history(&self, context: &UserContext) -> anyhow::Result<Vec<String>> {
+        self.start_history_load(context).await
     }
 
     pub fn take_warning(&self) -> Option<String> {
@@ -394,7 +413,7 @@ mod tests {
 
         assert!(
             handle
-                .recent_raw_history(&UserContext::endpoint_only("mume.org:4242"))
+                .load_history(&UserContext::endpoint_only("mume.org:4242"))
                 .await
                 .is_err()
         );
@@ -449,8 +468,34 @@ mod tests {
             .record_submitted_line(context.clone(), record("look"))
             .unwrap();
 
-        assert_eq!(handle.recent_raw_history(&context).await.unwrap(), ["look"]);
+        assert_eq!(handle.load_history(&context).await.unwrap(), ["look"]);
         service.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn started_history_load_excludes_later_queued_records() {
+        let store = in_memory_store().await;
+        let service = UserStateService::spawn_with_store(Arc::clone(&store));
+        let handle = service.handle();
+        let context = UserContext::endpoint_only("mume.org:4242");
+        handle
+            .record_submitted_line(context.clone(), record("before"))
+            .unwrap();
+        let load = handle.start_history_load(&context);
+        handle
+            .record_submitted_line(context.clone(), record("after"))
+            .unwrap();
+
+        assert_eq!(load.await.unwrap(), ["before"]);
+        service.shutdown().await;
+
+        let rows = store.recent_raw_history(&context, 10).await.unwrap();
+        assert_eq!(
+            rows.into_iter()
+                .map(|row| row.raw_input)
+                .collect::<Vec<_>>(),
+            ["after", "before"]
+        );
     }
 
     #[tokio::test]
@@ -462,7 +507,7 @@ mod tests {
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
 
-        assert!(handle.recent_raw_history(&context).await.is_err());
+        assert!(handle.load_history(&context).await.is_err());
         assert_eq!(handle.take_warning().as_deref(), Some(READ_WARNING));
         service.shutdown().await;
     }
@@ -486,7 +531,7 @@ mod tests {
         let handle = service.handle();
         let context = UserContext::endpoint_only("mume.org:4242");
 
-        assert!(handle.recent_raw_history(&context).await.is_err());
+        assert!(handle.load_history(&context).await.is_err());
         assert_eq!(handle.take_warning().as_deref(), Some(STARTUP_WARNING));
         assert_eq!(
             handle.record_submitted_line(context, record("look")),
@@ -524,16 +569,16 @@ mod tests {
         let service = UserStateService::spawn_with_store(store);
         let handle = service.handle();
         assert_eq!(
-            handle.recent_raw_history(&caster).await.unwrap(),
+            handle.load_history(&caster).await.unwrap(),
             ["first", "second"]
         );
         assert_eq!(
-            handle.recent_raw_history(&endpoint).await.unwrap(),
+            handle.load_history(&endpoint).await.unwrap(),
             ["endpoint-only"]
         );
         assert_eq!(
             handle
-                .recent_raw_history(&UserContext::Disconnected)
+                .load_history(&UserContext::Disconnected)
                 .await
                 .unwrap(),
             ["/config mume.toml"]

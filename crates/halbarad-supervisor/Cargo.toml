@@ -20,4 +20,5 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+halbarad-user-state = { path = "../halbarad-user-state", features = ["test-support"] }
 tempfile = "3"

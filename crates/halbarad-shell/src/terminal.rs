@@ -1,14 +1,11 @@
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::io::{self, Write};
-use std::pin::Pin;
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::StreamExt;
 use halbarad_connection::TerminalSize;
 use halbarad_renderer::TerminalGuard;
 use halbarad_transcript::{LineKind, Transcript};
-use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
 
 use crate::{Shell, ShellError};
 
@@ -16,23 +13,15 @@ use super::actions::ShellAction;
 
 use super::config::ShellConfig;
 use super::keymap::KeyContext;
-use super::notice::Notice;
 use super::prompt_echo::PromptEchoPolicy;
 use super::raw_input::character_input;
 use super::state::{InputOutcome, ShellState};
 use super::submit::{ShellInput, submit};
 
-type PendingHistory = Pin<Box<dyn Future<Output = Result<Vec<String>, ()>> + Send>>;
-
 /// Terminal UI surface: shell state, renderer, and terminal input stream.
 pub struct TerminalShell {
     state: ShellState,
     inputs: EventStream,
-    user_state: Option<UserStateHandle>,
-    context: UserContext,
-    context_initialized: bool,
-    history_generation: u64,
-    pending_history: Option<(u64, PendingHistory)>,
     _guard: TerminalGuard,
 }
 
@@ -42,7 +31,6 @@ impl Shell for TerminalShell {
     fn open(
         endpoint: &str,
         config: ShellConfig,
-        user_state: Option<UserStateHandle>,
         transcript: &mut Transcript,
     ) -> Result<Self, ShellError> {
         tracing::info!(endpoint = %endpoint, "shell starting");
@@ -53,11 +41,6 @@ impl Shell for TerminalShell {
         Ok(Self {
             state,
             inputs: EventStream::new(),
-            user_state,
-            context: UserContext::Disconnected,
-            context_initialized: false,
-            history_generation: 0,
-            pending_history: None,
             _guard: guard,
         })
     }
@@ -74,38 +57,16 @@ impl Shell for TerminalShell {
         self.state.reset_session(endpoint, transcript)
     }
 
+    fn clear_history(&mut self) {
+        self.state.clear_history();
+    }
+
+    fn restore_history(&mut self, entries: Vec<String>) {
+        self.state.restore_history(entries);
+    }
+
     async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
-        let Self {
-            state,
-            inputs,
-            pending_history,
-            history_generation,
-            ..
-        } = self;
-        loop {
-            let Some((generation, future)) = pending_history.as_mut() else {
-                return inputs.next().await;
-            };
-            let generation = *generation;
-            let result = tokio::select! {
-                biased;
-                result = future.as_mut() => Some(result),
-                event = inputs.next() => return event,
-            };
-            *pending_history = None;
-            if generation == *history_generation
-                && let Some(Ok(mut entries)) = result
-            {
-                let local = state
-                    .input
-                    .model
-                    .history_entries()
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
-                entries.extend(local);
-                state.replace_history(entries);
-            }
-        }
+        self.inputs.next().await
     }
 
     fn apply_action(
@@ -211,25 +172,6 @@ impl Shell for TerminalShell {
         self.state.finish_submit(input_submitted);
     }
 
-    fn record_submitted_line(&self, submitted_line: SubmittedLine) -> Result<(), ShellError> {
-        if let Some(handle) = &self.user_state {
-            handle.record_submitted_line(self.context.clone(), submitted_line)?;
-        }
-        Ok(())
-    }
-
-    fn drain_persistence_warning(&mut self) -> Result<bool, ShellError> {
-        let Some(warning) = self
-            .user_state
-            .as_ref()
-            .and_then(UserStateHandle::take_warning)
-        else {
-            return Ok(false);
-        };
-        self.state.enqueue_notice(Notice::warning(warning));
-        Ok(true)
-    }
-
     fn finish(&mut self, transcript: &mut Transcript) -> Result<(), ShellError> {
         self.state.flush_pending_output(transcript)?;
         self.state.refresh_bound_title()?;
@@ -241,27 +183,6 @@ impl Shell for TerminalShell {
         out.write_all(b"\r\n")?;
         out.flush()?;
         Ok(())
-    }
-}
-
-impl ContextAware for TerminalShell {
-    fn context_changed(&mut self, context: &UserContext) {
-        if self.context_initialized && self.context == *context {
-            return;
-        }
-        self.context = context.clone();
-        self.context_initialized = true;
-        self.state.replace_history(Vec::new());
-        self.history_generation = self.history_generation.wrapping_add(1);
-        let generation = self.history_generation;
-        if let Some(handle) = self.user_state.clone() {
-            let context = context.clone();
-            let future: PendingHistory =
-                Box::pin(async move { handle.recent_raw_history(&context).await.map_err(|_| ()) });
-            self.pending_history = Some((generation, future));
-        } else {
-            self.pending_history = None;
-        }
     }
 }
 

@@ -1,11 +1,12 @@
 # User State
 
-**Status:** input-history schema, store APIs, runtime wiring, shell/app capture,
-background single-connection service with ordered reads/writes, bounded queue,
-fail-open warnings, async startup and shell history loading, managed-storage
-permission hardening, and context-scoped recall implemented; repeat parsing,
-history retention, and the deferred items below remain future work
-**Last updated:** 2026-12-22
+**Status:** input-history schema, store APIs, runtime wiring, supervisor-owned
+persistence orchestration, layered live/restored in-memory history, background
+single-connection service with ordered reads/writes, bounded queue, fail-open
+warnings, async startup and history loading, managed-storage permission
+hardening, and context-scoped recall implemented; repeat parsing, history
+retention, and the deferred items below remain future work
+**Last updated:** 2026-12-23
 **Related:** `plan/backlog.md` B-048, B-086,
 `helpdocs/files-and-directories.md`
 **Crate:** `crates/halbarad-user-state`
@@ -77,13 +78,14 @@ and never collides with an endpoint context. Contexts are constructed through
   submission time. Initial disconnected startup loads the empty scope
   asynchronously; composing input remains responsive while it is pending.
 - **Context switch:** whenever the active context changes, immediately clear
-  the recalled-entry list, reset history navigation, and leave the composer's
-  current draft text untouched. Start an asynchronous load of the most recent
-  persisted raw history for the new exact context; input handling remains
-  responsive while it is pending. When the load completes for the still-active
-  context, merge it with local submissions made in that context since the
-  switch and replace the recalled-entry list. Persisted history is not copied
-  from the previous context.
+  both in-memory history layers and reset history navigation, leaving the
+  composer's current draft text untouched. Enqueue an asynchronous load of the
+  most recent persisted raw history for the new exact context before later
+  submissions are queued; input handling remains responsive while it is
+  pending. When the load completes for the still-active context, it populates
+  the older restored layer below any live session submissions. Persisted
+  history is not copied from the previous context, and a superseded pending
+  load is dropped.
 - Endpoint strings are preserved verbatim as stored by `UserContext`;
   character names are trimmed and case-preserved. No endpoint or character
   case folding in v1.
@@ -283,9 +285,9 @@ automation sends, not direct expansions of the raw input.
 - **Maximum 64 KiB per raw or expanded line.** Oversized submissions still
   execute normally but are not persisted; service logs a warning.
 - Keep duplicates, including consecutive duplicates, in persisted rows. The
-  in-memory `InputHistory` collapses consecutive duplicates when loading
-  persisted history and when recording new submissions, so recall traverses
-  unique consecutive entries only.
+  in-memory `InputHistory` layers live session entries above restored
+  persisted entries and collapses consecutive duplicates within each layer and
+  at their boundary, so recall traverses unique consecutive entries only.
 - Store and operations use transactions so parent, fragments, and expansions
   are atomic.
 
@@ -305,11 +307,14 @@ automation sends, not direct expansions of the raw input.
   The UI/event loop never waits on the service or its `synchronous=FULL` commits.
   FIFO processing preserves write ordering, so a later history load observes
   earlier accepted submissions. History loads do not block input handling:
-  context switches clear history and schedule a pending load that `next_input`
-  applies when ready, with generation checks and local-submission merging.
-  Startup configuration resolution, database open, and migrations run on the
-  background worker after the handle is returned, so the first shell render
-  does not wait for the database; queued commands run once open succeeds.
+  supervisor `HistoryCoordinator` enqueues the load synchronously on a context
+  switch, keeps at most one pending load future, and applies completed entries
+  to the shell's older restored layer. Changing context replaces and drops the
+  pending future; live submissions are a separate layer and are never merged
+  with restored entries. Startup configuration resolution, database open, and
+  migrations run on the background worker after the handle is returned, so the
+  first shell render does not wait for the database; queued commands run once
+  open succeeds.
 - **Flush on shutdown:** stop accepting submissions and drain queued commands
   with a bounded 6s timeout (longer than SQLite's 5s busy timeout), then abort
   and await the worker if the timeout expires.
@@ -319,9 +324,10 @@ automation sends, not direct expansions of the raw input.
   commands fail without replacing that notice. Write failures are logged and
   skipped, not fatal; rate-limit repeated write warnings and surface one
   user-facing warning notice on the first failure. History load failures are
-  logged, leave the recalled list empty for the target context (never showing
+  logged, leave restored history empty for the target context (never showing
   another context's history), and surface one user-facing warning notice. The
-  shell drains the warning slot before rendering.
+  supervisor drains the warning slot before rendering and routes it to the
+  shell as a warning notice.
 - **No partial dirty state:** trigger/timer sends are never inserted as
   expansions; secret input never reaches the service.
 
@@ -403,12 +409,15 @@ pub async fn stored_submitted_lines(
 runtime path.
 
 Runtime wiring opens the migrating user-state store in one background service
-task that processes record and recall commands in order. `TerminalShell`
-records every submitted line under the current `UserContext`, including
-`Disconnected`, and loads that scope's history after each context change. It
-returns a `Result` error when a submission cannot be queued (full queue or
-closed service); the app logs the error without interrupting the session. The
-shell drains the service warning slot before rendering any warning notice.
+task that processes record and recall commands in order. The supervisor owns
+`UserStateService`, `ContextTracker`, and `HistoryCoordinator`: it captures the
+`UserContext` when a line is submitted, records lines through the service, starts
+one history load per context transition, drains warnings into notices, and hands
+completed history to the shell. Recording is fire-and-forget from the event
+loop's perspective; a submission that cannot be queued (full queue or closed
+service) logs a warning and sets the service warning slot without interrupting
+the session. The shell has no user-state dependency; it exposes `clear_history`
+and `restore_history` for the history layers.
 
 Integration points:
 
@@ -426,13 +435,17 @@ Integration points:
   rather than duplicating rows.
 - Persistence happens after engine dispatch and outbound flush yields a stable
   result; queued-but-unflushed lines are not persisted.
-- On every context switch, including the initial `Disconnected` scope, clear
-  in-memory `InputHistory` and start an async query for newest-first raw history
-  for the current exact context. When it completes for the still-current
-  context, reverse to oldest-to-newest, append local submissions made since the
-  switch, replace the in-memory entries with consecutive duplicates collapsed,
-  and preserve active history navigation when its current entry remains
-  (otherwise navigation resets). The composer draft is not modified.
+- `InputHistory` has two single-writer layers: live session submissions and an
+  older restored persisted snapshot. Navigation and reverse search index by age
+  from newest, so restored entries filling in below never shift the active
+  entry. Completion learns the combined oldest-to-newest view.
+- On every context switch, including the initial `Disconnected` scope, the
+  supervisor clears both shell history layers and synchronously enqueues an
+  async query for newest-first raw history for the current exact context before
+  later submissions are queued. When it completes for the still-current context,
+  reverse to oldest-to-newest and set only the restored layer; live submissions,
+  navigation, search, and composer draft are untouched. A context change before
+  completion drops the pending future.
 - Fetched raw history feeds existing Up/Down recall and completion behavior
   automatically; no separate persistent completion index in v1.
 
@@ -473,9 +486,9 @@ Integration points:
 - Unit tests for repeat parsing/validation once repeat syntax is chosen.
 - App-level tests proving trigger/timer sends and secret input never create
   rows, endpoint-only context works without GMCP, compound short-circuits
-  persist only flushed expansions, context switches replace `InputHistory`
-  with the persisted history for the new context, and read/write failures are
-  non-fatal and surface warnings.
+  persist only flushed expansions, context switches clear both history layers
+  and restore the persisted history below live entries for the new context, and
+  read/write failures are non-fatal and surface warnings.
 - Store/app tests for effective ordering once repeat syntax is implemented,
   covering whole-submission vs fragment repetition and multi-send aliases
   repeating as a unit.
@@ -484,4 +497,5 @@ Integration points:
   servers.
 - Explicit async-load test: while a context-switch history load is pending,
   Up does not recall another context's history and local input still works;
-  once the load completes, local and loaded entries merge in recall order.
+  once the load completes, loaded entries fill in below the preserved live
+  entries in recall order.

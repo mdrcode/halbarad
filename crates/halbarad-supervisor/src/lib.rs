@@ -5,6 +5,7 @@ mod commands;
 mod connection;
 mod event_loop;
 mod help;
+mod history;
 mod latency;
 mod notice;
 mod outcome;

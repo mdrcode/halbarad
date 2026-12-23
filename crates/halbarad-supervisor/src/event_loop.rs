@@ -6,7 +6,7 @@ use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;
-use halbarad_user_state::ContextTracker;
+use halbarad_user_state::{ContextTracker, SubmittedLine, UserContext};
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -14,10 +14,13 @@ use super::actions::{Outbound, apply_engine_action};
 use super::boxed_error;
 use super::commands::{discard_unflushed_expansions, handle_submit};
 use super::connection::ConnectionSlot;
+use super::history::HistoryCoordinator;
 use super::latency::LatencyProbe;
+use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
 
 enum Wake<Input> {
+    History(Option<Vec<String>>),
     Tick,
     Connection(Option<ConnectionEvent>),
     Input(Option<io::Result<Input>>),
@@ -27,8 +30,8 @@ pub(super) async fn run<S: Shell>(
     ui: &mut S,
     engine: &mut ScriptedEngine<TelnetEngine>,
     connection: &mut ConnectionSlot,
-
     context: &mut ContextTracker,
+    history: &mut HistoryCoordinator,
     endpoint: &str,
     started: Instant,
     pending_actions: &mut Vec<EngineAction>,
@@ -47,11 +50,15 @@ pub(super) async fn run<S: Shell>(
         if !pending_actions.is_empty() {
             let actions = std::mem::take(pending_actions);
             apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;
+            if history.sync(ui, context.current()) {
+                dirty = true;
+            }
             flush_input(&mut outbound, connection).await?;
             connection.set_gmcp_modules(engine.gmcp_modules());
             flush_gmcp(&mut outbound, connection).await?;
         }
-        if ui.drain_persistence_warning().map_err(boxed_error)? {
+        if let Some(warning) = history.take_warning() {
+            apply_notice(ui, Notice::warning(warning), transcript)?;
             dirty = true;
         }
         if dirty {
@@ -66,12 +73,19 @@ pub(super) async fn run<S: Shell>(
         }
 
         let wake = tokio::select! {
+            loaded = history.wait_loaded() => Wake::History(loaded),
             event = ui.next_input() => Wake::Input(event),
             _ = ticker.tick() => Wake::Tick,
             event = connection.next_event() => Wake::Connection(event),
         };
 
         match wake {
+            Wake::History(loaded) => {
+                if let Some(entries) = loaded {
+                    ui.restore_history(entries);
+                    dirty = true;
+                }
+            }
             Wake::Connection(Some(event)) => {
                 probe.begin_server_event(&event);
                 apply_runtime_actions(
@@ -82,6 +96,9 @@ pub(super) async fn run<S: Shell>(
                     &mut dirty,
                     transcript,
                 )?;
+                if history.sync(ui, context.current()) {
+                    dirty = true;
+                }
                 if !dirty {
                     probe.cancel_server_event();
                 }
@@ -103,6 +120,9 @@ pub(super) async fn run<S: Shell>(
                     &mut dirty,
                     transcript,
                 )?;
+                if history.sync(ui, context.current()) {
+                    dirty = true;
+                }
                 flush_input(&mut outbound, connection).await?;
                 connection.set_gmcp_modules(engine.gmcp_modules());
                 flush_gmcp(&mut outbound, connection).await?;
@@ -120,7 +140,7 @@ pub(super) async fn run<S: Shell>(
                 let input = ui.handle_input(event, transcript).map_err(boxed_error)?;
                 dirty = true;
                 let mut secret_input = false;
-                let mut pending_submitted_line = None;
+                let mut pending_submitted_line: Option<(UserContext, SubmittedLine)> = None;
                 match input {
                     ShellInput::Internal => {}
                     ShellInput::Interrupted => {
@@ -159,6 +179,7 @@ pub(super) async fn run<S: Shell>(
                         }
                     }
                     ShellInput::Line(input_line) => {
+                        let submission_context = context.current().clone();
                         probe.begin_submit();
                         match handle_submit(
                             ui,
@@ -171,24 +192,30 @@ pub(super) async fn run<S: Shell>(
                             transcript,
                         )? {
                             (Some(next_outcome), mut submitted_line) => {
-                                discard_unflushed_expansions(&mut submitted_line);
-                                // Minor interface smell: app hands finalized record back to shell; kept for history read/write parity, revisit with ownership.
-                                if let Err(error) = ui.record_submitted_line(submitted_line) {
-                                    tracing::warn!(%error, "submitted line not queued");
+                                if history.sync(ui, context.current()) {
+                                    dirty = true;
                                 }
+                                discard_unflushed_expansions(&mut submitted_line);
+                                history.record(submission_context, submitted_line);
                                 probe.cancel_submit();
                                 outcome = next_outcome;
                                 running = false;
                             }
                             (None, submitted_line) => {
+                                if history.sync(ui, context.current()) {
+                                    dirty = true;
+                                }
                                 let input_submitted = !outbound.inputs.is_empty();
                                 ui.finish_submit(input_submitted);
-                                pending_submitted_line = Some(submitted_line);
+                                pending_submitted_line = Some((submission_context, submitted_line));
                             }
                         }
                     }
                 }
 
+                if history.sync(ui, context.current()) {
+                    dirty = true;
+                }
                 if !running {
                     probe.cancel_submit();
                     break;
@@ -201,10 +228,8 @@ pub(super) async fn run<S: Shell>(
                     probe.cancel_submit();
                 }
                 flush_gmcp(&mut outbound, connection).await?;
-                if let Some(submitted_line) = pending_submitted_line
-                    && let Err(error) = ui.record_submitted_line(submitted_line)
-                {
-                    tracing::warn!(%error, "submitted line not queued");
+                if let Some((submission_context, submitted_line)) = pending_submitted_line {
+                    history.record(submission_context, submitted_line);
                 }
             }
             Wake::Input(Some(Err(error))) => return Err(error.into()),

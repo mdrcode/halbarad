@@ -46,7 +46,7 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 - Apply `ShellAction`s: server prompts/lines, readiness, secret, character mode, script output, engine output, notices, notifications, completion hints.
 - Own `NoticeQueue`, notice ANSI styling, severity preservation, and notice flushing.
 - Own shell-local `app_status` wording for connection, prompt-echo, and secret-input state; protocol/session telemetry is logged instead of routed through shell status events.
-- Turn persistence warnings and password-sent events into notices.
+- Apply notices, including persistence warnings routed by the supervisor, and turn password-sent events into notices.
 
 ### 6. Configuration and session lifecycle
 - Apply shell config (`apply_config`): banner, prompt, leaders, dock layout, title bindings, completion/notification settings, help text.
@@ -54,11 +54,11 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 - Manage shell-side session reset: flush pending output, clear live dock, reset prompt/input/completion state, emit banner.
 - Startup `open` and shutdown `finish` behavior.
 
-### 7. User-state integration
-- Request/load completion+history entries for the current `UserContext` without blocking the UI; guard results by generation.
-- Record submitted lines to user-state.
-- Surface persistence warnings to the user as notices.
-- Keep secret input out of persistence/history.
+### 7. Input history presentation
+- Own layered `InputHistory`: synchronous live session submissions above an older restored persisted snapshot.
+- Clear both layers on supervisor context transitions and apply restored history below live entries without shifting active navigation/search.
+- Keep secret input out of local history and persistence.
+- Persistence requests, context tracking, submitted-line recording, and warning delivery belong to the supervisor/user-state boundary; shell receives history updates through `Shell::clear_history`/`Shell::restore_history`.
 
 ### 8. Notifications and side effects
 - Determine focus/keypress state for notification policy.
@@ -75,7 +75,7 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 - Owning engine, protocol, connection, GMCP state, script VM, or command dispatch.
 - Owning the live `Transcript` instance or deciding retention/IDs; supervisor owns the transcript and `Transcript` owns binding/eviction.
 - AI/search/scrollback query APIs.
-- Persisting the transcript or user history database.
+- Persisting the transcript or user history database, owning user-state handles, querying/loading persisted history, or recording submitted lines.
 - Deciding raw protocol diagnostics or wire replay.
 
 ## Overload assessment and natural seams
@@ -96,7 +96,7 @@ The natural seams if shell keeps growing:
 2. **Input/composer controller** — keymap, completion, history search, submission planning; could be its own crate/controller beyond `halbarad-input`.
 3. **Prompt/secret/session policy** — overlaps engine `PromptPolicy`; `B-105` may simplify or move parts of this.
 4. **Notifications** — could move to a supervisor-owned side-effect service if notification policy grows.
-5. **User-state orchestration** — history query/record/warning plumbing could become supervisor/service-owned.
+5. **User-state orchestration** — completed for persistence: query/record/warning plumbing lives in supervisor `HistoryCoordinator`; shell keeps only layered history presentation and receives restore/clear updates.
 6. **Transcript commit scheduling** — keep in shell, but make it a cohesive internal commit helper/API (`ServerOutput`, `ServerPromptEcho`, `UserInput`, `ScriptOutput`, `ClientNotice`, `ClientBanner`) rather than leaving ordering scattered across `state.rs`, `submit.rs`, and `terminal.rs`.
 
 So: overloaded boundary, but not an overloaded responsibility worth prematurely splitting. `B-109` is the right place to audit it later, and making the commit scheduler explicit and centralized inside shell is the useful cleanup for now.

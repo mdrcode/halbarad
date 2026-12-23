@@ -66,37 +66,35 @@ async adapter. This is a behavior-preserving dependency cleanup.
 
 ### 2. `halbarad-shell` is an application kernel behind a UI trait
 
-`Shell` has 16 methods spanning lifecycle, configuration, async input, rendering,
-key handling, prompt echo, shell vars, busy ticking, and user-state persistence
-(`crates/halbarad-shell/src/shell.rs:15`).
+`Shell` has 15 methods spanning lifecycle, configuration, async input, rendering,
+key handling, prompt echo, shell vars, busy ticking, and history updates
+(`crates/halbarad-shell/src/shell.rs:14`). It has no user-state supertrait or
+persistence methods.
 
-`TerminalShell` owns crossterm `EventStream`, renderer/terminal guard,
-`UserStateHandle`, pending history futures, user context, and history generation
-(`crates/halbarad-shell/src/terminal.rs:28`). `ShellState` is 1,107 lines, and the
+`TerminalShell` owns crossterm `EventStream` and the renderer/terminal guard; it
+no longer owns a `UserStateHandle`, pending history futures, `UserContext`, or a
+history generation. `ShellState` remains a large orchestration layer, and the
 shell crate also owns config parsing, keymaps, notifications, prompt state, and
 transcript scheduling.
 
-Persistence is split awkwardly across layers:
+Persistence now lives at the supervisor/user-state boundary:
 
-- Supervisor owns `UserStateService` and `ContextTracker`, constructs
-  `SubmittedLine`, then hands it back to the shell to record.
-- The comment in `crates/halbarad-supervisor/src/event_loop.rs:175` explicitly
-  calls this a “Minor interface smell”.
-- The shell also directly fetches history (`recent_raw_history`) and drains
-  persistence warnings (`crates/halbarad-shell/src/terminal.rs:214`, `:248`).
+- Supervisor owns `UserStateService`, `ContextTracker`, and `HistoryCoordinator`.
+  Context transitions clear both shell history layers and enqueue one restored
+  history snapshot; submitted lines are captured and recorded with their submit
+  context; warnings are drained into notices.
+- `InputHistory` layers synchronous live session submissions above an older
+  restored persisted snapshot. Restoration has a single writer and fills in
+  below without merging, generation checks, or navigation-index repair.
+- `halbarad-shell` no longer depends directly on `halbarad-user-state` or Tokio
+  (it still depends on `halbarad-connection` for shared terminal/session types).
 
-The shell crate also pulls in `halbarad-user-state` (and therefore SeaORM/SQLite/
-migrations) plus `halbarad-connection` (Tokio/TCP) into the UI layer.
+**Impact:** the concrete persistence ownership leak is resolved. `ShellState`
+size and the broader shell method surface remain tracked under **B-109**.
 
-**Impact:** nearly every feature touches the `Shell` trait, fake shells,
-`TerminalShell`, and `ShellState`; persistence policy is owned half by supervisor
-and half by shell.
-
-**Action:** at minimum, move submitted-line recording, history loading, and
-warning delivery into the supervisor/user-state boundary; shell should emit
-input/outcome events and accept history updates. **B-109** tracks the broader
-shell responsibility audit, but this persistence carve-out is the concrete
-high-value part.
+**Action:** persistence carve-out complete via layered `InputHistory` and
+supervisor `HistoryCoordinator`; keep **B-109** open for the broader shell
+responsibility audit.
 
 ### 3. `ScriptedEngine` owns command policy, file I/O, and user-facing formatting
 
@@ -191,8 +189,10 @@ needed.
    `halbarad-connection` as the async adapter; move event/Telnet/diagnostics
    protocol vocabulary and decouple engine, shell, script, and diagnostics from
    Tokio/TCP. `StatusEvent` is already removed by B-108.
-2. **Pending; B-109 open** — Move user-state persistence/history ownership out
-   of `Shell` (smell #2; concrete **B-109** subset).
+2. **Done; B-109 remains open** — Moved user-state persistence/history
+   ownership out of `Shell` with layered `InputHistory` and supervisor
+   `HistoryCoordinator` (smell #2 concrete subset). Broader shell responsibility
+   audit remains under B-109.
 3. **Pending** — Move script command/file policy out of `ScriptedEngine`
    (smell #3). Do this before the lifecycle refactor.
 4. **Pending; /gmcp decision done** — Centralize connection/VM/GMCP lifecycle

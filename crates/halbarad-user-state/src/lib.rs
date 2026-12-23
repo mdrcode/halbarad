@@ -13,7 +13,7 @@ mod model;
 mod runtime;
 mod state;
 
-pub use context::{ContextAware, ContextTracker};
+pub use context::ContextTracker;
 #[cfg(feature = "test-support")]
 pub use input::StoredSubmittedLine;
 pub use input::{HistoryEntry, SubmittedLineExpansion, SubmittedLineFragment};

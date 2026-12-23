@@ -39,13 +39,10 @@ pub(super) fn apply_engine_action<S: Shell>(
             present(ui, ShellAction::CharacterMode(enabled), transcript)?
         }
         EngineAction::GmcpCharName(name) => {
-            let changed = match name {
+            let _ = match name {
                 Some(name) => context.observe_character(&name),
                 None => context.clear_character(),
             };
-            if changed {
-                ui.context_changed(context.current());
-            }
         }
         EngineAction::Notify { title, body } => {
             present(ui, ShellAction::Notify { title, body }, transcript)?

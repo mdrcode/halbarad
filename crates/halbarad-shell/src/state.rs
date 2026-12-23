@@ -82,9 +82,17 @@ impl ShellState {
             .reload_completion(&syntax, self.config.completions.iter().map(String::as_str));
     }
 
-    pub(super) fn replace_history(&mut self, entries: Vec<String>) {
+    pub(super) fn clear_history(&mut self) {
+        self.input.model.clear_history();
+        self.reload_completion();
+        if !self.input.model.is_empty() {
+            self.refresh_completion_preview();
+        }
+    }
+
+    pub(super) fn restore_history(&mut self, entries: Vec<String>) {
         let syntax = self.input_syntax();
-        self.input.model.replace_history(
+        self.input.model.restore_history(
             entries,
             &syntax,
             self.config.completions.iter().map(String::as_str),
@@ -900,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn replace_history_preserves_completion_preview_for_current_input() {
+    fn restore_history_preserves_completion_preview_for_current_input() {
         let mut config = ShellConfig::default();
         config.completions = vec!["/prompt-echo".to_owned()];
         let mut state = ShellState::new("a:1", config).unwrap();
@@ -908,10 +916,28 @@ mod tests {
         state.refresh_completion_preview();
         assert!(state.input.model.completion().is_some());
 
-        state.replace_history(Vec::new());
+        state.restore_history(Vec::new());
 
         assert_eq!(state.input.model.text(), "/pro");
         assert!(state.input.model.completion().is_some());
+    }
+
+    #[test]
+    fn clear_history_drops_both_layers_and_rebuilds_completion() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let syntax = InputSyntax::new(';');
+        state
+            .input
+            .model
+            .restore_history(["old".to_owned()], &syntax, std::iter::empty());
+        state.input.model.record_history("live", &syntax);
+
+        state.clear_history();
+
+        assert!(state.input.model.history_entries().next().is_none());
+        state.input.model.set_text("liv");
+        state.apply_input_action(InputAction::Tab);
+        assert_eq!(state.input.model.text(), "liv");
     }
 
     #[test]

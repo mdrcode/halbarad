@@ -217,26 +217,25 @@ impl InputModel {
         self.completer.learn_input(entry, syntax);
     }
 
-    /// Replace persisted history and rebuild completion vocabulary from it.
-    /// Preserves active navigation when the recalled entry is still present.
-    pub fn replace_history<'a>(
+    /// Restore older persisted history below the live session entries and
+    /// rebuild completion vocabulary from the combined history.
+    pub fn restore_history<'a>(
         &mut self,
         entries: impl IntoIterator<Item = String>,
         syntax: &InputSyntax,
         seed_words: impl IntoIterator<Item = &'a str>,
     ) {
-        let navigation = self.history.navigation_snapshot();
-        let recalled = self.history_recalled;
-        let draft_recalled = self.history_draft_recalled;
-        self.history.replace_entries(entries);
-        self.reset_transient();
+        self.history.restore_entries(entries);
         self.reload_completion(syntax, seed_words);
-        self.history_recalled = recalled;
-        if let Some(navigation) = navigation
-            && self.history.restore_navigation(navigation)
-        {
-            self.history_draft_recalled = draft_recalled;
-        }
+    }
+
+    /// Clear both history layers and transient search/navigation state.
+    /// Preserves recall provenance for any line currently in the composer.
+    pub fn clear_history(&mut self) {
+        let recalled_history = self.history_recalled;
+        self.history.clear();
+        self.reset_transient();
+        self.history_recalled = recalled_history;
     }
 
     /// Reset learned completion state, seed explicit words, then learn history.
@@ -1059,7 +1058,7 @@ mod tests {
     }
 
     #[test]
-    fn history_tab_marks_recalled_history_and_replacement_resets_navigation() {
+    fn history_tab_marks_recalled_history_and_restore_fills_below_live() {
         let mut input = InputModel::new();
         let syntax = syntax();
         input.record_history("look", &syntax);
@@ -1069,28 +1068,28 @@ mod tests {
         assert!(input.take_recalled_history());
         assert!(!input.take_recalled_history());
 
-        input.replace_history(
+        input.restore_history(
             vec!["north".to_owned(), "south".to_owned()],
             &syntax,
             std::iter::empty(),
         );
         assert_eq!(input.text(), "look");
-        assert!(!input.is_history_navigating());
+        assert!(input.is_history_navigating());
         assert_eq!(
             input.history_entries().collect::<Vec<_>>(),
-            ["north", "south"]
+            ["north", "south", "look"]
         );
     }
 
     #[test]
-    fn empty_history_replacement_clears_previous_navigation() {
+    fn clear_history_clears_previous_navigation() {
         let mut input = InputModel::new();
         let syntax = syntax();
         input.record_history("look", &syntax);
         input.tab(&syntax, 8);
         assert_eq!(input.text(), "look");
 
-        input.replace_history(Vec::new(), &syntax, std::iter::empty());
+        input.clear_history();
         assert!(input.history.is_empty());
         assert!(!input.is_history_navigating());
         let text = input.text().to_owned();
@@ -1098,7 +1097,7 @@ mod tests {
     }
 
     #[test]
-    fn history_replacement_preserves_active_navigation_when_entry_remains() {
+    fn restoring_history_preserves_active_navigation_age() {
         let mut input = InputModel::new();
         let syntax = syntax();
         input.record_history("one", &syntax);
@@ -1107,11 +1106,7 @@ mod tests {
         assert_eq!(input.text(), "two");
         assert!(input.is_history_navigating());
 
-        input.replace_history(
-            ["zero", "one", "two"].map(str::to_owned),
-            &syntax,
-            std::iter::empty(),
-        );
+        input.restore_history(["zero".to_owned()], &syntax, std::iter::empty());
         assert!(input.is_history_navigating());
 
         input.tab(&syntax, 8);
@@ -1119,7 +1114,7 @@ mod tests {
     }
 
     #[test]
-    fn history_replacement_preserves_duplicate_navigation_position() {
+    fn restoring_history_preserves_duplicate_navigation_age() {
         let mut input = InputModel::new();
         let syntax = syntax();
         input.record_history("look", &syntax);
@@ -1130,61 +1125,54 @@ mod tests {
         input.recall_previous();
         assert_eq!(input.text(), "look");
 
-        input.replace_history(
-            ["old", "look", "north", "look"].map(str::to_owned),
-            &syntax,
-            std::iter::empty(),
-        );
+        input.restore_history(["old".to_owned()], &syntax, std::iter::empty());
 
         input.tab(&syntax, 8);
         assert_eq!(input.text(), "old");
     }
 
     #[test]
-    fn history_replacement_preserves_draft_recall_provenance() {
+    fn restoring_history_preserves_draft_recall_provenance() {
         let mut input = InputModel::new();
         let syntax = syntax();
+        input.set_text("draft");
         input.record_history("look", &syntax);
         input.recall_previous();
-        input.replace_history(["north".to_owned()], &syntax, std::iter::empty());
+        input.restore_history(["north".to_owned()], &syntax, std::iter::empty());
         input.recall_previous();
-        input.replace_history(
-            ["old".to_owned(), "north".to_owned()],
-            &syntax,
-            std::iter::empty(),
-        );
-
         input.recall_next();
-        assert_eq!(input.text(), "look");
-        assert!(input.take_recalled_history());
+        input.recall_next();
+
+        assert_eq!(input.text(), "draft");
+        assert!(!input.take_recalled_history());
     }
 
     #[test]
-    fn history_replacement_preserves_pending_recall_provenance() {
+    fn restoring_history_preserves_pending_recall_provenance() {
         let mut input = InputModel::new();
         let syntax = syntax();
         input.record_history("look", &syntax);
         input.recall_previous();
         assert!(input.history_recalled);
 
-        input.replace_history(["north".to_owned()], &syntax, std::iter::empty());
+        input.restore_history(["north".to_owned()], &syntax, std::iter::empty());
         assert!(input.take_recalled_history());
-        assert!(!input.is_history_navigating());
+        assert!(input.is_history_navigating());
+        assert_eq!(input.text(), "look");
     }
 
     #[test]
-    fn replace_history_rebuilds_completion_and_seeds_explicit_words() {
+    fn restore_history_rebuilds_completion_and_seeds_explicit_words() {
         let mut input = InputModel::new();
         let syntax = syntax();
-        input.record_history("look", &syntax);
-        input.replace_history(["north".to_owned()], &syntax, ["local"]);
+        input.restore_history(["north".to_owned()], &syntax, ["local"]);
 
-        input.set_text("loo");
+        input.set_text("nor");
         input.tab(&syntax, 8);
-        assert_eq!(input.text(), "loo");
-        assert!(input.completion.is_none());
+        assert_eq!(input.text(), "north");
 
-        input.set_text("lo");
+        input.clear_completion();
+        input.set_text("loc");
         input.tab(&syntax, 8);
         assert_eq!(input.text(), "local");
     }
@@ -1193,7 +1181,7 @@ mod tests {
     fn history_collapses_consecutive_duplicates_from_load_and_local_input() {
         let mut input = InputModel::new();
         let syntax = syntax();
-        input.replace_history(
+        input.restore_history(
             ["north", "north", "south"].map(str::to_owned),
             &syntax,
             std::iter::empty(),
