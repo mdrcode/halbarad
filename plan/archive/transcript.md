@@ -1,6 +1,8 @@
 # Transcript Model and Crate
 
-**Status:** first implementation slice landed; deferred reader APIs remain
+**Status:** archived; implemented (transcript crate, supervisor ownership,
+renderer replay, typed shell commits); public reader/query APIs deferred to
+B-011
 **Last updated:** 2026-12-23
 **Related:** `plan/architecture.md`, `plan/backlog.md` B-011 and B-100,
 `helpdocs/files-and-directories.md`, `crates/halbarad-transcript/src/lib.rs`
