@@ -5,7 +5,7 @@ use std::error::Error;
 
 use halbarad_input::{ComposerView, LiveCursor};
 use halbarad_renderer::{
-    ContentRow, CrosstermTerminal, DockContent, DockLayout, DockView, HelpPane, PinnedRenderer,
+    ContentRow, CrosstermTerminal, DockContent, DockLayout, DockView, HelpPane, Renderer,
     render_dock,
 };
 
@@ -18,7 +18,7 @@ use super::InputState;
 const BUSY_TICKS_PER_FRAME: u8 = 8;
 
 pub(crate) struct ViewState {
-    pub(crate) renderer: PinnedRenderer<CrosstermTerminal>,
+    pub(crate) renderer: Renderer<CrosstermTerminal>,
     pub(crate) help: HelpPane,
     pub(crate) script_output: OutputLineBuffer,
     pub(crate) status: String,
@@ -35,7 +35,7 @@ impl ViewState {
         config: &ShellConfig,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         Ok(Self {
-            renderer: PinnedRenderer::new(CrosstermTerminal::new(), config.resize_replay_lines)?,
+            renderer: Renderer::new(CrosstermTerminal::new(), config.resize_replay_lines)?,
             help: HelpPane::new(config.help.clone()),
             script_output: OutputLineBuffer::new(),
             status: format!("connected: {endpoint}"),

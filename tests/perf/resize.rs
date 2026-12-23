@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use halbarad_input::wrap_to_width;
-use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, PinnedRenderer, Size, Terminal};
+use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, Terminal};
 use halbarad_transcript::{DEFAULT_TRANSCRIPT_MAX_LINES, LineKind, Transcript, TranscriptLine};
 use serial_test::serial;
 use stats_alloc::Region;
@@ -180,7 +180,7 @@ fn percentile(samples: &[u64], quantile: f64) -> u64 {
 }
 
 fn replay_at_size(
-    renderer: &mut PinnedRenderer<CountingTerminal>,
+    renderer: &mut Renderer<CountingTerminal>,
     transcript: &Transcript,
     state: &SharedTerminalState,
     target: Size,
@@ -264,7 +264,7 @@ fn measures_resize_replay() {
             let max_lines = line_count.max(DEFAULT_TRANSCRIPT_MAX_LINES);
             let resize_replay_lines = line_count;
             let mut transcript = Transcript::new(max_lines).unwrap();
-            let mut renderer = PinnedRenderer::new(terminal, resize_replay_lines).unwrap();
+            let mut renderer = Renderer::new(terminal, resize_replay_lines).unwrap();
             let history = transcript_lines(history);
             transcript.commit(history).unwrap();
             renderer.render(&transcript, Vec::new(), None).unwrap();
@@ -311,7 +311,7 @@ fn measures_resize_storm() {
     let max_lines = line_count.max(DEFAULT_TRANSCRIPT_MAX_LINES);
     let resize_replay_lines = line_count;
     let mut transcript = Transcript::new(max_lines).unwrap();
-    let mut renderer = PinnedRenderer::new(terminal, resize_replay_lines).unwrap();
+    let mut renderer = Renderer::new(terminal, resize_replay_lines).unwrap();
     let history = transcript_lines(history);
     transcript.commit(history).unwrap();
     renderer.render(&transcript, Vec::new(), None).unwrap();
@@ -494,7 +494,7 @@ fn measures_resize_long_line() {
         rows,
     });
     let mut transcript = Transcript::new(DEFAULT_TRANSCRIPT_MAX_LINES).unwrap();
-    let mut renderer = PinnedRenderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap();
+    let mut renderer = Renderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap();
     let line = "x".repeat(bytes);
     let requested_rows = wrap_to_width(&line, cols as usize).len();
     let lines = transcript_lines(vec![line]);

@@ -13,7 +13,7 @@ standardize all components on a shared `TranscriptLine` concept.
 The motivating constraint is layering: a future agent controller and AI models
 should be able to consume transcript types without depending on the terminal
 renderer, crossterm, or shell UI. The transcript should be a small, reusable
-value model, not an implementation detail of `PinnedRenderer`.
+value model, not an implementation detail of `Renderer`.
 
 ## Fundamental distinctions
 
@@ -43,11 +43,11 @@ The first transcript extraction slice is implemented:
   and converge on typed commit helpers: `commit_lines_with_notices` prepends
   queued notice lines; `commit_prepared_lines` handles empty checks, blank-line
   tracking, dock composition, and the single transcript-first order: commit to
-  `Transcript`, then call `PinnedRenderer::render` with the transcript, dock,
+  `Transcript`, then call `Renderer::render` with the transcript, dock,
   and cursor. All `LineKind` variants are produced at their shell commit
   points. Shell line creation truncates lines over 10,000 bytes via a byte fast
   path and token/grapheme-aware slow path.
-- `PinnedRenderer` no longer owns a transcript or retention limits. Its
+- `Renderer` no longer owns a transcript or retention limits. Its
   `render` method borrows `&Transcript` and catches up retained lines after its
   projection cursor; pending resizes replay retained history from the
   transcript. The shell does not branch on renderer replay state.
@@ -354,7 +354,7 @@ The first transcript extraction slice is implemented:
   `Shell` takes `&mut Transcript` for synchronous operations that may commit or
   replay (`open`, `apply_action`, `reset_session`, `render`, `handle_input`,
   `finish`) and no transcript for `apply_config`, `next_input`, and read-only
-  helpers. Shell commits lines first and calls `PinnedRenderer::render` with a
+  helpers. Shell commits lines first and calls `Renderer::render` with a
   borrowed `&Transcript`, dock, and cursor; the renderer catches up retained
   lines or resolves a pending resize. The renderer tracks its projection cursor
   and owns replay/wrapping policy without exposing replay state to the shell.
@@ -385,7 +385,7 @@ Without proposing AI behavior yet:
    `halbarad-supervisor`, root dev-dependencies, and the perf harness. Move
    `NoticeLevel` from shell into the transcript crate and re-export it from
    shell.
-3. Move live `Transcript` ownership from `PinnedRenderer` to `Supervisor`:
+3. Move live `Transcript` ownership from `Renderer` to `Supervisor`:
    construct it from shell config limits, preserve it across lifecycle/config
    changes, update limits on `/config`, and expose supervisor-side
    snapshot/query plumbing for tests and future consumers.
@@ -393,7 +393,7 @@ Without proposing AI behavior yet:
    (or `&Transcript` where read-only) for open, actions, input, reset, render,
    and finish; remove `Shell::transcript_snapshot`; update fake shells and
    supervisor tests.
-5. Simplify `PinnedRenderer`: remove internal `Transcript`, transcript
+5. Simplify `Renderer`: remove internal `Transcript`, transcript
    accessors, and retention-limit ownership; keep only the resize replay window;
    catch up retained lines from the borrowed transcript and replay history
    without minting new IDs.

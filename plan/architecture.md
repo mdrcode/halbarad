@@ -157,7 +157,7 @@ using a byte fast path and token/grapheme-aware slow path.
 
 The shell is the single presentation commit scheduler. It commits typed lines
 to a borrowed `&mut Transcript` before presentation, then composes the dock and
-calls `PinnedRenderer::render(&Transcript, dock, cursor)`. The renderer never
+calls `Renderer::render(&Transcript, dock, cursor)`. The renderer never
 owns or mutates the transcript: it catches up any retained lines after its
 projection cursor and replays retained history when a resize is pending. On a
 terminal size
@@ -218,7 +218,7 @@ a no-op.
   text operations, undo/redo, and ANSI SGR-aware width/wrapping. It does not
   depend on renderer, shell, engine, connection, or app.
 - `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`,
-  `CrosstermTerminal`, `PinnedRenderer` (fixed bottom dock, history accounting,
+  `CrosstermTerminal`, `Renderer` (fixed bottom dock, history accounting,
   native scrollback, resize replay window and deferred replay), `TerminalGuard`
   (raw mode, bracketed paste, focus tracking), synchronized-output constants,
   `HelpPane`, and the dock rendering contract (`DockContent`, `DockLayout`,

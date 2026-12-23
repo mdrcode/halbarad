@@ -14,15 +14,15 @@ pub const DEFAULT_RESIZE_REPLAY_LINES: usize = 5_000;
 
 const CLEAR_SCREEN_AND_SCROLLBACK: &[u8] = b"\x1b[r\x1b[2J\x1b[H\x1b[3J";
 
-/// Errors from the pinned renderer.
+/// Errors from the renderer.
 #[derive(Debug)]
-pub enum PinnedError<E> {
+pub enum RenderError<E> {
     Terminal(E),
     DockTooTall { rows: u16, terminal_rows: u16 },
     NoHistorySpace,
 }
 
-impl<E: fmt::Display> fmt::Display for PinnedError<E> {
+impl<E: fmt::Display> fmt::Display for RenderError<E> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Terminal(error) => write!(formatter, "terminal error: {error}"),
@@ -38,7 +38,7 @@ impl<E: fmt::Display> fmt::Display for PinnedError<E> {
     }
 }
 
-impl<E: StdError + 'static> StdError for PinnedError<E> {
+impl<E: StdError + 'static> StdError for RenderError<E> {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
             Self::Terminal(error) => Some(error),
@@ -47,7 +47,7 @@ impl<E: StdError + 'static> StdError for PinnedError<E> {
     }
 }
 
-impl<E> From<E> for PinnedError<E> {
+impl<E> From<E> for RenderError<E> {
     fn from(error: E) -> Self {
         Self::Terminal(error)
     }
@@ -64,7 +64,7 @@ impl<E> From<E> for PinnedError<E> {
 /// invalidates the terminal's reflowed layout; the next render clears the
 /// screen and scrollback and replays the newest configured logical transcript
 /// lines from the borrowed transcript plus dock at the new geometry.
-pub struct PinnedRenderer<T: Terminal> {
+pub struct Renderer<T: Terminal> {
     terminal: T,
     size: Size,
     history_end: u16,
@@ -76,13 +76,13 @@ pub struct PinnedRenderer<T: Terminal> {
     rendered_through: Option<LineId>,
 }
 
-impl<T: Terminal> PinnedRenderer<T> {
-    /// Create a pinned renderer and clear the visible screen.
+impl<T: Terminal> Renderer<T> {
+    /// Create a renderer and clear the visible screen.
     ///
     /// `resize_replay_lines` is the maximum number of newest logical transcript
     /// lines replayed on a resize. Scrollback is not cleared. The app must call
     /// this only after deciding to take over the main screen.
-    pub fn new(mut terminal: T, resize_replay_lines: usize) -> Result<Self, PinnedError<T::Error>> {
+    pub fn new(mut terminal: T, resize_replay_lines: usize) -> Result<Self, RenderError<T::Error>> {
         let size = terminal.size()?;
         terminal.write_all(b"\x1b[r\x1b[2J\x1b[H")?;
         terminal.flush()?;
@@ -114,13 +114,13 @@ impl<T: Terminal> PinnedRenderer<T> {
     }
 
     /// Set the terminal window title.
-    pub fn set_title(&mut self, title: &str) -> Result<(), PinnedError<T::Error>> {
+    pub fn set_title(&mut self, title: &str) -> Result<(), RenderError<T::Error>> {
         self.terminal.set_title(title)?;
         Ok(())
     }
 
     /// Write a complete OSC sequence and flush it immediately.
-    pub fn write_osc(&mut self, sequence: &str) -> Result<(), PinnedError<T::Error>> {
+    pub fn write_osc(&mut self, sequence: &str) -> Result<(), RenderError<T::Error>> {
         self.terminal.write_all(sequence.as_bytes())?;
         self.terminal.flush()?;
         Ok(())
@@ -132,7 +132,7 @@ impl<T: Terminal> PinnedRenderer<T> {
     /// scrollback, replays the newest resize-window logical
     /// transcript lines wrapped at the new width, and redraws the dock at the
     /// new bottom in one synchronized frame.
-    pub fn refresh_size(&mut self) -> Result<(), PinnedError<T::Error>> {
+    pub fn refresh_size(&mut self) -> Result<(), RenderError<T::Error>> {
         let size = self.terminal.size()?;
         if size != self.size {
             self.size = size;
@@ -152,12 +152,12 @@ impl<T: Terminal> PinnedRenderer<T> {
         transcript: &Transcript,
         live: Vec<String>,
         cursor: Option<LiveCursor>,
-    ) -> Result<(), PinnedError<T::Error>> {
+    ) -> Result<(), RenderError<T::Error>> {
         let width = self.size.cols as usize;
         let height = dock_height(&live, width);
 
         if height > 0 && height >= self.size.rows as usize {
-            return Err(PinnedError::DockTooTall {
+            return Err(RenderError::DockTooTall {
                 rows: height.min(u16::MAX as usize) as u16,
                 terminal_rows: self.size.rows,
             });
@@ -203,12 +203,12 @@ impl<T: Terminal> PinnedRenderer<T> {
         lines: &[&'a TranscriptLine],
         live: Vec<String>,
         cursor: Option<LiveCursor>,
-    ) -> Result<(), PinnedError<T::Error>> {
+    ) -> Result<(), RenderError<T::Error>> {
         let width = self.size.cols as usize;
         let height = dock_height(&live, width);
 
         if height > 0 && height >= self.size.rows as usize {
-            return Err(PinnedError::DockTooTall {
+            return Err(RenderError::DockTooTall {
                 rows: height.min(u16::MAX as usize) as u16,
                 terminal_rows: self.size.rows,
             });
@@ -216,7 +216,7 @@ impl<T: Terminal> PinnedRenderer<T> {
 
         let limit = self.size.rows.saturating_sub(height as u16);
         if !lines.is_empty() && limit == 0 {
-            return Err(PinnedError::NoHistorySpace);
+            return Err(RenderError::NoHistorySpace);
         }
 
         let rows = self.wrap_lines(lines.iter().copied());
@@ -249,12 +249,12 @@ impl<T: Terminal> PinnedRenderer<T> {
         transcript: &Transcript,
         live: Vec<String>,
         cursor: Option<LiveCursor>,
-    ) -> Result<(), PinnedError<T::Error>> {
+    ) -> Result<(), RenderError<T::Error>> {
         let width = self.size.cols as usize;
         let height = dock_height(&live, width);
 
         if height > 0 && height >= self.size.rows as usize {
-            return Err(PinnedError::DockTooTall {
+            return Err(RenderError::DockTooTall {
                 rows: height.min(u16::MAX as usize) as u16,
                 terminal_rows: self.size.rows,
             });
@@ -263,7 +263,7 @@ impl<T: Terminal> PinnedRenderer<T> {
         let limit = self.size.rows.saturating_sub(height as u16);
         let rows = self.wrap_replay_lines(transcript);
         if !rows.is_empty() && limit == 0 {
-            return Err(PinnedError::NoHistorySpace);
+            return Err(RenderError::NoHistorySpace);
         }
 
         self.begin_frame()?;
@@ -286,12 +286,12 @@ impl<T: Terminal> PinnedRenderer<T> {
         &mut self,
         rows: &[String],
         limit: u16,
-    ) -> Result<(), PinnedError<T::Error>> {
+    ) -> Result<(), RenderError<T::Error>> {
         if rows.is_empty() {
             return Ok(());
         }
         if limit == 0 {
-            return Err(PinnedError::NoHistorySpace);
+            return Err(RenderError::NoHistorySpace);
         }
 
         let mut offset = 0;
@@ -320,7 +320,7 @@ impl<T: Terminal> PinnedRenderer<T> {
         Ok(())
     }
 
-    fn scroll_for_dock(&mut self, height: usize) -> Result<(), PinnedError<T::Error>> {
+    fn scroll_for_dock(&mut self, height: usize) -> Result<(), RenderError<T::Error>> {
         if height > self.dock_rows as usize {
             let new_start = self.size.rows - height as u16 + 1;
             let delta = self.history_end.saturating_sub(new_start - 1);
@@ -332,18 +332,18 @@ impl<T: Terminal> PinnedRenderer<T> {
         Ok(())
     }
 
-    fn begin_frame(&mut self) -> Result<(), PinnedError<T::Error>> {
+    fn begin_frame(&mut self) -> Result<(), RenderError<T::Error>> {
         self.terminal.write_all(BEGIN_SYNCHRONIZED_UPDATE)?;
         Ok(())
     }
 
-    fn end_frame(&mut self) -> Result<(), PinnedError<T::Error>> {
+    fn end_frame(&mut self) -> Result<(), RenderError<T::Error>> {
         self.terminal.write_all(END_SYNCHRONIZED_UPDATE)?;
         self.terminal.flush()?;
         Ok(())
     }
 
-    fn clear_dock(&mut self) -> Result<(), PinnedError<T::Error>> {
+    fn clear_dock(&mut self) -> Result<(), RenderError<T::Error>> {
         if self.dock_rows == 0 {
             return Ok(());
         }
@@ -355,7 +355,7 @@ impl<T: Terminal> PinnedRenderer<T> {
         Ok(())
     }
 
-    fn draw_dock(&mut self) -> Result<(), PinnedError<T::Error>> {
+    fn draw_dock(&mut self) -> Result<(), RenderError<T::Error>> {
         if self.dock_rows == 0 {
             return Ok(());
         }
@@ -384,7 +384,7 @@ impl<T: Terminal> PinnedRenderer<T> {
         Ok(())
     }
 
-    fn scroll_screen(&mut self, rows: u16) -> Result<(), PinnedError<T::Error>> {
+    fn scroll_screen(&mut self, rows: u16) -> Result<(), RenderError<T::Error>> {
         if rows == 0 || self.size.rows == 0 {
             return Ok(());
         }
@@ -471,21 +471,21 @@ mod tests {
     }
 
     struct TestRenderer {
-        renderer: PinnedRenderer<MockTerminal>,
+        renderer: Renderer<MockTerminal>,
         transcript: Transcript,
     }
 
     impl TestRenderer {
-        fn new(terminal: MockTerminal) -> Result<Self, PinnedError<Infallible>> {
+        fn new(terminal: MockTerminal) -> Result<Self, RenderError<Infallible>> {
             Ok(Self {
-                renderer: PinnedRenderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES)?,
+                renderer: Renderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES)?,
                 transcript: Transcript::default(),
             })
         }
 
         fn with_transcript_limits(terminal: MockTerminal, max_lines: usize) -> Self {
             Self {
-                renderer: PinnedRenderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap(),
+                renderer: Renderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap(),
                 transcript: Transcript::new(max_lines).unwrap(),
             }
         }
@@ -496,7 +496,7 @@ mod tests {
             resize_replay_lines: usize,
         ) -> Self {
             Self {
-                renderer: PinnedRenderer::new(terminal, resize_replay_lines).unwrap(),
+                renderer: Renderer::new(terminal, resize_replay_lines).unwrap(),
                 transcript: Transcript::new(max_lines).unwrap(),
             }
         }
@@ -510,7 +510,7 @@ mod tests {
             self.renderer.set_replay_lines(replay_lines);
         }
 
-        fn push_history(&mut self, lines: Vec<String>) -> Result<(), PinnedError<Infallible>> {
+        fn push_history(&mut self, lines: Vec<String>) -> Result<(), RenderError<Infallible>> {
             let lines = lines
                 .into_iter()
                 .map(|text| TranscriptLine::new(text, LineKind::ServerOutput))
@@ -526,7 +526,7 @@ mod tests {
             lines: Vec<String>,
             live: Vec<String>,
             cursor: Option<LiveCursor>,
-        ) -> Result<(), PinnedError<Infallible>> {
+        ) -> Result<(), RenderError<Infallible>> {
             let lines = lines
                 .into_iter()
                 .map(|text| TranscriptLine::new(text, LineKind::ServerOutput))
@@ -535,7 +535,7 @@ mod tests {
             self.renderer.render(&self.transcript, live, cursor)
         }
 
-        fn render_live(&mut self, lines: Vec<String>) -> Result<(), PinnedError<Infallible>> {
+        fn render_live(&mut self, lines: Vec<String>) -> Result<(), RenderError<Infallible>> {
             self.renderer.render(&self.transcript, lines, None)
         }
 
@@ -543,13 +543,13 @@ mod tests {
             &mut self,
             lines: Vec<String>,
             cursor: LiveCursor,
-        ) -> Result<(), PinnedError<Infallible>> {
+        ) -> Result<(), RenderError<Infallible>> {
             self.renderer.render(&self.transcript, lines, Some(cursor))
         }
     }
 
     impl std::ops::Deref for TestRenderer {
-        type Target = PinnedRenderer<MockTerminal>;
+        type Target = Renderer<MockTerminal>;
 
         fn deref(&self) -> &Self::Target {
             &self.renderer
@@ -844,7 +844,7 @@ mod tests {
         renderer.refresh_size().unwrap();
         assert!(matches!(
             renderer.render_live(vec!["one".to_owned(), "two".to_owned()]),
-            Err(PinnedError::DockTooTall {
+            Err(RenderError::DockTooTall {
                 rows: 2,
                 terminal_rows: 2
             })
@@ -1119,7 +1119,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             error,
-            PinnedError::DockTooTall {
+            RenderError::DockTooTall {
                 rows: 2,
                 terminal_rows: 2
             }

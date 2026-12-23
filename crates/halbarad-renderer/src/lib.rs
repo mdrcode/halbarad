@@ -9,7 +9,7 @@
 pub mod dock;
 pub mod help;
 pub mod lifecycle;
-pub mod pinned;
+pub mod renderer;
 pub mod terminal;
 pub mod traits;
 
@@ -19,7 +19,7 @@ pub use dock::{
 };
 pub use help::HelpPane;
 pub use lifecycle::TerminalGuard;
-pub use pinned::{DEFAULT_RESIZE_REPLAY_LINES, PinnedError, PinnedRenderer};
+pub use renderer::{DEFAULT_RESIZE_REPLAY_LINES, RenderError, Renderer};
 pub use terminal::{CrosstermTerminal, Size};
 pub use traits::Terminal;
 
