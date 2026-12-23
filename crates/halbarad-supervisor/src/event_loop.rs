@@ -5,6 +5,7 @@ use halbarad_connection::ConnectionEvent;
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
+use halbarad_transcript::Transcript;
 use halbarad_user_state::ContextTracker;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
@@ -31,6 +32,7 @@ pub(super) async fn run<S: Shell>(
     endpoint: &str,
     started: Instant,
     pending_actions: &mut Vec<EngineAction>,
+    transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {
     let mut probe = LatencyProbe::default();
     let mut outbound = Outbound::default();
@@ -44,7 +46,7 @@ pub(super) async fn run<S: Shell>(
     while running {
         if !pending_actions.is_empty() {
             let actions = std::mem::take(pending_actions);
-            apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty)?;
+            apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;
             flush_input(&mut outbound, connection).await?;
             connection.set_gmcp_modules(engine.gmcp_modules());
             flush_gmcp(&mut outbound, connection).await?;
@@ -54,7 +56,7 @@ pub(super) async fn run<S: Shell>(
         }
         if dirty {
             probe.begin_frame();
-            let (rows, content_size) = ui.render().map_err(boxed_error)?;
+            let (rows, content_size) = ui.render(transcript).map_err(boxed_error)?;
             if reported_size != Some(content_size) {
                 connection.resize(content_size).await?;
                 reported_size = Some(content_size);
@@ -78,6 +80,7 @@ pub(super) async fn run<S: Shell>(
                     engine.apply(EngineEvent::Connection(event)),
                     &mut outbound,
                     &mut dirty,
+                    transcript,
                 )?;
                 if !dirty {
                     probe.cancel_server_event();
@@ -98,6 +101,7 @@ pub(super) async fn run<S: Shell>(
                     engine.apply(EngineEvent::Tick(elapsed_ms)),
                     &mut outbound,
                     &mut dirty,
+                    transcript,
                 )?;
                 flush_input(&mut outbound, connection).await?;
                 connection.set_gmcp_modules(engine.gmcp_modules());
@@ -113,7 +117,7 @@ pub(super) async fn run<S: Shell>(
                 }
             }
             Wake::Input(Some(Ok(event))) => {
-                let input = ui.handle_input(event).map_err(boxed_error)?;
+                let input = ui.handle_input(event, transcript).map_err(boxed_error)?;
                 dirty = true;
                 let mut secret_input = false;
                 let mut pending_submitted_line = None;
@@ -135,12 +139,21 @@ pub(super) async fn run<S: Shell>(
                             match action {
                                 EngineAction::SubmitSecret => send_secret = true,
                                 EngineAction::SubmitInput(_) => {}
-                                other => apply_engine_action(ui, context, other, &mut outbound)?,
+                                other => apply_engine_action(
+                                    ui,
+                                    context,
+                                    other,
+                                    &mut outbound,
+                                    transcript,
+                                )?,
                             }
                         }
                         if send_secret {
-                            ui.apply_action(ShellAction::Notice(Notice::info("password sent")))
-                                .map_err(boxed_error)?;
+                            ui.apply_action(
+                                ShellAction::Notice(Notice::info("password sent")),
+                                transcript,
+                            )
+                            .map_err(boxed_error)?;
                             connection.send_secret(password.as_str()).await?;
                             secret_input = true;
                         }
@@ -155,6 +168,7 @@ pub(super) async fn run<S: Shell>(
                             endpoint,
                             input_line,
                             &mut outbound,
+                            transcript,
                         )? {
                             (Some(next_outcome), mut submitted_line) => {
                                 discard_unflushed_expansions(&mut submitted_line);
@@ -207,9 +221,10 @@ fn apply_runtime_actions<S: Shell>(
     actions: impl IntoIterator<Item = EngineAction>,
     outbound: &mut Outbound,
     dirty: &mut bool,
+    transcript: &mut Transcript,
 ) -> anyhow::Result<()> {
     for action in actions {
-        apply_engine_action(ui, context, action, outbound)?;
+        apply_engine_action(ui, context, action, outbound, transcript)?;
         *dirty = true;
     }
     Ok(())

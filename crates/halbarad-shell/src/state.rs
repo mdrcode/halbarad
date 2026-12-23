@@ -7,6 +7,7 @@ use std::error::Error;
 
 use halbarad_input::{CompletionHint, InputSyntax};
 use halbarad_renderer::DockView;
+use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
 
 use crate::actions::ShellAction;
 use crate::notice::{Notice, NoticeQueue};
@@ -65,7 +66,7 @@ impl ShellState {
             self.view.help.set_lines(config.help.clone());
         }
         self.config = config;
-        self.view.set_renderer_limits(&self.config);
+        self.view.set_replay_window(&self.config);
         self.reload_completion();
         if !self.input.model.is_empty() {
             self.refresh_completion_preview();
@@ -96,9 +97,10 @@ impl ShellState {
     pub(super) fn reset_session(
         &mut self,
         endpoint: &str,
+        transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.flush_pending_output()?;
-        self.view.renderer.clear_live()?;
+        self.flush_pending_output(transcript)?;
+        self.view.renderer.clear_live(transcript)?;
 
         self.input.reset_session();
         self.pending_prompt = None;
@@ -106,20 +108,21 @@ impl ShellState {
         self.endpoint = endpoint.to_owned();
         self.refresh_title()?;
         let banner = self.banner_text();
-        self.push_text(&banner)?;
+        self.push_text(&banner, LineKind::ClientBanner, transcript)?;
         Ok(())
     }
 
     pub(super) fn apply(
         &mut self,
         action: ShellAction,
+        transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         tracing::trace!(?action, "shell action");
         match action {
             ShellAction::ServerPrompt(prompt) => self.input.prompt.receive(prompt),
             ShellAction::ServerLine(line) => {
                 if !self.input.prompt.is_committed(line.generation) {
-                    self.push_line(line.text)?;
+                    self.push_line(line.text, LineKind::ServerOutput, transcript)?;
                 }
             }
             ShellAction::ClearPrompt => self.input.prompt.clear(),
@@ -153,8 +156,10 @@ impl ShellState {
                     self.input.model.set_sensitive(false);
                 }
             }
-            ShellAction::ScriptOutput(chunk) => self.apply_script_output(&chunk)?,
-            ShellAction::EngineOutput(text) => self.push_text(&text)?,
+            ShellAction::ScriptOutput(chunk) => self.apply_script_output(&chunk, transcript)?,
+            ShellAction::EngineOutput(text) => {
+                self.push_text(&text, LineKind::ServerOutput, transcript)?;
+            }
             ShellAction::Status(status) => self.view.status = format_status(status),
             ShellAction::Notice(notice) => self.enqueue_notice(notice),
             ShellAction::ReplaceHints(hints) => {
@@ -400,30 +405,40 @@ impl ShellState {
         self.notices.push(notice);
     }
 
-    pub(super) fn flush_notices(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
+    pub(super) fn flush_notices(
+        &mut self,
+        transcript: &mut Transcript,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let lines = self.take_notice_lines();
-        self.push_history_lines_raw(lines)
+        self.commit_prepared_lines(transcript, lines)
     }
 
     /// Flush queued notices and any partial script output through the normal
     /// transcript commit path.
-    pub(super) fn flush_pending_output(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.flush_notices()?;
+    pub(super) fn flush_pending_output(
+        &mut self,
+        transcript: &mut Transcript,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.flush_notices(transcript)?;
         let remaining = self.view.script_output.finish();
         if !remaining.is_empty() {
-            self.push_history_lines(remaining)?;
+            let lines = remaining
+                .into_iter()
+                .map(|text| TranscriptLine::new(text, LineKind::ScriptOutput))
+                .collect();
+            self.commit_lines_with_notices(transcript, lines)?;
         }
         Ok(())
     }
 
-    fn take_notice_lines(&mut self) -> Vec<String> {
+    fn take_notice_lines(&mut self) -> Vec<TranscriptLine> {
         if self.notices.is_empty() {
             return Vec::new();
         }
         self.notices
             .drain()
             .into_iter()
-            .flat_map(|notice| notice.styled_lines())
+            .flat_map(|notice| notice.transcript_lines())
             .collect()
     }
 
@@ -439,52 +454,72 @@ impl ShellState {
         self.notification.note_keypress();
     }
 
-    fn apply_script_output(&mut self, chunk: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+    fn apply_script_output(
+        &mut self,
+        chunk: &str,
+        transcript: &mut Transcript,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         self.view.script_output.push_chunk(chunk);
         let complete = self.view.script_output.take_complete();
         if !complete.is_empty() {
-            self.push_history_lines(complete)?;
+            let lines = complete
+                .into_iter()
+                .map(|text| TranscriptLine::new(text, LineKind::ScriptOutput))
+                .collect();
+            self.commit_lines_with_notices(transcript, lines)?;
         }
         Ok(())
     }
 
     /// Split multi-line text into logical lines and commit it.
-    pub(super) fn push_text(&mut self, text: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+    pub(super) fn push_text(
+        &mut self,
+        text: &str,
+        kind: LineKind,
+        transcript: &mut Transcript,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let lines = crate::text::split_lines(text)
             .into_iter()
-            .map(str::to_owned)
+            .map(|line| TranscriptLine::new(line, kind))
             .collect::<Vec<_>>();
-        self.push_history_lines(lines)?;
-        Ok(())
+        self.commit_lines_with_notices(transcript, lines)
     }
 
     /// Commit one complete logical line, including an empty line.
-    pub(super) fn push_line(&mut self, line: String) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.push_history_lines(vec![line])?;
-        Ok(())
+    pub(super) fn push_line(
+        &mut self,
+        line: String,
+        kind: LineKind,
+        transcript: &mut Transcript,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.commit_lines_with_notices(transcript, vec![TranscriptLine::new(line, kind)])
     }
 
-    fn push_history_lines(
+    fn commit_lines_with_notices(
         &mut self,
-        lines: Vec<String>,
+        transcript: &mut Transcript,
+        lines: Vec<TranscriptLine>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let mut all_lines = self.take_notice_lines();
         all_lines.extend(lines);
-        self.push_history_lines_raw(all_lines)
+        self.commit_prepared_lines(transcript, all_lines)
     }
 
-    fn push_history_lines_raw(
+    fn commit_prepared_lines(
         &mut self,
-        lines: Vec<String>,
+        transcript: &mut Transcript,
+        lines: Vec<TranscriptLine>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         if lines.is_empty() {
             return Ok(());
         }
-        self.view.last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line));
+        let last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line.text()));
+        let committed = transcript.commit(lines)?;
+        self.view.last_transcript_blank = last_transcript_blank;
         let dock = self.compose();
         self.view
             .renderer
-            .push_history_with_live(lines, dock.lines, Some(dock.cursor))?;
+            .present(transcript, &committed, dock.lines, Some(dock.cursor))?;
         Ok(())
     }
 
@@ -511,9 +546,10 @@ impl ShellState {
     pub(super) fn echo_prompt(
         &mut self,
         prompt: &LivePrompt,
+        transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         if self.input.prompt_echo != PromptEchoPolicy::Off {
-            self.push_text(&prompt.text)?;
+            self.push_text(&prompt.text, LineKind::ServerPromptEcho, transcript)?;
         }
         Ok(())
     }
@@ -591,87 +627,249 @@ impl ShellState {
 mod tests {
     use super::*;
     use halbarad_connection::ServerPrompt;
+    use halbarad_transcript::{LineId, NoticeLevel, Timestamp};
 
     #[test]
     fn script_output_and_server_lines_commit_logical_lines() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
         state
-            .apply(ShellAction::ScriptOutput("alpha\n".to_owned()))
+            .apply(
+                ShellAction::ScriptOutput("alpha\n".to_owned()),
+                &mut transcript,
+            )
             .unwrap();
         state
-            .apply(ShellAction::ScriptOutput(String::new()))
+            .apply(ShellAction::ScriptOutput(String::new()), &mut transcript)
             .unwrap();
         state
-            .apply(ShellAction::ScriptOutput("beta\n\ngamma\n".to_owned()))
+            .apply(
+                ShellAction::ScriptOutput("beta\n\ngamma\n".to_owned()),
+                &mut transcript,
+            )
             .unwrap();
         state
-            .apply(ShellAction::ScriptOutput("frag".to_owned()))
+            .apply(
+                ShellAction::ScriptOutput("frag".to_owned()),
+                &mut transcript,
+            )
             .unwrap();
         assert_eq!(state.view.script_output.partial(), "frag");
         assert_eq!(
-            state.view.renderer.transcript().lines().collect::<Vec<_>>(),
+            transcript
+                .lines()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
             ["alpha", "beta", "", "gamma"]
         );
+        assert!(transcript.lines().all(|line| {
+            line.kind() == LineKind::ScriptOutput
+                && line.id().is_some()
+                && line.timestamp().is_some()
+        }));
 
         state
-            .apply(ShellAction::ScriptOutput("ment\n".to_owned()))
+            .apply(
+                ShellAction::ScriptOutput("ment\n".to_owned()),
+                &mut transcript,
+            )
             .unwrap();
         state
-            .apply(ShellAction::ScriptOutput("\n".to_owned()))
+            .apply(ShellAction::ScriptOutput("\n".to_owned()), &mut transcript)
             .unwrap();
         state
-            .apply(ShellAction::ServerLine(halbarad_connection::ServerLine {
-                text: String::new(),
-                generation: 1,
-            }))
+            .apply(
+                ShellAction::ServerLine(halbarad_connection::ServerLine {
+                    text: String::new(),
+                    generation: 1,
+                }),
+                &mut transcript,
+            )
             .unwrap();
 
         assert_eq!(
-            state.view.renderer.transcript().lines().collect::<Vec<_>>(),
+            transcript
+                .lines()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
             ["alpha", "beta", "", "gamma", "fragment", "", ""]
+        );
+        assert_eq!(
+            transcript.lines().last().map(TranscriptLine::kind),
+            Some(LineKind::ServerOutput)
         );
     }
 
     #[test]
     fn engine_output_commits_complete_lines_immediately() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
         state
-            .apply(ShellAction::EngineOutput("single".to_owned()))
+            .apply(
+                ShellAction::EngineOutput("single".to_owned()),
+                &mut transcript,
+            )
             .unwrap();
         state
-            .apply(ShellAction::EngineOutput("two\nlines\n".to_owned()))
+            .apply(
+                ShellAction::EngineOutput("two\nlines\n".to_owned()),
+                &mut transcript,
+            )
             .unwrap();
 
         assert_eq!(
-            state.view.renderer.transcript().lines().collect::<Vec<_>>(),
+            transcript
+                .lines()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
             ["single", "two", "lines"]
+        );
+        assert!(
+            transcript
+                .lines()
+                .all(|line| line.kind() == LineKind::ServerOutput)
         );
         assert_eq!(state.view.script_output.partial(), "");
     }
 
     #[test]
+    fn notice_queue_commits_before_next_history_with_level_and_kind() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
+
+        state
+            .apply(
+                ShellAction::Notice(Notice::warning("careful")),
+                &mut transcript,
+            )
+            .unwrap();
+        assert!(transcript.is_empty());
+
+        state
+            .apply(
+                ShellAction::ServerLine(halbarad_connection::ServerLine {
+                    text: "server".to_owned(),
+                    generation: 1,
+                }),
+                &mut transcript,
+            )
+            .unwrap();
+
+        let lines = transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            lines[0].kind(),
+            LineKind::ClientNotice {
+                level: NoticeLevel::Warning
+            }
+        );
+        assert_eq!(lines[0].text(), "\x1b[33mcareful\x1b[0m");
+        assert_eq!(lines[0].id().map(LineId::get), Some(1));
+        assert_eq!(lines[1].kind(), LineKind::ServerOutput);
+        assert_eq!(lines[1].text(), "server");
+        assert_eq!(lines[1].id().map(LineId::get), Some(2));
+        assert!(lines.iter().all(|line| line.timestamp().is_some()));
+    }
+
+    #[test]
+    fn flush_time_timestamps_apply_to_queued_notices_and_script_partials() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
+
+        state
+            .apply(ShellAction::Notice(Notice::info("queued")), &mut transcript)
+            .unwrap();
+        state
+            .apply(
+                ShellAction::ScriptOutput("partial".to_owned()),
+                &mut transcript,
+            )
+            .unwrap();
+        assert!(transcript.is_empty());
+
+        let before = Timestamp::now().unix_millis();
+        state.flush_pending_output(&mut transcript).unwrap();
+        let after = Timestamp::now().unix_millis();
+
+        let lines = transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            lines[0].kind(),
+            LineKind::ClientNotice {
+                level: NoticeLevel::Info
+            }
+        );
+        assert_eq!(lines[1].kind(), LineKind::ScriptOutput);
+        assert_eq!(lines[1].text(), "partial");
+        assert!(lines.iter().all(|line| {
+            let timestamp = line.timestamp().expect("bound timestamp");
+            timestamp.unix_millis() >= before && timestamp.unix_millis() <= after
+        }));
+    }
+
+    #[test]
+    fn reset_session_commits_banner_and_preserves_existing_transcript() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
+        state
+            .apply(
+                ShellAction::ServerLine(halbarad_connection::ServerLine {
+                    text: "before reset".to_owned(),
+                    generation: 1,
+                }),
+                &mut transcript,
+            )
+            .unwrap();
+
+        state.reset_session("b:2", &mut transcript).unwrap();
+
+        let lines = transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines[0].text(), "before reset");
+        assert_eq!(lines[0].kind(), LineKind::ServerOutput);
+        let banner = &lines[1..];
+        assert_eq!(banner.len(), 3);
+        assert!(
+            banner
+                .iter()
+                .all(|line| line.kind() == LineKind::ClientBanner && line.id().is_some())
+        );
+        assert_eq!(
+            banner.iter().map(|line| line.text()).collect::<Vec<_>>(),
+            [
+                "Halbarad shell",
+                "Connection: b:2",
+                "F1 help; Ctrl-C quits."
+            ]
+        );
+    }
+
+    #[test]
     fn replace_hints_filters_invalid_tokens_and_refreshes_preview() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
         state.input.model.set_text("open st");
         state
-            .apply(ShellAction::ReplaceHints(vec![
-                CompletionHint {
-                    text: "stonedoor".to_owned(),
-                    scope: halbarad_input::CompletionScope::Commands(vec!["open".to_owned()]),
-                },
-                CompletionHint {
-                    text: "bad;door".to_owned(),
-                    scope: halbarad_input::CompletionScope::Any,
-                },
-                CompletionHint {
-                    text: "bad door".to_owned(),
-                    scope: halbarad_input::CompletionScope::Any,
-                },
-                CompletionHint {
-                    text: String::new(),
-                    scope: halbarad_input::CompletionScope::Any,
-                },
-            ]))
+            .apply(
+                ShellAction::ReplaceHints(vec![
+                    CompletionHint {
+                        text: "stonedoor".to_owned(),
+                        scope: halbarad_input::CompletionScope::Commands(vec!["open".to_owned()]),
+                    },
+                    CompletionHint {
+                        text: "bad;door".to_owned(),
+                        scope: halbarad_input::CompletionScope::Any,
+                    },
+                    CompletionHint {
+                        text: "bad door".to_owned(),
+                        scope: halbarad_input::CompletionScope::Any,
+                    },
+                    CompletionHint {
+                        text: String::new(),
+                        scope: halbarad_input::CompletionScope::Any,
+                    },
+                ]),
+                &mut transcript,
+            )
             .unwrap();
         let completion = state.input.model.completion().unwrap();
         assert_eq!(completion.candidates().len(), 1);
@@ -681,16 +879,22 @@ mod tests {
     #[test]
     fn reset_session_clears_completion_hints() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
         state.input.model.set_text("hi");
         state
-            .apply(ShellAction::ReplaceHints(vec![CompletionHint {
-                text: "hiddensla".to_owned(),
-                scope: halbarad_input::CompletionScope::Any,
-            }]))
+            .apply(
+                ShellAction::ReplaceHints(vec![CompletionHint {
+                    text: "hiddensla".to_owned(),
+                    scope: halbarad_input::CompletionScope::Any,
+                }]),
+                &mut transcript,
+            )
             .unwrap();
         assert!(state.input.model.completion().is_some());
 
-        state.reset_session("disconnected").unwrap();
+        state
+            .reset_session("disconnected", &mut transcript)
+            .unwrap();
         state.input.model.set_text("hi");
         state.refresh_completion_preview();
         assert!(state.input.model.completion().is_none());
@@ -767,32 +971,27 @@ mod tests {
     }
 
     #[test]
-    fn config_applies_and_updates_renderer_limits() {
+    fn config_applies_and_updates_renderer_replay_window() {
         let mut config = ShellConfig::default();
-        config.transcript_lines = 2;
         config.resize_replay_lines = 1;
         let mut state = ShellState::new("a:1", config).unwrap();
-        assert_eq!(state.view.renderer.transcript().max_lines(), 2);
         assert_eq!(state.view.renderer.resize_replay_lines(), 1);
 
         let mut next = ShellConfig::default();
-        next.transcript_lines = 3;
         next.resize_replay_lines = 2;
         state.apply_config(next).unwrap();
-        assert_eq!(state.view.renderer.transcript().max_lines(), 3);
         assert_eq!(state.view.renderer.resize_replay_lines(), 2);
 
         let mut shrunk = ShellConfig::default();
-        shrunk.transcript_lines = 1;
         shrunk.resize_replay_lines = 0;
         state.apply_config(shrunk).unwrap();
-        assert_eq!(state.view.renderer.transcript().max_lines(), 1);
         assert_eq!(state.view.renderer.resize_replay_lines(), 0);
     }
 
     #[test]
     fn reset_session_clears_connection_state_and_keeps_history() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
         state.input.model.set_text("draft");
         state.input.secret = true;
         state.input.character_mode = true;
@@ -814,7 +1013,9 @@ mod tests {
         state.view.busy_ticks = 7;
         state.view.last_transcript_blank = true;
 
-        state.reset_session("disconnected").unwrap();
+        state
+            .reset_session("disconnected", &mut transcript)
+            .unwrap();
 
         assert_eq!(state.endpoint, "disconnected");
         assert_eq!(state.view.status, "connected: disconnected");

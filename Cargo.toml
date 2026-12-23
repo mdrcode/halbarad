@@ -24,6 +24,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 halbarad-input = { path = "crates/halbarad-input" }
 halbarad-renderer = { path = "crates/halbarad-renderer" }
+halbarad-transcript = { path = "crates/halbarad-transcript" }
 halbarad-user-state = { path = "crates/halbarad-user-state", features = ["test-support"] }
 sea-orm.workspace = true
 serial_test = "3"
@@ -33,7 +34,7 @@ termlens = "0.11"
 tokio = { version = "1", features = ["rt", "macros"] }
 
 [workspace]
-members = ["crates/halbarad-command", "crates/halbarad-connection", "crates/halbarad-engine", "crates/halbarad-environment", "crates/halbarad-input", "crates/halbarad-diagnostics", "crates/halbarad-renderer", "crates/halbarad-script", "crates/halbarad-shell", "crates/halbarad-supervisor", "crates/halbarad-telnet", "crates/halbarad-user-state"]
+members = ["crates/halbarad-command", "crates/halbarad-connection", "crates/halbarad-engine", "crates/halbarad-environment", "crates/halbarad-input", "crates/halbarad-diagnostics", "crates/halbarad-renderer", "crates/halbarad-script", "crates/halbarad-shell", "crates/halbarad-supervisor", "crates/halbarad-telnet", "crates/halbarad-transcript", "crates/halbarad-user-state"]
 resolver = "3"
 
 [workspace.package]

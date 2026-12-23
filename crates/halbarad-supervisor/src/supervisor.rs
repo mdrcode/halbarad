@@ -6,6 +6,7 @@ use halbarad_connection::{ProtocolEmitter, SessionEndDetail};
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
+use halbarad_transcript::{DEFAULT_TRANSCRIPT_MAX_BYTES, Transcript};
 use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
@@ -39,6 +40,7 @@ pub struct Supervisor {
     epoch: Instant,
     pending_notices: Vec<Notice>,
     pending_actions: Vec<EngineAction>,
+    transcript: Transcript,
     user_state: UserStateService,
 }
 
@@ -76,6 +78,8 @@ impl SupervisorBuilder {
         let epoch = Instant::now();
         let mut connection = ConnectionSlot::disconnected();
         help::apply(&mut config.shell);
+        let transcript =
+            Transcript::new(config.shell.transcript_lines, DEFAULT_TRANSCRIPT_MAX_BYTES);
         let mut pending_notices = Vec::new();
         let mut pending_actions = Vec::new();
         if let Some(path) = &config.config_path {
@@ -113,6 +117,7 @@ impl SupervisorBuilder {
             epoch,
             pending_notices,
             pending_actions,
+            transcript,
             user_state: UserStateService::spawn(),
         })
     }
@@ -214,6 +219,10 @@ impl Supervisor {
                 }
             };
             self.config = new_config;
+            self.transcript.set_limits(
+                self.config.shell.transcript_lines,
+                DEFAULT_TRANSCRIPT_MAX_BYTES,
+            );
             ui.apply_config(self.config.shell.clone())
                 .map_err(boxed_error)?;
             self.engine.set_script_root(self.config.script_root.clone());
@@ -252,6 +261,10 @@ impl Supervisor {
         self.config = new_config;
         self.engine = new_engine;
         self.epoch = Instant::now();
+        self.transcript.set_limits(
+            self.config.shell.transcript_lines,
+            DEFAULT_TRANSCRIPT_MAX_BYTES,
+        );
         ui.apply_config(self.config.shell.clone())
             .map_err(boxed_error)?;
         self.pending_notices
@@ -286,7 +299,7 @@ impl Supervisor {
                 self.connection.set_gmcp_modules(self.engine.gmcp_modules());
                 self.session_endpoint = configured_endpoint.clone();
                 self.context.set_endpoint(&configured_endpoint);
-                ui.reset_session(&configured_endpoint)
+                ui.reset_session(&configured_endpoint, &mut self.transcript)
                     .map_err(boxed_error)?;
                 ui.context_changed(self.context.current());
             }
@@ -325,6 +338,7 @@ impl Supervisor {
             &self.session_endpoint,
             self.config.shell.clone(),
             Some(self.user_state.handle()),
+            &mut self.transcript,
         ) {
             Ok(ui) => ui,
             Err(error) => {
@@ -348,7 +362,7 @@ impl Supervisor {
             loop {
                 let notices = std::mem::take(&mut self.pending_notices);
                 for notice in notices {
-                    apply_notice(&mut ui, notice)?;
+                    apply_notice(&mut ui, notice, &mut self.transcript)?;
                 }
                 let outcome = event_loop::run(
                     &mut ui,
@@ -358,6 +372,7 @@ impl Supervisor {
                     &self.session_endpoint,
                     self.epoch,
                     &mut self.pending_actions,
+                    &mut self.transcript,
                 )
                 .await?;
                 match outcome {
@@ -379,7 +394,8 @@ impl Supervisor {
                         } else {
                             match self.connect_endpoint(&new_endpoint).await {
                                 Ok(()) => {
-                                    ui.reset_session(&new_endpoint).map_err(boxed_error)?;
+                                    ui.reset_session(&new_endpoint, &mut self.transcript)
+                                        .map_err(boxed_error)?;
                                     ui.context_changed(self.context.current());
                                     self.repoll_shell_vars(&mut ui);
                                 }
@@ -403,7 +419,8 @@ impl Supervisor {
                             self.pending_actions.extend(actions);
                             self.session_endpoint = "disconnected".to_owned();
                             self.context.disconnect();
-                            ui.reset_session("disconnected").map_err(boxed_error)?;
+                            ui.reset_session("disconnected", &mut self.transcript)
+                                .map_err(boxed_error)?;
                             ui.context_changed(self.context.current());
                             self.repoll_shell_vars(&mut ui);
                         }
@@ -423,7 +440,8 @@ impl Supervisor {
                         self.pending_actions.extend(actions);
                         self.session_endpoint = "disconnected".to_owned();
                         self.context.disconnect();
-                        ui.reset_session("disconnected").map_err(boxed_error)?;
+                        ui.reset_session("disconnected", &mut self.transcript)
+                            .map_err(boxed_error)?;
                         ui.context_changed(self.context.current());
                         self.repoll_shell_vars(&mut ui);
                         self.pending_notices
@@ -436,7 +454,7 @@ impl Supervisor {
 
         match lifecycle_result {
             Ok(()) => {
-                let finish_result = ui.finish().map_err(boxed_error);
+                let finish_result = ui.finish(&mut self.transcript).map_err(boxed_error);
                 let close_result = self
                     .connection
                     .close_with_detail(SessionEndDetail::Quit)
@@ -455,7 +473,7 @@ impl Supervisor {
                 }
             }
             Err(error) => {
-                if let Err(finish_error) = ui.finish() {
+                if let Err(finish_error) = ui.finish(&mut self.transcript) {
                     tracing::warn!(
                         error = %finish_error,
                         "shell finish failed after lifecycle error"
@@ -488,6 +506,7 @@ mod tests {
     use halbarad_engine::EngineEvent;
     use halbarad_input::{InputLine, InputLineFragment};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
+    use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
     use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
 
     use super::*;
@@ -530,6 +549,7 @@ mod tests {
             endpoint: &str,
             _config: ShellConfig,
             _user_state: Option<UserStateHandle>,
+            _transcript: &mut halbarad_transcript::Transcript,
         ) -> Result<Self, halbarad_shell::ShellError> {
             let recorder = TEST_RECORDER
                 .with(|cell| cell.borrow_mut().take())
@@ -544,7 +564,11 @@ mod tests {
             Ok(())
         }
 
-        fn reset_session(&mut self, endpoint: &str) -> Result<(), halbarad_shell::ShellError> {
+        fn reset_session(
+            &mut self,
+            endpoint: &str,
+            _transcript: &mut halbarad_transcript::Transcript,
+        ) -> Result<(), halbarad_shell::ShellError> {
             self.recorder.push(format!("reset_session:{endpoint}"));
             Ok(())
         }
@@ -553,7 +577,11 @@ mod tests {
             self.recorder.inputs.lock().unwrap().pop_front().map(Ok)
         }
 
-        fn apply_action(&mut self, action: ShellAction) -> Result<(), halbarad_shell::ShellError> {
+        fn apply_action(
+            &mut self,
+            action: ShellAction,
+            _transcript: &mut halbarad_transcript::Transcript,
+        ) -> Result<(), halbarad_shell::ShellError> {
             match action {
                 ShellAction::Notice(notice) => {
                     self.recorder.push(format!("notice:{}", notice.text))
@@ -569,13 +597,17 @@ mod tests {
             Ok(())
         }
 
-        fn render(&mut self) -> Result<(usize, TerminalSize), halbarad_shell::ShellError> {
+        fn render(
+            &mut self,
+            _transcript: &mut halbarad_transcript::Transcript,
+        ) -> Result<(usize, TerminalSize), halbarad_shell::ShellError> {
             Ok((0, TerminalSize { cols: 80, rows: 24 }))
         }
 
         fn handle_input(
             &mut self,
             event: Self::InputEvent,
+            _transcript: &mut halbarad_transcript::Transcript,
         ) -> Result<ShellInput, halbarad_shell::ShellError> {
             Ok(ShellInput::Line(InputLine {
                 raw_input: event.clone(),
@@ -588,7 +620,10 @@ mod tests {
             }))
         }
 
-        fn finish(&mut self) -> Result<(), halbarad_shell::ShellError> {
+        fn finish(
+            &mut self,
+            _transcript: &mut halbarad_transcript::Transcript,
+        ) -> Result<(), halbarad_shell::ShellError> {
             self.recorder.push("finish");
             Ok(())
         }
@@ -605,10 +640,6 @@ mod tests {
 
         fn tick_busy(&mut self) -> bool {
             false
-        }
-
-        fn transcript_snapshot(&self) -> halbarad_shell::TranscriptSnapshot {
-            halbarad_shell::TranscriptSnapshot::default()
         }
 
         fn finish_submit(&mut self, _input_submitted: bool) {}
@@ -838,6 +869,7 @@ mod tests {
             epoch: old_epoch,
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
+            transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
         };
 
@@ -954,6 +986,7 @@ mod tests {
             epoch: Instant::now(),
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
+            transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
         };
 
@@ -1029,6 +1062,7 @@ mod tests {
             epoch: Instant::now(),
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
+            transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
         };
         supervisor.connect_endpoint(&endpoint).await.unwrap();
@@ -1148,6 +1182,7 @@ mod tests {
             epoch: Instant::now(),
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
+            transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
         };
         let mut shell = RecordingShell {
@@ -1213,6 +1248,7 @@ mod tests {
             &endpoint,
             supervisor.epoch,
             &mut supervisor.pending_actions,
+            &mut supervisor.transcript,
         )
         .await
         .unwrap();
@@ -1258,6 +1294,7 @@ mod tests {
             epoch: old_epoch,
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
+            transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
         };
 
@@ -1351,5 +1388,56 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn load_config_updates_transcript_limits_and_preserves_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("profile.toml");
+        let loader_path = config_path.clone();
+        let loader = move |requested: &Path| {
+            assert_eq!(requested, loader_path.as_path());
+            let mut config = test_config(&loader_path, None, "B", Vec::new(), None);
+            config.shell.transcript_lines = 2;
+            Ok(config)
+        };
+        let mut supervisor = Supervisor::builder(SupervisorConfig::default())
+            .with_config_loader(loader)
+            .build()
+            .await
+            .unwrap();
+        let timestamp = Timestamp::from_unix_millis(42);
+        supervisor
+            .transcript
+            .push_at(
+                TranscriptLine::new("one", LineKind::ServerOutput),
+                timestamp,
+            )
+            .unwrap();
+        supervisor
+            .transcript
+            .push_at(
+                TranscriptLine::new("two", LineKind::ServerOutput),
+                timestamp,
+            )
+            .unwrap();
+
+        let mut shell = RecordingShell {
+            recorder: Arc::new(Recorder::default()),
+        };
+        supervisor
+            .handle_load_config(&mut shell, config_path)
+            .await
+            .unwrap();
+
+        assert_eq!(supervisor.transcript.max_lines(), 2);
+        let lines = supervisor.transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text(), "one");
+        assert_eq!(lines[0].id().map(LineId::get), Some(1));
+        assert_eq!(lines[0].timestamp(), Some(timestamp));
+        assert_eq!(lines[1].text(), "two");
+        assert_eq!(lines[1].id().map(LineId::get), Some(2));
+        supervisor.user_state.shutdown().await;
     }
 }

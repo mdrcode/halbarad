@@ -7,6 +7,7 @@ use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::StreamExt;
 use halbarad_connection::TerminalSize;
 use halbarad_renderer::TerminalGuard;
+use halbarad_transcript::{LineKind, Transcript};
 use halbarad_user_state::{ContextAware, SubmittedLine, UserContext, UserStateHandle};
 
 use crate::{Shell, ShellError};
@@ -42,12 +43,13 @@ impl Shell for TerminalShell {
         endpoint: &str,
         config: ShellConfig,
         user_state: Option<UserStateHandle>,
+        transcript: &mut Transcript,
     ) -> Result<Self, ShellError> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let guard = TerminalGuard::enter()?;
         let mut state = ShellState::new(endpoint, config)?;
         let banner = state.banner_text();
-        state.push_text(&banner)?;
+        state.push_text(&banner, LineKind::ClientBanner, transcript)?;
         Ok(Self {
             state,
             inputs: EventStream::new(),
@@ -64,8 +66,12 @@ impl Shell for TerminalShell {
         self.state.apply_config(config)
     }
 
-    fn reset_session(&mut self, endpoint: &str) -> Result<(), ShellError> {
-        self.state.reset_session(endpoint)
+    fn reset_session(
+        &mut self,
+        endpoint: &str,
+        transcript: &mut Transcript,
+    ) -> Result<(), ShellError> {
+        self.state.reset_session(endpoint, transcript)
     }
 
     async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
@@ -102,16 +108,20 @@ impl Shell for TerminalShell {
         }
     }
 
-    fn apply_action(&mut self, action: ShellAction) -> Result<(), ShellError> {
-        self.state.apply(action)
+    fn apply_action(
+        &mut self,
+        action: ShellAction,
+        transcript: &mut Transcript,
+    ) -> Result<(), ShellError> {
+        self.state.apply(action, transcript)
     }
 
     fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
         self.state.set_prompt_echo(policy);
     }
 
-    fn render(&mut self) -> Result<(usize, TerminalSize), ShellError> {
-        self.state.flush_notices()?;
+    fn render(&mut self, transcript: &mut Transcript) -> Result<(usize, TerminalSize), ShellError> {
+        self.state.flush_notices(transcript)?;
         self.state.refresh_bound_title()?;
         let dock = self.state.compose();
         let rows = dock.lines.len();
@@ -123,7 +133,7 @@ impl Shell for TerminalShell {
         self.state
             .view
             .renderer
-            .set_live_with_cursor(dock.lines, dock.cursor)?;
+            .set_live_with_cursor(transcript, dock.lines, dock.cursor)?;
         Ok((rows, content_size))
     }
 
@@ -139,11 +149,11 @@ impl Shell for TerminalShell {
         self.state.tick_busy()
     }
 
-    fn transcript_snapshot(&self) -> halbarad_renderer::TranscriptSnapshot {
-        self.state.view.renderer.transcript().snapshot()
-    }
-
-    fn handle_input(&mut self, event: Self::InputEvent) -> Result<ShellInput, ShellError> {
+    fn handle_input(
+        &mut self,
+        event: Self::InputEvent,
+        transcript: &mut Transcript,
+    ) -> Result<ShellInput, ShellError> {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 self.state.note_keypress();
@@ -177,7 +187,7 @@ impl Shell for TerminalShell {
                     match self.state.apply_input_action(action) {
                         InputOutcome::Continue => {}
                         InputOutcome::Quit => return Ok(ShellInput::Interrupted),
-                        InputOutcome::Submit => return submit(&mut self.state),
+                        InputOutcome::Submit => return submit(&mut self.state, transcript),
                     }
                 }
             }
@@ -216,15 +226,14 @@ impl Shell for TerminalShell {
         else {
             return Ok(false);
         };
-        self.state
-            .apply(ShellAction::Notice(Notice::warning(warning)))?;
+        self.state.enqueue_notice(Notice::warning(warning));
         Ok(true)
     }
 
-    fn finish(&mut self) -> Result<(), ShellError> {
-        self.state.flush_pending_output()?;
+    fn finish(&mut self, transcript: &mut Transcript) -> Result<(), ShellError> {
+        self.state.flush_pending_output(transcript)?;
         self.state.refresh_bound_title()?;
-        self.state.view.renderer.clear_live()?;
+        self.state.view.renderer.clear_live(transcript)?;
         let mut out = io::stdout();
         out.write_all(b"\r\n")?;
         out.flush()?;

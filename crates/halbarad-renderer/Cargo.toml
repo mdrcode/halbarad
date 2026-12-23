@@ -8,3 +8,4 @@ publish = false
 [dependencies]
 crossterm = { workspace = true, features = ["events", "bracketed-paste"] }
 halbarad-input = { path = "../halbarad-input" }
+halbarad-transcript = { path = "../halbarad-transcript" }

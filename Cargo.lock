@@ -792,6 +792,7 @@ dependencies = [
  "halbarad-script",
  "halbarad-shell",
  "halbarad-supervisor",
+ "halbarad-transcript",
  "halbarad-user-state",
  "sea-orm",
  "serde_json",
@@ -874,6 +875,7 @@ version = "0.1.0"
 dependencies = [
  "crossterm",
  "halbarad-input",
+ "halbarad-transcript",
 ]
 
 [[package]]
@@ -902,6 +904,7 @@ dependencies = [
  "halbarad-connection",
  "halbarad-input",
  "halbarad-renderer",
+ "halbarad-transcript",
  "halbarad-user-state",
  "tokio",
  "toml",
@@ -920,6 +923,7 @@ dependencies = [
  "halbarad-input",
  "halbarad-script",
  "halbarad-shell",
+ "halbarad-transcript",
  "halbarad-user-state",
  "tempfile",
  "tokio",
@@ -937,6 +941,10 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
 ]
+
+[[package]]
+name = "halbarad-transcript"
+version = "0.1.0"
 
 [[package]]
 name = "halbarad-user-state"

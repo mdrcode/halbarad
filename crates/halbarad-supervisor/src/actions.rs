@@ -3,6 +3,7 @@ use halbarad_input::{CompletionHint, CompletionScope};
 
 use super::boxed_error;
 use halbarad_shell::{Notice, Shell, ShellAction};
+use halbarad_transcript::Transcript;
 use halbarad_user_state::ContextTracker;
 
 use super::notice::{apply_notice, usage_notice};
@@ -18,16 +19,25 @@ pub(super) fn apply_engine_action<S: Shell>(
     context: &mut ContextTracker,
     action: EngineAction,
     outbound: &mut Outbound,
+    transcript: &mut Transcript,
 ) -> anyhow::Result<()> {
     match action {
-        EngineAction::ScriptOutput(text) => present(ui, ShellAction::ScriptOutput(text))?,
-        EngineAction::EngineOutput(text) => present(ui, ShellAction::EngineOutput(text))?,
-        EngineAction::ServerPrompt(prompt) => present(ui, ShellAction::ServerPrompt(prompt))?,
-        EngineAction::ServerLine(line) => present(ui, ShellAction::ServerLine(line))?,
-        EngineAction::ClearPrompt => present(ui, ShellAction::ClearPrompt)?,
-        EngineAction::Readiness(ready) => present(ui, ShellAction::Readiness(ready))?,
-        EngineAction::Secret(enabled) => present(ui, ShellAction::Secret(enabled))?,
-        EngineAction::CharacterMode(enabled) => present(ui, ShellAction::CharacterMode(enabled))?,
+        EngineAction::ScriptOutput(text) => {
+            present(ui, ShellAction::ScriptOutput(text), transcript)?
+        }
+        EngineAction::EngineOutput(text) => {
+            present(ui, ShellAction::EngineOutput(text), transcript)?
+        }
+        EngineAction::ServerPrompt(prompt) => {
+            present(ui, ShellAction::ServerPrompt(prompt), transcript)?
+        }
+        EngineAction::ServerLine(line) => present(ui, ShellAction::ServerLine(line), transcript)?,
+        EngineAction::ClearPrompt => present(ui, ShellAction::ClearPrompt, transcript)?,
+        EngineAction::Readiness(ready) => present(ui, ShellAction::Readiness(ready), transcript)?,
+        EngineAction::Secret(enabled) => present(ui, ShellAction::Secret(enabled), transcript)?,
+        EngineAction::CharacterMode(enabled) => {
+            present(ui, ShellAction::CharacterMode(enabled), transcript)?
+        }
         EngineAction::GmcpCharName(name) => {
             let changed = match name {
                 Some(name) => context.observe_character(&name),
@@ -37,15 +47,17 @@ pub(super) fn apply_engine_action<S: Shell>(
                 ui.context_changed(context.current());
             }
         }
-        EngineAction::Notify { title, body } => present(ui, ShellAction::Notify { title, body })?,
-        EngineAction::Notice(text) => apply_notice(ui, Notice::info(text))?,
-        EngineAction::Warning(text) => apply_notice(ui, Notice::warning(text))?,
-        EngineAction::Error(text) => apply_notice(ui, Notice::error(text))?,
-        EngineAction::Usage(command) => apply_notice(ui, usage_notice(command))?,
-        EngineAction::Status(status) => present(ui, ShellAction::Status(status))?,
+        EngineAction::Notify { title, body } => {
+            present(ui, ShellAction::Notify { title, body }, transcript)?
+        }
+        EngineAction::Notice(text) => apply_notice(ui, Notice::info(text), transcript)?,
+        EngineAction::Warning(text) => apply_notice(ui, Notice::warning(text), transcript)?,
+        EngineAction::Error(text) => apply_notice(ui, Notice::error(text), transcript)?,
+        EngineAction::Usage(command) => apply_notice(ui, usage_notice(command), transcript)?,
+        EngineAction::Status(status) => present(ui, ShellAction::Status(status), transcript)?,
         EngineAction::ReplaceHints(hints) => {
             let hints = hints.into_iter().map(input_completion_hint).collect();
-            present(ui, ShellAction::ReplaceHints(hints))?;
+            present(ui, ShellAction::ReplaceHints(hints), transcript)?;
         }
         EngineAction::SubmitInput(text) => outbound.inputs.push(text),
         EngineAction::SubmitSecret => {}
@@ -54,8 +66,12 @@ pub(super) fn apply_engine_action<S: Shell>(
     Ok(())
 }
 
-fn present<S: Shell>(ui: &mut S, action: ShellAction) -> anyhow::Result<()> {
-    ui.apply_action(action).map_err(boxed_error)?;
+fn present<S: Shell>(
+    ui: &mut S,
+    action: ShellAction,
+    transcript: &mut Transcript,
+) -> anyhow::Result<()> {
+    ui.apply_action(action, transcript).map_err(boxed_error)?;
     Ok(())
 }
 

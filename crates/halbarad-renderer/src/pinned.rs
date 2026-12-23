@@ -3,10 +3,10 @@ use std::fmt;
 use std::io::Write;
 
 use halbarad_input::{LiveCursor, wrap_to_width};
+use halbarad_transcript::{LineId, Transcript, TranscriptCommit, TranscriptLine};
 
 use crate::terminal::Size;
 use crate::traits::Terminal;
-use crate::transcript::{DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, Transcript};
 use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
 
 /// Default maximum number of newest logical transcript lines replayed on resize.
@@ -60,10 +60,10 @@ impl<E> From<E> for PinnedError<E> {
 /// the dock grows into history, finished rows are scrolled off the top first, so
 /// they go to native scrollback instead of being overwritten.
 ///
-/// Finished logical lines are also retained in an app-owned transcript. A
-/// terminal size change invalidates the terminal's reflowed layout; the next
-/// render clears the screen and scrollback and replays the newest configured
-/// logical transcript lines plus dock at the new geometry.
+/// The app owns committed transcript history. A terminal size change
+/// invalidates the terminal's reflowed layout; the next render clears the
+/// screen and scrollback and replays the newest configured logical transcript
+/// lines from the borrowed transcript plus dock at the new geometry.
 pub struct PinnedRenderer<T: Terminal> {
     terminal: T,
     size: Size,
@@ -71,9 +71,9 @@ pub struct PinnedRenderer<T: Terminal> {
     live: Vec<String>,
     dock_rows: u16,
     dock_cursor: Option<LiveCursor>,
-    transcript: Transcript,
     resize_replay_lines: usize,
     resize_pending: bool,
+    rendered_through: Option<LineId>,
 }
 
 impl<T: Terminal> PinnedRenderer<T> {
@@ -82,46 +82,12 @@ impl<T: Terminal> PinnedRenderer<T> {
     /// Scrollback is not cleared. The app must call this only after deciding to
     /// take over the main screen.
     pub fn new(terminal: T) -> Result<Self, PinnedError<T::Error>> {
-        Self::with_limits(
-            terminal,
-            DEFAULT_TRANSCRIPT_MAX_LINES,
-            DEFAULT_TRANSCRIPT_MAX_BYTES,
-            DEFAULT_RESIZE_REPLAY_LINES,
-        )
+        Self::with_replay_window(terminal, DEFAULT_RESIZE_REPLAY_LINES)
     }
 
-    /// Create a pinned renderer with explicit logical-transcript retention
-    /// limits and the default resize replay window.
-    pub fn with_transcript_limits(
-        terminal: T,
-        max_lines: usize,
-        max_bytes: usize,
-    ) -> Result<Self, PinnedError<T::Error>> {
-        Self::with_limits(terminal, max_lines, max_bytes, DEFAULT_RESIZE_REPLAY_LINES)
-    }
-
-    /// Create a pinned renderer with explicit transcript retention limits and
-    /// resize replay window.
-    ///
-    /// `transcript_lines` and `transcript_max_bytes` bound retained logical
-    /// lines. `resize_replay_lines` bounds how many of the newest logical lines
-    /// are replayed on a resize; wrapped rows may exceed this.
-    pub fn with_limits(
-        terminal: T,
-        transcript_lines: usize,
-        transcript_max_bytes: usize,
-        resize_replay_lines: usize,
-    ) -> Result<Self, PinnedError<T::Error>> {
-        Self::with_transcript(
-            terminal,
-            Transcript::new(transcript_lines, transcript_max_bytes),
-            resize_replay_lines,
-        )
-    }
-
-    fn with_transcript(
+    /// Create a pinned renderer with an explicit resize replay window.
+    pub fn with_replay_window(
         mut terminal: T,
-        transcript: Transcript,
         resize_replay_lines: usize,
     ) -> Result<Self, PinnedError<T::Error>> {
         let size = terminal.size()?;
@@ -134,9 +100,9 @@ impl<T: Terminal> PinnedRenderer<T> {
             live: Vec::new(),
             dock_rows: 0,
             dock_cursor: None,
-            transcript,
             resize_replay_lines,
             resize_pending: false,
+            rendered_through: None,
         })
     }
 
@@ -144,28 +110,13 @@ impl<T: Terminal> PinnedRenderer<T> {
         self.size
     }
 
-    /// Access the app-owned logical transcript of finished history.
-    pub fn transcript(&self) -> &Transcript {
-        &self.transcript
-    }
-
     /// Maximum number of newest logical transcript lines replayed on resize.
     pub fn resize_replay_lines(&self) -> usize {
         self.resize_replay_lines
     }
 
-    /// Replace transcript retention limits and the resize replay window.
-    ///
-    /// Shrinking transcript limits evicts oldest retained lines immediately.
-    /// The replay window applies to the next resize replay.
-    pub fn set_limits(
-        &mut self,
-        transcript_lines: usize,
-        transcript_max_bytes: usize,
-        resize_replay_lines: usize,
-    ) {
-        self.transcript
-            .set_limits(transcript_lines, transcript_max_bytes);
+    /// Replace the resize replay window for the next resize replay.
+    pub fn set_replay_window(&mut self, resize_replay_lines: usize) {
         self.resize_replay_lines = resize_replay_lines;
     }
 
@@ -184,8 +135,8 @@ impl<T: Terminal> PinnedRenderer<T> {
 
     /// Re-read the terminal size and mark the layout for replay.
     ///
-    /// No output is emitted here. The next history or live update clears the
-    /// screen and scrollback, replays the newest resize-window logical
+    /// No output is emitted here. The next presentation or live update clears
+    /// the screen and scrollback, replays the newest resize-window logical
     /// transcript lines wrapped at the new width, and redraws the dock at the
     /// new bottom in one synchronized frame.
     pub fn refresh_size(&mut self) -> Result<(), PinnedError<T::Error>> {
@@ -197,42 +148,64 @@ impl<T: Terminal> PinnedRenderer<T> {
         Ok(())
     }
 
-    /// Append final lines above the dock, scrolling finished rows into
-    /// scrollback when the dock would otherwise overlap them.
-    pub fn push_history(&mut self, lines: Vec<String>) -> Result<(), PinnedError<T::Error>> {
-        if lines.is_empty() {
-            return Ok(());
+    /// Present the committed delta above the dock, or replay retained history
+    /// when a resize is pending.
+    ///
+    /// The transcript has already bound `committed` to permanent IDs and
+    /// applied retention. This renderer updates its projection from that
+    /// committed delta, catches up any missed retained lines, or replays the
+    /// retained transcript after a resize. Commit outcomes include lines that
+    /// retention immediately evicted, so live output is not hidden by
+    /// `transcript_lines = 0` or an oversized line.
+    pub fn present(
+        &mut self,
+        transcript: &Transcript,
+        committed: &TranscriptCommit,
+        live: Vec<String>,
+        cursor: Option<LiveCursor>,
+    ) -> Result<(), PinnedError<T::Error>> {
+        if committed.is_empty() {
+            return self.replace_live(transcript, live, cursor);
         }
-
         if self.resize_pending {
-            let live = self.live.clone();
-            let cursor = self.dock_cursor;
-            self.transcript.extend(lines);
-            return self.replay(live, cursor);
+            return self.replay(transcript, live, cursor);
         }
 
-        let limit = self.history_limit();
-        if limit == 0 {
-            return Err(PinnedError::NoHistorySpace);
+        let first = committed
+            .first_id()
+            .expect("non-empty commit has a first line ID");
+        let mut lines: Vec<&TranscriptLine> = Vec::new();
+        match self.rendered_through {
+            Some(last) => {
+                lines.extend(
+                    transcript
+                        .lines()
+                        .filter(|line| line.id().is_some_and(|id| id > last && id < first)),
+                );
+            }
+            None => {
+                let prior_count = transcript
+                    .lines()
+                    .filter(|line| line.id().is_some_and(|id| id < first))
+                    .count();
+                let skip = prior_count.saturating_sub(self.resize_replay_lines);
+                lines.extend(
+                    transcript
+                        .lines()
+                        .filter(|line| line.id().is_some_and(|id| id < first))
+                        .skip(skip),
+                );
+            }
         }
-
-        let rows = self.wrap_lines(&lines);
-        self.transcript.extend(lines);
-        self.begin_frame()?;
-        self.clear_dock()?;
-        self.append_history_rows(&rows, limit)?;
-        self.draw_dock()?;
-        self.end_frame()
+        lines.extend(committed.lines());
+        self.paint_lines_with_live(&lines, live, cursor)?;
+        self.rendered_through = committed.last_id();
+        Ok(())
     }
 
-    /// Append final lines and replace the live dock in one synchronized frame.
-    ///
-    /// The incoming dock determines the history limit before any history is
-    /// written, so a shrinking dock cannot scroll a trailing blank into the old
-    /// dock footprint.
-    pub fn push_history_with_live(
+    fn paint_lines_with_live<'a>(
         &mut self,
-        lines: Vec<String>,
+        lines: &[&'a TranscriptLine],
         live: Vec<String>,
         cursor: Option<LiveCursor>,
     ) -> Result<(), PinnedError<T::Error>> {
@@ -251,13 +224,7 @@ impl<T: Terminal> PinnedRenderer<T> {
             return Err(PinnedError::NoHistorySpace);
         }
 
-        if self.resize_pending {
-            self.transcript.extend(lines);
-            return self.replay(live, cursor);
-        }
-
-        let rows = self.wrap_lines(&lines);
-        self.transcript.extend(lines);
+        let rows = self.wrap_lines(lines.iter().copied());
         self.begin_frame()?;
         self.clear_dock()?;
         self.scroll_for_dock(height)?;
@@ -269,29 +236,22 @@ impl<T: Terminal> PinnedRenderer<T> {
         self.end_frame()
     }
 
-    fn wrap_lines(&self, lines: &[String]) -> Vec<String> {
+    fn wrap_lines<'a>(&self, lines: impl IntoIterator<Item = &'a TranscriptLine>) -> Vec<String> {
         let width = self.size.cols as usize;
         lines
-            .iter()
-            .flat_map(|line| wrap_to_width(line, width))
+            .into_iter()
+            .flat_map(|line| wrap_to_width(line.text(), width))
             .collect()
     }
 
-    fn wrap_replay_lines(&self) -> Vec<String> {
-        let width = self.size.cols as usize;
-        let start = self
-            .transcript
-            .len()
-            .saturating_sub(self.resize_replay_lines);
-        self.transcript
-            .lines()
-            .skip(start)
-            .flat_map(|line| wrap_to_width(line, width))
-            .collect()
+    fn wrap_replay_lines(&self, transcript: &Transcript) -> Vec<String> {
+        let start = transcript.len().saturating_sub(self.resize_replay_lines);
+        self.wrap_lines(transcript.lines().skip(start))
     }
 
     fn replay(
         &mut self,
+        transcript: &Transcript,
         live: Vec<String>,
         cursor: Option<LiveCursor>,
     ) -> Result<(), PinnedError<T::Error>> {
@@ -306,7 +266,7 @@ impl<T: Terminal> PinnedRenderer<T> {
         }
 
         let limit = self.size.rows.saturating_sub(height as u16);
-        let rows = self.wrap_replay_lines();
+        let rows = self.wrap_replay_lines(transcript);
         if !rows.is_empty() && limit == 0 {
             return Err(PinnedError::NoHistorySpace);
         }
@@ -322,7 +282,9 @@ impl<T: Terminal> PinnedRenderer<T> {
         self.dock_cursor = cursor;
         self.resize_pending = false;
         self.draw_dock()?;
-        self.end_frame()
+        self.end_frame()?;
+        self.rendered_through = transcript.last_id();
+        Ok(())
     }
 
     fn append_history_rows(
@@ -376,26 +338,32 @@ impl<T: Terminal> PinnedRenderer<T> {
     }
 
     /// Replace the live dock and redraw it at the bottom.
-    pub fn set_live(&mut self, lines: Vec<String>) -> Result<(), PinnedError<T::Error>> {
-        self.replace_live(lines, None)
+    pub fn set_live(
+        &mut self,
+        transcript: &Transcript,
+        lines: Vec<String>,
+    ) -> Result<(), PinnedError<T::Error>> {
+        self.replace_live(transcript, lines, None)
     }
 
     /// Replace the live dock and place the cursor relative to its wrapped rows.
     pub fn set_live_with_cursor(
         &mut self,
+        transcript: &Transcript,
         lines: Vec<String>,
         cursor: LiveCursor,
     ) -> Result<(), PinnedError<T::Error>> {
-        self.replace_live(lines, Some(cursor))
+        self.replace_live(transcript, lines, Some(cursor))
     }
 
     /// Remove the live dock. Finished history remains.
-    pub fn clear_live(&mut self) -> Result<(), PinnedError<T::Error>> {
-        self.replace_live(Vec::new(), None)
+    pub fn clear_live(&mut self, transcript: &Transcript) -> Result<(), PinnedError<T::Error>> {
+        self.replace_live(transcript, Vec::new(), None)
     }
 
     fn replace_live(
         &mut self,
+        transcript: &Transcript,
         lines: Vec<String>,
         cursor: Option<LiveCursor>,
     ) -> Result<(), PinnedError<T::Error>> {
@@ -410,7 +378,27 @@ impl<T: Terminal> PinnedRenderer<T> {
         }
 
         if self.resize_pending {
-            return self.replay(lines, cursor);
+            return self.replay(transcript, lines, cursor);
+        }
+
+        let catch_up: Vec<&TranscriptLine> = match self.rendered_through {
+            Some(last) => transcript
+                .lines()
+                .filter(|line| line.id().is_some_and(|id| id > last))
+                .collect(),
+            None => {
+                let retained = transcript.lines().count();
+                let skip = retained.saturating_sub(self.resize_replay_lines);
+                transcript.lines().skip(skip).collect()
+            }
+        };
+        if !catch_up.is_empty() {
+            self.paint_lines_with_live(&catch_up, lines, cursor)?;
+            self.rendered_through = transcript.last_id();
+            return Ok(());
+        }
+        if transcript.last_id() > self.rendered_through {
+            self.rendered_through = transcript.last_id();
         }
 
         self.begin_frame()?;
@@ -422,10 +410,6 @@ impl<T: Terminal> PinnedRenderer<T> {
         self.dock_cursor = cursor;
         self.draw_dock()?;
         self.end_frame()
-    }
-
-    fn history_limit(&self) -> u16 {
-        self.size.rows.saturating_sub(self.dock_rows)
     }
 
     fn begin_frame(&mut self) -> Result<(), PinnedError<T::Error>> {
@@ -523,6 +507,8 @@ fn dock_height(lines: &[String], width: usize) -> usize {
 mod tests {
     use std::convert::Infallible;
 
+    use halbarad_transcript::{LineKind, TranscriptLine};
+
     use super::*;
 
     #[derive(Debug)]
@@ -564,6 +550,107 @@ mod tests {
         }
     }
 
+    struct TestRenderer {
+        renderer: PinnedRenderer<MockTerminal>,
+        transcript: Transcript,
+    }
+
+    impl TestRenderer {
+        fn new(terminal: MockTerminal) -> Result<Self, PinnedError<Infallible>> {
+            Ok(Self {
+                renderer: PinnedRenderer::new(terminal)?,
+                transcript: Transcript::default(),
+            })
+        }
+
+        fn with_transcript_limits(
+            terminal: MockTerminal,
+            max_lines: usize,
+            max_bytes: usize,
+        ) -> Self {
+            Self {
+                renderer: PinnedRenderer::new(terminal).unwrap(),
+                transcript: Transcript::new(max_lines, max_bytes),
+            }
+        }
+
+        fn with_limits(
+            terminal: MockTerminal,
+            max_lines: usize,
+            max_bytes: usize,
+            resize_replay_lines: usize,
+        ) -> Self {
+            Self {
+                renderer: PinnedRenderer::with_replay_window(terminal, resize_replay_lines)
+                    .unwrap(),
+                transcript: Transcript::new(max_lines, max_bytes),
+            }
+        }
+
+        fn transcript(&self) -> &Transcript {
+            &self.transcript
+        }
+
+        fn set_limits(&mut self, max_lines: usize, max_bytes: usize, replay_lines: usize) {
+            self.transcript.set_limits(max_lines, max_bytes);
+            self.renderer.set_replay_window(replay_lines);
+        }
+
+        fn push_history(&mut self, lines: Vec<String>) -> Result<(), PinnedError<Infallible>> {
+            let lines = lines
+                .into_iter()
+                .map(|text| TranscriptLine::new(text, LineKind::ServerOutput))
+                .collect::<Vec<_>>();
+            let committed = self.transcript.commit(lines).unwrap();
+            let live = self.renderer.live.clone();
+            let cursor = self.renderer.dock_cursor;
+            self.renderer
+                .present(&self.transcript, &committed, live, cursor)
+        }
+
+        fn push_history_with_live(
+            &mut self,
+            lines: Vec<String>,
+            live: Vec<String>,
+            cursor: Option<LiveCursor>,
+        ) -> Result<(), PinnedError<Infallible>> {
+            let lines = lines
+                .into_iter()
+                .map(|text| TranscriptLine::new(text, LineKind::ServerOutput))
+                .collect::<Vec<_>>();
+            let committed = self.transcript.commit(lines).unwrap();
+            self.renderer
+                .present(&self.transcript, &committed, live, cursor)
+        }
+
+        fn set_live(&mut self, lines: Vec<String>) -> Result<(), PinnedError<Infallible>> {
+            self.renderer.set_live(&self.transcript, lines)
+        }
+
+        fn set_live_with_cursor(
+            &mut self,
+            lines: Vec<String>,
+            cursor: LiveCursor,
+        ) -> Result<(), PinnedError<Infallible>> {
+            self.renderer
+                .set_live_with_cursor(&self.transcript, lines, cursor)
+        }
+    }
+
+    impl std::ops::Deref for TestRenderer {
+        type Target = PinnedRenderer<MockTerminal>;
+
+        fn deref(&self) -> &Self::Target {
+            &self.renderer
+        }
+    }
+
+    impl std::ops::DerefMut for TestRenderer {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.renderer
+        }
+    }
+
     fn begin() -> &'static str {
         std::str::from_utf8(BEGIN_SYNCHRONIZED_UPDATE).unwrap()
     }
@@ -578,7 +665,7 @@ mod tests {
 
     #[test]
     fn pins_dock_to_bottom_and_appends_above_it() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         assert_eq!(renderer.terminal.take(), "\x1b[r\x1b[2J\x1b[H");
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
@@ -596,7 +683,7 @@ mod tests {
 
     #[test]
     fn sets_a_sanitized_window_title() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
 
         renderer.set_title("Halbarad \u{2694}\x07\x1b").unwrap();
@@ -605,7 +692,7 @@ mod tests {
 
     #[test]
     fn writes_and_flushes_osc_sequences() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
         renderer.terminal.flushes = 0;
 
@@ -616,7 +703,7 @@ mod tests {
 
     #[test]
     fn wraps_history_rows_before_counting_them() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(5, 8)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(5, 8)).unwrap();
         renderer.terminal.take();
 
         renderer.push_history(vec!["abcdef".to_owned()]).unwrap();
@@ -625,7 +712,7 @@ mod tests {
 
     #[test]
     fn growing_dock_scrolls_history_before_drawing_dock() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
 
         let history = (0..8).map(|index| format!("h{index}")).collect::<Vec<_>>();
@@ -646,7 +733,7 @@ mod tests {
 
     #[test]
     fn places_cursor_inside_the_dock() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
 
         renderer
@@ -663,7 +750,7 @@ mod tests {
 
     #[test]
     fn preserves_sgr_across_wrapped_history() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(5, 8)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(5, 8)).unwrap();
         renderer.terminal.take();
 
         renderer
@@ -677,7 +764,7 @@ mod tests {
 
     #[test]
     fn preserves_osc8_hyperlinks_in_history() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 8)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 8)).unwrap();
         renderer.terminal.take();
 
         let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
@@ -687,20 +774,23 @@ mod tests {
 
     #[test]
     fn refresh_size_defers_output_until_replay() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 6)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(10, 6)).unwrap();
         renderer.terminal.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.set_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
 
+        assert!(!renderer.resize_pending);
         renderer.terminal.size = Size { cols: 20, rows: 10 };
         renderer.refresh_size().unwrap();
+        assert!(renderer.resize_pending);
 
         assert_eq!(renderer.size(), Size { cols: 20, rows: 10 });
         assert_eq!(renderer.terminal.take(), "");
 
         renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        assert!(!renderer.resize_pending);
         assert_eq!(renderer.history_end, 1);
         assert_eq!(renderer.dock_rows, 1);
         assert_eq!(
@@ -711,13 +801,14 @@ mod tests {
 
     #[test]
     fn replay_rewraps_styled_transcript_and_preserves_logical_lines() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 6)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(10, 6)).unwrap();
         renderer.terminal.take();
 
         let styled = "\x1b[31mabcdef\x1b[0m";
         renderer.push_history(vec![styled.to_owned()]).unwrap();
         renderer.set_live(vec!["x".to_owned()]).unwrap();
         renderer.terminal.take();
+        let before_replay = renderer.transcript().snapshot();
 
         renderer.terminal.size = Size { cols: 5, rows: 6 };
         renderer.refresh_size().unwrap();
@@ -728,16 +819,21 @@ mod tests {
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1H\x1b[31mabcde\r\nf\x1b[0m\x1b[6;1H\x1b[0Jx")
         );
         assert_eq!(
-            renderer.transcript().lines().collect::<Vec<_>>(),
+            renderer
+                .transcript()
+                .lines()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
             vec![styled]
         );
+        assert_eq!(renderer.transcript().snapshot(), before_replay);
         assert_eq!(renderer.history_end, 2);
         assert_eq!(renderer.dock_rows, 1);
     }
 
     #[test]
     fn replay_on_height_only_resize_rebuilds_layout() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
@@ -758,7 +854,7 @@ mod tests {
 
     #[test]
     fn replay_preserves_osc8_hyperlinks() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 6)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 6)).unwrap();
         renderer.terminal.take();
 
         let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
@@ -780,7 +876,7 @@ mod tests {
 
     #[test]
     fn replay_retains_history_that_scrolled_into_native_scrollback() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 4)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(10, 4)).unwrap();
         renderer.terminal.take();
 
         let history = (0..10).map(|index| format!("h{index}")).collect::<Vec<_>>();
@@ -804,7 +900,7 @@ mod tests {
 
     #[test]
     fn replay_places_cursor_inside_new_dock() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 6)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(10, 6)).unwrap();
         renderer.terminal.take();
 
         renderer
@@ -827,7 +923,7 @@ mod tests {
 
     #[test]
     fn pending_resize_rejects_a_dock_that_no_longer_fits() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 4)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(10, 4)).unwrap();
         renderer.terminal.take();
         renderer
             .set_live(vec!["one".to_owned(), "two".to_owned()])
@@ -846,7 +942,7 @@ mod tests {
 
     #[test]
     fn push_history_while_resize_pending_replays_existing_dock() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(10, 6)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(10, 6)).unwrap();
         renderer.terminal.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
@@ -868,8 +964,7 @@ mod tests {
 
     #[test]
     fn custom_transcript_limits_control_retention() {
-        let mut renderer =
-            PinnedRenderer::with_transcript_limits(MockTerminal::new(20, 10), 3, 100).unwrap();
+        let mut renderer = TestRenderer::with_transcript_limits(MockTerminal::new(20, 10), 3, 100);
         renderer.terminal.take();
         renderer
             .push_history(
@@ -881,15 +976,18 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            renderer.transcript().lines().collect::<Vec<_>>(),
+            renderer
+                .transcript()
+                .lines()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
             vec!["b", "c", "d"]
         );
     }
 
     #[test]
     fn resize_replay_window_counts_logical_lines_before_wrapping() {
-        let mut renderer =
-            PinnedRenderer::with_limits(MockTerminal::new(10, 8), 10, 1000, 2).unwrap();
+        let mut renderer = TestRenderer::with_limits(MockTerminal::new(10, 8), 10, 1000, 2);
         renderer.terminal.take();
         renderer
             .push_history(vec![
@@ -912,15 +1010,18 @@ mod tests {
         assert_eq!(renderer.history_end, 3);
         assert_eq!(renderer.transcript().len(), 3);
         assert_eq!(
-            renderer.transcript().lines().collect::<Vec<_>>(),
+            renderer
+                .transcript()
+                .lines()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
             vec!["old", "abcdefgh", "tail"]
         );
     }
 
     #[test]
     fn set_limits_updates_retention_and_replay_window() {
-        let mut renderer =
-            PinnedRenderer::with_limits(MockTerminal::new(10, 6), 10, 1000, 3).unwrap();
+        let mut renderer = TestRenderer::with_limits(MockTerminal::new(10, 6), 10, 1000, 3);
         renderer.terminal.take();
         renderer
             .push_history(
@@ -936,7 +1037,11 @@ mod tests {
         renderer.set_limits(2, 1000, 1);
         assert_eq!(renderer.resize_replay_lines(), 1);
         assert_eq!(
-            renderer.transcript().lines().collect::<Vec<_>>(),
+            renderer
+                .transcript()
+                .lines()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
             vec!["three", "four"]
         );
 
@@ -954,8 +1059,7 @@ mod tests {
 
     #[test]
     fn zero_replay_window_redraws_only_the_dock_on_resize() {
-        let mut renderer =
-            PinnedRenderer::with_limits(MockTerminal::new(10, 6), 10, 1000, 0).unwrap();
+        let mut renderer = TestRenderer::with_limits(MockTerminal::new(10, 6), 10, 1000, 0);
         renderer.terminal.take();
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.set_live(vec!["dock".to_owned()]).unwrap();
@@ -975,7 +1079,7 @@ mod tests {
 
     #[test]
     fn normal_output_never_clears_scrollback_without_a_resize() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 6)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 6)).unwrap();
         let startup = renderer.terminal.take();
         assert_eq!(startup, "\x1b[r\x1b[2J\x1b[H");
         assert!(!startup.contains("\x1b[3J"));
@@ -999,7 +1103,7 @@ mod tests {
 
     #[test]
     fn unchanged_resize_is_a_noop_and_preserves_scrollback() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.set_live(vec!["dock".to_owned()]).unwrap();
@@ -1017,7 +1121,7 @@ mod tests {
 
     #[test]
     fn transcript_records_finished_lines_but_not_live_dock() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
@@ -1025,18 +1129,78 @@ mod tests {
         renderer.push_history(vec!["two".to_owned()]).unwrap();
 
         assert_eq!(
-            renderer.transcript().lines().collect::<Vec<_>>(),
+            renderer
+                .transcript()
+                .lines()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
             vec!["one", "two"]
         );
+        let snapshot = renderer.transcript().snapshot();
         assert_eq!(
-            renderer.transcript().snapshot().lines(),
-            &["one".to_owned(), "two".to_owned()][..]
+            snapshot
+                .lines()
+                .iter()
+                .map(TranscriptLine::text)
+                .collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        assert!(
+            snapshot
+                .lines()
+                .iter()
+                .all(|line| { line.id().is_some() && line.timestamp().is_some() })
         );
     }
 
     #[test]
+    fn transcript_retention_zero_still_renders_commit_delta() {
+        let mut renderer = TestRenderer::with_transcript_limits(MockTerminal::new(20, 10), 0, 100);
+        renderer.terminal.take();
+
+        renderer.push_history(vec!["visible".to_owned()]).unwrap();
+
+        assert_eq!(renderer.terminal.take(), frame("\x1b[1;1Hvisible"));
+        assert!(renderer.transcript().is_empty());
+        assert_eq!(renderer.transcript().last_id().map(LineId::get), Some(1));
+    }
+
+    #[test]
+    fn live_update_catches_up_retained_lines_committed_without_present() {
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        renderer.terminal.take();
+
+        let committed = renderer
+            .transcript
+            .commit([TranscriptLine::new("missed", LineKind::ServerOutput)])
+            .unwrap();
+        assert_eq!(committed.last_id().map(LineId::get), Some(1));
+
+        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        assert_eq!(
+            renderer.terminal.take(),
+            frame("\x1b[1;1Hmissed\x1b[10;1H\x1b[0Jdock")
+        );
+    }
+
+    #[test]
+    fn present_renders_missed_retained_lines_before_delta() {
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        renderer.push_history(vec!["one".to_owned()]).unwrap();
+        renderer.terminal.take();
+
+        renderer
+            .transcript
+            .commit([TranscriptLine::new("two", LineKind::ServerOutput)])
+            .unwrap();
+        renderer.push_history(vec!["three".to_owned()]).unwrap();
+
+        assert_eq!(renderer.terminal.take(), frame("\x1b[2;1Htwo\r\nthree"));
+    }
+
+    #[test]
     fn rejects_dock_that_fills_the_screen() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 2)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 2)).unwrap();
         let error = renderer
             .set_live(vec!["one".to_owned(), "two".to_owned()])
             .unwrap_err();
@@ -1051,7 +1215,7 @@ mod tests {
 
     #[test]
     fn shrinking_dock_appends_blank_without_scrolling_history() {
-        let mut renderer = PinnedRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         let history = (0..8).map(|index| format!("h{index}")).collect::<Vec<_>>();
         renderer.push_history(history).unwrap();
         renderer

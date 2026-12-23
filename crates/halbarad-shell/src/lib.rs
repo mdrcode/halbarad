@@ -17,9 +17,9 @@ mod text;
 
 pub use actions::ShellAction;
 pub use config::{InputRow, NotificationConfig, NotificationWhen, ShellBindings, ShellConfig};
-pub use halbarad_renderer::TranscriptSnapshot;
+pub use halbarad_transcript::NoticeLevel;
 pub use keymap::Keymap;
-pub use notice::{Notice, NoticeLevel};
+pub use notice::Notice;
 pub use prompt_echo::PromptEchoPolicy;
 pub use shell::{Shell, ShellError};
 pub use submit::ShellInput;

@@ -96,7 +96,10 @@ shell has rendered its first prompt, so startup backlog is not included.
 
 Resize replay is measured against a counting terminal sink, so the numbers
 isolate renderer wrapping, row allocation, transcript replay, and emitted
-byte/write volume without PTY or terminal-emulator cost.
+byte/write volume without PTY or terminal-emulator cost. Transcript storage
+and retention live in `halbarad-transcript`; the harness commits typed
+`TranscriptLine`s through the same transcript-first path used by the shell and
+passes the committed delta plus borrowed transcript to the renderer.
 
 Production defaults retain up to 10,000 logical transcript lines (8 MiB of
 content bytes) and re-emit at most the newest 5,000 logical transcript lines on
@@ -147,9 +150,10 @@ input handling or terminal delivery.
 cargo test --release --test perf measures_transcript_push -- --ignored --nocapture
 ```
 
-Measures moving 100,000 prebuilt lines into a default-bounded transcript
-(10,000 logical lines / 8 MiB) with line-cap eviction active; reports
-nanoseconds, allocations, and allocated bytes per line.
+Measures moving 100,000 prebuilt typed `TranscriptLine`s into a
+default-bounded transcript (10,000 logical lines / 8 MiB) with line-cap
+eviction, ID binding, and timestamp assignment active; reports nanoseconds,
+allocations, and allocated bytes per line.
 
 ### Long-line stress
 

@@ -1,6 +1,7 @@
 use std::error::Error;
 
 use halbarad_input::{InputLine, InputLineFragment, InputSyntax};
+use halbarad_transcript::{LineKind, Transcript};
 
 use crate::prompt_echo::PromptEchoPolicy;
 
@@ -24,31 +25,40 @@ pub enum ShellInput {
     Interrupted,
 }
 
-pub(super) fn submit(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
+pub(super) fn submit(
+    state: &mut ShellState,
+    transcript: &mut Transcript,
+) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
     if state.input.secret {
-        return submit_secret(state);
+        return submit_secret(state, transcript);
     }
-    submit_line(state)
+    submit_line(state, transcript)
 }
 
-fn submit_secret(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
+fn submit_secret(
+    state: &mut ShellState,
+    transcript: &mut Transcript,
+) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
     let password = state.input.model.take();
     state.end_secret_input();
 
     if let Some(prompt) = state.take_echo_prompt() {
-        state.echo_prompt(&prompt)?;
+        state.echo_prompt(&prompt, transcript)?;
     }
     Ok(ShellInput::Secret(password))
 }
 
-fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
+fn submit_line(
+    state: &mut ShellState,
+    transcript: &mut Transcript,
+) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
     let recalled_history = state.input.model.take_recalled_history();
     let transcript_leader = state.transcript_leader();
     let line = state.input.model.take();
     let prompt = state.take_echo_prompt();
     if line.is_empty() {
         if let Some(prompt) = &prompt {
-            state.echo_prompt(prompt)?;
+            state.echo_prompt(prompt, transcript)?;
         }
         return Ok(ShellInput::Empty);
     }
@@ -62,9 +72,9 @@ fn submit_line(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Sen
         &transcript_leader,
     );
     if let Some(prompt_echo) = prompt_echo {
-        state.push_text(&prompt_echo)?;
+        state.push_text(&prompt_echo, LineKind::ServerPromptEcho, transcript)?;
     }
-    state.push_text(&input_echo)?;
+    state.push_text(&input_echo, LineKind::UserInput, transcript)?;
     state.stash_prompt(prompt);
 
     let fragments = syntax
@@ -111,9 +121,64 @@ fn echo_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use halbarad_transcript::LineKind;
+
+    fn submit_for_test(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
+        let mut transcript = Transcript::default();
+        submit(state, &mut transcript)
+    }
 
     fn syntax() -> InputSyntax {
         InputSyntax::new(';')
+    }
+
+    #[test]
+    fn inline_prompt_and_input_commit_as_one_user_input_line() {
+        let mut state = prompt_state();
+        let mut transcript = Transcript::default();
+        state.input.model.set_text("look");
+
+        let input = submit(&mut state, &mut transcript).unwrap();
+        assert!(matches!(input, ShellInput::Line(_)));
+
+        let lines = transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind(), LineKind::UserInput);
+        assert_eq!(lines[0].text(), "HP: 100> look");
+    }
+
+    #[test]
+    fn separate_prompt_echo_and_input_commit_with_distinct_kinds() {
+        let mut state = prompt_state();
+        let mut transcript = Transcript::default();
+        state.input.prompt_echo = PromptEchoPolicy::Separate;
+        state.input.model.set_text("look");
+
+        let input = submit(&mut state, &mut transcript).unwrap();
+        assert!(matches!(input, ShellInput::Line(_)));
+
+        let lines = transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].kind(), LineKind::ServerPromptEcho);
+        assert_eq!(lines[0].text(), "HP: 100>");
+        assert_eq!(lines[1].kind(), LineKind::UserInput);
+        assert!(lines[1].text().ends_with("look"));
+    }
+
+    #[test]
+    fn secret_submit_echoes_prompt_only_and_never_commits_secret_input() {
+        let mut state = prompt_state();
+        let mut transcript = Transcript::default();
+        state.input.secret = true;
+        state.input.model.set_text("hunter2");
+
+        let input = submit(&mut state, &mut transcript).unwrap();
+        assert!(matches!(input, ShellInput::Secret(password) if password == "hunter2"));
+
+        let lines = transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind(), LineKind::ServerPromptEcho);
+        assert_eq!(lines[0].text(), "HP: 100>");
     }
 
     #[test]
@@ -157,7 +222,7 @@ mod tests {
         let mut state = prompt_state();
         state.input.model.set_text("kills");
 
-        let input = submit(&mut state).unwrap();
+        let input = submit_for_test(&mut state).unwrap();
         assert!(matches!(input, ShellInput::Line(_)));
         assert_eq!(state.input.prompt.text(), None);
 
@@ -169,7 +234,7 @@ mod tests {
     fn empty_submit_sends_a_raw_line_without_engine_dispatch() {
         let mut state = prompt_state();
 
-        let input = submit(&mut state).unwrap();
+        let input = submit_for_test(&mut state).unwrap();
         assert!(matches!(input, ShellInput::Empty));
         assert_eq!(state.input.prompt.text(), None);
     }
@@ -179,7 +244,7 @@ mod tests {
         let mut state = prompt_state();
         state.input.model.set_text("look");
 
-        let input = submit(&mut state).unwrap();
+        let input = submit_for_test(&mut state).unwrap();
         assert!(matches!(input, ShellInput::Line(_)));
         state.finish_submit(true);
         assert_eq!(state.input.prompt.text(), None);
@@ -192,7 +257,7 @@ mod tests {
         state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
         state.input.model.edit(|composer| composer.insert_char('!'));
 
-        let input = submit(&mut state).unwrap();
+        let input = submit_for_test(&mut state).unwrap();
         let ShellInput::Line(submission) = input else {
             panic!("expected a normal submission");
         };
@@ -214,7 +279,7 @@ mod tests {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
         state.input.model.set_text(" look; score ; ;say hi ");
 
-        let input = submit(&mut state).unwrap();
+        let input = submit_for_test(&mut state).unwrap();
         let ShellInput::Line(submission) = input else {
             panic!("expected a normal submission");
         };
@@ -252,7 +317,7 @@ mod tests {
         state.apply_input_action(crate::keymap::InputAction::HistoryNext);
         assert_eq!(state.input.model.text(), "draft");
 
-        let input = submit(&mut state).unwrap();
+        let input = submit_for_test(&mut state).unwrap();
         let ShellInput::Line(submission) = input else {
             panic!("expected a normal submission");
         };
@@ -272,7 +337,7 @@ mod tests {
         state.apply_input_action(crate::keymap::InputAction::HistoryNext);
         assert_eq!(state.input.model.text(), "look!");
 
-        let input = submit(&mut state).unwrap();
+        let input = submit_for_test(&mut state).unwrap();
         let ShellInput::Line(submission) = input else {
             panic!("expected a normal submission");
         };

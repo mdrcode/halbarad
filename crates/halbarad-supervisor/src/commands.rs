@@ -5,6 +5,7 @@ use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
 use halbarad_input::InputLine;
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{PromptEchoPolicy, Shell};
+use halbarad_transcript::Transcript;
 use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
 };
@@ -46,6 +47,7 @@ pub(super) fn handle_submit<S: Shell>(
     endpoint: &str,
     input_line: InputLine,
     outbound: &mut Outbound,
+    transcript: &mut Transcript,
 ) -> anyhow::Result<(Option<ShellOutcome>, SubmittedLine)> {
     let mut submitted_line = submitted_line_from_input_line(input_line);
     for index in 0..submitted_line.fragments.len() {
@@ -63,11 +65,11 @@ pub(super) fn handle_submit<S: Shell>(
                 }
                 Command::Connect => {
                     if connection.is_connected() {
-                        apply_notice(ui, already_connected_notice(endpoint))?;
+                        apply_notice(ui, already_connected_notice(endpoint), transcript)?;
                         continue;
                     }
                     if args.is_empty() {
-                        apply_notice(ui, usage_notice(Command::Connect))?;
+                        apply_notice(ui, usage_notice(Command::Connect), transcript)?;
                         continue;
                     }
                     return Ok((Some(ShellOutcome::Connect(args.to_owned())), submitted_line));
@@ -76,13 +78,13 @@ pub(super) fn handle_submit<S: Shell>(
                     if args.is_empty() {
                         return Ok((Some(ShellOutcome::Disconnect), submitted_line));
                     }
-                    apply_notice(ui, usage_notice(Command::Disconnect))?;
+                    apply_notice(ui, usage_notice(Command::Disconnect), transcript)?;
                     continue;
                 }
                 Command::PromptEcho => {
                     match PromptEchoPolicy::parse(args) {
                         Some(policy) => ui.set_prompt_echo(policy),
-                        None => apply_notice(ui, usage_notice(Command::PromptEcho))?,
+                        None => apply_notice(ui, usage_notice(Command::PromptEcho), transcript)?,
                     }
                     continue;
                 }
@@ -90,14 +92,14 @@ pub(super) fn handle_submit<S: Shell>(
                     if args.is_empty() {
                         return Ok((Some(ShellOutcome::Reset), submitted_line));
                     }
-                    apply_notice(ui, usage_notice(Command::Reset))?;
+                    apply_notice(ui, usage_notice(Command::Reset), transcript)?;
                     continue;
                 }
                 Command::Quit => {
                     if args.is_empty() {
                         return Ok((Some(ShellOutcome::Quit), submitted_line));
                     }
-                    apply_notice(ui, usage_notice(Command::Quit))?;
+                    apply_notice(ui, usage_notice(Command::Quit), transcript)?;
                     continue;
                 }
                 Command::Globals | Command::Gmcp | Command::Password | Command::Scripts => {
@@ -113,7 +115,7 @@ pub(super) fn handle_submit<S: Shell>(
                         expanded_input: text.clone(),
                     });
             }
-            apply_engine_action(ui, context, action, outbound)?;
+            apply_engine_action(ui, context, action, outbound, transcript)?;
         }
     }
     Ok((None, submitted_line))

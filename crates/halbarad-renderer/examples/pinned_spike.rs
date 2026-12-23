@@ -1,26 +1,37 @@
 use halbarad_renderer::{CrosstermTerminal, PinnedRenderer};
+use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
+
+fn lines(values: impl IntoIterator<Item = String>) -> Vec<TranscriptLine> {
+    values
+        .into_iter()
+        .map(|text| TranscriptLine::new(text, LineKind::ServerOutput))
+        .collect()
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut renderer = PinnedRenderer::new(CrosstermTerminal::new())?;
+    let mut transcript = Transcript::default();
 
-    let history = (0..18)
-        .map(|index| format!("history {index}"))
-        .collect::<Vec<_>>();
-    renderer.push_history(history)?;
-    renderer.set_live(vec!["DOCK-A".to_owned(), "DOCK-B".to_owned()])?;
-    renderer.set_live(vec![
+    let history = lines((0..18).map(|index| format!("history {index}")));
+    let committed = transcript.commit(history)?;
+    renderer.present(&transcript, &committed, Vec::new(), None)?;
+    renderer.set_live(&transcript, vec!["DOCK-A".to_owned(), "DOCK-B".to_owned()])?;
+    let help_dock = vec![
         "HELP-1".to_owned(),
         "HELP-2".to_owned(),
         "HELP-3".to_owned(),
         "COMPOSER".to_owned(),
         "STATUS".to_owned(),
-    ])?;
-    renderer.push_history(vec![
+    ];
+    renderer.set_live(&transcript, help_dock.clone())?;
+    let appended = lines([
         "APPENDED-1".to_owned(),
         "APPENDED-2".to_owned(),
         "APPENDED-3".to_owned(),
-    ])?;
-    renderer.set_live(vec!["FINAL-DOCK".to_owned()])?;
+    ]);
+    let committed = transcript.commit(appended)?;
+    renderer.present(&transcript, &committed, help_dock, None)?;
+    renderer.set_live(&transcript, vec!["FINAL-DOCK".to_owned()])?;
 
     Ok(())
 }

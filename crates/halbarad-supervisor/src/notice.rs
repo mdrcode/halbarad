@@ -1,10 +1,15 @@
 use halbarad_command::Command;
 use halbarad_shell::{Notice, Shell, ShellAction};
+use halbarad_transcript::Transcript;
 
 use super::boxed_error;
 
-pub(super) fn apply_notice<S: Shell>(ui: &mut S, notice: Notice) -> anyhow::Result<()> {
-    ui.apply_action(ShellAction::Notice(notice))
+pub(super) fn apply_notice<S: Shell>(
+    ui: &mut S,
+    notice: Notice,
+    transcript: &mut Transcript,
+) -> anyhow::Result<()> {
+    ui.apply_action(ShellAction::Notice(notice), transcript)
         .map_err(boxed_error)?;
     Ok(())
 }

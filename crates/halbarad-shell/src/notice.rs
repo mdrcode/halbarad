@@ -1,16 +1,10 @@
 use std::collections::VecDeque;
 
+use halbarad_transcript::{LineKind, NoticeLevel, TranscriptLine};
+
 const WARNING_STYLE: &str = "\x1b[33m";
 const ERROR_STYLE: &str = "\x1b[31m";
 const RESET_STYLE: &str = "\x1b[0m";
-
-/// Severity for a player-facing notice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoticeLevel {
-    Info,
-    Warning,
-    Error,
-}
 
 /// A player-facing notice owned by the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +45,14 @@ impl Notice {
                 Some(style) => format!("{style}{line}{RESET_STYLE}"),
                 None => line.to_owned(),
             })
+            .collect()
+    }
+
+    pub(crate) fn transcript_lines(&self) -> Vec<TranscriptLine> {
+        let kind = LineKind::ClientNotice { level: self.level };
+        self.styled_lines()
+            .into_iter()
+            .map(|text| TranscriptLine::new(text, kind))
             .collect()
     }
 }

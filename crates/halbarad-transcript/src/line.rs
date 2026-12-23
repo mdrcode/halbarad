@@ -1,0 +1,104 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Monotonic identity assigned to a line when it binds to a transcript.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LineId(pub(crate) u64);
+
+impl LineId {
+    /// Raw monotonic identifier.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Wall-clock binding timestamp in milliseconds since the Unix epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Timestamp(u64);
+
+impl Timestamp {
+    /// Construct a timestamp from Unix epoch milliseconds.
+    pub const fn from_unix_millis(millis: u64) -> Self {
+        Self(millis)
+    }
+
+    /// Current wall-clock timestamp.
+    pub fn now() -> Self {
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        Self(millis)
+    }
+
+    /// Milliseconds since the Unix epoch.
+    pub const fn unix_millis(self) -> u64 {
+        self.0
+    }
+}
+
+/// Severity for a player-facing notice line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+/// Semantic origin of a committed transcript line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    ServerOutput,
+    ServerPromptEcho,
+    UserInput,
+    ScriptOutput,
+    ClientNotice { level: NoticeLevel },
+    ClientBanner,
+}
+
+/// One logical line of committed transcript history.
+///
+/// Unbound lines have no ID or timestamp. Binding assigns both together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscriptLine {
+    id: Option<LineId>,
+    timestamp: Option<Timestamp>,
+    text: String,
+    kind: LineKind,
+}
+
+impl TranscriptLine {
+    /// Create an unbound logical line.
+    pub fn new(text: impl Into<String>, kind: LineKind) -> Self {
+        Self {
+            id: None,
+            timestamp: None,
+            text: text.into(),
+            kind,
+        }
+    }
+
+    /// Bound line ID, or `None` before commitment.
+    pub fn id(&self) -> Option<LineId> {
+        self.id
+    }
+
+    /// Binding timestamp, or `None` before commitment.
+    pub fn timestamp(&self) -> Option<Timestamp> {
+        self.timestamp
+    }
+
+    /// Final rendered text, including SGR/OSC sequences.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Semantic line origin.
+    pub fn kind(&self) -> LineKind {
+        self.kind
+    }
+
+    pub(crate) fn bind(&mut self, id: LineId, timestamp: Timestamp) {
+        self.id = Some(id);
+        self.timestamp = Some(timestamp);
+    }
+}

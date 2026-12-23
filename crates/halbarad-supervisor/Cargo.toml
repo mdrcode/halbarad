@@ -13,6 +13,7 @@ halbarad-engine = { path = "../halbarad-engine" }
 halbarad-input = { path = "../halbarad-input" }
 halbarad-script = { path = "../halbarad-script" }
 halbarad-shell = { path = "../halbarad-shell" }
+halbarad-transcript = { path = "../halbarad-transcript" }
 halbarad-user-state = { path = "../halbarad-user-state" }
 tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util"] }
 tracing.workspace = true

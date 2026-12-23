@@ -5,8 +5,8 @@ use std::error::Error;
 
 use halbarad_input::{ComposerView, LiveCursor};
 use halbarad_renderer::{
-    ContentRow, CrosstermTerminal, DEFAULT_TRANSCRIPT_MAX_BYTES, DockContent, DockLayout, DockView,
-    HelpPane, PinnedRenderer, render_dock,
+    ContentRow, CrosstermTerminal, DockContent, DockLayout, DockView, HelpPane, PinnedRenderer,
+    render_dock,
 };
 
 use crate::chrome::{blank_leader, completion_line, reverse_search_leader};
@@ -35,10 +35,8 @@ impl ViewState {
         config: &ShellConfig,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         Ok(Self {
-            renderer: PinnedRenderer::with_limits(
+            renderer: PinnedRenderer::with_replay_window(
                 CrosstermTerminal::new(),
-                config.transcript_lines,
-                DEFAULT_TRANSCRIPT_MAX_BYTES,
                 config.resize_replay_lines,
             )?,
             help: HelpPane::new(config.help.clone()),
@@ -52,12 +50,8 @@ impl ViewState {
         })
     }
 
-    pub(super) fn set_renderer_limits(&mut self, config: &ShellConfig) {
-        self.renderer.set_limits(
-            config.transcript_lines,
-            DEFAULT_TRANSCRIPT_MAX_BYTES,
-            config.resize_replay_lines,
-        );
+    pub(super) fn set_replay_window(&mut self, config: &ShellConfig) {
+        self.renderer.set_replay_window(config.resize_replay_lines);
     }
 
     pub(crate) fn reset_session(&mut self, endpoint: &str) {

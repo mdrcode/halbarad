@@ -1,10 +1,11 @@
 # Architecture
 
 **Status:** design accepted; main-screen shell boundaries implemented
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-23
 **Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-shell`,
 `crates/halbarad-engine`, `crates/halbarad-script`,
-`crates/halbarad-renderer`, `crates/halbarad-input`, `crates/halbarad-telnet`,
+`crates/halbarad-renderer`, `crates/halbarad-transcript`,
+`crates/halbarad-input`, `crates/halbarad-telnet`,
 `crates/halbarad-connection`, `crates/halbarad-user-state`,
 `crates/halbarad-diagnostics`, `crates/halbarad-command`,
 `crates/halbarad-environment`, root `src/`
@@ -145,28 +146,36 @@ rows and drop them from both the screen and scrollback.
 ### App-owned logical transcript
 
 Terminal scrollback is the user-facing history, but it is not queryable by the
-app. `PinnedRenderer` keeps a bounded logical `Transcript` of finished lines
-as committed, before width wrapping. Retention is bounded by
-`[shell] transcript_lines` (default 10,000 logical lines) and 8 MiB of
-line-content bytes, with oldest-first eviction. Lines retain SGR and OSC
-sequences so replay can rewrap them at a new width. The live dock, stream
-partials, and secret input are never part of the transcript.
+app. The supervisor owns the live bounded `Transcript` from
+`halbarad-transcript`: finished typed `TranscriptLine`s as committed, before
+width wrapping, with monotonic `LineId`s and wall-clock binding timestamps.
+Retention is bounded by `[shell] transcript_lines` (default 10,000 logical
+lines) and 8 MiB of line-content bytes, with oldest-first eviction. Lines retain
+their semantic `LineKind`, SGR/OSC sequences, and binding metadata so replay and
+future readers can query them. The live dock, stream partials, and secret input
+are never part of the transcript.
 
-On a terminal size change, the renderer defers work until the next render, then
-clears the viewport and scrollback (`CSI 3J`), replays at most the newest
-`[shell] resize_replay_lines` logical transcript lines (default 5,000) at the
+The shell is the single presentation commit scheduler. It commits typed lines
+to a borrowed `&mut Transcript` before presentation; `Transcript::commit`
+returns a bound `TranscriptCommit` delta that includes every newly committed
+line, even when retention evicts it immediately. The shell then composes the
+dock and passes the delta plus `&Transcript` to `PinnedRenderer::present`. The
+renderer never owns or mutates the transcript: it projects the committed delta,
+catches up any retained lines after its projection cursor on live-only updates,
+and replays retained history when a resize is pending. On a terminal size
+change, the renderer defers work until the next presentation or live update,
+then clears the viewport and scrollback (`CSI 3J`), replays at most the newest
+`[shell] resize_replay_lines` retained transcript lines (default 5,000) at the
 new width, and redraws the dock and cursor in one synchronized frame. Each
 logical line may wrap into multiple terminal rows, so replay can emit more than
 `resize_replay_lines` rows. Older retained transcript lines remain available to
-`transcript_snapshot()` and future consumers but are not written back into
-terminal scrollback after a resize. This intentionally drops terminal scrollback
-that predates Halbarad; the transcript survives `/connect`, `/disconnect`,
-`/reset`, and `/config` for the lifetime of the shell.
-`Shell::transcript_snapshot()` exposes an on-demand full retained-transcript
-snapshot for future consumers such as AI context (B-011).
+supervisor-side query/snapshot access and future consumers but are not written
+back into terminal scrollback after a resize. This intentionally drops terminal
+scrollback that predates Halbarad; the transcript survives `/connect`,
+`/disconnect`, `/reset`, and `/config` for the lifetime of the app.
 
-`/config` applies both limits in place to the live renderer: shrinking
-`transcript_lines` evicts oldest retained lines immediately, while
+`/config` applies both limits in place to the live app: shrinking
+`transcript_lines` evicts oldest retained transcript lines immediately, while
 changes to `resize_replay_lines` take effect on the next resize replay.
 
 **No resize, no scrollback clear.** `CSI 3J` is emitted only by deferred resize
@@ -201,6 +210,10 @@ a no-op.
 
 ## Current boundaries
 
+- `halbarad-transcript` owns the std-only logical transcript model:
+  `TranscriptLine`, `LineKind`, `NoticeLevel`, `LineId`, `Timestamp`,
+  `Transcript`, `TranscriptSnapshot`, binding/rejection, retention limits, and
+  snapshot copies. It has no renderer/shell/terminal dependencies.
 - `halbarad-input` owns editable input state: `InputModel` (composer, history,
   completion, recall provenance, and input interaction policy), submitted
   `InputLine`/`InputLineFragment` DTOs with compound splitting, grapheme-aware
@@ -208,24 +221,28 @@ a no-op.
   depend on renderer, shell, engine, connection, or app.
 - `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`,
   `CrosstermTerminal`, `PinnedRenderer` (fixed bottom dock, history accounting,
-  native scrollback, bounded logical transcript, bounded resize replay window),
-  `Transcript`/`TranscriptSnapshot`, `TerminalGuard` (raw mode, bracketed paste,
-  focus tracking), synchronized-output constants, `HelpPane`, and the dock
-  rendering contract (`DockContent`, `DockLayout`, `DockOrder`, `DockSlot`,
-  `DockView`, `render_dock`). Alternate-screen overlays are not implemented
+  native scrollback, resize replay window and deferred replay), `TerminalGuard`
+  (raw mode, bracketed paste, focus tracking), synchronized-output constants,
+  `HelpPane`, and the dock rendering contract (`DockContent`, `DockLayout`,
+  `DockOrder`, `DockSlot`, `DockView`, `render_dock`). It consumes borrowed
+  `TranscriptLine`s/`Transcript` for display and replay but owns no transcript
+  storage or retention limits. Alternate-screen overlays are not implemented
   (B-010).
 - `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking and echo,
   secret/character mode lifecycle, keymap, character-mode encoding, submission
-  orchestration, `ShellInput`, `OutputLineBuffer`, and presentation actions
-  (`ShellAction`, `Notice`). It does not depend on `halbarad-engine`; the
-  supervisor translates engine actions into shell actions (B-083).
-- `halbarad-supervisor` owns composition and lifecycle: `supervisor.rs` outer
-  shell lifecycle and `SupervisorConfig`, `event_loop.rs` inner input/tick/
-  connection loop, `actions.rs` engine-to-shell translation, `commands.rs`
-  submission/command dispatch, `connection.rs` transport switching, `scripts.rs`
-  script loading/lifecycle, `help.rs` help/completion metadata, and the
-  notice/outcome/latency helpers. The event loop drives `EngineEvent::Tick` and
-  shell-variable polling.
+  orchestration, `ShellInput`, `OutputLineBuffer`, typed line commit scheduling
+  through a borrowed `&mut Transcript`, and presentation actions (`ShellAction`,
+  `Notice`). It does not depend on `halbarad-engine`; the supervisor translates
+  engine actions into shell actions (B-083).
+- `halbarad-supervisor` owns composition and lifecycle, including the live
+  `Transcript`: `supervisor.rs` outer shell lifecycle, transcript ownership, and
+  `SupervisorConfig`; `event_loop.rs` inner input/tick/connection loop;
+  `actions.rs` engine-to-shell translation; `commands.rs` submission/command
+  dispatch; `connection.rs` transport switching; `scripts.rs`
+  script loading/lifecycle; `help.rs` help/completion metadata; and the
+  notice/outcome/latency helpers. The event loop drives `EngineEvent::Tick`,
+  shell-variable polling, and the transcript borrow passed to shell/renderer
+  operations.
 - The binary app (`src/`) owns CLI bootstrap (`main.rs`), config document
   parsing (`src/config.rs`), diagnostics CLI/formatting (`src/diagnostics/`),
   and tracing/log initialization (`src/telemetry.rs`).
