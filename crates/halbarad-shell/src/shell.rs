@@ -3,7 +3,7 @@ use std::error::Error;
 use std::future::Future;
 use std::io;
 
-use halbarad_connection::TerminalSize;
+use halbarad_protocol::TerminalSize;
 use halbarad_transcript::Transcript;
 
 use crate::{PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};

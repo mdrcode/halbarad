@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 4
 
-**Status:** review complete; B-107, B-108, and smell #5 terminal ownership actioned; remaining plan below
+**Status:** review complete; B-107, B-108, and smells #1/#5 actioned; remaining plan below
 **Baseline:** review `4f8bd49`; updated `a7f64d616d`
 **Related:** `plan/archive/architecture-iter3.md`, `plan/backlog.md`,
 `plan/archive/session-lifecycle.md`
@@ -34,6 +34,11 @@ lifecycle are each accumulating multiple jobs.
   `EventStream`, and the `CrosstermTerminal` output backend into shell's
   `terminal_session` module; `halbarad-renderer` is now a crossterm-free drawing
   sink (smell #5 resolved).
+- **Protocol vocabulary split:** added transport-free `halbarad-protocol` for
+  `ConnectionEvent`/`ServerPrompt`/`ServerLine`/`TerminalSize` and the protocol
+  journal record/emitter seam; `halbarad-connection` is now only the async
+  `TelnetConnection` adapter. Engine, shell, script, and diagnostics no longer
+  depend on the async adapter (smell #1 resolved).
 
 ## What holds up
 
@@ -48,25 +53,19 @@ lifecycle are each accumulating multiple jobs.
 
 ## Significant smells
 
-### 1. Split sync vocabulary out of `halbarad-connection`
+### 1. Resolved: sync vocabulary split into `halbarad-protocol`
 
-**Status: pending.** `halbarad-connection` currently combines the synchronous
-event/protocol vocabulary with the async TCP/Telnet adapter. `halbarad-engine`
-claims synchronous/no-I/O behavior but depends on `halbarad-connection`, pulling
-in Tokio, `bytes`, TCP, and `TelnetConnection`; `halbarad-shell`,
-`halbarad-script`, and `halbarad-diagnostics` also depend on it for event or
-protocol types. `halbarad-connection/src/lib.rs` additionally re-exports
-`halbarad-telnet` as `telnet`, so consumers reach protocol types through the
-adapter crate. B-108 removed `StatusEvent`, but the remaining vocabulary still
-lives in connection.
+`halbarad-protocol` now owns the transport-free synchronous vocabulary:
+`ConnectionEvent`, `ServerPrompt`, `ServerLine`, `TerminalSize`, `Origin`,
+`ProtocolKind`, `ProtocolMeta`, `ProtocolEvent`, `SessionStart`,
+`SessionEndReason`, `SessionEndDetail`, and `ProtocolEmitter`.
 
-**Action:** split the synchronous connection/protocol/event vocabulary into a
-transport-free crate (`halbarad-protocol`/`halbarad-events`; name TBD), keeping
-`halbarad-connection` as the async adapter. Move `ConnectionEvent`, `ServerLine`,
-`ServerPrompt`, `TerminalSize`, diagnostics protocol-emitter types, and the
-Telnet protocol vocabulary arrangement; engine, shell, script, and diagnostics
-depend on the vocabulary crate or directly on `halbarad-telnet`, not on the
-async adapter. This is a behavior-preserving dependency cleanup.
+`halbarad-connection` now contains only `TelnetConnection` and depends on
+`halbarad-protocol`/`halbarad-telnet`; it no longer re-exports a sibling crate.
+`halbarad-engine`, `halbarad-script`, and `halbarad-shell` depend on
+`halbarad-protocol` (and direct `halbarad-telnet` where needed), not on the async
+adapter; diagnostics uses connection only in its end-to-end connection test.
+Tokio/TCP is isolated to the connection adapter and supervisor/runtime crates.
 
 ### 2. `halbarad-shell` is an application kernel behind a UI trait
 
@@ -91,8 +90,8 @@ Persistence now lives at the supervisor/user-state boundary:
 - `InputHistory` layers synchronous live session submissions above an older
   restored persisted snapshot. Restoration has a single writer and fills in
   below without merging, generation checks, or navigation-index repair.
-- `halbarad-shell` no longer depends directly on `halbarad-user-state` or Tokio
-  (it still depends on `halbarad-connection` for shared terminal/session types).
+- `halbarad-shell` no longer depends directly on `halbarad-user-state`,
+  `halbarad-connection`, or Tokio; it uses shared types from `halbarad-protocol`.
 
 **Impact:** the concrete persistence ownership leak is resolved. `ShellState`
 size and the broader shell method surface remain tracked under **B-109**.
@@ -118,7 +117,7 @@ scripting already carries a lot of complexity.
 **Impact:** command UX, filesystem policy, and presentation wording cannot change
 without touching the scripting/VM crate; the script layer is no longer just an
 event/action decorator. It also makes the script crate depend on
-`halbarad-command`, `halbarad-engine`, and `halbarad-connection`.
+`halbarad-command`, `halbarad-engine`, and `halbarad-protocol`.
 
 **Action:** keep `ScriptHost`/`ScriptedEngine` focused on VM lifecycle,
 rules/timers, output mutation, and script event/action translation. Move
@@ -181,11 +180,9 @@ needed.
 
 ## Updated action plan
 
-1. **Pending** — Split sync connection/protocol vocabulary out of
-   `halbarad-connection` into a transport-free crate (smell #1). Leave
-   `halbarad-connection` as the async adapter; move event/Telnet/diagnostics
-   protocol vocabulary and decouple engine, shell, script, and diagnostics from
-   Tokio/TCP. `StatusEvent` is already removed by B-108.
+1. **Done** — Split sync connection/protocol vocabulary into
+   `halbarad-protocol`; `halbarad-connection` is the async adapter only, and
+   engine/shell/script/diagnostics no longer depend on it (smell #1 resolved).
 2. **Done; B-109 remains open** — Moved user-state persistence/history
    ownership out of `Shell` with layered `InputHistory` and supervisor
    `HistoryCoordinator` (smell #2 concrete subset). Broader shell responsibility
@@ -200,6 +197,5 @@ needed.
    (smell #5 resolved).
 
 **B-107** and **B-108** are closed. **B-109** remains the umbrella audit for
-shell responsibilities and overlaps with step 2. The vocabulary-vs-adapter split
-(step 1) and script command-policy boundary remain the main smells not captured
-as standalone backlog items.
+shell responsibilities and overlaps with step 2. The script command-policy
+boundary remains the main smell not captured as a standalone backlog item.

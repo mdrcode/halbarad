@@ -4,8 +4,8 @@ use crate::host::default_gmcp_baseline_specs;
 use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent, ScriptHost};
 use halbarad_command::{Command, CommandOwner};
-use halbarad_connection::ConnectionEvent;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
+use halbarad_protocol::ConnectionEvent;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
@@ -625,8 +625,8 @@ fn map_action(action: ScriptAction) -> EngineAction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halbarad_connection::ServerLine;
     use halbarad_engine::TelnetEngine;
+    use halbarad_protocol::ServerLine;
 
     fn gmcp_ready() -> ConnectionEvent {
         ConnectionEvent::GmcpReady {
@@ -1724,7 +1724,7 @@ mod tests {
             .unwrap();
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerPrompt(
-            halbarad_connection::ServerPrompt {
+            halbarad_protocol::ServerPrompt {
                 text: "prompt".to_owned(),
                 generation: 1,
             },

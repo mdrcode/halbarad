@@ -633,7 +633,7 @@ impl ShellState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halbarad_connection::ServerPrompt;
+    use halbarad_protocol::ServerPrompt;
     use halbarad_transcript::{LineId, NoticeLevel, Timestamp};
 
     #[test]
@@ -686,7 +686,7 @@ mod tests {
             .unwrap();
         state
             .apply(
-                ShellAction::ServerLine(halbarad_connection::ServerLine {
+                ShellAction::ServerLine(halbarad_protocol::ServerLine {
                     text: String::new(),
                     generation: 1,
                 }),
@@ -754,7 +754,7 @@ mod tests {
 
         state
             .apply(
-                ShellAction::ServerLine(halbarad_connection::ServerLine {
+                ShellAction::ServerLine(halbarad_protocol::ServerLine {
                     text: "server".to_owned(),
                     generation: 1,
                 }),
@@ -820,7 +820,7 @@ mod tests {
         let mut transcript = Transcript::default();
         state
             .apply(
-                ShellAction::ServerLine(halbarad_connection::ServerLine {
+                ShellAction::ServerLine(halbarad_protocol::ServerLine {
                     text: "before reset".to_owned(),
                     generation: 1,
                 }),

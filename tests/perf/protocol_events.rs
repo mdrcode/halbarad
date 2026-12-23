@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use halbarad_connection::{
+use halbarad_protocol::{
     Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
     SessionEndReason, SessionStart,
 };

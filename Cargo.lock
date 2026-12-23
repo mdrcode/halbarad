@@ -783,11 +783,11 @@ name = "halbarad"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "halbarad-connection",
  "halbarad-diagnostics",
  "halbarad-engine",
  "halbarad-environment",
  "halbarad-input",
+ "halbarad-protocol",
  "halbarad-renderer",
  "halbarad-script",
  "halbarad-shell",
@@ -817,6 +817,7 @@ name = "halbarad-connection"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "halbarad-protocol",
  "halbarad-telnet",
  "serde_json",
  "tokio",
@@ -832,6 +833,7 @@ dependencies = [
  "bytes",
  "halbarad-connection",
  "halbarad-environment",
+ "halbarad-protocol",
  "halbarad-telnet",
  "sea-orm",
  "sea-orm-migration",
@@ -848,7 +850,7 @@ name = "halbarad-engine"
 version = "0.1.0"
 dependencies = [
  "halbarad-command",
- "halbarad-connection",
+ "halbarad-protocol",
  "halbarad-telnet",
  "serde_json",
  "tracing",
@@ -872,6 +874,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbarad-protocol"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "halbarad-telnet",
+ "serde_json",
+]
+
+[[package]]
 name = "halbarad-renderer"
 version = "0.1.0"
 dependencies = [
@@ -886,8 +897,8 @@ dependencies = [
  "anyhow",
  "globset",
  "halbarad-command",
- "halbarad-connection",
  "halbarad-engine",
+ "halbarad-protocol",
  "halbarad-telnet",
  "mlua",
  "regex",
@@ -903,8 +914,8 @@ version = "0.1.0"
 dependencies = [
  "crossterm",
  "futures-util",
- "halbarad-connection",
  "halbarad-input",
+ "halbarad-protocol",
  "halbarad-renderer",
  "halbarad-transcript",
  "toml",
@@ -921,6 +932,7 @@ dependencies = [
  "halbarad-connection",
  "halbarad-engine",
  "halbarad-input",
+ "halbarad-protocol",
  "halbarad-script",
  "halbarad-shell",
  "halbarad-transcript",

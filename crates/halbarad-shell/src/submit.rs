@@ -207,13 +207,10 @@ mod tests {
 
     fn prompt_state() -> ShellState {
         let mut state = ShellState::new("test:1", crate::ShellConfig::default()).unwrap();
-        state
-            .input
-            .prompt
-            .receive(halbarad_connection::ServerPrompt {
-                text: "HP: 100>".to_owned(),
-                generation: 1,
-            });
+        state.input.prompt.receive(halbarad_protocol::ServerPrompt {
+            text: "HP: 100>".to_owned(),
+            generation: 1,
+        });
         state
     }
 

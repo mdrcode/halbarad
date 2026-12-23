@@ -1,5 +1,5 @@
 use halbarad_command::Command;
-use halbarad_connection::{ServerLine, ServerPrompt};
+use halbarad_protocol::{ServerLine, ServerPrompt};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionHint {

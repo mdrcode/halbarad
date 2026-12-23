@@ -1,5 +1,5 @@
-use halbarad_connection::{ServerLine, ServerPrompt};
 use halbarad_input::CompletionHint;
+use halbarad_protocol::{ServerLine, ServerPrompt};
 
 use crate::notice::Notice;
 

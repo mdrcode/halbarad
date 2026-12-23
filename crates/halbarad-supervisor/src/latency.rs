@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use halbarad_connection::ConnectionEvent;
+use halbarad_protocol::ConnectionEvent;
 
 const TARGET: &str = "halbarad::latency";
 

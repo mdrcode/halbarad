@@ -1,7 +1,7 @@
 //! Local diagnostics for Halbarad.
 //!
 //! The first slice stores logical protocol events in SQLite through SeaORM.
-//! Connections emit normalized records through `halbarad_connection::ProtocolEmitter`;
+//! Connections emit normalized records through `halbarad_protocol::ProtocolEmitter`;
 //! this crate owns the queue, writer, migrations, retention, and SeaORM facade.
 
 mod config;
@@ -25,7 +25,7 @@ pub use read::{ReplaySession, SessionStore, SessionSummary};
 mod tests {
     use std::sync::Arc;
 
-    use halbarad_connection::{
+    use halbarad_protocol::{
         Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
         SessionEndReason, SessionStart,
     };
@@ -461,7 +461,7 @@ mod tests {
 
 #[cfg(test)]
 mod file_tests {
-    use halbarad_connection::{
+    use halbarad_protocol::{
         Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
         SessionStart,
     };
@@ -623,7 +623,8 @@ mod file_tests {
 mod end_to_end_tests {
     use std::sync::Arc;
 
-    use halbarad_connection::{ConnectionEvent, TelnetConnection};
+    use halbarad_connection::TelnetConnection;
+    use halbarad_protocol::ConnectionEvent;
     use sea_orm::EntityTrait;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use halbarad_connection::{
+use halbarad_protocol::{
     ProtocolEmitter, ProtocolEvent, SessionEndDetail, SessionEndReason, SessionStart,
 };
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};

@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use halbarad::config::ConfigDocument;
-use halbarad_connection::{ConnectionEvent, ServerLine, ServerPrompt};
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
+use halbarad_protocol::{ConnectionEvent, ServerLine, ServerPrompt};
 use halbarad_script::ScriptedEngine;
 
 fn gmcp_ready() -> EngineEvent {

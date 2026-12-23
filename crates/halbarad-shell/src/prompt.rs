@@ -1,4 +1,4 @@
-use halbarad_connection::ServerPrompt;
+use halbarad_protocol::ServerPrompt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LivePrompt {

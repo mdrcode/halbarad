@@ -8,8 +8,8 @@ publish = false
 [dependencies]
 crossterm = { workspace = true, features = ["events", "bracketed-paste", "event-stream"] }
 futures-util = "0.3"
-halbarad-connection = { path = "../halbarad-connection" }
 halbarad-input = { path = "../halbarad-input" }
+halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-renderer = { path = "../halbarad-renderer" }
 halbarad-transcript = { path = "../halbarad-transcript" }
 toml.workspace = true

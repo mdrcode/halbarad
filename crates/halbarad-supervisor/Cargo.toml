@@ -11,6 +11,7 @@ halbarad-command = { path = "../halbarad-command" }
 halbarad-connection = { path = "../halbarad-connection" }
 halbarad-engine = { path = "../halbarad-engine" }
 halbarad-input = { path = "../halbarad-input" }
+halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-script = { path = "../halbarad-script" }
 halbarad-shell = { path = "../halbarad-shell" }
 halbarad-transcript = { path = "../halbarad-transcript" }

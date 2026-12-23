@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
-use halbarad_connection::TerminalSize;
+use halbarad_protocol::TerminalSize;
 use halbarad_transcript::{LineKind, Transcript};
 
 use crate::terminal_session::TerminalSession;

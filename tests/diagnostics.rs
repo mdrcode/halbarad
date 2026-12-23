@@ -1,10 +1,10 @@
 use std::process::Command;
 
-use halbarad_connection::{
+use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
+use halbarad_protocol::{
     Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
     SessionStart,
 };
-use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
 use halbarad_telnet::{CharacterEncoding, TelnetOption};
 
 fn config(database_url: String) -> DiagnosticsConfig {

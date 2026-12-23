@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use halbarad_connection::{ProtocolEmitter, SessionEndDetail};
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
+use halbarad_protocol::{ProtocolEmitter, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
 use halbarad_transcript::Transcript;
@@ -500,9 +500,9 @@ mod tests {
     use std::io;
     use std::sync::{Arc, Mutex};
 
-    use halbarad_connection::{ConnectionEvent, TerminalSize};
     use halbarad_engine::EngineEvent;
     use halbarad_input::{InputLine, InputLineFragment};
+    use halbarad_protocol::{ConnectionEvent, TerminalSize};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 

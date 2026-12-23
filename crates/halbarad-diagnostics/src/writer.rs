@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use halbarad_connection::{
+use halbarad_protocol::{
     ProtocolEvent, ProtocolMeta, SessionEndDetail, SessionEndReason, SessionStart,
 };
 use halbarad_telnet::{OutboundFrame, TelnetOption};
@@ -552,7 +552,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-    use halbarad_connection::{Origin, ProtocolKind};
+    use halbarad_protocol::{Origin, ProtocolKind};
     use tokio::sync::{mpsc, watch};
 
     use super::*;

@@ -1,8 +1,8 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use halbarad_connection::ConnectionEvent;
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
+use halbarad_protocol::ConnectionEvent;
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;

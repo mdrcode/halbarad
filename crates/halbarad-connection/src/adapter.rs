@@ -2,13 +2,11 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
 
-use crate::events::{ConnectionEvent, ServerLine, ServerPrompt};
-use crate::protocol::{
-    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
-    SessionEndReason, SessionStart,
-};
-use crate::types::TerminalSize;
 use bytes::{Bytes, BytesMut};
+use halbarad_protocol::{
+    ConnectionEvent, Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta,
+    ServerLine, ServerPrompt, SessionEndDetail, SessionEndReason, SessionStart, TerminalSize,
+};
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
@@ -748,7 +746,7 @@ mod emitter_tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::protocol::{
+    use halbarad_protocol::{
         ProtocolEmitter, ProtocolEvent, ProtocolMeta, SessionEndDetail, SessionEndReason,
         SessionStart,
     };

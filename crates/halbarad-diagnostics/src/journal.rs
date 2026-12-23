@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use halbarad_connection::{
+use halbarad_protocol::{
     ProtocolEmitter, ProtocolEvent, SessionEndDetail, SessionEndReason, SessionStart,
 };
 use uuid::Uuid;

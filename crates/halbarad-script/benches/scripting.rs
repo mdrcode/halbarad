@@ -7,8 +7,8 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use halbarad_connection::{ConnectionEvent, ServerLine};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
+use halbarad_protocol::{ConnectionEvent, ServerLine};
 use halbarad_script::ScriptedEngine;
 use tempfile::TempDir;
 

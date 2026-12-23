@@ -6,7 +6,8 @@
 `crates/halbarad-engine`, `crates/halbarad-script`,
 `crates/halbarad-renderer`, `crates/halbarad-transcript`,
 `crates/halbarad-input`, `crates/halbarad-telnet`,
-`crates/halbarad-connection`, `crates/halbarad-user-state`,
+`crates/halbarad-protocol`, `crates/halbarad-connection`,
+`crates/halbarad-user-state`,
 `crates/halbarad-diagnostics`, `crates/halbarad-command`,
 `crates/halbarad-environment`, root `src/`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
@@ -232,8 +233,8 @@ a no-op.
   through a borrowed `&mut Transcript`, presentation actions (`ShellAction`,
   `Notice`), and the terminal session (`TerminalSession` raw mode/bracketed
   paste/focus guard, crossterm input stream, and `CrosstermTerminal` output
-  backend). It does not depend on `halbarad-engine`; the supervisor translates
-  engine actions into shell actions (B-083).
+  backend). It does not depend on `halbarad-engine` or `halbarad-connection`;
+  the supervisor translates engine actions into shell actions (B-083).
 - `halbarad-supervisor` owns composition and lifecycle, including the live
   `Transcript`: `supervisor.rs` outer shell lifecycle, transcript ownership, and
   `SupervisorConfig`; `event_loop.rs` inner input/tick/connection loop;
@@ -257,12 +258,15 @@ a no-op.
   option vocabulary/negotiation, NAWS/TTYPE, GMCP/MSDP/MSSP payload helpers and
   parsing, MCCP2/3, CHARSET, prompt assembly (`ServerOutputBuffer`), and raw
   subnegotiation.
-- `halbarad-connection` owns `TelnetConnection`, the typed `ConnectionEvent`s
-  (`Chunk`, `ServerPrompt`, `ServerLine`, `Ready`, `Echo`, `Gmcp`,
-  `GmcpReady`, `GmcpDisabled`, `Charset`, `Compression`, `ProtocolError`,
-  `Subnegotiation`), and the
-  shared diagnostics vocabulary (`ProtocolEmitter`, `ProtocolEvent`,
-  `TerminalSize`). It re-exports `halbarad-telnet`.
+- `halbarad-protocol` owns the transport-free synchronous session and protocol
+  vocabulary: `ConnectionEvent` (`ServerPrompt`, `ServerLine`, `Ready`, `Echo`,
+  `Gmcp`, `GmcpReady`, `GmcpDisabled`, `Charset`, `Compression`,
+  `ProtocolError`, `Subnegotiation`), `TerminalSize`, and the protocol journal
+  record/emitter seam (`Origin`, `ProtocolKind`, `ProtocolMeta`, `ProtocolEvent`,
+  `SessionStart`, `SessionEndReason`, `SessionEndDetail`, `ProtocolEmitter`).
+  It has no async/socket dependency and re-exports no sibling crates.
+- `halbarad-connection` owns only `TelnetConnection`, the async TCP/Telnet
+  adapter; it consumes `halbarad-telnet` and `halbarad-protocol`.
 - `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, triggers, aliases,
   timers, rule matching, and output-mutation APIs; the supervisor composes
   `ScriptedEngine<TelnetEngine>`.
@@ -275,10 +279,9 @@ a no-op.
   `directories`-crate path resolution for diagnostics, home, and logs.
 - Normal no-endpoint startup is disconnected; `ConnectionSlot` wraps
   `TelnetConnection` directly and there is no in-memory production transport.
-- `ServerOutputBuffer` in `halbarad-telnet` (re-exported by
-  `halbarad-connection`) owns prompt replacement, cursor/cell grid handling,
-  grapheme width, and prompt generations; the shell applies `/prompt-echo
-  inline|separate|off` and commits live prompts by generation.
+- `ServerOutputBuffer` in `halbarad-telnet` owns prompt replacement, cursor/cell
+  grid handling, grapheme width, and prompt generations; the shell applies
+  `/prompt-echo inline|separate|off` and commits live prompts by generation.
 - Secret/character modes, stream buffering, `Notice` routing, and
   shell-variable polling are covered by their feature plans and
   [session lifecycle](archive/session-lifecycle.md); this document owns the stable

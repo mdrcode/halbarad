@@ -1,9 +1,8 @@
 use std::io;
 use std::sync::Arc;
 
-use halbarad_connection::{
-    ConnectionEvent, ProtocolEmitter, SessionEndDetail, TelnetConnection, TerminalSize,
-};
+use halbarad_connection::TelnetConnection;
+use halbarad_protocol::{ConnectionEvent, ProtocolEmitter, SessionEndDetail, TerminalSize};
 
 pub(crate) struct ConnectionSlot {
     connection: Option<Box<TelnetConnection>>,
