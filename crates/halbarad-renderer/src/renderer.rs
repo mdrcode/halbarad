@@ -172,11 +172,7 @@ impl<T: Terminal> Renderer<T> {
                 .lines()
                 .filter(|line| line.id().is_some_and(|id| id > last))
                 .collect(),
-            None => {
-                let retained = transcript.lines().count();
-                let skip = retained.saturating_sub(self.resize_replay_lines);
-                transcript.lines().skip(skip).collect()
-            }
+            None => transcript.lines().collect(),
         };
         if !catch_up.is_empty() {
             self.paint_lines_with_live(&catch_up, live, cursor)?;
