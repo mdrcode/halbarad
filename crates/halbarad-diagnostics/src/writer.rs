@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use halbarad_protocol::{
-    ProtocolEvent, ProtocolMeta, SessionEndDetail, SessionEndReason, SessionStart,
+    ProtocolMeta, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
 };
 use halbarad_telnet::{OutboundFrame, TelnetOption};
 use sea_orm::{
@@ -42,7 +42,7 @@ pub(crate) enum Command {
     },
     Event {
         session_uuid: String,
-        event: ProtocolEvent,
+        event: ProtocolObservation,
         recorded_at_micros: i64,
     },
     End {
@@ -369,7 +369,7 @@ struct EventColumns {
     payload_bytes: i64,
 }
 
-fn event_columns(mut event: ProtocolEvent) -> EventColumns {
+fn event_columns(mut event: ProtocolObservation) -> EventColumns {
     let payload = event.payload.take();
     let payload_bytes = payload
         .as_ref()
@@ -575,7 +575,7 @@ mod tests {
     fn event() -> Command {
         Command::Event {
             session_uuid: "session".to_owned(),
-            event: ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData),
+            event: ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData),
             recorded_at_micros: 0,
         }
     }

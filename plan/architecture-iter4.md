@@ -57,7 +57,7 @@ lifecycle are each accumulating multiple jobs.
 
 `halbarad-protocol` now owns the transport-free synchronous vocabulary:
 `ConnectionEvent`, `ServerPrompt`, `ServerLine`, `TerminalSize`, `Origin`,
-`ProtocolKind`, `ProtocolMeta`, `ProtocolEvent`, `SessionStart`,
+`ProtocolKind`, `ProtocolMeta`, `ProtocolObservation`, `SessionStart`,
 `SessionEndReason`, `SessionEndDetail`, and `ProtocolEmitter`.
 
 `halbarad-connection` now contains only `TelnetConnection` and depends on

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use halbarad_protocol::{
-    ConnectionEvent, Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta,
+    ConnectionEvent, Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation,
     ServerLine, ServerPrompt, SessionEndDetail, SessionEndReason, SessionStart, TerminalSize,
 };
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
@@ -76,7 +76,7 @@ impl TelnetConnection {
         }
     }
 
-    fn emit(&self, build: impl FnOnce() -> ProtocolEvent) {
+    fn emit(&self, build: impl FnOnce() -> ProtocolObservation) {
         if let (Some(emitter), Some(session_id)) = (&self.emitter, &self.session_id) {
             emitter.emit(session_id, build());
         }
@@ -130,7 +130,7 @@ impl TelnetConnection {
                 TelnetEvent::Send { frames, bytes } => {
                     let bytes = Bytes::from(bytes);
                     self.emit(|| {
-                        ProtocolEvent::new(Origin::Client, ProtocolKind::TelnetSend)
+                        ProtocolObservation::new(Origin::Client, ProtocolKind::TelnetSend)
                             .with_payload(bytes.clone())
                             .with_frames(frames)
                     });
@@ -138,7 +138,7 @@ impl TelnetConnection {
                 }
                 TelnetEvent::Command(command) => {
                     self.emit(|| {
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Command)
+                        ProtocolObservation::new(Origin::Server, ProtocolKind::Command)
                             .with_meta(ProtocolMeta::Command { command })
                     });
                     if command == TelnetCommand::GoAhead {
@@ -154,13 +154,13 @@ impl TelnetConnection {
                 }
                 TelnetEvent::Negotiation { command, option } => {
                     self.emit(|| {
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Negotiation)
+                        ProtocolObservation::new(Origin::Server, ProtocolKind::Negotiation)
                             .with_meta(ProtocolMeta::Negotiation { command, option })
                     });
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
                     self.emit(|| {
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
+                        ProtocolObservation::new(Origin::Server, ProtocolKind::Subnegotiation)
                             .with_payload(Bytes::copy_from_slice(&payload))
                             .with_meta(ProtocolMeta::Subnegotiation { option })
                     });
@@ -184,24 +184,26 @@ impl TelnetConnection {
                 }
                 TelnetEvent::EchoMode { enabled, sga } => {
                     self.emit(|| {
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Echo)
+                        ProtocolObservation::new(Origin::Server, ProtocolKind::Echo)
                             .with_meta(ProtocolMeta::Echo { enabled, sga })
                     });
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
                 }
                 TelnetEvent::GmcpReady { advertised_specs } => {
-                    self.emit(|| ProtocolEvent::new(Origin::Server, ProtocolKind::GmcpReady));
+                    self.emit(|| ProtocolObservation::new(Origin::Server, ProtocolKind::GmcpReady));
                     self.events
                         .push_back(ConnectionEvent::GmcpReady { advertised_specs });
                 }
                 TelnetEvent::GmcpDisabled => {
-                    self.emit(|| ProtocolEvent::new(Origin::Server, ProtocolKind::GmcpDisabled));
+                    self.emit(|| {
+                        ProtocolObservation::new(Origin::Server, ProtocolKind::GmcpDisabled)
+                    });
                     self.events.push_back(ConnectionEvent::GmcpDisabled);
                 }
                 TelnetEvent::Charset { encoding } => {
                     self.emit(|| {
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Charset)
+                        ProtocolObservation::new(Origin::Server, ProtocolKind::Charset)
                             .with_meta(ProtocolMeta::Charset { encoding })
                     });
                     self.encoding = encoding;
@@ -209,7 +211,7 @@ impl TelnetConnection {
                 }
                 TelnetEvent::Compression { enabled, option } => {
                     self.emit(|| {
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Compression)
+                        ProtocolObservation::new(Origin::Server, ProtocolKind::Compression)
                             .with_meta(ProtocolMeta::Compression { enabled, option })
                     });
                     if option == halbarad_telnet::TelnetOption::Mccp3 {
@@ -220,7 +222,7 @@ impl TelnetConnection {
                 }
                 TelnetEvent::Error(error) => {
                     self.emit(|| {
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Error).with_meta(
+                        ProtocolObservation::new(Origin::Server, ProtocolKind::Error).with_meta(
                             ProtocolMeta::Error {
                                 message: error.clone(),
                             },
@@ -240,7 +242,7 @@ impl TelnetConnection {
         drop(decoded);
         let encoding = self.encoding;
         self.emit(move || {
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(bytes)
                 .with_meta(ProtocolMeta::ApplicationData { encoding })
         });
@@ -270,7 +272,7 @@ impl TelnetConnection {
         bytes.extend_from_slice(b"\r\n");
         if secret {
             self.emit(|| {
-                ProtocolEvent::new(Origin::Client, ProtocolKind::Secret).with_meta(
+                ProtocolObservation::new(Origin::Client, ProtocolKind::Secret).with_meta(
                     ProtocolMeta::Secret {
                         bytes: encoded.len(),
                         channel: "line",
@@ -280,7 +282,7 @@ impl TelnetConnection {
             encoded.zeroize();
         } else {
             self.emit(move || {
-                ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
+                ProtocolObservation::new(Origin::Client, ProtocolKind::ApplicationData)
                     .with_payload(encoded)
                     .with_meta(ProtocolMeta::ApplicationData { encoding })
             });
@@ -360,7 +362,7 @@ impl TelnetConnection {
         }
         tracing::trace!(direction = "out", payload = %message, "gmcp payload");
         self.emit(|| {
-            ProtocolEvent::new(Origin::Client, ProtocolKind::Subnegotiation)
+            ProtocolObservation::new(Origin::Client, ProtocolKind::Subnegotiation)
                 .with_payload(Bytes::copy_from_slice(message.as_bytes()))
                 .with_meta(ProtocolMeta::Subnegotiation {
                     option: TelnetOption::Gmcp,
@@ -379,7 +381,7 @@ impl TelnetConnection {
         let encoding = self.encoding;
         let mut encoded = self.session.encode_client_data(&input);
         self.emit(move || {
-            ProtocolEvent::new(Origin::Client, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Client, ProtocolKind::ApplicationData)
                 .with_payload(input)
                 .with_meta(ProtocolMeta::ApplicationData { encoding })
         });
@@ -747,7 +749,7 @@ mod emitter_tests {
 
     use super::*;
     use halbarad_protocol::{
-        ProtocolEmitter, ProtocolEvent, ProtocolMeta, SessionEndDetail, SessionEndReason,
+        ProtocolEmitter, ProtocolMeta, ProtocolObservation, SessionEndDetail, SessionEndReason,
         SessionStart,
     };
 
@@ -755,7 +757,7 @@ mod emitter_tests {
 
     #[derive(Clone, Default)]
     struct EmitterSink {
-        events: Arc<Mutex<Vec<(String, ProtocolEvent)>>>,
+        events: Arc<Mutex<Vec<(String, ProtocolObservation)>>>,
         ended: Arc<Mutex<Vec<EndedSession>>>,
     }
 
@@ -764,7 +766,7 @@ mod emitter_tests {
             Some("session".to_owned())
         }
 
-        fn emit(&self, session_id: &str, event: ProtocolEvent) {
+        fn emit(&self, session_id: &str, event: ProtocolObservation) {
             self.events
                 .lock()
                 .unwrap()

@@ -11,7 +11,7 @@ pub mod types;
 
 pub use events::{ConnectionEvent, ServerLine, ServerPrompt};
 pub use protocol::{
-    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
+    Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionEndDetail,
     SessionEndReason, SessionStart,
 };
 pub use types::TerminalSize;

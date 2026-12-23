@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use halbarad_protocol::{
-    ProtocolEmitter, ProtocolEvent, SessionEndDetail, SessionEndReason, SessionStart,
+    ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
 };
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
@@ -248,7 +248,7 @@ impl ProtocolEmitter for Diagnostics {
         self.logical_journal().start_session(start)
     }
 
-    fn emit(&self, session_id: &str, event: ProtocolEvent) {
+    fn emit(&self, session_id: &str, event: ProtocolObservation) {
         self.logical_journal().emit(session_id, event);
     }
 

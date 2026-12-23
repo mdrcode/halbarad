@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
 use halbarad_protocol::{
-    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionStart,
+    Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionStart,
 };
 use halbarad_telnet::CharacterEncoding;
 use serial_test::serial;
@@ -24,8 +24,8 @@ fn config() -> DiagnosticsConfig {
     }
 }
 
-fn event() -> ProtocolEvent {
-    ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+fn event() -> ProtocolObservation {
+    ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
         .with_payload(vec![b'x'; 256])
         .with_meta(ProtocolMeta::ApplicationData {
             encoding: CharacterEncoding::Utf8,

@@ -26,7 +26,7 @@ mod tests {
     use std::sync::Arc;
 
     use halbarad_protocol::{
-        Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
+        Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionEndDetail,
         SessionEndReason, SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
@@ -60,7 +60,7 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec())
                 .with_meta(ProtocolMeta::ApplicationData {
                     encoding: CharacterEncoding::Utf8,
@@ -94,7 +94,7 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"\x1b[31mred\x1b[0m\n".to_vec())
                 .with_meta(ProtocolMeta::ApplicationData {
                     encoding: CharacterEncoding::Utf8,
@@ -126,7 +126,7 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::Subnegotiation)
                 .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
                 .with_meta(ProtocolMeta::Subnegotiation {
                     option: halbarad_telnet::TelnetOption::Gmcp,
@@ -161,7 +161,7 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"\x1b[32mA dark room\x1b[0m\n".to_vec())
                 .with_meta(ProtocolMeta::ApplicationData {
                     encoding: CharacterEncoding::Utf8,
@@ -186,7 +186,7 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Client, ProtocolKind::TelnetSend)
+            ProtocolObservation::new(Origin::Client, ProtocolKind::TelnetSend)
                 .with_payload(vec![255, 251, 201])
                 .with_frames(vec![halbarad_telnet::OutboundFrame::Negotiation {
                     command: halbarad_telnet::Negotiation::Will,
@@ -223,7 +223,7 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
         diagnostics.end_session(&id, SessionEndReason::Normal, None);
@@ -254,7 +254,7 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
 
@@ -300,7 +300,7 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
         diagnostics.end_session(&id, SessionEndReason::Normal, None);
@@ -329,7 +329,7 @@ mod tests {
         diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"late".to_vec()),
         );
         diagnostics.flush().await;
@@ -353,7 +353,7 @@ mod tests {
             let id = start(&diagnostics);
             diagnostics.emit(
                 &id,
-                ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+                ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                     .with_payload(vec![b'x'; 128]),
             );
             diagnostics.end_session(&id, SessionEndReason::Normal, None);
@@ -462,7 +462,7 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use halbarad_protocol::{
-        Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
+        Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionEndReason,
         SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
@@ -497,7 +497,7 @@ mod file_tests {
             .unwrap();
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload(b"hello".to_vec()),
         );
         diagnostics.end_session(&id, SessionEndReason::Normal, None);
@@ -539,7 +539,7 @@ mod file_tests {
             .unwrap();
         diagnostics.emit(
             &id,
-            ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
                 .with_payload("café 日本語".as_bytes())
                 .with_meta(ProtocolMeta::ApplicationData {
                     encoding: CharacterEncoding::Utf8,

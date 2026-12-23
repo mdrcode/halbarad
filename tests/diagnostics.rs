@@ -2,7 +2,7 @@ use std::process::Command;
 
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
 use halbarad_protocol::{
-    Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
+    Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionEndReason,
     SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, TelnetOption};
@@ -29,7 +29,7 @@ async fn seed(url: &str) -> String {
         .unwrap();
     diagnostics.emit(
         &id,
-        ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+        ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
             .with_payload(b"\x1b[31mred\x1b[0m\n".to_vec())
             .with_meta(ProtocolMeta::ApplicationData {
                 encoding: CharacterEncoding::Utf8,
@@ -37,7 +37,7 @@ async fn seed(url: &str) -> String {
     );
     diagnostics.emit(
         &id,
-        ProtocolEvent::new(Origin::Server, ProtocolKind::ApplicationData)
+        ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
             .with_payload(b"HP: 100> ".to_vec())
             .with_meta(ProtocolMeta::ApplicationData {
                 encoding: CharacterEncoding::Utf8,
@@ -45,7 +45,7 @@ async fn seed(url: &str) -> String {
     );
     diagnostics.emit(
         &id,
-        ProtocolEvent::new(Origin::Server, ProtocolKind::Command).with_meta(
+        ProtocolObservation::new(Origin::Server, ProtocolKind::Command).with_meta(
             ProtocolMeta::Command {
                 command: halbarad_telnet::protocol::TelnetCommand::GoAhead,
             },
@@ -53,11 +53,11 @@ async fn seed(url: &str) -> String {
     );
     diagnostics.emit(
         &id,
-        ProtocolEvent::new(Origin::Server, ProtocolKind::GmcpReady),
+        ProtocolObservation::new(Origin::Server, ProtocolKind::GmcpReady),
     );
     diagnostics.emit(
         &id,
-        ProtocolEvent::new(Origin::Server, ProtocolKind::Subnegotiation)
+        ProtocolObservation::new(Origin::Server, ProtocolKind::Subnegotiation)
             .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
             .with_meta(ProtocolMeta::Subnegotiation {
                 option: TelnetOption::Gmcp,

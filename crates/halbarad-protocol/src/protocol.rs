@@ -96,9 +96,9 @@ pub enum ProtocolMeta {
     },
 }
 
-/// A normalized protocol event.
+/// A normalized protocol observation.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ProtocolEvent {
+pub struct ProtocolObservation {
     pub origin: Origin,
     pub kind: ProtocolKind,
     pub payload: Option<Bytes>,
@@ -106,7 +106,7 @@ pub struct ProtocolEvent {
     pub meta: Option<ProtocolMeta>,
 }
 
-impl ProtocolEvent {
+impl ProtocolObservation {
     pub fn new(origin: Origin, kind: ProtocolKind) -> Self {
         Self {
             origin,
@@ -194,7 +194,7 @@ impl SessionEndDetail {
 /// the generated session id, or `None` when journaling is disabled.
 pub trait ProtocolEmitter: Send + Sync {
     fn start_session(&self, start: SessionStart) -> Option<String>;
-    fn emit(&self, session_id: &str, event: ProtocolEvent);
+    fn emit(&self, session_id: &str, event: ProtocolObservation);
     fn end_session(
         &self,
         session_id: &str,

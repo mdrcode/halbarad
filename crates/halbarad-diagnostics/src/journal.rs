@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use halbarad_protocol::{
-    ProtocolEmitter, ProtocolEvent, SessionEndDetail, SessionEndReason, SessionStart,
+    ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
 };
 use uuid::Uuid;
 
@@ -27,7 +27,7 @@ impl ProtocolEmitter for ProtocolLogicalJournal {
         queue.enqueue(command).then_some(id)
     }
 
-    fn emit(&self, session_id: &str, event: ProtocolEvent) {
+    fn emit(&self, session_id: &str, event: ProtocolObservation) {
         let Some(queue) = self.inner.as_ref() else {
             return;
         };
