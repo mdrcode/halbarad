@@ -1,8 +1,8 @@
 # Diagnostics
 
-**Status:** B-044 and B-047 implemented; logical protocol journal and read-only
-diagnostics CLI (`list`/`show`)
-**Last updated:** 2026-12-14
+**Status:** B-044 and B-047 implemented; logical protocol journal, exhaustive
+observation vocabulary, and read-only diagnostics CLI (`list`/`show`)
+**Last updated:** 2026-12-23
 **Related:** `plan/backlog.md` B-044/B-045/B-047/B-055/B-056/B-057, `plan/archive/diagnostics-performance.md`, `plan/architecture.md`
 **Crate:** `crates/halbarad-diagnostics`
 **Environment:** `crates/halbarad-environment` (`HalbaradDirectories`, `HalbaradEnvironment`)
@@ -47,14 +47,18 @@ default storage foundation.
 
 Emit at the connection/protocol boundary:
 
-- inbound `TelnetEvent`s after MCCP/Telnet decoding
-- outbound negotiation, subnegotiation, compression, echo, and charset events
-- outbound application data from `send_line`, `send_bytes`, and `send_gmcp`
+- inbound server protocol events decoded from `TelnetEvent`s
+- outbound session-generated Telnet frames emitted individually as
+  `Negotiation`, `Command`, or `Subnegotiation` with `origin = client`
+- outbound application data and GMCP subnegotiations from `send_line`,
+  `send_bytes`, and `send_gmcp`
 - session lifecycle
 - origin (`server` or `client`), monotonic sequence, and timestamp
 
-This preserves protocol semantics without promising exact compression bytes,
-IAC escaping, fragmentation, or wire replay.
+Observations are logical actions, not encoded wire batches. The logical journal
+preserves protocol semantics without promising exact compression bytes, IAC
+escaping, fragmentation, or wire replay; exact raw wire bytes remain deferred
+to `ProtocolRawJournal` (B-045).
 
 ## Service
 
@@ -147,16 +151,20 @@ protocol_logical
   UNIQUE(session_id, seq)
 ```
 
-Initial `kind` values:
+Current `kind` values:
 
 ```text
-application_data, telnet_send, negotiation, subnegotiation, compression,
-echo, charset, gmcp_ready, gmcp_disabled, command, secret, error
+application_data, negotiation, subnegotiation, compression, echo, charset,
+gmcp_ready, gmcp_disabled, command, secret, error
 ```
+
+Older journals may still contain `telnet_send` batch rows; the CLI keeps a
+legacy display path for them, but the writer no longer emits that kind.
 
 `application_data` is encoded application bytes; `preview` is the decoded,
 ANSI-stripped text. `origin` is `server` for inbound and `client` for outbound.
-`telnet_send` is an encoded, uncompressed outbound Telnet frame. `secret` is a
+`negotiation`, `command`, and `subnegotiation` can have either origin; client
+events represent individual session-generated outbound frames. `secret` is a
 redacted client-send marker. The `sessions` table is the sole lifecycle record;
 there are no mirrored `session_start` / `session_end` events.
 
@@ -165,22 +173,31 @@ there are no mirrored `session_start` / `session_end` events.
 - `application_data`: `{ "ansi": bool, "encoding": "UTF-8" }`. The decoded,
   ANSI-stripped text lives in the separate `preview` column; `payload` remains
   exact.
-- `telnet_send`: `{ "frames": [...] }` from structured outbound frames.
-- `subnegotiation`: `{ "option": "...", "module": "...", "payload_text": "..." }`.
-  `preview` is null.
-- `negotiation`: `{ "command": "...", "option": "..." }`.
+- `negotiation`: `{ "command": "...", "option": "...", "option_byte": N }`.
+- `subnegotiation`: `{ "option": "...", "option_byte": N }`, with
+  `"module": "..."` added only when the option is GMCP and the payload begins
+  with a non-empty module token. The raw payload stays in `payload`; it is not
+  duplicated into metadata.
+- `compression`: `{ "enabled": bool, "option": "...", "option_byte": N }`.
+- `echo`: `{ "enabled": bool, "sga": bool }`.
+- `charset`: `{ "encoding": "..." }`.
+- `gmcp_ready`: `{ "advertised_specs": ["Core 1", ...] }`.
+- `gmcp_disabled`: null.
+- `command`: `{ "command": "..." }`.
 - `secret`: `{ "redacted": true, "bytes": N, "channel": "line" }`.
+- `error`: `{ "message": "..." }`.
 
-`telnet_send` frames are emitted structurally by `TelnetSession`; the worker
-only serializes their metadata. The encoded bytes remain the payload.
+GMCP module extraction happens in the diagnostics writer, not the connection
+loop. `preview` remains null for all non-application observations.
 
 `protocol_logical.payload_bytes` records the payload BLOB byte length;
-`protocol_logical.gmcp_module` is populated only for GMCP subnegotiations and
-contains the full module token (for example `Room.Chars.Set`). The writer
+`protocol_logical.gmcp_module` is populated only for GMCP subnegotiations with
+a valid non-empty module token (for example `Room.Chars.Set`). The writer
 maintains `sessions.event_count` and `sessions.payload_bytes` for completed
-sessions and periodically for active sessions. `sessions.end_detail` refines
-`end_reason` with causes such as `quit`, `disconnect`, `server_eof`,
-`shutdown`, or `reaped`.
+sessions and periodically for active sessions. `sessions.end_detail` is the
+single caller-supplied session-end cause (`quit`, `disconnect`, `server_eof`,
+`read_error`, `shutdown`, `reaped`, ...); `sessions.end_reason`
+(`normal` or `error`) is derived from it so the two columns cannot conflict.
 
 ## Configuration
 
@@ -238,14 +255,17 @@ RetentionConfig {
 - **Event shape:** one `protocol_logical` table; `protocol_raw` is a separate
   future table.
 - **Session lifecycle:** `sessions` table only; no mirrored lifecycle events.
-  Normal/error close sets `ended_at` and `end_reason`; a crash leaves
-  `ended_at NULL`, and the next startup marks it error-ended.
+  Close sets `ended_at`; `end_reason` is derived from the single
+  `SessionEndDetail`. A crash leaves `ended_at NULL`, and the next startup marks
+  it error-ended with `reaped`.
 - **Session IDs:** integer internal primary key plus a unique UUIDv7 `uuid`
   external identity.
 - **Meta encoding:** per-kind JSON text in SQLite, JSONB-compatible for
   Postgres.
-- **`telnet_send`:** store frame bytes plus structured outbound frame metadata
-  emitted by `TelnetSession`; no worker-side re-parsing.
+- **Outbound Telnet frames:** emit one logical `negotiation`, `command`, or
+  `subnegotiation` observation per frame with `origin = client`; the logical
+  journal no longer stores encoded frame batches (`telnet_send` is legacy
+  read-only data). Raw wire bytes belong to B-045.
 - **`application_data`:** store encoded application bytes; `preview` is a
   decoded, ANSI-stripped text column.
 - **Preview parsing:** decode `application_data` with the negotiated encoding,

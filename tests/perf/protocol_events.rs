@@ -3,7 +3,7 @@ use std::time::Instant;
 use halbarad_protocol::{
     Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
 };
-use halbarad_telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetOption};
+use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetOption};
 use serial_test::serial;
 use stats_alloc::Region;
 
@@ -33,14 +33,11 @@ fn application() -> ProtocolObservation {
     }
 }
 
-fn telnet_send() -> ProtocolObservation {
-    ProtocolObservation::TelnetSend {
+fn negotiation() -> ProtocolObservation {
+    ProtocolObservation::Negotiation {
         origin: Origin::Client,
-        frames: vec![OutboundFrame::Negotiation {
-            command: Negotiation::Will,
-            option: TelnetOption::Gmcp,
-        }],
-        payload: vec![255, 251, 201].into(),
+        command: Negotiation::Will,
+        option: TelnetOption::Gmcp,
     }
 }
 
@@ -82,7 +79,7 @@ fn measure(name: &str, emitter: &DiscardEmitter, build: fn() -> ProtocolObservat
 fn measures_protocol_event_overhead() {
     let emitter = DiscardEmitter;
     measure("application", &emitter, application);
-    measure("telnet_send", &emitter, telnet_send);
+    measure("negotiation", &emitter, negotiation);
     measure("subnegotiation", &emitter, subnegotiation);
     measure("secret", &emitter, secret);
 }

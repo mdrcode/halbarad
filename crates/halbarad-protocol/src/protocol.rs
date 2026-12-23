@@ -5,7 +5,7 @@
 //! observers can implement it without depending on the database layer.
 
 use bytes::Bytes;
-use halbarad_telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetCommand, TelnetOption};
+use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetCommand, TelnetOption};
 
 /// Which side produced a protocol observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,11 @@ impl Origin {
 
 /// A normalized diagnostics observation.
 ///
+/// Observations are logical protocol actions, not encoded wire batches:
+/// `Negotiation`, `Subnegotiation`, and `Command` carry the side in `origin` so
+/// server-inbound events and client-outbound session frames share one taxonomy.
+/// Outbound wire bytes are deferred to a separate raw journal.
+///
 /// Each variant carries exactly the data valid for that observation kind. This
 /// is separate from the functional connection vocabulary; nothing in the
 /// application reads these values back.
@@ -35,16 +40,14 @@ pub enum ProtocolObservation {
         encoding: CharacterEncoding,
         payload: Bytes,
     },
-    TelnetSend {
-        origin: Origin,
-        frames: Vec<OutboundFrame>,
-        payload: Bytes,
-    },
+    /// A WILL/WONT/DO/DONT negotiation frame, inbound or outbound.
     Negotiation {
         origin: Origin,
         command: Negotiation,
         option: TelnetOption,
     },
+    /// Raw subnegotiation payload. GMCP module extraction is a diagnostics
+    /// concern; the observation preserves the exact payload bytes.
     Subnegotiation {
         origin: Origin,
         option: TelnetOption,
@@ -66,10 +69,12 @@ pub enum ProtocolObservation {
     },
     GmcpReady {
         origin: Origin,
+        advertised_specs: Vec<String>,
     },
     GmcpDisabled {
         origin: Origin,
     },
+    /// A single Telnet command frame, inbound or outbound.
     Command {
         origin: Origin,
         command: TelnetCommand,
@@ -89,13 +94,12 @@ impl ProtocolObservation {
     pub fn origin(&self) -> Origin {
         match self {
             Self::ApplicationData { origin, .. }
-            | Self::TelnetSend { origin, .. }
             | Self::Negotiation { origin, .. }
             | Self::Subnegotiation { origin, .. }
             | Self::Compression { origin, .. }
             | Self::Echo { origin, .. }
             | Self::Charset { origin, .. }
-            | Self::GmcpReady { origin }
+            | Self::GmcpReady { origin, .. }
             | Self::GmcpDisabled { origin }
             | Self::Command { origin, .. }
             | Self::Secret { origin, .. }
@@ -106,7 +110,6 @@ impl ProtocolObservation {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::ApplicationData { .. } => "application_data",
-            Self::TelnetSend { .. } => "telnet_send",
             Self::Negotiation { .. } => "negotiation",
             Self::Subnegotiation { .. } => "subnegotiation",
             Self::Compression { .. } => "compression",

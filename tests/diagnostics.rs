@@ -1,10 +1,12 @@
 use std::process::Command;
 
-use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
+use halbarad_diagnostics::{
+    Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig, SessionStore,
+};
 use halbarad_protocol::{
     Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
 };
-use halbarad_telnet::{CharacterEncoding, TelnetOption};
+use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetCommand, TelnetOption};
 
 fn config(database_url: String) -> DiagnosticsConfig {
     DiagnosticsConfig {
@@ -53,6 +55,7 @@ async fn seed(url: &str) -> String {
         &id,
         ProtocolObservation::GmcpReady {
             origin: Origin::Server,
+            advertised_specs: vec!["Core 1".to_owned()],
         },
     );
     diagnostics.emit(
@@ -140,6 +143,309 @@ async fn emits_jsonl_without_payload_by_default() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(r#""preview":"red\n""#));
     assert!(!stdout.contains("payload_hex"));
+}
+
+#[tokio::test]
+async fn round_trips_every_observation_variant() {
+    struct ExpectedEvent {
+        origin: &'static str,
+        kind: &'static str,
+        preview: Option<&'static str>,
+        payload: Option<Vec<u8>>,
+        gmcp_module: Option<&'static str>,
+        meta: Option<serde_json::Value>,
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("roundtrip.db");
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let journal = Diagnostics::open(config(url.clone())).await.unwrap();
+    let id = journal
+        .start_session(SessionStart {
+            endpoint: "test:4000".to_owned(),
+            client_version: "test".to_owned(),
+        })
+        .unwrap();
+
+    let observations = vec![
+        ProtocolObservation::ApplicationData {
+            origin: Origin::Server,
+            encoding: CharacterEncoding::Utf8,
+            payload: b"\x1b[31mred\x1b[0m\n".to_vec().into(),
+        },
+        ProtocolObservation::Negotiation {
+            origin: Origin::Client,
+            command: Negotiation::Will,
+            option: TelnetOption::Gmcp,
+        },
+        ProtocolObservation::Negotiation {
+            origin: Origin::Server,
+            command: Negotiation::Do,
+            option: TelnetOption::Gmcp,
+        },
+        ProtocolObservation::Subnegotiation {
+            origin: Origin::Server,
+            option: TelnetOption::Gmcp,
+            payload: b"Room.Info {\"name\":\"A dark room\"}".to_vec().into(),
+        },
+        ProtocolObservation::Subnegotiation {
+            origin: Origin::Client,
+            option: TelnetOption::Naws,
+            payload: vec![0x00, 0x50, 0xff].into(),
+        },
+        ProtocolObservation::Compression {
+            origin: Origin::Server,
+            enabled: true,
+            option: TelnetOption::Mccp3,
+        },
+        ProtocolObservation::Echo {
+            origin: Origin::Server,
+            enabled: true,
+            sga: true,
+        },
+        ProtocolObservation::Charset {
+            origin: Origin::Server,
+            encoding: CharacterEncoding::Latin1,
+        },
+        ProtocolObservation::GmcpReady {
+            origin: Origin::Server,
+            advertised_specs: vec!["Core 1".to_owned(), "Room 1".to_owned()],
+        },
+        ProtocolObservation::GmcpDisabled {
+            origin: Origin::Server,
+        },
+        ProtocolObservation::Command {
+            origin: Origin::Server,
+            command: TelnetCommand::GoAhead,
+        },
+        ProtocolObservation::Secret {
+            origin: Origin::Client,
+            bytes: 7,
+            channel: "line",
+        },
+        ProtocolObservation::Error {
+            origin: Origin::Server,
+            message: "bad telnet sequence".to_owned(),
+        },
+    ];
+    let expected = vec![
+        ExpectedEvent {
+            origin: "server",
+            kind: "application_data",
+            preview: Some("red\n"),
+            payload: Some(b"\x1b[31mred\x1b[0m\n".to_vec()),
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "ansi": true,
+                "encoding": "UTF-8",
+            })),
+        },
+        ExpectedEvent {
+            origin: "client",
+            kind: "negotiation",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "command": "WILL",
+                "option": "GMCP",
+                "option_byte": 201,
+            })),
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "negotiation",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "command": "DO",
+                "option": "GMCP",
+                "option_byte": 201,
+            })),
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "subnegotiation",
+            preview: None,
+            payload: Some(b"Room.Info {\"name\":\"A dark room\"}".to_vec()),
+            gmcp_module: Some("Room.Info"),
+            meta: Some(serde_json::json!({
+                "option": "GMCP",
+                "option_byte": 201,
+                "module": "Room.Info",
+            })),
+        },
+        ExpectedEvent {
+            origin: "client",
+            kind: "subnegotiation",
+            preview: None,
+            payload: Some(vec![0x00, 0x50, 0xff]),
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "option": "NAWS",
+                "option_byte": 31,
+            })),
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "compression",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "enabled": true,
+                "option": "MCCP3",
+                "option_byte": 87,
+            })),
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "echo",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "enabled": true,
+                "sga": true,
+            })),
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "charset",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "encoding": "ISO-8859-1",
+            })),
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "gmcp_ready",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "advertised_specs": ["Core 1", "Room 1"],
+            })),
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "gmcp_disabled",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: None,
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "command",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "command": "GA",
+            })),
+        },
+        ExpectedEvent {
+            origin: "client",
+            kind: "secret",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "redacted": true,
+                "bytes": 7,
+                "channel": "line",
+            })),
+        },
+        ExpectedEvent {
+            origin: "server",
+            kind: "error",
+            preview: None,
+            payload: None,
+            gmcp_module: None,
+            meta: Some(serde_json::json!({
+                "message": "bad telnet sequence",
+            })),
+        },
+    ];
+    assert_eq!(observations.len(), expected.len());
+
+    for observation in observations {
+        journal.emit(&id, observation);
+    }
+    journal.end_session(&id, SessionEndDetail::Quit);
+    journal.flush().await;
+    journal.shutdown().await;
+
+    let store = SessionStore::open_read_only(path.to_str().unwrap())
+        .await
+        .unwrap();
+    let replay = store.load_session(&id).await.unwrap().unwrap();
+    assert_eq!(replay.session.end_reason.as_deref(), Some("normal"));
+    assert_eq!(replay.session.end_detail.as_deref(), Some("quit"));
+    assert_eq!(replay.events.len(), expected.len());
+    for (index, (event, expected)) in replay.events.iter().zip(&expected).enumerate() {
+        assert_eq!(event.seq, i64::try_from(index + 1).unwrap());
+        assert_eq!(event.origin, expected.origin, "event {index} origin");
+        assert_eq!(event.kind, expected.kind, "event {index} kind");
+        assert_eq!(
+            event.preview.as_deref(),
+            expected.preview,
+            "event {index} preview"
+        );
+        assert_eq!(
+            event.payload.as_deref(),
+            expected.payload.as_deref(),
+            "event {index} payload"
+        );
+        assert_eq!(
+            event.gmcp_module.as_deref(),
+            expected.gmcp_module,
+            "event {index} gmcp module"
+        );
+        assert_eq!(
+            event.payload_bytes,
+            expected
+                .payload
+                .as_ref()
+                .map_or(0, |payload| i64::try_from(payload.len()).unwrap()),
+            "event {index} payload bytes"
+        );
+        let meta = event
+            .meta
+            .as_deref()
+            .map(|meta| serde_json::from_str::<serde_json::Value>(meta).unwrap());
+        assert_eq!(meta.as_ref(), expected.meta.as_ref(), "event {index} meta");
+    }
+
+    let output = diagnostics(
+        &url,
+        &["show", &id, "--format", "json", "--client", "--payload"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), expected.len());
+    assert_eq!(lines[0]["origin"], "server");
+    assert_eq!(lines[0]["kind"], "application_data");
+    assert_eq!(lines[0]["preview"], "red\n");
+    assert_eq!(lines[1]["origin"], "client");
+    assert_eq!(lines[1]["kind"], "negotiation");
+    assert_eq!(lines[8]["kind"], "gmcp_ready");
+    assert_eq!(lines[8]["meta"]["advertised_specs"][0], "Core 1");
+    assert_eq!(lines[11]["kind"], "secret");
+    assert!(lines[11].get("payload_hex").is_none());
+    assert!(lines[3]["meta"].get("payload_text").is_none());
 }
 
 #[tokio::test]

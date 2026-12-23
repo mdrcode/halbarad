@@ -4,12 +4,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use halbarad_protocol::{ProtocolObservation, SessionEndDetail, SessionStart};
-use halbarad_telnet::{OutboundFrame, TelnetOption};
+use halbarad_telnet::TelnetOption;
 use sea_orm::{
     ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
     TransactionTrait,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::{mpsc, oneshot, watch};
 use vte::{Params, Perform};
 
@@ -386,14 +386,6 @@ fn observation_columns(observation: ProtocolObservation) -> EventColumns {
                 gmcp_module: None,
             }
         }
-        ProtocolObservation::TelnetSend {
-            frames, payload, ..
-        } => EventColumns {
-            payload_bytes: payload_bytes(&payload),
-            payload: Some(payload),
-            meta: Some(json!({ "frames": frames_json(frames) }).to_string()),
-            ..Default::default()
-        },
         ProtocolObservation::Negotiation {
             command, option, ..
         } => EventColumns {
@@ -410,22 +402,26 @@ fn observation_columns(observation: ProtocolObservation) -> EventColumns {
         ProtocolObservation::Subnegotiation {
             option, payload, ..
         } => {
-            let text = String::from_utf8_lossy(&payload).into_owned();
-            let module = text.split_whitespace().next().unwrap_or("").to_owned();
-            let gmcp_module =
-                (option == TelnetOption::Gmcp && !module.is_empty()).then(|| module.clone());
+            let gmcp_module = (option == TelnetOption::Gmcp)
+                .then(|| halbarad_telnet::gmcp::parse(payload.as_ref()))
+                .flatten()
+                .map(|message| message.module.to_owned())
+                .filter(|module| !module.is_empty());
+            let meta = match &gmcp_module {
+                Some(module) => json!({
+                    "option": option.name(),
+                    "option_byte": option.byte(),
+                    "module": module,
+                }),
+                None => json!({
+                    "option": option.name(),
+                    "option_byte": option.byte(),
+                }),
+            };
             EventColumns {
                 payload_bytes: payload_bytes(&payload),
                 payload: Some(payload),
-                meta: Some(
-                    json!({
-                        "option": option.name(),
-                        "option_byte": option.byte(),
-                        "module": module,
-                        "payload_text": text,
-                    })
-                    .to_string(),
-                ),
+                meta: Some(meta.to_string()),
                 gmcp_module,
                 ..Default::default()
             }
@@ -451,9 +447,13 @@ fn observation_columns(observation: ProtocolObservation) -> EventColumns {
             meta: Some(json!({ "encoding": encoding.as_str() }).to_string()),
             ..Default::default()
         },
-        ProtocolObservation::GmcpReady { .. } | ProtocolObservation::GmcpDisabled { .. } => {
-            EventColumns::default()
-        }
+        ProtocolObservation::GmcpReady {
+            advertised_specs, ..
+        } => EventColumns {
+            meta: Some(json!({ "advertised_specs": advertised_specs }).to_string()),
+            ..Default::default()
+        },
+        ProtocolObservation::GmcpDisabled { .. } => EventColumns::default(),
         ProtocolObservation::Command { command, .. } => EventColumns {
             meta: Some(json!({ "command": command.name() }).to_string()),
             ..Default::default()
@@ -528,31 +528,6 @@ fn strip_ansi(input: &str) -> (String, bool) {
     };
     parser.advance(&mut stripper, input.as_bytes());
     (stripper.text, stripper.ansi)
-}
-
-fn frames_json(frames: Vec<OutboundFrame>) -> Value {
-    Value::Array(
-        frames
-            .into_iter()
-            .map(|frame| match frame {
-                OutboundFrame::Command(command) => {
-                    json!({ "type": "command", "command": command.name() })
-                }
-                OutboundFrame::Negotiation { command, option } => json!({
-                    "type": "negotiation",
-                    "command": command.name(),
-                    "option": option.name(),
-                    "option_byte": option.byte(),
-                }),
-                OutboundFrame::Subnegotiation { option, payload } => json!({
-                    "type": "subnegotiation",
-                    "option": option.name(),
-                    "option_byte": option.byte(),
-                    "bytes": payload.len(),
-                }),
-            })
-            .collect(),
-    )
 }
 
 #[cfg(test)]

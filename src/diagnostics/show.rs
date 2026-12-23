@@ -64,7 +64,7 @@ pub(super) fn render_transcript(
             }
             "subnegotiation" => {
                 let option = meta_str(meta.as_ref(), "option").unwrap_or("?");
-                let text = meta_str(meta.as_ref(), "payload_text").unwrap_or("");
+                let text = String::from_utf8_lossy(event.payload.as_deref().unwrap_or_default());
                 writeln!(out, "[subnegotiation {option}] {text}")?;
             }
             "negotiation" => {
@@ -104,6 +104,7 @@ pub(super) fn render_transcript(
                 meta_i64(meta.as_ref(), "bytes").unwrap_or(0),
                 meta_str(meta.as_ref(), "channel").unwrap_or("?"),
             )?,
+            // Legacy journals stored outbound frame batches as one event.
             "telnet_send" => {
                 let frames = meta
                     .as_ref()

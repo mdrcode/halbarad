@@ -146,8 +146,10 @@ mod tests {
             i64::try_from(b"Room.Info {\"name\":\"A dark room\"}".len()).unwrap()
         );
         let meta: serde_json::Value = serde_json::from_str(event.meta.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["option"], "GMCP");
+        assert_eq!(meta["option_byte"], 201);
         assert_eq!(meta["module"], "Room.Info");
-        assert_eq!(meta["payload_text"], "Room.Info {\"name\":\"A dark room\"}");
+        assert!(meta.get("payload_text").is_none());
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions[0].event_count, 1);
         assert_eq!(sessions[0].payload_bytes, event.payload_bytes);
@@ -180,18 +182,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stores_structured_telnet_send_frames() {
+    async fn writes_client_negotiation_metadata() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::TelnetSend {
+            ProtocolObservation::Negotiation {
                 origin: Origin::Client,
-                frames: vec![halbarad_telnet::OutboundFrame::Negotiation {
-                    command: halbarad_telnet::Negotiation::Will,
-                    option: halbarad_telnet::TelnetOption::Gmcp,
-                }],
-                payload: vec![255, 251, 201].into(),
+                command: halbarad_telnet::Negotiation::Will,
+                option: halbarad_telnet::TelnetOption::Gmcp,
             },
         );
         diagnostics.flush().await;
@@ -202,10 +201,14 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(event.origin, "client");
+        assert_eq!(event.kind, "negotiation");
+        assert!(event.payload.is_none());
         assert!(event.preview.is_none());
         let meta: serde_json::Value = serde_json::from_str(event.meta.as_deref().unwrap()).unwrap();
-        assert_eq!(meta["frames"][0]["type"], "negotiation");
-        assert_eq!(meta["frames"][0]["option"], "GMCP");
+        assert_eq!(meta["command"], "WILL");
+        assert_eq!(meta["option"], "GMCP");
+        assert_eq!(meta["option_byte"], 201);
         diagnostics.shutdown().await;
     }
 
@@ -695,7 +698,11 @@ mod end_to_end_tests {
         let events = protocol_logical::Entity::find().all(&db).await.unwrap();
         assert!(events.iter().any(|event| event.kind == "application_data"
             && event.payload.as_deref() == Some(b"hello\r\n")));
-        assert!(events.iter().any(|event| event.kind == "telnet_send"));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "negotiation" && event.origin == "client")
+        );
         diagnostics.shutdown().await;
     }
 }

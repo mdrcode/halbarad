@@ -11,7 +11,8 @@ use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
 use halbarad_telnet::{
-    CharacterEncoding, MccpEncoder, ServerLine as BufferServerLine, ServerOutputBuffer,
+    CharacterEncoding, MccpEncoder, OutboundFrame, ServerLine as BufferServerLine,
+    ServerOutputBuffer,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -124,12 +125,9 @@ impl TelnetConnection {
             match event {
                 TelnetEvent::Data(bytes) => self.push_data(bytes),
                 TelnetEvent::Send { frames, bytes } => {
-                    let bytes = Bytes::from(bytes);
-                    self.emit(|| ProtocolObservation::TelnetSend {
-                        origin: Origin::Client,
-                        frames,
-                        payload: bytes.clone(),
-                    });
+                    for frame in frames {
+                        self.emit(move || observation_from_frame(frame));
+                    }
                     self.write_outgoing(&bytes).await?;
                 }
                 TelnetEvent::Command(command) => {
@@ -191,6 +189,7 @@ impl TelnetConnection {
                 TelnetEvent::GmcpReady { advertised_specs } => {
                     self.emit(|| ProtocolObservation::GmcpReady {
                         origin: Origin::Server,
+                        advertised_specs: advertised_specs.clone(),
                     });
                     self.events
                         .push_back(ConnectionEvent::GmcpReady { advertised_specs });
@@ -454,6 +453,25 @@ impl TelnetConnection {
     /// Attach a logical protocol emitter.
     pub fn set_protocol_emitter(&mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) {
         self.emitter = emitter;
+    }
+}
+
+fn observation_from_frame(frame: OutboundFrame) -> ProtocolObservation {
+    match frame {
+        OutboundFrame::Negotiation { command, option } => ProtocolObservation::Negotiation {
+            origin: Origin::Client,
+            command,
+            option,
+        },
+        OutboundFrame::Subnegotiation { option, payload } => ProtocolObservation::Subnegotiation {
+            origin: Origin::Client,
+            option,
+            payload: payload.into(),
+        },
+        OutboundFrame::Command(command) => ProtocolObservation::Command {
+            origin: Origin::Client,
+            command,
+        },
     }
 }
 
@@ -792,7 +810,7 @@ mod emitter_tests {
     }
 
     #[tokio::test]
-    async fn emits_outbound_telnet_frames_before_write() {
+    async fn emits_outbound_frames_as_logical_observations_before_write() {
         let emitter = EmitterSink::default();
         let mut connection = TelnetConnection::new();
         connection.set_protocol_emitter(Some(Arc::new(emitter.clone())));
@@ -800,25 +818,44 @@ mod emitter_tests {
 
         let _ = connection
             .handle_events(vec![TelnetEvent::Send {
-                frames: vec![halbarad_telnet::OutboundFrame::Negotiation {
-                    command: halbarad_telnet::Negotiation::Will,
-                    option: TelnetOption::Gmcp,
-                }],
+                frames: vec![
+                    OutboundFrame::Negotiation {
+                        command: halbarad_telnet::Negotiation::Will,
+                        option: TelnetOption::Gmcp,
+                    },
+                    OutboundFrame::Subnegotiation {
+                        option: TelnetOption::Gmcp,
+                        payload: b"Core.Hello".to_vec(),
+                    },
+                    OutboundFrame::Command(TelnetCommand::NoOperation),
+                ],
                 bytes: vec![255, 251, 201],
             }])
             .await;
 
         let events = emitter.events.lock().unwrap();
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 3);
         assert_eq!(
             events[0].1,
-            ProtocolObservation::TelnetSend {
+            ProtocolObservation::Negotiation {
                 origin: Origin::Client,
-                frames: vec![halbarad_telnet::OutboundFrame::Negotiation {
-                    command: halbarad_telnet::Negotiation::Will,
-                    option: TelnetOption::Gmcp,
-                }],
-                payload: Bytes::from_static(&[255, 251, 201]),
+                command: halbarad_telnet::Negotiation::Will,
+                option: TelnetOption::Gmcp,
+            }
+        );
+        assert_eq!(
+            events[1].1,
+            ProtocolObservation::Subnegotiation {
+                origin: Origin::Client,
+                option: TelnetOption::Gmcp,
+                payload: Bytes::from_static(b"Core.Hello"),
+            }
+        );
+        assert_eq!(
+            events[2].1,
+            ProtocolObservation::Command {
+                origin: Origin::Client,
+                command: TelnetCommand::NoOperation,
             }
         );
     }
