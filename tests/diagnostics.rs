@@ -1,11 +1,11 @@
 use std::process::Command;
 
-use halbarad_connection::telnet::{CharacterEncoding, TelnetOption};
 use halbarad_connection::{
     Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndReason,
     SessionStart,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
+use halbarad_telnet::{CharacterEncoding, TelnetOption};
 
 fn config(database_url: String) -> DiagnosticsConfig {
     DiagnosticsConfig {
@@ -47,7 +47,7 @@ async fn seed(url: &str) -> String {
         &id,
         ProtocolEvent::new(Origin::Server, ProtocolKind::Command).with_meta(
             ProtocolMeta::Command {
-                command: halbarad_connection::telnet::protocol::TelnetCommand::GoAhead,
+                command: halbarad_telnet::protocol::TelnetCommand::GoAhead,
             },
         ),
     );

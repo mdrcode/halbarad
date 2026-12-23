@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use halbarad_connection::telnet::CharacterEncoding;
 use halbarad_connection::{
     Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionStart,
 };
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
+use halbarad_telnet::CharacterEncoding;
 use serial_test::serial;
 use tokio::runtime::Builder;
 

@@ -1,8 +1,8 @@
 //! GMCP lifecycle and non-gameplay extension state.
 
-use halbarad_connection::telnet::TelnetOption;
-use halbarad_connection::telnet::extensions::{msdp, mssp};
-use halbarad_connection::telnet::gmcp;
+use halbarad_telnet::TelnetOption;
+use halbarad_telnet::extensions::{msdp, mssp};
+use halbarad_telnet::gmcp;
 use serde_json::Value;
 
 use crate::actions::EngineAction;

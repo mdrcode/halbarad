@@ -1,6 +1,6 @@
 use halbarad_command::{Command, CommandOwner};
 use halbarad_connection::ConnectionEvent;
-use halbarad_connection::telnet::extensions::{msdp, mssp};
+use halbarad_telnet::extensions::{msdp, mssp};
 
 use super::gmcp_session::GmcpSession;
 use super::prompt_policy::{EchoMode, PromptPolicy};
@@ -157,9 +157,8 @@ impl TelnetEngine {
 mod tests {
     use super::super::gmcp_session::KEEPALIVE_INTERVAL_MS;
     use super::*;
-    use halbarad_connection::telnet::CharacterEncoding;
-    use halbarad_connection::telnet::TelnetOption;
     use halbarad_connection::{ServerLine, ServerPrompt};
+    use halbarad_telnet::{CharacterEncoding, TelnetOption};
 
     fn prompt(text: &str) -> ServerPrompt {
         ServerPrompt {

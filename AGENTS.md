@@ -40,3 +40,7 @@ model of our architecture as a whole.
 - **Errors:** workspace crates return `Box<dyn Error + Send + Sync>` at their
   boundaries; the binary CLI (`main.rs`) uses qualified `anyhow::Result`
   throughout.
+- **No sibling crate re-exports:** do not re-export another workspace crate or
+  its public items through a crate's API (no `pub use halbarad_x as ...` or
+  `pub use halbarad_x::Type`). Consumers depend on the owning crate directly;
+  re-export only modules/items owned by the current crate.

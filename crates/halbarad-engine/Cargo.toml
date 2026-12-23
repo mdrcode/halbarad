@@ -8,5 +8,6 @@ publish = false
 [dependencies]
 halbarad-command = { path = "../halbarad-command" }
 halbarad-connection = { path = "../halbarad-connection" }
+halbarad-telnet = { path = "../halbarad-telnet" }
 serde_json.workspace = true
 tracing.workspace = true

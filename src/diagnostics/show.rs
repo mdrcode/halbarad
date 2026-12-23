@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use halbarad_connection::telnet::{CharacterEncoding, prompt::ServerOutputBuffer};
 use halbarad_diagnostics::ReplaySession;
+use halbarad_telnet::{CharacterEncoding, prompt::ServerOutputBuffer};
 use serde_json::{Map, Value, json};
 
 use super::cli::ShowArgs;

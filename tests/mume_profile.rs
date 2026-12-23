@@ -12,7 +12,7 @@ use halbarad_script::ScriptedEngine;
 
 fn gmcp_ready() -> EngineEvent {
     EngineEvent::Connection(ConnectionEvent::GmcpReady {
-        advertised_specs: halbarad_connection::telnet::gmcp::DEFAULT_MODULES
+        advertised_specs: halbarad_telnet::gmcp::DEFAULT_MODULES
             .iter()
             .map(|module| format!("{} {}", module.name, module.version))
             .collect(),

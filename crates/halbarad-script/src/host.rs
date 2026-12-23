@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use halbarad_connection::telnet::gmcp as gmcp_protocol;
 use halbarad_engine::CompletionHint;
+use halbarad_telnet::gmcp as gmcp_protocol;
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use serde_json::Value as JsonValue;
 

@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use halbarad_connection::telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetOption};
 use halbarad_connection::{
     Origin, ProtocolEmitter, ProtocolEvent, ProtocolKind, ProtocolMeta, SessionEndDetail,
     SessionEndReason, SessionStart,
 };
+use halbarad_telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetOption};
 use serial_test::serial;
 use stats_alloc::Region;
 

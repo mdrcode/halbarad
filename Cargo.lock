@@ -792,6 +792,7 @@ dependencies = [
  "halbarad-script",
  "halbarad-shell",
  "halbarad-supervisor",
+ "halbarad-telnet",
  "halbarad-transcript",
  "halbarad-user-state",
  "sea-orm",
@@ -848,6 +849,7 @@ version = "0.1.0"
 dependencies = [
  "halbarad-command",
  "halbarad-connection",
+ "halbarad-telnet",
  "serde_json",
  "tracing",
 ]
@@ -886,6 +888,7 @@ dependencies = [
  "halbarad-command",
  "halbarad-connection",
  "halbarad-engine",
+ "halbarad-telnet",
  "mlua",
  "regex",
  "serde_json",
