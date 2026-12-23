@@ -560,8 +560,22 @@ mod tests {
                 generation: 1,
             }))
         );
-        assert_eq!(connection.output.current(), "world");
-        assert_eq!(connection.output.take().as_deref(), Some("world"));
+        assert_eq!(
+            connection
+                .output
+                .snapshot_prompt()
+                .map(|prompt| prompt.text)
+                .as_deref(),
+            Some("world")
+        );
+        assert_eq!(
+            connection
+                .output
+                .take_prompt()
+                .map(|prompt| prompt.text)
+                .as_deref(),
+            Some("world")
+        );
     }
 
     #[test]
@@ -569,7 +583,14 @@ mod tests {
         let mut connection = TelnetConnection::new();
         connection.push_data(b"HP: 100> \rHP: 90> ".to_vec());
         assert!(connection.events.is_empty());
-        assert_eq!(connection.output.current(), "HP: 90> ");
+        assert_eq!(
+            connection
+                .output
+                .snapshot_prompt()
+                .map(|prompt| prompt.text)
+                .as_deref(),
+            Some("HP: 90> ")
+        );
     }
 
     #[test]
@@ -584,7 +605,7 @@ mod tests {
                 generation: 1,
             }))
         );
-        assert!(connection.output.is_empty());
+        assert!(connection.output.snapshot_prompt().is_none());
     }
 
     #[tokio::test]
@@ -614,9 +635,9 @@ mod tests {
     async fn secret_send_discards_pending_prompt() {
         let mut connection = TelnetConnection::new();
         connection.push_data(b"Password: ".to_vec());
-        assert!(!connection.output.is_empty());
+        assert!(connection.output.snapshot_prompt().is_some());
         let _ = connection.send_secret("hunter2").await;
-        assert!(connection.output.is_empty());
+        assert!(connection.output.snapshot_prompt().is_none());
     }
 
     #[tokio::test]

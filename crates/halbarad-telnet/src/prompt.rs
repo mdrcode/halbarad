@@ -72,21 +72,8 @@ impl ServerOutputBuffer {
         Self::default()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.cells.is_empty()
-    }
-
-    pub fn current(&self) -> String {
-        self.render()
-    }
-
-    /// Snapshot the prompt without consuming its cells, so later ANSI redraw can
-    /// still edit the same line.
-    pub fn snapshot(&self) -> Option<String> {
-        self.snapshot_prompt().map(|prompt| prompt.text)
-    }
-
-    /// Snapshot the current prompt together with its generation.
+    /// Snapshot the current prompt together with its generation without
+    /// consuming its cells, so later ANSI redraw can still edit the same line.
     pub fn snapshot_prompt(&self) -> Option<ServerPromptSnapshot> {
         (!self.cells.is_empty()).then(|| ServerPromptSnapshot {
             text: self.render(),
@@ -183,11 +170,6 @@ impl ServerOutputBuffer {
                 }
             }
         }
-    }
-
-    /// Take the current prompt line, if any.
-    pub fn take(&mut self) -> Option<String> {
-        self.take_prompt().map(|prompt| prompt.text)
     }
 
     /// Take the current prompt together with its generation.
@@ -550,37 +532,40 @@ mod tests {
     fn completes_lines_and_keeps_prompt() {
         let mut buffer = ServerOutputBuffer::new();
         assert_eq!(feed(&mut buffer, b"hello\nwor"), ["hello"]);
-        assert_eq!(buffer.current(), "wor");
-        assert_eq!(buffer.take().as_deref(), Some("wor"));
+        assert_eq!(buffer.render(), "wor");
+        assert_eq!(
+            buffer.take_prompt().map(|prompt| prompt.text).as_deref(),
+            Some("wor")
+        );
     }
 
     #[test]
     fn cr_replaces_prompt_but_crlf_completes() {
         let mut buffer = ServerOutputBuffer::new();
         assert_eq!(feed(&mut buffer, b"old\rnew"), Vec::<String>::new());
-        assert_eq!(buffer.current(), "new");
+        assert_eq!(buffer.render(), "new");
 
         assert_eq!(feed(&mut buffer, b"\r\n"), ["new"]);
-        assert!(buffer.is_empty());
+        assert!(buffer.snapshot_prompt().is_none());
     }
 
     #[test]
     fn ansi_erase_and_sgr_are_handled() {
         let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"old\x1b[2Knew");
-        assert_eq!(buffer.current(), "new");
+        assert_eq!(buffer.render(), "new");
 
         buffer.clear();
         feed(&mut buffer, b"\x1b[31mred\x1b[0m");
-        assert!(buffer.current().contains("\x1b[31mred"));
-        assert!(buffer.current().ends_with("\x1b[0m"));
+        assert!(buffer.render().contains("\x1b[31mred"));
+        assert!(buffer.render().ends_with("\x1b[0m"));
     }
 
     #[test]
     fn backspace_removes_last_character() {
         let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"abc\x08d");
-        assert_eq!(buffer.current(), "abd");
+        assert_eq!(buffer.render(), "abd");
     }
 
     #[test]
@@ -590,38 +575,56 @@ mod tests {
         assert_eq!(feed(&mut buffer, b"\n"), ["old"]);
         assert_eq!(feed(&mut buffer, b"new\x1b["), Vec::<String>::new());
         feed(&mut buffer, b"2Knext");
-        assert_eq!(buffer.current(), "next");
+        assert_eq!(buffer.render(), "next");
     }
 
     #[test]
     fn moves_cursor_and_overwrites() {
         let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"abc\x1b[2DX");
-        assert_eq!(buffer.current(), "aXc");
+        assert_eq!(buffer.render(), "aXc");
 
         feed(&mut buffer, b"\x1b[6GZ");
-        assert_eq!(buffer.current(), "aXc  Z");
+        assert_eq!(buffer.render(), "aXc  Z");
 
         feed(&mut buffer, b"\x1b[1;2HQ");
-        assert_eq!(buffer.current(), "aQc  Z");
+        assert_eq!(buffer.render(), "aQc  Z");
     }
 
     #[test]
     fn erases_from_cursor_to_end() {
         let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"abcdef\x1b[4G\x1b[0K");
-        assert_eq!(buffer.current(), "abc");
+        assert_eq!(buffer.render(), "abc");
     }
 
     #[test]
     fn cursor_redraw_preserves_previous_prompt() {
         let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, b"ABC");
-        assert_eq!(buffer.snapshot().as_deref(), Some("ABC"));
+        assert_eq!(
+            buffer
+                .snapshot_prompt()
+                .map(|prompt| prompt.text)
+                .as_deref(),
+            Some("ABC")
+        );
         feed(&mut buffer, b"\x1b[2GX");
-        assert_eq!(buffer.snapshot().as_deref(), Some("AXC"));
+        assert_eq!(
+            buffer
+                .snapshot_prompt()
+                .map(|prompt| prompt.text)
+                .as_deref(),
+            Some("AXC")
+        );
         feed(&mut buffer, b"\x1b[1GZ");
-        assert_eq!(buffer.snapshot().as_deref(), Some("ZXC"));
+        assert_eq!(
+            buffer
+                .snapshot_prompt()
+                .map(|prompt| prompt.text)
+                .as_deref(),
+            Some("ZXC")
+        );
     }
 
     #[test]
@@ -631,26 +634,26 @@ mod tests {
         let bytes = format!("{family}b").into_bytes();
         feed(&mut buffer, &bytes[..4]);
         feed(&mut buffer, &bytes[4..]);
-        assert_eq!(buffer.current(), format!("{family}b"));
+        assert_eq!(buffer.render(), format!("{family}b"));
 
         feed(&mut buffer, b"\x08");
-        assert_eq!(buffer.current(), family);
+        assert_eq!(buffer.render(), family);
         feed(&mut buffer, b"\x08");
-        assert!(buffer.is_empty());
+        assert!(buffer.snapshot_prompt().is_none());
 
         buffer.clear();
         feed(&mut buffer, "❤️".as_bytes());
-        assert_eq!(buffer.current(), "❤️");
+        assert_eq!(buffer.render(), "❤️");
         feed(&mut buffer, b"\x08");
-        assert!(buffer.is_empty());
+        assert!(buffer.snapshot_prompt().is_none());
     }
 
     #[test]
     fn handles_wide_characters() {
         let mut buffer = ServerOutputBuffer::new();
         feed(&mut buffer, "a界b".as_bytes());
-        assert_eq!(buffer.current(), "a界b");
+        assert_eq!(buffer.render(), "a界b");
         feed(&mut buffer, b"\x1b[2G\x1b[0K");
-        assert_eq!(buffer.current(), "a");
+        assert_eq!(buffer.render(), "a");
     }
 }
