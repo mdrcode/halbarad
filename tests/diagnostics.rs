@@ -2,8 +2,7 @@ use std::process::Command;
 
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
 use halbarad_protocol::{
-    Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionEndReason,
-    SessionStart,
+    Origin, ProtocolEmitter, ProtocolObservation, SessionEndReason, SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, TelnetOption};
 
@@ -29,39 +28,40 @@ async fn seed(url: &str) -> String {
         .unwrap();
     diagnostics.emit(
         &id,
-        ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-            .with_payload(b"\x1b[31mred\x1b[0m\n".to_vec())
-            .with_meta(ProtocolMeta::ApplicationData {
-                encoding: CharacterEncoding::Utf8,
-            }),
+        ProtocolObservation::ApplicationData {
+            origin: Origin::Server,
+            encoding: CharacterEncoding::Utf8,
+            payload: b"\x1b[31mred\x1b[0m\n".to_vec().into(),
+        },
     );
     diagnostics.emit(
         &id,
-        ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-            .with_payload(b"HP: 100> ".to_vec())
-            .with_meta(ProtocolMeta::ApplicationData {
-                encoding: CharacterEncoding::Utf8,
-            }),
+        ProtocolObservation::ApplicationData {
+            origin: Origin::Server,
+            encoding: CharacterEncoding::Utf8,
+            payload: b"HP: 100> ".to_vec().into(),
+        },
     );
     diagnostics.emit(
         &id,
-        ProtocolObservation::new(Origin::Server, ProtocolKind::Command).with_meta(
-            ProtocolMeta::Command {
-                command: halbarad_telnet::protocol::TelnetCommand::GoAhead,
-            },
-        ),
+        ProtocolObservation::Command {
+            origin: Origin::Server,
+            command: halbarad_telnet::protocol::TelnetCommand::GoAhead,
+        },
     );
     diagnostics.emit(
         &id,
-        ProtocolObservation::new(Origin::Server, ProtocolKind::GmcpReady),
+        ProtocolObservation::GmcpReady {
+            origin: Origin::Server,
+        },
     );
     diagnostics.emit(
         &id,
-        ProtocolObservation::new(Origin::Server, ProtocolKind::Subnegotiation)
-            .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
-            .with_meta(ProtocolMeta::Subnegotiation {
-                option: TelnetOption::Gmcp,
-            }),
+        ProtocolObservation::Subnegotiation {
+            origin: Origin::Server,
+            option: TelnetOption::Gmcp,
+            payload: b"Room.Info {\"name\":\"A dark room\"}".to_vec().into(),
+        },
     );
     diagnostics.end_session(&id, SessionEndReason::Normal, None);
     diagnostics.flush().await;

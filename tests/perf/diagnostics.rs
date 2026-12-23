@@ -1,9 +1,7 @@
 use std::time::Instant;
 
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
-use halbarad_protocol::{
-    Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionStart,
-};
+use halbarad_protocol::{Origin, ProtocolEmitter, ProtocolObservation, SessionStart};
 use halbarad_telnet::CharacterEncoding;
 use serial_test::serial;
 use tokio::runtime::Builder;
@@ -25,11 +23,11 @@ fn config() -> DiagnosticsConfig {
 }
 
 fn event() -> ProtocolObservation {
-    ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-        .with_payload(vec![b'x'; 256])
-        .with_meta(ProtocolMeta::ApplicationData {
-            encoding: CharacterEncoding::Utf8,
-        })
+    ProtocolObservation::ApplicationData {
+        origin: Origin::Server,
+        encoding: CharacterEncoding::Utf8,
+        payload: vec![b'x'; 256].into(),
+    }
 }
 
 #[test]

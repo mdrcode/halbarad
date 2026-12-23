@@ -26,8 +26,8 @@ mod tests {
     use std::sync::Arc;
 
     use halbarad_protocol::{
-        Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionEndDetail,
-        SessionEndReason, SessionStart,
+        Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason,
+        SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -60,11 +60,11 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"hello".to_vec())
-                .with_meta(ProtocolMeta::ApplicationData {
-                    encoding: CharacterEncoding::Utf8,
-                }),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: b"hello".to_vec().into(),
+            },
         );
         diagnostics.end_session(&id, SessionEndReason::Normal, Some(SessionEndDetail::Quit));
         diagnostics.flush().await;
@@ -94,11 +94,11 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"\x1b[31mred\x1b[0m\n".to_vec())
-                .with_meta(ProtocolMeta::ApplicationData {
-                    encoding: CharacterEncoding::Utf8,
-                }),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: b"\x1b[31mred\x1b[0m\n".to_vec().into(),
+            },
         );
         diagnostics.flush().await;
 
@@ -126,11 +126,11 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::Subnegotiation)
-                .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
-                .with_meta(ProtocolMeta::Subnegotiation {
-                    option: halbarad_telnet::TelnetOption::Gmcp,
-                }),
+            ProtocolObservation::Subnegotiation {
+                origin: Origin::Server,
+                option: halbarad_telnet::TelnetOption::Gmcp,
+                payload: b"Room.Info {\"name\":\"A dark room\"}".to_vec().into(),
+            },
         );
         diagnostics.flush().await;
 
@@ -161,11 +161,11 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"\x1b[32mA dark room\x1b[0m\n".to_vec())
-                .with_meta(ProtocolMeta::ApplicationData {
-                    encoding: CharacterEncoding::Utf8,
-                }),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: b"\x1b[32mA dark room\x1b[0m\n".to_vec().into(),
+            },
         );
         diagnostics.flush().await;
 
@@ -186,12 +186,14 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Client, ProtocolKind::TelnetSend)
-                .with_payload(vec![255, 251, 201])
-                .with_frames(vec![halbarad_telnet::OutboundFrame::Negotiation {
+            ProtocolObservation::TelnetSend {
+                origin: Origin::Client,
+                frames: vec![halbarad_telnet::OutboundFrame::Negotiation {
                     command: halbarad_telnet::Negotiation::Will,
                     option: halbarad_telnet::TelnetOption::Gmcp,
-                }]),
+                }],
+                payload: vec![255, 251, 201].into(),
+            },
         );
         diagnostics.flush().await;
 
@@ -223,8 +225,11 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"hello".to_vec()),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: b"hello".to_vec().into(),
+            },
         );
         diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.flush().await;
@@ -254,8 +259,11 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"hello".to_vec()),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: b"hello".to_vec().into(),
+            },
         );
 
         diagnostics.shutdown().await;
@@ -300,8 +308,11 @@ mod tests {
         let id = start(&diagnostics);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"hello".to_vec()),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: b"hello".to_vec().into(),
+            },
         );
         diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.flush().await;
@@ -329,8 +340,11 @@ mod tests {
         diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"late".to_vec()),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: b"late".to_vec().into(),
+            },
         );
         diagnostics.flush().await;
 
@@ -353,8 +367,11 @@ mod tests {
             let id = start(&diagnostics);
             diagnostics.emit(
                 &id,
-                ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                    .with_payload(vec![b'x'; 128]),
+                ProtocolObservation::ApplicationData {
+                    origin: Origin::Server,
+                    encoding: CharacterEncoding::Utf8,
+                    payload: vec![b'x'; 128].into(),
+                },
             );
             diagnostics.end_session(&id, SessionEndReason::Normal, None);
             ids.push(id);
@@ -462,8 +479,7 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use halbarad_protocol::{
-        Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionEndReason,
-        SessionStart,
+        Origin, ProtocolEmitter, ProtocolObservation, SessionEndReason, SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ConnectionTrait, EntityTrait, Statement};
@@ -497,8 +513,11 @@ mod file_tests {
             .unwrap();
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(b"hello".to_vec()),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: b"hello".to_vec().into(),
+            },
         );
         diagnostics.end_session(&id, SessionEndReason::Normal, None);
         diagnostics.flush().await;
@@ -539,11 +558,11 @@ mod file_tests {
             .unwrap();
         diagnostics.emit(
             &id,
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload("café 日本語".as_bytes())
-                .with_meta(ProtocolMeta::ApplicationData {
-                    encoding: CharacterEncoding::Utf8,
-                }),
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: "café 日本語".as_bytes().to_vec().into(),
+            },
         );
         diagnostics.flush().await;
 

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use halbarad_protocol::{
-    ConnectionEvent, Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation,
-    ServerLine, ServerPrompt, SessionEndDetail, SessionEndReason, SessionStart, TerminalSize,
+    ConnectionEvent, Origin, ProtocolEmitter, ProtocolObservation, ServerLine, ServerPrompt,
+    SessionEndDetail, SessionEndReason, SessionStart, TerminalSize,
 };
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
@@ -129,17 +129,17 @@ impl TelnetConnection {
                 TelnetEvent::Data(bytes) => self.push_data(bytes),
                 TelnetEvent::Send { frames, bytes } => {
                     let bytes = Bytes::from(bytes);
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Client, ProtocolKind::TelnetSend)
-                            .with_payload(bytes.clone())
-                            .with_frames(frames)
+                    self.emit(|| ProtocolObservation::TelnetSend {
+                        origin: Origin::Client,
+                        frames,
+                        payload: bytes.clone(),
                     });
                     self.write_outgoing(&bytes).await?;
                 }
                 TelnetEvent::Command(command) => {
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Server, ProtocolKind::Command)
-                            .with_meta(ProtocolMeta::Command { command })
+                    self.emit(|| ProtocolObservation::Command {
+                        origin: Origin::Server,
+                        command,
                     });
                     if command == TelnetCommand::GoAhead {
                         if let Some(prompt) = self.output.snapshot_prompt() {
@@ -153,16 +153,17 @@ impl TelnetConnection {
                     }
                 }
                 TelnetEvent::Negotiation { command, option } => {
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Server, ProtocolKind::Negotiation)
-                            .with_meta(ProtocolMeta::Negotiation { command, option })
+                    self.emit(|| ProtocolObservation::Negotiation {
+                        origin: Origin::Server,
+                        command,
+                        option,
                     });
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Server, ProtocolKind::Subnegotiation)
-                            .with_payload(Bytes::copy_from_slice(&payload))
-                            .with_meta(ProtocolMeta::Subnegotiation { option })
+                    self.emit(|| ProtocolObservation::Subnegotiation {
+                        origin: Origin::Server,
+                        option,
+                        payload: Bytes::copy_from_slice(&payload),
                     });
                     if option == TelnetOption::Gmcp {
                         tracing::trace!(
@@ -183,36 +184,40 @@ impl TelnetConnection {
                     }
                 }
                 TelnetEvent::EchoMode { enabled, sga } => {
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Server, ProtocolKind::Echo)
-                            .with_meta(ProtocolMeta::Echo { enabled, sga })
+                    self.emit(|| ProtocolObservation::Echo {
+                        origin: Origin::Server,
+                        enabled,
+                        sga,
                     });
                     self.events
                         .push_back(ConnectionEvent::Echo { enabled, sga });
                 }
                 TelnetEvent::GmcpReady { advertised_specs } => {
-                    self.emit(|| ProtocolObservation::new(Origin::Server, ProtocolKind::GmcpReady));
+                    self.emit(|| ProtocolObservation::GmcpReady {
+                        origin: Origin::Server,
+                    });
                     self.events
                         .push_back(ConnectionEvent::GmcpReady { advertised_specs });
                 }
                 TelnetEvent::GmcpDisabled => {
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Server, ProtocolKind::GmcpDisabled)
+                    self.emit(|| ProtocolObservation::GmcpDisabled {
+                        origin: Origin::Server,
                     });
                     self.events.push_back(ConnectionEvent::GmcpDisabled);
                 }
                 TelnetEvent::Charset { encoding } => {
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Server, ProtocolKind::Charset)
-                            .with_meta(ProtocolMeta::Charset { encoding })
+                    self.emit(|| ProtocolObservation::Charset {
+                        origin: Origin::Server,
+                        encoding,
                     });
                     self.encoding = encoding;
                     self.events.push_back(ConnectionEvent::Charset(encoding));
                 }
                 TelnetEvent::Compression { enabled, option } => {
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Server, ProtocolKind::Compression)
-                            .with_meta(ProtocolMeta::Compression { enabled, option })
+                    self.emit(|| ProtocolObservation::Compression {
+                        origin: Origin::Server,
+                        enabled,
+                        option,
                     });
                     if option == halbarad_telnet::TelnetOption::Mccp3 {
                         self.mccp3 = enabled.then(MccpEncoder::new);
@@ -221,12 +226,9 @@ impl TelnetConnection {
                         .push_back(ConnectionEvent::Compression { enabled, option });
                 }
                 TelnetEvent::Error(error) => {
-                    self.emit(|| {
-                        ProtocolObservation::new(Origin::Server, ProtocolKind::Error).with_meta(
-                            ProtocolMeta::Error {
-                                message: error.clone(),
-                            },
-                        )
+                    self.emit(|| ProtocolObservation::Error {
+                        origin: Origin::Server,
+                        message: error.clone(),
                     });
                     self.events.push_back(ConnectionEvent::ProtocolError(error));
                 }
@@ -241,10 +243,10 @@ impl TelnetConnection {
         self.output.feed(&decoded, &mut lines);
         drop(decoded);
         let encoding = self.encoding;
-        self.emit(move || {
-            ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-                .with_payload(bytes)
-                .with_meta(ProtocolMeta::ApplicationData { encoding })
+        self.emit(move || ProtocolObservation::ApplicationData {
+            origin: Origin::Server,
+            encoding,
+            payload: bytes.into(),
         });
         for line in lines {
             self.events
@@ -271,20 +273,17 @@ impl TelnetConnection {
         let mut bytes = self.session.encode_client_data(&encoded);
         bytes.extend_from_slice(b"\r\n");
         if secret {
-            self.emit(|| {
-                ProtocolObservation::new(Origin::Client, ProtocolKind::Secret).with_meta(
-                    ProtocolMeta::Secret {
-                        bytes: encoded.len(),
-                        channel: "line",
-                    },
-                )
+            self.emit(|| ProtocolObservation::Secret {
+                origin: Origin::Client,
+                bytes: encoded.len(),
+                channel: "line",
             });
             encoded.zeroize();
         } else {
-            self.emit(move || {
-                ProtocolObservation::new(Origin::Client, ProtocolKind::ApplicationData)
-                    .with_payload(encoded)
-                    .with_meta(ProtocolMeta::ApplicationData { encoding })
+            self.emit(move || ProtocolObservation::ApplicationData {
+                origin: Origin::Client,
+                encoding,
+                payload: encoded.into(),
             });
         }
         let result = self.write_outgoing(&bytes).await;
@@ -361,12 +360,10 @@ impl TelnetConnection {
             return Ok(());
         }
         tracing::trace!(direction = "out", payload = %message, "gmcp payload");
-        self.emit(|| {
-            ProtocolObservation::new(Origin::Client, ProtocolKind::Subnegotiation)
-                .with_payload(Bytes::copy_from_slice(message.as_bytes()))
-                .with_meta(ProtocolMeta::Subnegotiation {
-                    option: TelnetOption::Gmcp,
-                })
+        self.emit(|| ProtocolObservation::Subnegotiation {
+            origin: Origin::Client,
+            option: TelnetOption::Gmcp,
+            payload: Bytes::copy_from_slice(message.as_bytes()),
         });
         let mut bytes = Vec::new();
         encode_subnegotiation(TelnetOption::Gmcp, message.as_bytes(), &mut bytes);
@@ -380,10 +377,10 @@ impl TelnetConnection {
         let input = self.encoding.encode_bytes(bytes);
         let encoding = self.encoding;
         let mut encoded = self.session.encode_client_data(&input);
-        self.emit(move || {
-            ProtocolObservation::new(Origin::Client, ProtocolKind::ApplicationData)
-                .with_payload(input)
-                .with_meta(ProtocolMeta::ApplicationData { encoding })
+        self.emit(move || ProtocolObservation::ApplicationData {
+            origin: Origin::Client,
+            encoding,
+            payload: input.into(),
         });
         let result = self.write_outgoing(&encoded).await;
         encoded.zeroize();
@@ -749,8 +746,7 @@ mod emitter_tests {
 
     use super::*;
     use halbarad_protocol::{
-        ProtocolEmitter, ProtocolMeta, ProtocolObservation, SessionEndDetail, SessionEndReason,
-        SessionStart,
+        ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
     };
 
     type EndedSession = (String, SessionEndReason, Option<SessionEndDetail>);
@@ -803,16 +799,12 @@ mod emitter_tests {
 
         let events = emitter.events.lock().unwrap();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.origin, Origin::Server);
-        assert_eq!(events[0].1.kind, ProtocolKind::ApplicationData);
         assert_eq!(
-            events[0].1.payload.as_deref(),
-            Some(b"\x1b[31mred\x1b[0m\n".as_slice())
-        );
-        assert_eq!(
-            events[0].1.meta.as_ref().unwrap(),
-            &ProtocolMeta::ApplicationData {
-                encoding: CharacterEncoding::Utf8
+            events[0].1,
+            ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: Bytes::from_static(b"\x1b[31mred\x1b[0m\n"),
             }
         );
     }
@@ -836,11 +828,16 @@ mod emitter_tests {
 
         let events = emitter.events.lock().unwrap();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.origin, Origin::Client);
-        assert_eq!(events[0].1.kind, ProtocolKind::TelnetSend);
         assert_eq!(
-            events[0].1.payload.as_deref(),
-            Some([255, 251, 201].as_slice())
+            events[0].1,
+            ProtocolObservation::TelnetSend {
+                origin: Origin::Client,
+                frames: vec![halbarad_telnet::OutboundFrame::Negotiation {
+                    command: halbarad_telnet::Negotiation::Will,
+                    option: TelnetOption::Gmcp,
+                }],
+                payload: Bytes::from_static(&[255, 251, 201]),
+            }
         );
     }
 
@@ -855,13 +852,12 @@ mod emitter_tests {
 
         let events = emitter.events.lock().unwrap();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.kind, ProtocolKind::Secret);
-        assert!(events[0].1.payload.is_none());
         assert_eq!(
-            events[0].1.meta.as_ref().unwrap(),
-            &ProtocolMeta::Secret {
+            events[0].1,
+            ProtocolObservation::Secret {
+                origin: Origin::Client,
                 bytes: 7,
-                channel: "line"
+                channel: "line",
             }
         );
     }

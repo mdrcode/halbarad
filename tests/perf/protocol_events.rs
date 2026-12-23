@@ -1,8 +1,7 @@
 use std::time::Instant;
 
 use halbarad_protocol::{
-    Origin, ProtocolEmitter, ProtocolKind, ProtocolMeta, ProtocolObservation, SessionEndDetail,
-    SessionEndReason, SessionStart,
+    Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetOption};
 use serial_test::serial;
@@ -31,35 +30,40 @@ impl ProtocolEmitter for DiscardEmitter {
 }
 
 fn application() -> ProtocolObservation {
-    ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData)
-        .with_payload(b"\x1b[31mA dark room with a narrow passage.\x1b[0m\r\n".to_vec())
-        .with_meta(ProtocolMeta::ApplicationData {
-            encoding: CharacterEncoding::Utf8,
-        })
+    ProtocolObservation::ApplicationData {
+        origin: Origin::Server,
+        encoding: CharacterEncoding::Utf8,
+        payload: b"\x1b[31mA dark room with a narrow passage.\x1b[0m\r\n"
+            .to_vec()
+            .into(),
+    }
 }
 
 fn telnet_send() -> ProtocolObservation {
-    ProtocolObservation::new(Origin::Client, ProtocolKind::TelnetSend)
-        .with_payload(vec![255, 251, 201])
-        .with_frames(vec![OutboundFrame::Negotiation {
+    ProtocolObservation::TelnetSend {
+        origin: Origin::Client,
+        frames: vec![OutboundFrame::Negotiation {
             command: Negotiation::Will,
             option: TelnetOption::Gmcp,
-        }])
+        }],
+        payload: vec![255, 251, 201].into(),
+    }
 }
 
 fn subnegotiation() -> ProtocolObservation {
-    ProtocolObservation::new(Origin::Server, ProtocolKind::Subnegotiation)
-        .with_payload(b"Room.Info {\"name\":\"A dark room\"}".to_vec())
-        .with_meta(ProtocolMeta::Subnegotiation {
-            option: TelnetOption::Gmcp,
-        })
+    ProtocolObservation::Subnegotiation {
+        origin: Origin::Server,
+        option: TelnetOption::Gmcp,
+        payload: b"Room.Info {\"name\":\"A dark room\"}".to_vec().into(),
+    }
 }
 
 fn secret() -> ProtocolObservation {
-    ProtocolObservation::new(Origin::Client, ProtocolKind::Secret).with_meta(ProtocolMeta::Secret {
+    ProtocolObservation::Secret {
+        origin: Origin::Client,
         bytes: 12,
         channel: "line",
-    })
+    }
 }
 
 fn measure(name: &str, emitter: &DiscardEmitter, build: fn() -> ProtocolObservation) {

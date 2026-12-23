@@ -1,13 +1,13 @@
-//! Protocol emission seam.
+//! Protocol observation seam.
 //!
 //! The connection adapter owns the protocol boundary and emits normalized
-//! events here. Diagnostics journals implement [`ProtocolEmitter`]; other observers can
-//! implement it without depending on the database layer.
+//! observations here. Diagnostics journals implement [`ProtocolEmitter`]; other
+//! observers can implement it without depending on the database layer.
 
 use bytes::Bytes;
 use halbarad_telnet::{CharacterEncoding, Negotiation, OutboundFrame, TelnetCommand, TelnetOption};
 
-/// Which side produced a protocol event.
+/// Which side produced a protocol observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Server,
@@ -23,113 +23,101 @@ impl Origin {
     }
 }
 
-/// Logical protocol event kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProtocolKind {
-    ApplicationData,
-    TelnetSend,
-    Negotiation,
-    Subnegotiation,
-    Compression,
-    Echo,
-    Charset,
-    GmcpReady,
-    GmcpDisabled,
-    Command,
-    Secret,
-    Error,
-}
-
-impl ProtocolKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ApplicationData => "application_data",
-            Self::TelnetSend => "telnet_send",
-            Self::Negotiation => "negotiation",
-            Self::Subnegotiation => "subnegotiation",
-            Self::Compression => "compression",
-            Self::Echo => "echo",
-            Self::Charset => "charset",
-            Self::GmcpReady => "gmcp_ready",
-            Self::GmcpDisabled => "gmcp_disabled",
-            Self::Command => "command",
-            Self::Secret => "secret",
-            Self::Error => "error",
-        }
-    }
-}
-
-/// Typed metadata for a protocol event. Formatting belongs to the diagnostics
-/// writer, not the connection loop.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProtocolMeta {
+/// A normalized diagnostics observation.
+///
+/// Each variant carries exactly the data valid for that observation kind. This
+/// is separate from the functional connection vocabulary; nothing in the
+/// application reads these values back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProtocolObservation {
     ApplicationData {
+        origin: Origin,
         encoding: CharacterEncoding,
+        payload: Bytes,
+    },
+    TelnetSend {
+        origin: Origin,
+        frames: Vec<OutboundFrame>,
+        payload: Bytes,
     },
     Negotiation {
+        origin: Origin,
         command: Negotiation,
         option: TelnetOption,
     },
     Subnegotiation {
+        origin: Origin,
         option: TelnetOption,
+        payload: Bytes,
     },
     Compression {
+        origin: Origin,
         enabled: bool,
         option: TelnetOption,
     },
     Echo {
+        origin: Origin,
         enabled: bool,
         sga: bool,
     },
     Charset {
+        origin: Origin,
         encoding: CharacterEncoding,
     },
+    GmcpReady {
+        origin: Origin,
+    },
+    GmcpDisabled {
+        origin: Origin,
+    },
     Command {
+        origin: Origin,
         command: TelnetCommand,
     },
     Secret {
+        origin: Origin,
         bytes: usize,
         channel: &'static str,
     },
     Error {
+        origin: Origin,
         message: String,
     },
 }
 
-/// A normalized protocol observation.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProtocolObservation {
-    pub origin: Origin,
-    pub kind: ProtocolKind,
-    pub payload: Option<Bytes>,
-    pub frames: Option<Vec<OutboundFrame>>,
-    pub meta: Option<ProtocolMeta>,
-}
-
 impl ProtocolObservation {
-    pub fn new(origin: Origin, kind: ProtocolKind) -> Self {
-        Self {
-            origin,
-            kind,
-            payload: None,
-            frames: None,
-            meta: None,
+    pub fn origin(&self) -> Origin {
+        match self {
+            Self::ApplicationData { origin, .. }
+            | Self::TelnetSend { origin, .. }
+            | Self::Negotiation { origin, .. }
+            | Self::Subnegotiation { origin, .. }
+            | Self::Compression { origin, .. }
+            | Self::Echo { origin, .. }
+            | Self::Charset { origin, .. }
+            | Self::GmcpReady { origin }
+            | Self::GmcpDisabled { origin }
+            | Self::Command { origin, .. }
+            | Self::Secret { origin, .. }
+            | Self::Error { origin, .. } => *origin,
         }
     }
 
-    pub fn with_payload(mut self, payload: impl Into<Bytes>) -> Self {
-        self.payload = Some(payload.into());
-        self
-    }
-
-    pub fn with_frames(mut self, frames: Vec<OutboundFrame>) -> Self {
-        self.frames = Some(frames);
-        self
-    }
-
-    pub fn with_meta(mut self, meta: ProtocolMeta) -> Self {
-        self.meta = Some(meta);
-        self
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::ApplicationData { .. } => "application_data",
+            Self::TelnetSend { .. } => "telnet_send",
+            Self::Negotiation { .. } => "negotiation",
+            Self::Subnegotiation { .. } => "subnegotiation",
+            Self::Compression { .. } => "compression",
+            Self::Echo { .. } => "echo",
+            Self::Charset { .. } => "charset",
+            Self::GmcpReady { .. } => "gmcp_ready",
+            Self::GmcpDisabled { .. } => "gmcp_disabled",
+            Self::Command { .. } => "command",
+            Self::Secret { .. } => "secret",
+            Self::Error { .. } => "error",
+        }
     }
 }
 
@@ -194,7 +182,7 @@ impl SessionEndDetail {
 /// the generated session id, or `None` when journaling is disabled.
 pub trait ProtocolEmitter: Send + Sync {
     fn start_session(&self, start: SessionStart) -> Option<String>;
-    fn emit(&self, session_id: &str, event: ProtocolObservation);
+    fn emit(&self, session_id: &str, observation: ProtocolObservation);
     fn end_session(
         &self,
         session_id: &str,

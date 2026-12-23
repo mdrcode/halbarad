@@ -262,8 +262,8 @@ a no-op.
   vocabulary: `ConnectionEvent` (`ServerPrompt`, `ServerLine`, `Ready`, `Echo`,
   `Gmcp`, `GmcpReady`, `GmcpDisabled`, `Charset`, `Compression`,
   `ProtocolError`, `Subnegotiation`), `TerminalSize`, and the protocol journal
-  record/emitter seam (`Origin`, `ProtocolKind`, `ProtocolMeta`, `ProtocolObservation`,
-  `SessionStart`, `SessionEndReason`, `SessionEndDetail`, `ProtocolEmitter`).
+  record/emitter seam (`Origin`, exhaustive `ProtocolObservation`, `SessionStart`,
+  `SessionEndReason`, `SessionEndDetail`, `ProtocolEmitter`).
   It has no async/socket dependency and re-exports no sibling crates.
 - `halbarad-connection` owns only `TelnetConnection`, the async TCP/Telnet
   adapter; it consumes `halbarad-telnet` and `halbarad-protocol`.

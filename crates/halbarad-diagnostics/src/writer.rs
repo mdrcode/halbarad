@@ -3,9 +3,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use halbarad_protocol::{
-    ProtocolMeta, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
-};
+use halbarad_protocol::{ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart};
 use halbarad_telnet::{OutboundFrame, TelnetOption};
 use sea_orm::{
     ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
@@ -232,15 +230,15 @@ async fn write_batch(
                             event,
                             recorded_at_micros,
                         } => {
-                            let origin = event.origin;
-                            let kind = event.kind;
+                            let origin = event.origin();
+                            let kind = event.kind();
                             let EventColumns {
                                 payload,
                                 meta,
                                 preview,
                                 gmcp_module,
                                 payload_bytes,
-                            } = event_columns(event);
+                            } = observation_columns(event);
                             let Some(state) = next_seqs.get_mut(&session_uuid) else {
                                 tracing::warn!(%session_uuid, "dropping event without session start");
                                 continue;
@@ -257,7 +255,7 @@ async fn write_batch(
                                 seq: Set(seq),
                                 origin: Set(origin.as_str().to_owned()),
                                 recorded_at: Set(recorded_at_micros),
-                                kind: Set(kind.as_str().to_owned()),
+                                kind: Set(kind.to_owned()),
                                 payload: Set(payload.map(|bytes| bytes.to_vec())),
                                 meta: Set(meta),
                                 preview: Set(preview),
@@ -361,6 +359,7 @@ async fn flush_events(
     Ok(())
 }
 
+#[derive(Default)]
 struct EventColumns {
     payload: Option<bytes::Bytes>,
     meta: Option<String>,
@@ -369,102 +368,118 @@ struct EventColumns {
     payload_bytes: i64,
 }
 
-fn event_columns(mut event: ProtocolObservation) -> EventColumns {
-    let payload = event.payload.take();
-    let payload_bytes = payload
-        .as_ref()
-        .map_or(0, |bytes| i64::try_from(bytes.len()).unwrap_or(i64::MAX));
-    let (mut meta, preview, gmcp_module) = match event.meta.take() {
-        Some(meta) => {
-            let (value, preview, gmcp_module) = meta_columns(&meta, payload.as_deref());
-            (Some(value), preview, gmcp_module)
-        }
-        None => (None, None, None),
-    };
-    if let Some(frames) = event.frames.take() {
-        let mut value = meta.take().unwrap_or_else(|| json!({}));
-        if let Some(object) = value.as_object_mut() {
-            object.insert("frames".to_owned(), frames_json(frames));
-        }
-        meta = Some(value);
-    }
-    EventColumns {
-        payload,
-        meta: meta.map(|value| value.to_string()),
-        preview,
-        gmcp_module,
-        payload_bytes,
-    }
+fn payload_bytes(payload: &bytes::Bytes) -> i64 {
+    i64::try_from(payload.len()).unwrap_or(i64::MAX)
 }
 
-fn meta_columns(
-    meta: &ProtocolMeta,
-    payload: Option<&[u8]>,
-) -> (Value, Option<String>, Option<String>) {
-    match meta {
-        ProtocolMeta::ApplicationData { encoding } => {
-            let decoded = encoding.decode(payload.unwrap_or_default());
+fn observation_columns(observation: ProtocolObservation) -> EventColumns {
+    match observation {
+        ProtocolObservation::ApplicationData {
+            encoding, payload, ..
+        } => {
+            let decoded = encoding.decode(&payload);
             let (preview, ansi) = strip_ansi(&String::from_utf8_lossy(&decoded));
-            (
-                json!({
-                    "ansi": ansi,
-                    "encoding": encoding.as_str(),
-                }),
-                Some(preview),
-                None,
-            )
+            EventColumns {
+                payload_bytes: payload_bytes(&payload),
+                payload: Some(payload),
+                meta: Some(
+                    json!({
+                        "ansi": ansi,
+                        "encoding": encoding.as_str(),
+                    })
+                    .to_string(),
+                ),
+                preview: Some(preview),
+                gmcp_module: None,
+            }
         }
-        ProtocolMeta::Negotiation { command, option } => (
-            json!({
-                "command": command.name(),
-                "option": option.name(),
-                "option_byte": option.byte(),
-            }),
-            None,
-            None,
-        ),
-        ProtocolMeta::Subnegotiation { option } => {
-            let text = String::from_utf8_lossy(payload.unwrap_or_default()).into_owned();
-            let module = text.split_whitespace().next().unwrap_or("").to_owned();
-            let gmcp_module =
-                (option == &TelnetOption::Gmcp && !module.is_empty()).then(|| module.clone());
-            (
+        ProtocolObservation::TelnetSend {
+            frames, payload, ..
+        } => EventColumns {
+            payload_bytes: payload_bytes(&payload),
+            payload: Some(payload),
+            meta: Some(json!({ "frames": frames_json(frames) }).to_string()),
+            ..Default::default()
+        },
+        ProtocolObservation::Negotiation {
+            command, option, ..
+        } => EventColumns {
+            meta: Some(
                 json!({
+                    "command": command.name(),
                     "option": option.name(),
                     "option_byte": option.byte(),
-                    "module": module,
-                    "payload_text": text,
-                }),
-                None,
+                })
+                .to_string(),
+            ),
+            ..Default::default()
+        },
+        ProtocolObservation::Subnegotiation {
+            option, payload, ..
+        } => {
+            let text = String::from_utf8_lossy(&payload).into_owned();
+            let module = text.split_whitespace().next().unwrap_or("").to_owned();
+            let gmcp_module =
+                (option == TelnetOption::Gmcp && !module.is_empty()).then(|| module.clone());
+            EventColumns {
+                payload_bytes: payload_bytes(&payload),
+                payload: Some(payload),
+                meta: Some(
+                    json!({
+                        "option": option.name(),
+                        "option_byte": option.byte(),
+                        "module": module,
+                        "payload_text": text,
+                    })
+                    .to_string(),
+                ),
                 gmcp_module,
-            )
+                ..Default::default()
+            }
         }
-        ProtocolMeta::Compression { enabled, option } => (
-            json!({
-                "enabled": enabled,
-                "option": option.name(),
-                "option_byte": option.byte(),
-            }),
-            None,
-            None,
-        ),
-        ProtocolMeta::Echo { enabled, sga } => {
-            (json!({ "enabled": enabled, "sga": sga }), None, None)
+        ProtocolObservation::Compression {
+            enabled, option, ..
+        } => EventColumns {
+            meta: Some(
+                json!({
+                    "enabled": enabled,
+                    "option": option.name(),
+                    "option_byte": option.byte(),
+                })
+                .to_string(),
+            ),
+            ..Default::default()
+        },
+        ProtocolObservation::Echo { enabled, sga, .. } => EventColumns {
+            meta: Some(json!({ "enabled": enabled, "sga": sga }).to_string()),
+            ..Default::default()
+        },
+        ProtocolObservation::Charset { encoding, .. } => EventColumns {
+            meta: Some(json!({ "encoding": encoding.as_str() }).to_string()),
+            ..Default::default()
+        },
+        ProtocolObservation::GmcpReady { .. } | ProtocolObservation::GmcpDisabled { .. } => {
+            EventColumns::default()
         }
-        ProtocolMeta::Charset { encoding } => {
-            (json!({ "encoding": encoding.as_str() }), None, None)
-        }
-        ProtocolMeta::Command { command } => (json!({ "command": command.name() }), None, None),
-        ProtocolMeta::Secret { bytes, channel } => (
-            json!({
-                "redacted": true,
-                "bytes": bytes,
-                "channel": channel,
-            }),
-            None,
-            None,
-        ),
-        ProtocolMeta::Error { message } => (json!({ "message": message }), None, None),
+        ProtocolObservation::Command { command, .. } => EventColumns {
+            meta: Some(json!({ "command": command.name() }).to_string()),
+            ..Default::default()
+        },
+        ProtocolObservation::Secret { bytes, channel, .. } => EventColumns {
+            meta: Some(
+                json!({
+                    "redacted": true,
+                    "bytes": bytes,
+                    "channel": channel,
+                })
+                .to_string(),
+            ),
+            ..Default::default()
+        },
+        ProtocolObservation::Error { message, .. } => EventColumns {
+            meta: Some(json!({ "message": message }).to_string()),
+            ..Default::default()
+        },
     }
 }
 
@@ -552,7 +567,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-    use halbarad_protocol::{Origin, ProtocolKind};
+    use halbarad_protocol::Origin;
+    use halbarad_telnet::CharacterEncoding;
     use tokio::sync::{mpsc, watch};
 
     use super::*;
@@ -575,7 +591,11 @@ mod tests {
     fn event() -> Command {
         Command::Event {
             session_uuid: "session".to_owned(),
-            event: ProtocolObservation::new(Origin::Server, ProtocolKind::ApplicationData),
+            event: ProtocolObservation::ApplicationData {
+                origin: Origin::Server,
+                encoding: CharacterEncoding::Utf8,
+                payload: bytes::Bytes::from_static(b"hello"),
+            },
             recorded_at_micros: 0,
         }
     }
