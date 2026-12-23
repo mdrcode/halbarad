@@ -9,7 +9,7 @@ use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
 };
 
-use super::actions::{ActionOutcome, Outbound, apply_engine_action};
+use super::actions::{Outbound, apply_engine_action};
 use super::connection::ConnectionSlot;
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
@@ -93,11 +93,14 @@ pub(super) fn handle_submit<S: Shell>(
                     apply_notice(ui, usage_notice(Command::Reset))?;
                     continue;
                 }
-                Command::Globals
-                | Command::Gmcp
-                | Command::Password
-                | Command::Quit
-                | Command::Scripts => {
+                Command::Quit => {
+                    if args.is_empty() {
+                        return Ok((Some(ShellOutcome::Quit), submitted_line));
+                    }
+                    apply_notice(ui, usage_notice(Command::Quit))?;
+                    continue;
+                }
+                Command::Globals | Command::Gmcp | Command::Password | Command::Scripts => {
                     unreachable!("parse_for filters app commands")
                 }
             }
@@ -110,12 +113,7 @@ pub(super) fn handle_submit<S: Shell>(
                         expanded_input: text.clone(),
                     });
             }
-            if matches!(
-                apply_engine_action(ui, context, action, outbound)?,
-                ActionOutcome::Quit
-            ) {
-                return Ok((Some(ShellOutcome::Quit), submitted_line));
-            }
+            apply_engine_action(ui, context, action, outbound)?;
         }
     }
     Ok((None, submitted_line))
@@ -201,5 +199,10 @@ mod tests {
             Command::parse_for(CommandOwner::App, "/disconnect"),
             Some((Command::Disconnect, ""))
         );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/quit"),
+            Some((Command::Quit, ""))
+        );
+        assert_eq!(Command::parse_for(CommandOwner::Engine, "/quit"), None);
     }
 }

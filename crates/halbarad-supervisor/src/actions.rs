@@ -13,18 +13,12 @@ pub(super) struct Outbound {
     pub(super) gmcp: Vec<String>,
 }
 
-pub(super) enum ActionOutcome {
-    Continue,
-    SubmitSecret,
-    Quit,
-}
-
 pub(super) fn apply_engine_action<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     action: EngineAction,
     outbound: &mut Outbound,
-) -> anyhow::Result<ActionOutcome> {
+) -> anyhow::Result<()> {
     match action {
         EngineAction::Print(text) => present(ui, ShellAction::Print(text))?,
         EngineAction::ServerPrompt(prompt) => present(ui, ShellAction::ServerPrompt(prompt))?,
@@ -55,11 +49,10 @@ pub(super) fn apply_engine_action<S: Shell>(
             present(ui, ShellAction::ReplaceHints(hints))?;
         }
         EngineAction::SubmitInput(text) => outbound.inputs.push(text),
-        EngineAction::SubmitSecret => return Ok(ActionOutcome::SubmitSecret),
+        EngineAction::SubmitSecret => {}
         EngineAction::SendGmcp(message) => outbound.gmcp.push(message),
-        EngineAction::Quit => return Ok(ActionOutcome::Quit),
     }
-    Ok(ActionOutcome::Continue)
+    Ok(())
 }
 
 fn present<S: Shell>(ui: &mut S, action: ShellAction) -> anyhow::Result<()> {

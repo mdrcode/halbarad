@@ -9,7 +9,7 @@ use halbarad_user_state::ContextTracker;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::actions::{ActionOutcome, Outbound, apply_engine_action};
+use super::actions::{Outbound, apply_engine_action};
 use super::boxed_error;
 use super::commands::{discard_unflushed_expansions, handle_submit};
 use super::connection::ConnectionSlot;
@@ -44,21 +44,10 @@ pub(super) async fn run<S: Shell>(
     while running {
         if !pending_actions.is_empty() {
             let actions = std::mem::take(pending_actions);
-            if matches!(
-                apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty)?,
-                ActionOutcome::Quit
-            ) {
-                outcome = ShellOutcome::Quit;
-                running = false;
-            }
-            if running {
-                flush_input(&mut outbound, connection).await?;
-                connection.set_gmcp_modules(engine.gmcp_modules());
-                flush_gmcp(&mut outbound, connection).await?;
-            }
-        }
-        if !running {
-            break;
+            apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty)?;
+            flush_input(&mut outbound, connection).await?;
+            connection.set_gmcp_modules(engine.gmcp_modules());
+            flush_gmcp(&mut outbound, connection).await?;
         }
         if ui.drain_persistence_warning().map_err(boxed_error)? {
             dirty = true;
@@ -83,24 +72,17 @@ pub(super) async fn run<S: Shell>(
         match wake {
             Wake::Connection(Some(event)) => {
                 probe.begin_server_event(&event);
-                if matches!(
-                    apply_runtime_actions(
-                        ui,
-                        context,
-                        engine.apply(EngineEvent::Connection(event)),
-                        &mut outbound,
-                        &mut dirty,
-                    )?,
-                    ActionOutcome::Quit
-                ) {
-                    running = false;
-                }
+                apply_runtime_actions(
+                    ui,
+                    context,
+                    engine.apply(EngineEvent::Connection(event)),
+                    &mut outbound,
+                    &mut dirty,
+                )?;
                 if !dirty {
                     probe.cancel_server_event();
                 }
-                if running {
-                    flush_input(&mut outbound, connection).await?;
-                }
+                flush_input(&mut outbound, connection).await?;
                 connection.set_gmcp_modules(engine.gmcp_modules());
                 flush_gmcp(&mut outbound, connection).await?;
             }
@@ -110,26 +92,16 @@ pub(super) async fn run<S: Shell>(
             }
             Wake::Tick => {
                 let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                if matches!(
-                    apply_runtime_actions(
-                        ui,
-                        context,
-                        engine.apply(EngineEvent::Tick(elapsed_ms)),
-                        &mut outbound,
-                        &mut dirty,
-                    )?,
-                    ActionOutcome::Quit
-                ) {
-                    running = false;
-                }
-                if running {
-                    flush_input(&mut outbound, connection).await?;
-                }
+                apply_runtime_actions(
+                    ui,
+                    context,
+                    engine.apply(EngineEvent::Tick(elapsed_ms)),
+                    &mut outbound,
+                    &mut dirty,
+                )?;
+                flush_input(&mut outbound, connection).await?;
                 connection.set_gmcp_modules(engine.gmcp_modules());
                 flush_gmcp(&mut outbound, connection).await?;
-                if !running {
-                    break;
-                }
                 if !ui.shell_var_names().is_empty() {
                     let values = engine.shell_vars(ui.shell_var_names());
                     if ui.set_shell_vars(values) {
@@ -163,18 +135,10 @@ pub(super) async fn run<S: Shell>(
                             match action {
                                 EngineAction::SubmitSecret => send_secret = true,
                                 EngineAction::SubmitInput(_) => {}
-                                other => {
-                                    if matches!(
-                                        apply_engine_action(ui, context, other, &mut outbound)?,
-                                        ActionOutcome::Quit
-                                    ) {
-                                        running = false;
-                                        break;
-                                    }
-                                }
+                                other => apply_engine_action(ui, context, other, &mut outbound)?,
                             }
                         }
-                        if running && send_secret {
+                        if send_secret {
                             ui.apply_action(ShellAction::Notice(Notice::info("password sent")))
                                 .map_err(boxed_error)?;
                             connection.send_secret(password.as_str()).await?;
@@ -243,17 +207,12 @@ fn apply_runtime_actions<S: Shell>(
     actions: impl IntoIterator<Item = EngineAction>,
     outbound: &mut Outbound,
     dirty: &mut bool,
-) -> anyhow::Result<ActionOutcome> {
+) -> anyhow::Result<()> {
     for action in actions {
-        if matches!(
-            apply_engine_action(ui, context, action, outbound)?,
-            ActionOutcome::Quit
-        ) {
-            return Ok(ActionOutcome::Quit);
-        }
+        apply_engine_action(ui, context, action, outbound)?;
         *dirty = true;
     }
-    Ok(ActionOutcome::Continue)
+    Ok(())
 }
 
 async fn flush_input(

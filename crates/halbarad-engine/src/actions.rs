@@ -51,5 +51,4 @@ pub enum EngineAction {
     Status(StatusEvent),
     /// Replace the session-scoped completion hints supplied by scripts.
     ReplaceHints(Vec<CompletionHint>),
-    Quit,
 }

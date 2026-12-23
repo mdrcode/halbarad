@@ -20,7 +20,7 @@ pub enum ShellInput {
     /// Send raw character-at-a-time bytes unchanged.
     Bytes(Vec<u8>),
     /// Local terminal interrupt request (for example Ctrl-C), distinct from
-    /// `/quit` or an engine quit.
+    /// `/quit` or another app quit request.
     Interrupted,
 }
 

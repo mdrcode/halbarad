@@ -168,7 +168,6 @@ impl TelnetEngine {
             match command {
                 Command::Gmcp => return self.gmcp_command(args),
                 Command::Password if args.is_empty() => return self.policy.password_input(),
-                Command::Quit if args.is_empty() => return vec![EngineAction::Quit],
                 _ => {}
             }
         }
@@ -574,10 +573,6 @@ mod tests {
                 EngineAction::Secret(true),
                 EngineAction::Status(StatusEvent::PasswordInput)
             ]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/quit".to_owned())),
-            [EngineAction::Quit]
         );
         assert_eq!(
             engine.apply(EngineEvent::Input("hello".to_owned())),

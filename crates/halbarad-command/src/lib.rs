@@ -54,7 +54,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         command: Command::Quit,
-        owner: CommandOwner::Engine,
+        owner: CommandOwner::App,
         name: "/quit",
         args: "",
         description: "quit",
@@ -162,6 +162,11 @@ mod tests {
             Command::parse_for(CommandOwner::App, "/prompt-echo separate"),
             Some((Command::PromptEcho, "separate"))
         );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/quit"),
+            Some((Command::Quit, ""))
+        );
+        assert_eq!(Command::parse_for(CommandOwner::Engine, "/quit"), None);
         assert_eq!(
             Command::parse_for(CommandOwner::Script, "/scripts load scripts/foo bar.luau"),
             Some((Command::Scripts, "load scripts/foo bar.luau"))
