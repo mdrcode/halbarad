@@ -241,8 +241,9 @@ a no-op.
   parsing, MCCP2/3, CHARSET, prompt assembly (`ServerOutputBuffer`), and raw
   subnegotiation.
 - `halbarad-connection` owns `TelnetConnection`, the typed `ConnectionEvent`s
-  (`Line`, `Chunk`, `ServerPrompt`, `ServerLine`, `Ready`, `Echo`, `Gmcp`,
-  `GmcpReady`, `GmcpDisabled`, `Charset`, `Status`, `Subnegotiation`), and the
+  (`Chunk`, `ServerPrompt`, `ServerLine`, `Ready`, `Echo`, `Gmcp`,
+  `GmcpReady`, `GmcpDisabled`, `Charset`, `Compression`, `ProtocolError`,
+  `Subnegotiation`), and the
   shared diagnostics/status vocabulary (`ProtocolEmitter`, `ProtocolEvent`,
   `StatusEvent`, `TerminalSize`). It re-exports `halbarad-telnet`.
 - `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, triggers, aliases,

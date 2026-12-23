@@ -16,11 +16,9 @@ pub struct ServerLine {
     pub generation: u64,
 }
 
-/// Decoded event delivered by the connection adapter to the shell and session engine.
+/// Decoded event delivered by the connection adapter to the session engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionEvent {
-    /// A completed line of application data.
-    Line(String),
     /// A partial chunk of application data; render as a live stream tail.
     Chunk(String),
     /// Server prompt flushed by IAC GA; render live, not as history.
@@ -44,8 +42,10 @@ pub enum ConnectionEvent {
     GmcpDisabled,
     /// CHARSET negotiation selected a text encoding.
     Charset(CharacterEncoding),
-    /// Transport/session status suitable for the HUD.
-    Status(String),
+    /// MCCP compression started or stopped.
+    Compression { enabled: bool, option: TelnetOption },
+    /// Protocol-level error reported by the Telnet session.
+    ProtocolError(String),
     /// A Telnet subnegotiation payload not consumed by the session layer.
     Subnegotiation {
         option: TelnetOption,

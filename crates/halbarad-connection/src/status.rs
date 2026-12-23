@@ -18,6 +18,7 @@ pub enum StatusEvent {
     MsspMalformed,
     Telnet { option: String, bytes: usize },
     Charset(String),
+    Compression { enabled: bool, option: String },
     PasswordInput,
-    Transport(String),
+    ProtocolError(String),
 }

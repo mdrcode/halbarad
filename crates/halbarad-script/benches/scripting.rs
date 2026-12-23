@@ -7,7 +7,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use halbarad_connection::ConnectionEvent;
+use halbarad_connection::{ConnectionEvent, ServerLine};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_script::ScriptedEngine;
 use tempfile::TempDir;
@@ -48,9 +48,11 @@ fn load(source: &str) -> (ScriptedEngine<NullEngine>, TempDir) {
 }
 
 fn apply_line(engine: &mut ScriptedEngine<NullEngine>, line: &str) {
-    black_box(engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-        line.to_owned(),
-    ))));
+    let event = ConnectionEvent::ServerLine(ServerLine {
+        text: line.to_owned(),
+        generation: 1,
+    });
+    black_box(engine.apply(EngineEvent::Connection(event)));
 }
 
 fn apply_gmcp(engine: &mut ScriptedEngine<NullEngine>, module: &str, payload: &str) {

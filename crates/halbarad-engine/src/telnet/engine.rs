@@ -84,19 +84,6 @@ impl Engine for TelnetEngine {
 impl TelnetEngine {
     fn apply_connection(&mut self, event: ConnectionEvent) -> Vec<EngineAction> {
         match event {
-            ConnectionEvent::Line(line) => {
-                tracing::trace!(line = %line, "server line");
-                let secret = self.policy.note_line(&line);
-                let mut actions = vec![
-                    EngineAction::Readiness(false),
-                    EngineAction::ClearPrompt,
-                    EngineAction::Print(line.clone()),
-                ];
-                if secret {
-                    actions.push(EngineAction::Secret(true));
-                }
-                actions
-            }
             ConnectionEvent::Chunk(chunk) => vec![EngineAction::StreamChunk(chunk)],
             ConnectionEvent::ServerLine(line) => {
                 tracing::trace!(line = %line.text, "server prompt line");
@@ -143,8 +130,14 @@ impl TelnetEngine {
                     bytes: payload.len(),
                 })]
             }
-            ConnectionEvent::Status(status) => {
-                vec![EngineAction::Status(StatusEvent::Transport(status))]
+            ConnectionEvent::Compression { enabled, option } => {
+                vec![EngineAction::Status(StatusEvent::Compression {
+                    enabled,
+                    option: option.name().to_owned(),
+                })]
+            }
+            ConnectionEvent::ProtocolError(message) => {
+                vec![EngineAction::Status(StatusEvent::ProtocolError(message))]
             }
             ConnectionEvent::Charset(encoding) => {
                 vec![EngineAction::Status(StatusEvent::Charset(
@@ -189,8 +182,8 @@ impl TelnetEngine {
 mod tests {
     use super::super::gmcp_session::KEEPALIVE_INTERVAL_MS;
     use super::*;
-    use halbarad_connection::ServerPrompt;
     use halbarad_connection::telnet::CharacterEncoding;
+    use halbarad_connection::{ServerLine, ServerPrompt};
 
     fn prompt(text: &str) -> ServerPrompt {
         ServerPrompt {
@@ -294,11 +287,17 @@ mod tests {
         );
         assert!(engine.is_ready());
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Line("hello".to_owned())),
+            engine.apply_connection(ConnectionEvent::ServerLine(ServerLine {
+                text: "hello".to_owned(),
+                generation: 1,
+            })),
             [
                 EngineAction::Readiness(false),
                 EngineAction::ClearPrompt,
-                EngineAction::Print("hello".to_owned())
+                EngineAction::ServerLine(ServerLine {
+                    text: "hello".to_owned(),
+                    generation: 1,
+                })
             ]
         );
         assert!(!engine.is_ready());
@@ -543,14 +542,24 @@ mod tests {
     }
 
     #[test]
-    fn forwards_transport_status() {
+    fn forwards_typed_transport_status() {
         let mut engine = TelnetEngine::new();
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Status(
-                "MCCP2 compression enabled".to_owned()
+            engine.apply_connection(ConnectionEvent::Compression {
+                enabled: true,
+                option: TelnetOption::Mccp2,
+            }),
+            [EngineAction::Status(StatusEvent::Compression {
+                enabled: true,
+                option: "MCCP2".to_owned(),
+            })]
+        );
+        assert_eq!(
+            engine.apply_connection(ConnectionEvent::ProtocolError(
+                "decompression failed".to_owned()
             )),
-            [EngineAction::Status(StatusEvent::Transport(
-                "MCCP2 compression enabled".to_owned()
+            [EngineAction::Status(StatusEvent::ProtocolError(
+                "decompression failed".to_owned()
             ))]
         );
     }

@@ -215,19 +215,18 @@ impl TelnetConnection {
                     if option == halbarad_telnet::TelnetOption::Mccp3 {
                         self.mccp3 = enabled.then(MccpEncoder::new);
                     }
-                    let state = if enabled { "enabled" } else { "disabled" };
-                    self.events.push_back(ConnectionEvent::Status(format!(
-                        "{} compression {state}",
-                        option.name()
-                    )));
+                    self.events
+                        .push_back(ConnectionEvent::Compression { enabled, option });
                 }
                 TelnetEvent::Error(error) => {
-                    let status = format!("telnet error: {error}");
-                    self.emit(move || {
-                        ProtocolEvent::new(Origin::Server, ProtocolKind::Error)
-                            .with_meta(ProtocolMeta::Error { message: error })
+                    self.emit(|| {
+                        ProtocolEvent::new(Origin::Server, ProtocolKind::Error).with_meta(
+                            ProtocolMeta::Error {
+                                message: error.clone(),
+                            },
+                        )
                     });
-                    self.events.push_back(ConnectionEvent::Status(status));
+                    self.events.push_back(ConnectionEvent::ProtocolError(error));
                 }
             }
         }
@@ -692,9 +691,10 @@ mod tests {
         let mut enabled = false;
         for _ in 0..10 {
             match connection.next_event().await {
-                Some(ConnectionEvent::Status(status))
-                    if status.contains("MCCP3 compression enabled") =>
-                {
+                Some(ConnectionEvent::Compression {
+                    enabled: true,
+                    option: TelnetOption::Mccp3,
+                }) => {
                     enabled = true;
                     break;
                 }

@@ -178,7 +178,6 @@ impl<E> ScriptedEngine<E> {
     fn script_event(&self, event: &EngineEvent) -> Option<ScriptEvent> {
         match event {
             EngineEvent::Connection(event) => match event {
-                ConnectionEvent::Line(text) => Some(ScriptEvent::Line(text.clone())),
                 ConnectionEvent::ServerLine(line) => Some(ScriptEvent::Line(line.text.clone())),
                 ConnectionEvent::ServerPrompt(prompt) => {
                     Some(ScriptEvent::Prompt(prompt.text.clone()))
@@ -220,16 +219,6 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
             }
         }
 
-        if let EngineEvent::Connection(ConnectionEvent::Line(text)) = &event {
-            let styled = StyledLine::parse_ansi(text, false);
-            let (script_actions, mutation) = self.host.on_line(&styled.plain_text(), false);
-            let mutated = mutation.apply(styled);
-            let mut actions = self.engine.apply(event);
-            apply_print_mutation(&mut actions, mutated);
-            actions.extend(script_actions.into_iter().map(map_action));
-            return actions;
-        }
-
         if let EngineEvent::Connection(ConnectionEvent::ServerLine(line)) = &event {
             let styled = StyledLine::parse_ansi(&line.text, false);
             let (script_actions, mutation) = self.host.on_line(&styled.plain_text(), false);
@@ -256,25 +245,6 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
         let mut actions = self.engine.apply(event);
         actions.extend(script_actions.into_iter().map(map_action));
         actions
-    }
-}
-
-fn apply_print_mutation(actions: &mut Vec<EngineAction>, mutated: LineOutcome) {
-    if mutated == LineOutcome::Unchanged {
-        return;
-    }
-    let Some(index) = actions
-        .iter()
-        .position(|action| matches!(action, EngineAction::Print(_)))
-    else {
-        return;
-    };
-    match mutated {
-        LineOutcome::Replace(text) => actions[index] = EngineAction::Print(text),
-        LineOutcome::Gag => {
-            actions.remove(index);
-        }
-        LineOutcome::Unchanged => {}
     }
 }
 
@@ -655,12 +625,24 @@ fn map_action(action: ScriptAction) -> EngineAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use halbarad_connection::ServerLine;
     use halbarad_engine::TelnetEngine;
 
     fn gmcp_ready() -> ConnectionEvent {
         ConnectionEvent::GmcpReady {
             advertised_specs: default_gmcp_baseline_specs(),
         }
+    }
+
+    fn server_line(text: impl Into<String>) -> ServerLine {
+        ServerLine {
+            text: text.into(),
+            generation: 1,
+        }
+    }
+
+    fn server_event(text: impl Into<String>) -> EngineEvent {
+        EngineEvent::Connection(ConnectionEvent::ServerLine(server_line(text)))
     }
 
     #[test]
@@ -681,9 +663,7 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "go".to_owned(),
-        )));
+        let actions = engine.apply(server_event("go"));
         assert!(actions.contains(&EngineAction::ReplaceHints(vec![
             halbarad_engine::CompletionHint {
                 text: "stonedoor".to_owned(),
@@ -713,9 +693,7 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "hello".to_owned(),
-        )));
+        let actions = engine.apply(server_event("hello"));
 
         assert!(actions.contains(&EngineAction::Print("script".to_owned())));
         assert!(actions.contains(&EngineAction::SubmitInput("look".to_owned())));
@@ -745,9 +723,7 @@ mod tests {
             [EngineAction::Notice(text)] if text.starts_with("Loaded: ")
         ));
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "hello".to_owned(),
-        )));
+        let actions = engine.apply(server_event("hello"));
         assert!(actions.contains(&EngineAction::Print("loaded".to_owned())));
     }
 
@@ -780,9 +756,7 @@ mod tests {
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("Reloaded: ")
         ));
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "hello".to_owned(),
-        )));
+        let actions = engine.apply(server_event("hello"));
         assert!(actions.contains(&EngineAction::Print("new".to_owned())));
         assert!(!actions.contains(&EngineAction::Print("old".to_owned())));
     }
@@ -918,7 +892,7 @@ mod tests {
             )
             .unwrap();
 
-        let line = || EngineEvent::Connection(ConnectionEvent::Line("go".to_owned()));
+        let line = || server_event("go");
         assert!(
             engine
                 .apply(line())
@@ -1037,9 +1011,7 @@ mod tests {
                 r#"trigger_literal("go", function() gmcp.register("Group") end)"#,
             )
             .unwrap();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "go".to_owned(),
-        )));
+        engine.apply(server_event("go"));
 
         let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady {
             advertised_specs: vec![
@@ -1082,9 +1054,7 @@ mod tests {
 
         assert!(
             engine
-                .apply(EngineEvent::Connection(ConnectionEvent::Line(
-                    "good".to_owned()
-                )))
+                .apply(server_event("good"))
                 .contains(&EngineAction::Print("ok".to_owned()))
         );
     }
@@ -1118,9 +1088,7 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "go".to_owned(),
-        )));
+        let actions = engine.apply(server_event("go"));
         assert!(actions.contains(&EngineAction::SubmitInput("look".to_owned())));
         assert!(!actions.contains(&EngineAction::Print("alias".to_owned())));
     }
@@ -1148,9 +1116,7 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "gmcp".to_owned(),
-        )));
+        let actions = engine.apply(server_event("gmcp"));
         assert!(actions.contains(&EngineAction::SendGmcp("Char.Vitals {}".to_owned())));
     }
 
@@ -1254,13 +1220,9 @@ mod tests {
                     == "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"
         )));
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "x".to_owned(),
-        )));
+        let actions = engine.apply(server_event("x"));
         assert!(actions.contains(&EngineAction::Print("new:a".to_owned())));
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "y".to_owned(),
-        )));
+        let actions = engine.apply(server_event("y"));
         assert!(actions.contains(&EngineAction::Print("new:b".to_owned())));
     }
 
@@ -1291,9 +1253,7 @@ mod tests {
         )));
         assert!(
             !engine
-                .apply(EngineEvent::Connection(ConnectionEvent::Line(
-                    "go".to_owned()
-                )))
+                .apply(server_event("go"))
                 .contains(&EngineAction::Print("kept".to_owned()))
         );
         engine
@@ -1307,9 +1267,7 @@ mod tests {
             .unwrap();
         assert!(
             engine
-                .apply(EngineEvent::Connection(ConnectionEvent::Line(
-                    "check".to_owned()
-                )))
+                .apply(server_event("check"))
                 .contains(&EngineAction::Print("true:10".to_owned()))
         );
     }
@@ -1384,9 +1342,7 @@ mod tests {
 
         engine.reset_connection();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "go".to_owned(),
-        )));
+        let actions = engine.apply(server_event("go"));
         assert!(actions.contains(&EngineAction::Print("kept".to_owned())));
     }
 
@@ -1424,11 +1380,9 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "hello".to_owned(),
-        )));
-        assert!(actions.contains(&EngineAction::Print("goodbye".to_owned())));
-        assert!(!actions.contains(&EngineAction::Print("hello".to_owned())));
+        let actions = engine.apply(server_event("hello"));
+        assert!(actions.contains(&EngineAction::ServerLine(server_line("goodbye"))));
+        assert!(!actions.contains(&EngineAction::ServerLine(server_line("hello"))));
     }
 
     #[test]
@@ -1442,13 +1396,11 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "hidden".to_owned(),
-        )));
+        let actions = engine.apply(server_event("hidden"));
         assert!(
             !actions
                 .iter()
-                .any(|action| matches!(action, EngineAction::Print(_)))
+                .any(|action| matches!(action, EngineAction::ServerLine(_)))
         );
     }
 
@@ -1468,12 +1420,10 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "hello".to_owned(),
-        )));
-        assert!(actions.contains(&EngineAction::Print(
-            "\x1b[38;2;255;0;0mhello!\x1b[0m".to_owned()
-        )));
+        let actions = engine.apply(server_event("hello"));
+        assert!(actions.contains(&EngineAction::ServerLine(server_line(
+            "\x1b[38;2;255;0;0mhello!\x1b[0m"
+        ))));
     }
 
     #[test]
@@ -1487,10 +1437,10 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::Line(
-            "one two".to_owned(),
-        )));
-        assert!(actions.contains(&EngineAction::Print("one \x1b[1mtwo\x1b[0m".to_owned())));
+        let actions = engine.apply(server_event("one two"));
+        assert!(actions.contains(&EngineAction::ServerLine(server_line(
+            "one \x1b[1mtwo\x1b[0m"
+        ))));
     }
 
     #[test]

@@ -214,7 +214,7 @@ impl ReplaySource {
                     vec![ConnectionEvent::Subnegotiation { option, payload }]
                 }
             }
-            "error" => vec![ConnectionEvent::Status(
+            "error" => vec![ConnectionEvent::ProtocolError(
                 meta_str(meta.as_ref(), "message")
                     .unwrap_or("unknown error")
                     .to_owned(),
