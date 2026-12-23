@@ -39,6 +39,7 @@ The shell is the **interactive presentation adapter** between the supervisor/app
   - multi-line text splitting
   - inline prompt + input composition
 - Commit into the supervisor-owned `Transcript` through `Transcript` binding/ID assignment, in display order.
+- Truncate individual logical lines above the transcript line byte cap with a fast byte-length check and token/grapheme-aware slow path.
 - Preserve transcript across `/connect`, `/disconnect`, `/reset`, `/config`; flush pending output where appropriate.
 
 ### 5. Presentation actions and notices

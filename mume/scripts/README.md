@@ -201,7 +201,7 @@ Notes:
 - `script_banner("...")` sets the optional `[banner]` in the
   `Loaded: <path> [banner]` notice. It must be called while the script loads,
   must be a single line, and the last call wins. Empty text means no banner.
-- `echo` is display-only and does not feed triggers.
+- `print` is display-only, does not append newlines, and does not feed triggers.
 - These aliases do not send anything to the server unless a script calls `send`.
 - Config-loaded scripts cannot `send` at load time; the action is ignored with a
   notice. Send from a trigger, timer, or other runtime callback.

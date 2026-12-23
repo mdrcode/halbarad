@@ -48,6 +48,9 @@
 - Application composition and lifecycle moved from `src/app/` into the new
   `halbarad-supervisor` crate; the binary now handles CLI bootstrap and
   diagnostics dispatch.
+- Luau local output is now `print(text)` instead of `echo(text)` and does not
+  add a newline automatically; scripts must include `\n` where line breaks are
+  desired.
 - Managed storage directories and newly created user-state, diagnostics, and
   log files use private Unix creation permissions (`0700` directories, `0600`
   files). Existing paths are left untouched. Storage docs now describe

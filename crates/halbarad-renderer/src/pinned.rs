@@ -535,11 +535,11 @@ mod tests {
             self.renderer.render(&self.transcript, live, cursor)
         }
 
-        fn set_live(&mut self, lines: Vec<String>) -> Result<(), PinnedError<Infallible>> {
+        fn render_live(&mut self, lines: Vec<String>) -> Result<(), PinnedError<Infallible>> {
             self.renderer.render(&self.transcript, lines, None)
         }
 
-        fn set_live_with_cursor(
+        fn render_live_with_cursor(
             &mut self,
             lines: Vec<String>,
             cursor: LiveCursor,
@@ -582,7 +582,7 @@ mod tests {
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         assert_eq!(renderer.terminal.take(), frame("\x1b[1;1Hone"));
 
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         assert_eq!(renderer.terminal.take(), frame("\x1b[10;1H\x1b[0Jdock"));
 
         renderer.push_history(vec!["two".to_owned()]).unwrap();
@@ -630,11 +630,11 @@ mod tests {
         renderer.push_history(history).unwrap();
         renderer.terminal.take();
 
-        renderer.set_live(vec!["one".to_owned()]).unwrap();
+        renderer.render_live(vec!["one".to_owned()]).unwrap();
         renderer.terminal.take();
 
         renderer
-            .set_live(vec!["one".to_owned(), "two".to_owned(), "three".to_owned()])
+            .render_live(vec!["one".to_owned(), "two".to_owned(), "three".to_owned()])
             .unwrap();
         assert_eq!(
             renderer.terminal.take(),
@@ -648,7 +648,7 @@ mod tests {
         renderer.terminal.take();
 
         renderer
-            .set_live_with_cursor(
+            .render_live_with_cursor(
                 vec!["alpha".to_owned(), "beta".to_owned()],
                 LiveCursor { row: 0, col: 1 },
             )
@@ -689,7 +689,7 @@ mod tests {
         renderer.terminal.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
 
         assert!(!renderer.resize_pending);
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(renderer.size(), Size { cols: 20, rows: 10 });
         assert_eq!(renderer.terminal.take(), "");
 
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         assert!(!renderer.resize_pending);
         assert_eq!(renderer.history_end, 1);
         assert_eq!(renderer.dock_rows, 1);
@@ -717,13 +717,13 @@ mod tests {
 
         let styled = "\x1b[31mabcdef\x1b[0m";
         renderer.push_history(vec![styled.to_owned()]).unwrap();
-        renderer.set_live(vec!["x".to_owned()]).unwrap();
+        renderer.render_live(vec!["x".to_owned()]).unwrap();
         renderer.terminal.take();
         let before_replay = renderer.transcript().snapshot();
 
         renderer.terminal.size = Size { cols: 5, rows: 6 };
         renderer.refresh_size().unwrap();
-        renderer.set_live(vec!["x".to_owned()]).unwrap();
+        renderer.render_live(vec!["x".to_owned()]).unwrap();
 
         assert_eq!(
             renderer.terminal.take(),
@@ -748,12 +748,12 @@ mod tests {
         renderer.terminal.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
 
         renderer.terminal.size = Size { cols: 20, rows: 6 };
         renderer.refresh_size().unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
             renderer.terminal.take(),
@@ -770,12 +770,12 @@ mod tests {
 
         let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
         renderer.push_history(vec![link.to_owned()]).unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
 
         renderer.terminal.size = Size { cols: 20, rows: 10 };
         renderer.refresh_size().unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
             renderer.terminal.take(),
@@ -792,13 +792,13 @@ mod tests {
 
         let history = (0..10).map(|index| format!("h{index}")).collect::<Vec<_>>();
         renderer.push_history(history).unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
         assert_eq!(renderer.transcript().len(), 10);
 
         renderer.terminal.size = Size { cols: 20, rows: 8 };
         renderer.refresh_size().unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         let output = renderer.terminal.take();
         assert!(output.contains("\x1b[r\x1b[2J\x1b[H\x1b[3J"));
@@ -815,14 +815,14 @@ mod tests {
         renderer.terminal.take();
 
         renderer
-            .set_live_with_cursor(vec!["compose".to_owned()], LiveCursor { row: 0, col: 3 })
+            .render_live_with_cursor(vec!["compose".to_owned()], LiveCursor { row: 0, col: 3 })
             .unwrap();
         renderer.terminal.take();
 
         renderer.terminal.size = Size { cols: 20, rows: 10 };
         renderer.refresh_size().unwrap();
         renderer
-            .set_live_with_cursor(vec!["compose".to_owned()], LiveCursor { row: 0, col: 3 })
+            .render_live_with_cursor(vec!["compose".to_owned()], LiveCursor { row: 0, col: 3 })
             .unwrap();
 
         assert_eq!(renderer.history_end, 0);
@@ -837,13 +837,13 @@ mod tests {
         let mut renderer = TestRenderer::new(MockTerminal::new(10, 4)).unwrap();
         renderer.terminal.take();
         renderer
-            .set_live(vec!["one".to_owned(), "two".to_owned()])
+            .render_live(vec!["one".to_owned(), "two".to_owned()])
             .unwrap();
 
         renderer.terminal.size = Size { cols: 10, rows: 2 };
         renderer.refresh_size().unwrap();
         assert!(matches!(
-            renderer.set_live(vec!["one".to_owned(), "two".to_owned()]),
+            renderer.render_live(vec!["one".to_owned(), "two".to_owned()]),
             Err(PinnedError::DockTooTall {
                 rows: 2,
                 terminal_rows: 2
@@ -858,7 +858,7 @@ mod tests {
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer
-            .set_live_with_cursor(vec!["dock".to_owned()], LiveCursor { row: 0, col: 2 })
+            .render_live_with_cursor(vec!["dock".to_owned()], LiveCursor { row: 0, col: 2 })
             .unwrap();
         renderer.terminal.take();
 
@@ -907,12 +907,12 @@ mod tests {
                 "tail".to_owned(),
             ])
             .unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
 
         renderer.terminal.size = Size { cols: 4, rows: 8 };
         renderer.refresh_size().unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
             renderer.terminal.take(),
@@ -942,7 +942,7 @@ mod tests {
                     .collect(),
             )
             .unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
 
         renderer.set_limits(2, 1);
@@ -958,7 +958,7 @@ mod tests {
 
         renderer.terminal.size = Size { cols: 20, rows: 8 };
         renderer.refresh_size().unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
             renderer.terminal.take(),
@@ -973,12 +973,12 @@ mod tests {
         let mut renderer = TestRenderer::with_limits(MockTerminal::new(10, 6), 10, 0);
         renderer.terminal.take();
         renderer.push_history(vec!["one".to_owned()]).unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
 
         renderer.terminal.size = Size { cols: 20, rows: 8 };
         renderer.refresh_size().unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
             renderer.terminal.take(),
@@ -999,12 +999,12 @@ mod tests {
             .push_history(vec!["one".to_owned(), "two".to_owned()])
             .unwrap();
         renderer
-            .set_live_with_cursor(vec!["dock".to_owned()], LiveCursor { row: 0, col: 2 })
+            .render_live_with_cursor(vec!["dock".to_owned()], LiveCursor { row: 0, col: 2 })
             .unwrap();
         renderer
             .push_history_with_live(vec!["three".to_owned()], vec!["dock2".to_owned()], None)
             .unwrap();
-        renderer.set_live(vec!["compose".to_owned()]).unwrap();
+        renderer.render_live(vec!["compose".to_owned()]).unwrap();
 
         let output = renderer.terminal.take();
         assert!(!output.contains("\x1b[3J"), "{output:?}");
@@ -1017,13 +1017,13 @@ mod tests {
         let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
         renderer.terminal.take();
         renderer.push_history(vec!["one".to_owned()]).unwrap();
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         renderer.terminal.take();
 
         renderer.refresh_size().unwrap();
         assert_eq!(renderer.terminal.take(), "");
 
-        renderer.set_live(vec!["next".to_owned()]).unwrap();
+        renderer.render_live(vec!["next".to_owned()]).unwrap();
         let output = renderer.terminal.take();
         assert_eq!(output, frame("\x1b[10;1H\x1b[0J\x1b[10;1H\x1b[0Jnext"));
         assert!(!output.contains("\x1b[3J"), "{output:?}");
@@ -1036,7 +1036,7 @@ mod tests {
         renderer.terminal.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
-        renderer.set_live(vec!["compose".to_owned()]).unwrap();
+        renderer.render_live(vec!["compose".to_owned()]).unwrap();
         renderer.push_history(vec!["two".to_owned()]).unwrap();
 
         assert_eq!(
@@ -1089,7 +1089,7 @@ mod tests {
             .unwrap();
         assert_eq!(renderer.transcript.last_id().map(LineId::get), Some(1));
 
-        renderer.set_live(vec!["dock".to_owned()]).unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
         assert_eq!(
             renderer.terminal.take(),
             frame("\x1b[1;1Hmissed\x1b[10;1H\x1b[0Jdock")
@@ -1115,7 +1115,7 @@ mod tests {
     fn rejects_dock_that_fills_the_screen() {
         let mut renderer = TestRenderer::new(MockTerminal::new(20, 2)).unwrap();
         let error = renderer
-            .set_live(vec!["one".to_owned(), "two".to_owned()])
+            .render_live(vec!["one".to_owned(), "two".to_owned()])
             .unwrap_err();
         assert!(matches!(
             error,
@@ -1132,7 +1132,7 @@ mod tests {
         let history = (0..8).map(|index| format!("h{index}")).collect::<Vec<_>>();
         renderer.push_history(history).unwrap();
         renderer
-            .set_live(vec![String::new(), "rule".to_owned()])
+            .render_live(vec![String::new(), "rule".to_owned()])
             .unwrap();
         renderer.terminal.take();
 

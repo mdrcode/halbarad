@@ -167,22 +167,22 @@ The first transcript extraction slice is implemented:
    - `LineId` is a newtype around a monotonically increasing `u64`, assigned by
      `Transcript` at insertion starting from `1`. IDs are never reused.
    - `id: None` and `timestamp: None` mean the line is not bound to a transcript
-     yet; binding sets both. `Transcript::push`/`extend` bind unbound lines;
+     yet; binding sets both. `Transcript::push`/`commit` bind unbound lines;
      pushing an already-bound line is rejected rather than reusing or
-     overwriting its ID/timestamp. `extend` validates the whole input batch
+     overwriting its ID/timestamp. `commit` validates the whole input batch
      before mutating so rejection cannot partially bind a batch.
    - `Timestamp` is `u64` milliseconds since the Unix epoch, assigned together
-     with `LineId` when the line is bound. `Transcript::push`/`extend` stamp with
-     `Timestamp::now()`. Public `push_at`/`extend_at` variants accept an explicit
+     with `LineId` when the line is bound. `Transcript::push`/`commit` stamp with
+     `Timestamp::now()`. Public `push_at`/`commit_at` variants accept an explicit
      `Timestamp` for deterministic tests and future explicit-time imports; no
      clock trait, generic, or clock plumbing is threaded through shell or
      supervisor interfaces.
-   - One timestamp is sampled per `push`/`extend` (or `push_at`/`extend_at`)
+   - One timestamp is sampled per `push`/`commit` (or `push_at`/`commit_at`)
      call, so all lines bound in one batch share it; `LineId` preserves exact
      ordering within the batch and across wall-clock ties or adjustments.
    - Every committed logical line consumes an ID, including empty lines and
-     lines later dropped by retention limits (for example `max_lines == 0` or
-     larger than the byte budget). Retained lines therefore may have ID gaps.
+     lines later evicted by the line-count retention limit. Retained lines
+     therefore may have ID gaps.
    - IDs and timestamps are assigned at final insertion, after line splitting
      and notice flushing, so they follow transcript display order. Queued
      notices are stamped at flush time, not when enqueued; script output is
