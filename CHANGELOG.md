@@ -25,11 +25,11 @@
 - Luau triggers can mutate server output with `out:gag`, `out:replace`,
   `out:append`, `out:style`, and `out:style_match`. Prompt mutations are
   rejected.
-- Resize replay keeps a bounded in-memory logical transcript and rewraps the
-  newest lines when the terminal resizes. `[shell] transcript_lines` (default
-  10,000 logical lines, plus an 8 MiB content-byte cap) controls retention, and
-  `[shell] resize_replay_lines` (default 5,000 logical lines) bounds how much is
-  replayed.
+- Resize replay keeps a count-bounded in-memory logical transcript and rewraps
+  the newest lines when the terminal resizes. `[shell] transcript_lines`
+  (default 10,000 logical lines) controls retention, individual lines longer
+  than 10,000 bytes are truncated, and `[shell] resize_replay_lines` (default
+  5,000 logical lines) bounds how much is replayed.
 
 ### Fixed
 

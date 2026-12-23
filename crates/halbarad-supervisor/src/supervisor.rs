@@ -6,7 +6,7 @@ use halbarad_connection::{ProtocolEmitter, SessionEndDetail};
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
-use halbarad_transcript::{DEFAULT_TRANSCRIPT_MAX_BYTES, Transcript};
+use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
@@ -78,8 +78,7 @@ impl SupervisorBuilder {
         let epoch = Instant::now();
         let mut connection = ConnectionSlot::disconnected();
         help::apply(&mut config.shell);
-        let transcript =
-            Transcript::new(config.shell.transcript_lines, DEFAULT_TRANSCRIPT_MAX_BYTES);
+        let transcript = Transcript::new(config.shell.transcript_lines)?;
         let mut pending_notices = Vec::new();
         let mut pending_actions = Vec::new();
         if let Some(path) = &config.config_path {
@@ -219,10 +218,8 @@ impl Supervisor {
                 }
             };
             self.config = new_config;
-            self.transcript.set_limits(
-                self.config.shell.transcript_lines,
-                DEFAULT_TRANSCRIPT_MAX_BYTES,
-            );
+            self.transcript
+                .set_limits(self.config.shell.transcript_lines)?;
             ui.apply_config(self.config.shell.clone())
                 .map_err(boxed_error)?;
             self.engine.set_script_root(self.config.script_root.clone());
@@ -261,10 +258,8 @@ impl Supervisor {
         self.config = new_config;
         self.engine = new_engine;
         self.epoch = Instant::now();
-        self.transcript.set_limits(
-            self.config.shell.transcript_lines,
-            DEFAULT_TRANSCRIPT_MAX_BYTES,
-        );
+        self.transcript
+            .set_limits(self.config.shell.transcript_lines)?;
         ui.apply_config(self.config.shell.clone())
             .map_err(boxed_error)?;
         self.pending_notices

@@ -133,7 +133,7 @@ impl Shell for TerminalShell {
         self.state
             .view
             .renderer
-            .render(transcript, None, dock.lines, Some(dock.cursor))?;
+            .render(transcript, dock.lines, Some(dock.cursor))?;
         Ok((rows, content_size))
     }
 
@@ -236,7 +236,7 @@ impl Shell for TerminalShell {
         self.state
             .view
             .renderer
-            .render(transcript, None, Vec::new(), None)?;
+            .render(transcript, Vec::new(), None)?;
         let mut out = io::stdout();
         out.write_all(b"\r\n")?;
         out.flush()?;

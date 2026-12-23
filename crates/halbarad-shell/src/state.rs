@@ -12,6 +12,7 @@ use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
 use crate::actions::ShellAction;
 use crate::notice::{Notice, NoticeQueue};
 use crate::prompt_echo::PromptEchoPolicy;
+use crate::text::{split_lines, transcript_line};
 
 use super::chrome::is_blank_line;
 use super::config::ShellConfig;
@@ -100,9 +101,7 @@ impl ShellState {
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         self.flush_pending_output(transcript)?;
-        self.view
-            .renderer
-            .render(transcript, None, Vec::new(), None)?;
+        self.view.renderer.render(transcript, Vec::new(), None)?;
 
         self.input.reset_session();
         self.pending_prompt = None;
@@ -426,7 +425,7 @@ impl ShellState {
         if !remaining.is_empty() {
             let lines = remaining
                 .into_iter()
-                .map(|text| TranscriptLine::new(text, LineKind::ScriptOutput))
+                .map(|text| transcript_line(text, LineKind::ScriptOutput))
                 .collect();
             self.commit_lines_with_notices(transcript, lines)?;
         }
@@ -466,7 +465,7 @@ impl ShellState {
         if !complete.is_empty() {
             let lines = complete
                 .into_iter()
-                .map(|text| TranscriptLine::new(text, LineKind::ScriptOutput))
+                .map(|text| transcript_line(text, LineKind::ScriptOutput))
                 .collect();
             self.commit_lines_with_notices(transcript, lines)?;
         }
@@ -480,9 +479,9 @@ impl ShellState {
         kind: LineKind,
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let lines = crate::text::split_lines(text)
+        let lines = split_lines(text)
             .into_iter()
-            .map(|line| TranscriptLine::new(line, kind))
+            .map(|line| transcript_line(line, kind))
             .collect::<Vec<_>>();
         self.commit_lines_with_notices(transcript, lines)
     }
@@ -494,7 +493,7 @@ impl ShellState {
         kind: LineKind,
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.commit_lines_with_notices(transcript, vec![TranscriptLine::new(line, kind)])
+        self.commit_lines_with_notices(transcript, vec![transcript_line(line, kind)])
     }
 
     fn commit_lines_with_notices(
@@ -516,12 +515,12 @@ impl ShellState {
             return Ok(());
         }
         let last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line.text()));
-        let committed = transcript.commit(lines)?;
+        transcript.commit(lines)?;
         self.view.last_transcript_blank = last_transcript_blank;
         let dock = self.compose();
         self.view
             .renderer
-            .render(transcript, Some(&committed), dock.lines, Some(dock.cursor))?;
+            .render(transcript, dock.lines, Some(dock.cursor))?;
         Ok(())
     }
 

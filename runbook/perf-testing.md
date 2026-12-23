@@ -98,12 +98,11 @@ Resize replay is measured against a counting terminal sink, so the numbers
 isolate renderer wrapping, row allocation, transcript replay, and emitted
 byte/write volume without PTY or terminal-emulator cost. Transcript storage
 and retention live in `halbarad-transcript`; the harness commits typed
-`TranscriptLine`s through the same transcript-first path used by the shell and
-passes the committed delta plus borrowed transcript to the renderer.
+`TranscriptLine`s and passes the borrowed transcript to the renderer.
 
-Production defaults retain up to 10,000 logical transcript lines (8 MiB of
-content bytes) and re-emit at most the newest 5,000 logical transcript lines on
-a resize (`[shell] transcript_lines` and `[shell] resize_replay_lines`).
+Production defaults retain up to 10,000 logical transcript lines and re-emit at
+most the newest 5,000 logical transcript lines on a resize
+(`[shell] transcript_lines` and `[shell] resize_replay_lines`).
 The benchmarks below explicitly set both the transcript retention limit and the
 resize replay limit to the case's line count so they measure full replay
 scaling rather than the production replay window. Logical lines are counted
@@ -127,7 +126,7 @@ percentiles, `retained_transcript_lines`, `resize_replay_lines`,
 `write_calls`, `allocations`, and `bytes_allocated` per replay at 80×24 and
 120×40. The 50k/100k cases explicitly raise both transcript retention and the
 replay limit to the case line count so they are not truncated by the production
-10,000-line / 8 MiB retention defaults or the 5,000-line replay default; use
+10,000-line retention default or the 5,000-line replay default; use
 release for those cases. `perf-testing.sh --debug` limits the debug smoke to
 10k lines.
 
@@ -151,9 +150,9 @@ cargo test --release --test perf measures_transcript_push -- --ignored --nocaptu
 ```
 
 Measures moving 100,000 prebuilt typed `TranscriptLine`s into a
-default-bounded transcript (10,000 logical lines / 8 MiB) with line-cap
-eviction, ID binding, and timestamp assignment active; reports nanoseconds,
-allocations, and allocated bytes per line.
+default-bounded transcript (10,000 logical lines) with line-count eviction, ID
+binding, and timestamp assignment active; reports nanoseconds, allocations,
+and allocated bytes per line.
 
 ### Long-line stress
 
@@ -165,12 +164,13 @@ HALBARAD_PERF_RESIZE_STRESS_COLS=20 \
 ```
 
 The default stress case is a 256 KiB single line replayed at 20 columns. Set
-`HALBARAD_PERF_RESIZE_STRESS_BYTES=8388608` to probe the byte-retention bound.
+`HALBARAD_PERF_RESIZE_STRESS_BYTES` to probe larger long-line replay cost.
+The transcript retention budget is count-only, and normal shell ingestion
+truncates lines over 10,000 bytes, but this harness feeds a transcript directly.
 The replay limit counts logical lines, so one long logical line still replays
-when `resize_replay_lines` is at least 1 but can expand into many wrapped rows.
-This intentionally exposes the distinction between the 8 MiB logical-line byte
-cap and expanded wrapped-row cost; do not run the full 8 MiB case as a routine
-smoke without expecting a large row expansion.
+when `resize_replay_lines` is at least 1 but can expand into many wrapped rows;
+do not run a very large case as a routine smoke without expecting a large row
+expansion.
 
 ### Resize replay baseline
 

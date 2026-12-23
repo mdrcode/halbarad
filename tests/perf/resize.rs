@@ -5,10 +5,7 @@ use std::time::Instant;
 
 use halbarad_input::wrap_to_width;
 use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, PinnedRenderer, Size, Terminal};
-use halbarad_transcript::{
-    DEFAULT_TRANSCRIPT_MAX_BYTES, DEFAULT_TRANSCRIPT_MAX_LINES, LineKind, Transcript,
-    TranscriptLine,
-};
+use halbarad_transcript::{DEFAULT_TRANSCRIPT_MAX_LINES, LineKind, Transcript, TranscriptLine};
 use serial_test::serial;
 use stats_alloc::Region;
 
@@ -216,7 +213,7 @@ fn replay_at_size(
         let live = dock.clone();
         let region = Region::new(GLOBAL);
         let started = Instant::now();
-        renderer.render(transcript, None, live, None).unwrap();
+        renderer.render(transcript, live, None).unwrap();
         let elapsed = started.elapsed();
         let stats = region.change();
 
@@ -265,19 +262,12 @@ fn measures_resize_replay() {
             });
             let history = lines(line_count, style);
             let max_lines = line_count.max(DEFAULT_TRANSCRIPT_MAX_LINES);
-            let max_bytes = history
-                .iter()
-                .map(String::len)
-                .sum::<usize>()
-                .max(DEFAULT_TRANSCRIPT_MAX_BYTES);
             let resize_replay_lines = line_count;
-            let mut transcript = Transcript::new(max_lines, max_bytes);
+            let mut transcript = Transcript::new(max_lines).unwrap();
             let mut renderer = PinnedRenderer::new(terminal, resize_replay_lines).unwrap();
             let history = transcript_lines(history);
-            let committed = transcript.commit(history).unwrap();
-            renderer
-                .render(&transcript, Some(&committed), Vec::new(), None)
-                .unwrap();
+            transcript.commit(history).unwrap();
+            renderer.render(&transcript, Vec::new(), None).unwrap();
             let retained = transcript.len();
             let replayed_lines = retained.min(resize_replay_lines);
 
@@ -319,19 +309,12 @@ fn measures_resize_storm() {
     });
     let history = lines(line_count, LineStyle::Plain);
     let max_lines = line_count.max(DEFAULT_TRANSCRIPT_MAX_LINES);
-    let max_bytes = history
-        .iter()
-        .map(String::len)
-        .sum::<usize>()
-        .max(DEFAULT_TRANSCRIPT_MAX_BYTES);
     let resize_replay_lines = line_count;
-    let mut transcript = Transcript::new(max_lines, max_bytes);
+    let mut transcript = Transcript::new(max_lines).unwrap();
     let mut renderer = PinnedRenderer::new(terminal, resize_replay_lines).unwrap();
     let history = transcript_lines(history);
-    let committed = transcript.commit(history).unwrap();
-    renderer
-        .render(&transcript, Some(&committed), Vec::new(), None)
-        .unwrap();
+    transcript.commit(history).unwrap();
+    renderer.render(&transcript, Vec::new(), None).unwrap();
     let retained = transcript.len();
 
     let dock = vec!["\x1b[36m\u{276f}\x1b[0m ".to_owned(), "status".to_owned()];
@@ -357,7 +340,7 @@ fn measures_resize_storm() {
         let live = dock.clone();
         let region = Region::new(GLOBAL);
         let started = Instant::now();
-        renderer.render(&transcript, None, live, None).unwrap();
+        renderer.render(&transcript, live, None).unwrap();
         let elapsed = started.elapsed();
         let stats = region.change();
 
@@ -446,16 +429,13 @@ fn measures_resize_long_line() {
         cols: initial_cols,
         rows,
     });
-    let mut transcript =
-        Transcript::new(DEFAULT_TRANSCRIPT_MAX_LINES, DEFAULT_TRANSCRIPT_MAX_BYTES);
+    let mut transcript = Transcript::new(DEFAULT_TRANSCRIPT_MAX_LINES).unwrap();
     let mut renderer = PinnedRenderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap();
     let line = "x".repeat(bytes);
     let requested_rows = wrap_to_width(&line, cols as usize).len();
     let lines = transcript_lines(vec![line]);
-    let committed = transcript.commit(lines).unwrap();
-    renderer
-        .render(&transcript, Some(&committed), Vec::new(), None)
-        .unwrap();
+    transcript.commit(lines).unwrap();
+    renderer.render(&transcript, Vec::new(), None).unwrap();
     let retained = transcript.len();
 
     state.borrow_mut().size = Size { cols, rows };
@@ -465,7 +445,7 @@ fn measures_resize_long_line() {
     let region = Region::new(GLOBAL);
     let started = Instant::now();
     renderer
-        .render(&transcript, None, vec!["dock".to_owned()], None)
+        .render(&transcript, vec!["dock".to_owned()], None)
         .unwrap();
     let elapsed = started.elapsed();
     let stats = region.change();

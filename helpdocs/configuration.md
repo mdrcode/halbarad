@@ -67,8 +67,8 @@ title = "${mume_app_title}"
 - `compound_delimiter` — single character used to split compound input;
   default `;`.
 - `transcript_lines` — maximum retained logical transcript lines before
-  terminal-width wrapping; default `10000`, with a separate 8 MiB content-byte
-  cap. `0` disables transcript retention.
+  terminal-width wrapping; default `10000`. Individual lines longer than
+  10,000 bytes are truncated. Transcript retention requires at least one line.
 - `resize_replay_lines` — maximum newest logical transcript lines replayed into
   terminal scrollback after resize; default `5000`. Each logical line can wrap
   into multiple terminal rows. `0` disables history replay on resize.

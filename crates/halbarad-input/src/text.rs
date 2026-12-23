@@ -48,6 +48,38 @@ pub fn truncate_to_width(text: &str, max: usize) -> &str {
     text
 }
 
+/// Truncate to at most `max_bytes` UTF-8 bytes without splitting a token or grapheme.
+///
+/// ANSI SGR and OSC 8 sequences that start before the cutoff are kept whole.
+/// This does not append a reset; callers rendering arbitrary input should use
+/// [`wrap_to_width`], which terminates styled lines.
+pub fn truncate_to_bytes(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+
+    let mut index = 0;
+    while index < text.len() {
+        let (token, end) = next_token(text, index);
+        if end > max_bytes {
+            if let Token::Text(run) = token {
+                let mut last = index;
+                for (offset, grapheme) in run.grapheme_indices(true) {
+                    let grapheme_end = index + offset + grapheme.len();
+                    if grapheme_end > max_bytes {
+                        break;
+                    }
+                    last = grapheme_end;
+                }
+                return &text[..last];
+            }
+            return &text[..index];
+        }
+        index = end;
+    }
+    text
+}
+
 /// Right-align text in a fixed display width, preserving ANSI sequences.
 pub fn right_align(text: &str, width: usize) -> String {
     let text = truncate_to_width(text, width);
@@ -254,6 +286,31 @@ mod tests {
         assert_eq!(truncate_to_width("abc", 8), "abc");
         assert_eq!(truncate_to_width("界", 1), "");
         assert_eq!(truncate_to_width("\x1b[31mabc\x1b[0m", 2), "\x1b[31mab");
+    }
+
+    #[test]
+    fn truncates_to_byte_budget_without_splitting_tokens_or_graphemes() {
+        assert_eq!(truncate_to_bytes("abc", 8), "abc");
+        assert_eq!(truncate_to_bytes("a界b", 4), "a界");
+        assert_eq!(truncate_to_bytes("a界b", 3), "a");
+
+        let family = "👨‍👩‍👧‍👦";
+        let text = format!("a{family}b");
+        assert_eq!(truncate_to_bytes(&text, 2), "a");
+        assert_eq!(
+            truncate_to_bytes(&text, 1 + family.len()),
+            format!("a{family}")
+        );
+
+        let styled = "\x1b[31mabc\x1b[0m";
+        assert_eq!(truncate_to_bytes(styled, 7), "\x1b[31mab");
+        assert_eq!(truncate_to_bytes(styled, 6), "\x1b[31ma");
+        assert_eq!(truncate_to_bytes(styled, 4), "");
+
+        let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
+        let open_len = "\x1b]8;;https://example.com\x07".len();
+        assert_eq!(truncate_to_bytes(link, open_len + 2), &link[..open_len + 2]);
+        assert_eq!(truncate_to_bytes(link, open_len - 1), "");
     }
 
     #[test]

@@ -11,66 +11,38 @@ fn texts(transcript: &Transcript) -> Vec<&str> {
 
 #[test]
 fn evicts_oldest_lines_when_line_limit_is_exceeded() {
-    let mut transcript = Transcript::new(2, 100);
+    let mut transcript = Transcript::new(2).unwrap();
     transcript
         .commit(["one", "two", "three"].map(line))
         .unwrap();
 
     assert_eq!(texts(&transcript), ["two", "three"]);
     assert_eq!(transcript.len(), 2);
-    assert_eq!(transcript.bytes(), "two".len() + "three".len());
-}
-
-#[test]
-fn evicts_oldest_lines_when_byte_limit_is_exceeded() {
-    let mut transcript = Transcript::new(10, 7);
-    transcript.commit(["abc", "defg", "hi"].map(line)).unwrap();
-
-    assert_eq!(texts(&transcript), ["defg", "hi"]);
-    assert_eq!(transcript.bytes(), 6);
 }
 
 #[test]
 fn set_limits_evicts_oldest_lines_when_shrunk() {
-    let mut transcript = Transcript::new(10, 100);
+    let mut transcript = Transcript::new(10).unwrap();
     transcript
         .commit(["one", "two", "three"].map(line))
         .unwrap();
 
-    transcript.set_limits(2, 100);
+    transcript.set_limits(2).unwrap();
     assert_eq!(texts(&transcript), ["two", "three"]);
 
-    transcript.set_limits(10, 5);
+    transcript.set_limits(1).unwrap();
     assert_eq!(texts(&transcript), ["three"]);
-    assert_eq!(transcript.bytes(), "three".len());
 }
 
 #[test]
-fn byte_limit_counts_style_and_osc_bytes() {
-    let styled = "\x1b[31mab\x1b[0m";
-    let mut transcript = Transcript::new(10, styled.len() - 1);
-    transcript.push(line(styled)).unwrap();
+fn zero_line_limit_is_rejected() {
+    let error = Transcript::new(0).unwrap_err();
+    assert_eq!(error, TranscriptLimitError::ZeroLines);
 
-    assert!(transcript.is_empty());
-    assert_eq!(transcript.bytes(), 0);
-}
-
-#[test]
-fn oversized_line_is_dropped_without_evicting_existing_lines() {
-    let mut transcript = Transcript::new(10, 4);
-    transcript.commit(["one", "five!"].map(line)).unwrap();
-
-    assert_eq!(texts(&transcript), ["one"]);
-    assert_eq!(transcript.bytes(), 3);
-}
-
-#[test]
-fn zero_line_limit_retains_nothing() {
-    let mut transcript = Transcript::new(0, 100);
-    let id = transcript.push(line("one")).unwrap();
-    assert_eq!(id, LineId(1));
-    assert!(transcript.is_empty());
-    assert_eq!(transcript.bytes(), 0);
+    let mut transcript = Transcript::new(2).unwrap();
+    let error = transcript.set_limits(0).unwrap_err();
+    assert_eq!(error, TranscriptLimitError::ZeroLines);
+    assert_eq!(transcript.max_lines(), 2);
 }
 
 #[test]
@@ -95,7 +67,7 @@ fn default_transcript_enforces_its_line_bound() {
 
 #[test]
 fn snapshot_is_an_independent_owned_copy() {
-    let mut transcript = Transcript::new(10, 100);
+    let mut transcript = Transcript::new(10).unwrap();
     transcript.commit(["one", "two"].map(line)).unwrap();
     let snapshot = transcript.snapshot();
     transcript.push(line("three")).unwrap();
@@ -121,7 +93,7 @@ fn snapshot_is_an_independent_owned_copy() {
 
 #[test]
 fn binding_assigns_monotonic_ids_and_timestamps() {
-    let mut transcript = Transcript::new(10, 100);
+    let mut transcript = Transcript::new(10).unwrap();
     let timestamp = Timestamp::from_unix_millis(1234);
     let first = TranscriptLine::new("first", LineKind::ServerOutput);
     assert_eq!(first.id(), None);
@@ -142,7 +114,7 @@ fn binding_assigns_monotonic_ids_and_timestamps() {
 
 #[test]
 fn commit_at_shares_one_timestamp_across_the_batch() {
-    let mut transcript = Transcript::new(10, 100);
+    let mut transcript = Transcript::new(10).unwrap();
     let timestamp = Timestamp::from_unix_millis(42);
     transcript
         .commit_at(["one", "two"].map(line), timestamp)
@@ -164,7 +136,7 @@ fn commit_at_shares_one_timestamp_across_the_batch() {
 
 #[test]
 fn already_bound_line_is_rejected_without_mutating_transcript() {
-    let mut transcript = Transcript::new(10, 100);
+    let mut transcript = Transcript::new(10).unwrap();
     let timestamp = Timestamp::from_unix_millis(10);
     transcript.push_at(line("one"), timestamp).unwrap();
     let bound = transcript.lines().next().unwrap().clone();
@@ -177,7 +149,7 @@ fn already_bound_line_is_rejected_without_mutating_transcript() {
 
 #[test]
 fn commit_is_atomic_when_a_later_line_is_already_bound() {
-    let mut transcript = Transcript::new(10, 100);
+    let mut transcript = Transcript::new(10).unwrap();
     let timestamp = Timestamp::from_unix_millis(10);
     transcript.push_at(line("existing"), timestamp).unwrap();
     let bound = transcript.lines().next().unwrap().clone();
@@ -193,7 +165,7 @@ fn commit_is_atomic_when_a_later_line_is_already_bound() {
 
 #[test]
 fn retained_lines_consume_ids_even_when_dropped() {
-    let mut transcript = Transcript::new(2, 100);
+    let mut transcript = Transcript::new(2).unwrap();
     let timestamp = Timestamp::from_unix_millis(10);
     transcript
         .commit_at(["one", "two", "three"].map(line), timestamp)
@@ -205,20 +177,16 @@ fn retained_lines_consume_ids_even_when_dropped() {
             .collect::<Vec<_>>(),
         [Some(LineId(2)), Some(LineId(3))]
     );
-
-    let mut zero = Transcript::new(0, 100);
-    assert_eq!(zero.push_at(line("dropped"), timestamp).unwrap(), LineId(1));
-    assert_eq!(zero.push_at(line("also"), timestamp).unwrap(), LineId(2));
 }
 
 #[test]
 fn set_limits_preserves_ids_and_timestamps() {
-    let mut transcript = Transcript::new(10, 100);
+    let mut transcript = Transcript::new(10).unwrap();
     let timestamp = Timestamp::from_unix_millis(77);
     transcript
         .commit_at(["one", "two", "three"].map(line), timestamp)
         .unwrap();
-    transcript.set_limits(1, 100);
+    transcript.set_limits(1).unwrap();
 
     let retained = transcript.lines().next().unwrap();
     assert_eq!(retained.text(), "three");
@@ -228,7 +196,7 @@ fn set_limits_preserves_ids_and_timestamps() {
 
 #[test]
 fn snapshot_preserves_binding_metadata() {
-    let mut transcript = Transcript::new(10, 100);
+    let mut transcript = Transcript::new(10).unwrap();
     let timestamp = Timestamp::from_unix_millis(5);
     transcript.push_at(line("one"), timestamp).unwrap();
     let snapshot = transcript.snapshot();
@@ -239,49 +207,27 @@ fn snapshot_preserves_binding_metadata() {
 }
 
 #[test]
-fn commit_returns_bound_delta_even_when_retention_drops_lines() {
-    let mut transcript = Transcript::new(2, 100);
+fn commit_keeps_only_newest_retained_lines() {
+    let mut transcript = Transcript::new(2).unwrap();
     let timestamp = Timestamp::from_unix_millis(9);
-    let commit = transcript
+    transcript
         .commit_at(["one", "two", "three"].map(line), timestamp)
         .unwrap();
 
-    assert_eq!(commit.len(), 3);
-    assert_eq!(commit.first_id(), Some(LineId(1)));
-    assert_eq!(commit.last_id(), Some(LineId(3)));
-    assert_eq!(
-        commit.lines().map(TranscriptLine::text).collect::<Vec<_>>(),
-        ["one", "two", "three"]
-    );
-    assert!(
-        commit
-            .lines()
-            .all(|line| { line.id().is_some() && line.timestamp() == Some(timestamp) })
-    );
     assert_eq!(texts(&transcript), ["two", "three"]);
     assert_eq!(transcript.last_id(), Some(LineId(3)));
+    assert!(
+        transcript
+            .lines()
+            .all(|line| line.timestamp() == Some(timestamp))
+    );
 }
 
 #[test]
-fn zero_retention_still_returns_commit_delta_and_latest_id() {
-    let mut transcript = Transcript::new(0, 100);
-    assert_eq!(transcript.last_id(), None);
-    let commit = transcript.commit([line("one")]).unwrap();
+fn empty_commit_has_no_ids() {
+    let mut transcript = Transcript::new(10).unwrap();
+    transcript.commit(Vec::<TranscriptLine>::new()).unwrap();
 
-    assert_eq!(commit.len(), 1);
-    assert_eq!(commit.last_id(), Some(LineId(1)));
-    assert_eq!(commit.lines().next().map(TranscriptLine::text), Some("one"));
     assert!(transcript.is_empty());
-    assert_eq!(transcript.last_id(), Some(LineId(1)));
-}
-
-#[test]
-fn empty_commit_has_no_delta_or_ids() {
-    let mut transcript = Transcript::new(10, 100);
-    let commit = transcript.commit(Vec::<TranscriptLine>::new()).unwrap();
-
-    assert!(commit.is_empty());
-    assert_eq!(commit.first_id(), None);
-    assert_eq!(commit.last_id(), None);
     assert_eq!(transcript.last_id(), None);
 }

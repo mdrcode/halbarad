@@ -57,8 +57,7 @@ is screen ownership, not retained vs. immediate.
   native scrollback exactly once.
 - **Logical transcript** — app-owned finished logical lines retained in memory
   as committed, before terminal-width wrapping; bounded by
-  `[shell] transcript_lines` (default 10,000) and 8 MiB of content
-  bytes.
+  `[shell] transcript_lines` (default 10,000).
 - **Resize replay window** — newest `[shell] resize_replay_lines` logical
   transcript lines (default 5,000) re-emitted after a resize; wrapping may
   produce more terminal rows than this count.
@@ -150,19 +149,18 @@ app. The supervisor owns the live bounded `Transcript` from
 `halbarad-transcript`: finished typed `TranscriptLine`s as committed, before
 width wrapping, with monotonic `LineId`s and wall-clock binding timestamps.
 Retention is bounded by `[shell] transcript_lines` (default 10,000 logical
-lines) and 8 MiB of line-content bytes, with oldest-first eviction. Lines retain
-their semantic `LineKind`, SGR/OSC sequences, and binding metadata so replay and
-future readers can query them. The live dock, stream partials, and secret input
-are never part of the transcript.
+lines), with oldest-first eviction. Lines retain their semantic `LineKind`,
+SGR/OSC sequences, and binding metadata so replay and future readers can query
+them. The live dock, stream partials, and secret input are never part of the
+transcript. Individual lines over 10,000 bytes are truncated at shell ingestion
+using a byte fast path and token/grapheme-aware slow path.
 
 The shell is the single presentation commit scheduler. It commits typed lines
-to a borrowed `&mut Transcript` before presentation; `Transcript::commit`
-returns a bound `TranscriptCommit` delta that includes every newly committed
-line, even when retention evicts it immediately. The shell then composes the
-dock and passes the delta plus `&Transcript` to `PinnedRenderer::render`. The
-renderer never owns or mutates the transcript: it projects the committed delta,
-catches up any retained lines after its projection cursor on live-only updates,
-and replays retained history when a resize is pending. On a terminal size
+to a borrowed `&mut Transcript` before presentation, then composes the dock and
+calls `PinnedRenderer::render(&Transcript, dock, cursor)`. The renderer never
+owns or mutates the transcript: it catches up any retained lines after its
+projection cursor and replays retained history when a resize is pending. On a
+terminal size
 change, the renderer defers work until the next render,
 then clears the viewport and scrollback (`CSI 3J`), replays at most the newest
 `[shell] resize_replay_lines` retained transcript lines (default 5,000) at the

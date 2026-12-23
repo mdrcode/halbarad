@@ -34,9 +34,8 @@ and input/cursor state remain distinct primitives.
 The first transcript extraction slice is implemented:
 
 - `halbarad-transcript` owns `TranscriptLine`, `LineKind`, `NoticeLevel`,
-  `LineId`, `Timestamp`, bounded `Transcript`, `TranscriptCommit`, and
-  `TranscriptSnapshot`, with typed binding, retention, commit-delta, and
-  determinism tests.
+  `LineId`, `Timestamp`, bounded `Transcript`, and `TranscriptSnapshot`, with
+  typed binding, count-bounded retention, and determinism tests.
 - `Supervisor` owns the single live `Transcript`, constructs it from shell
   config limits, preserves it across lifecycle/config changes, and applies
   updated `transcript_lines` limits on `/config`.
@@ -44,21 +43,22 @@ The first transcript extraction slice is implemented:
   and converge on typed commit helpers: `commit_lines_with_notices` prepends
   queued notice lines; `commit_prepared_lines` handles empty checks, blank-line
   tracking, dock composition, and the single transcript-first order: commit to
-  `Transcript`, receive the `TranscriptCommit` delta, then present it to the
-  renderer. All `LineKind` variants are produced at their shell commit points.
+  `Transcript`, then call `PinnedRenderer::render` with the transcript, dock,
+  and cursor. All `LineKind` variants are produced at their shell commit
+  points. Shell line creation truncates lines over 10,000 bytes via a byte fast
+  path and token/grapheme-aware slow path.
 - `PinnedRenderer` no longer owns a transcript or retention limits. Its
-  `render` method consumes an optional committed `TranscriptCommit` delta with
-  a borrowed `&Transcript`; live-only updates catch up retained lines after its
-  projection cursor, and pending resizes replay retained history from the
+  `render` method borrows `&Transcript` and catches up retained lines after its
+  projection cursor; pending resizes replay retained history from the
   transcript. The shell does not branch on renderer replay state.
 - `NoticeLevel` lives in `halbarad-transcript` and is re-exported by
   `halbarad-shell`; `Shell::transcript_snapshot()` is gone.
 - The first `push_history_lines_raw` chain was replaced by
   `commit_prepared_lines` / `commit_lines_with_notices`; `commit_prepared_lines`
-  now commits to `Transcript` first and presents the returned `TranscriptCommit`
-  delta to the renderer, with focused tests for kinds, notice ordering/severity,
-  banner splitting, timestamp flush bounds, retention-zero delta rendering,
-  catch-up, replay metadata stability, and config-driven transcript limits.
+  now commits to `Transcript` first and renders the caught-up transcript, with
+  focused tests for kinds, notice ordering/severity, banner splitting, timestamp
+  flush bounds, catch-up, replay metadata stability, and config-driven
+  transcript limits.
 - `halbarad-script`'s private `StyledLine` parser remains separate from the
   public transcript/line model; prompt and input state remain owned by
   shell/input modules.
@@ -75,7 +75,7 @@ The first transcript extraction slice is implemented:
    It should depend only on `std` initially and own:
    - `TranscriptLine` / `LineKind` / `LineId` / `NoticeLevel` / `Timestamp`
    - `Transcript` and `TranscriptSnapshot`
-   - `DEFAULT_TRANSCRIPT_MAX_LINES` / `DEFAULT_TRANSCRIPT_MAX_BYTES`
+   - `DEFAULT_TRANSCRIPT_MAX_LINES`
 
    `DEFAULT_RESIZE_REPLAY_LINES` and renderer wrap/replay mechanics stay in
    `halbarad-renderer`.
@@ -204,11 +204,11 @@ The first transcript extraction slice is implemented:
    - Shell is the single presentation commit scheduler. It receives a temporary
      `&mut Transcript` during shell calls (open, actions, input, reset, render,
      finish), creates unbound `TranscriptLine`s, applies prompt/notice/output/
-     banner ordering rules, commits through `Transcript::commit`, and then
-     presents the returned `TranscriptCommit` delta to the renderer.
-   - Renderer never owns the transcript. It receives the committed delta plus a
-     transcript borrow for catch-up/resize replay; it owns terminal layout, live
-     dock, wrapping, projection cursor, and the resize replay window only.
+     banner ordering rules, commits through `Transcript::commit`, and then calls
+     the renderer with the transcript borrow, dock, and cursor.
+   - Renderer never owns the transcript. It receives a transcript borrow for
+     catch-up/resize replay; it owns terminal layout, live dock, wrapping,
+     projection cursor, and the resize replay window only.
    - Connection, engine, and scripts never receive transcript access or write
      lines directly. They emit protocol events/actions; only shell mutates
      transcript state through the supervisor's event-loop borrow.
@@ -245,6 +245,7 @@ The first transcript extraction slice is implemented:
 7. **Component responsibilities.**
    - `halbarad-transcript`: line kinds, notice level, line IDs/timestamps/binding,
      line type, bounded transcript, snapshots, retention constants.
+     `Transcript::new` and `set_limits` reject a zero line limit.
    - `halbarad-renderer`: terminal rendering, width wrapping, live dock, resize
      replay; consumes transcript lines/text and owns no transcript instance or
      retention limits.
@@ -259,9 +260,10 @@ The first transcript extraction slice is implemented:
      supervisor for transcript access, not renderer/shell.
 
 8. **Keep transcript behavior unchanged in the first cut.**
-   Retention limits (10,000 logical lines, 8 MiB content bytes), replay window
-   (5,000 logical lines), wrapping, deferred resize, `/config` behavior, and
-   snapshot-on-demand semantics should remain unchanged.
+   Count-only retention (10,000 logical lines; at least one required), 10,000-byte
+   line truncation sanity, replay window (5,000 logical lines), wrapping,
+   deferred resize, `/config` behavior, and snapshot-on-demand semantics should
+   remain unchanged.
 
 ## Discussion summary
 
@@ -304,10 +306,9 @@ The first transcript extraction slice is implemented:
   committed lines with monotonic IDs and timestamps. There is no separate
   draft/envelope/body type family. Snapshot consumers receive bound lines with
   `Some(id)` and `Some(timestamp)`.
-- **Batch binding atomicity.** `Transcript::commit` pre-validates all lines,
-  rejects an already-bound line before binding any line in the batch, and
-  returns a `TranscriptCommit` delta containing all bound lines even when
-  retention immediately evicts them.
+- **Batch binding atomicity.** `Transcript::commit` pre-validates all lines and
+  rejects an already-bound line before binding any line in the batch. Retention
+  may immediately evict older lines from the transcript.
 - **Timestamps.** Use a lightweight `u64` wall-clock millisecond timestamp since
   the Unix epoch, assigned when the line is bound, not at origination. One
   timestamp is sampled per `Transcript::push`/`commit` call (batch lines share
@@ -353,11 +354,10 @@ The first transcript extraction slice is implemented:
   `Shell` takes `&mut Transcript` for synchronous operations that may commit or
   replay (`open`, `apply_action`, `reset_session`, `render`, `handle_input`,
   `finish`) and no transcript for `apply_config`, `next_input`, and read-only
-  helpers. Shell commits lines first and calls `PinnedRenderer::render` with
-  the returned `TranscriptCommit` delta (`Some`) or `None` for a dock-only
-  update, always borrowing `&Transcript` to catch up retained lines or resolve
-  a pending resize. The renderer tracks its projection cursor and owns
-  replay/wrapping policy without exposing replay state to the shell.
+  helpers. Shell commits lines first and calls `PinnedRenderer::render` with a
+  borrowed `&Transcript`, dock, and cursor; the renderer catches up retained
+  lines or resolves a pending resize. The renderer tracks its projection cursor
+  and owns replay/wrapping policy without exposing replay state to the shell.
 
 ## Open questions
 
@@ -375,12 +375,12 @@ The first transcript extraction slice is implemented:
 Without proposing AI behavior yet:
 
 1. Create `crates/halbarad-transcript` with `LineId`, `Timestamp`, `LineKind`,
-   `NoticeLevel`, `TranscriptLine`, `Transcript`, `TranscriptCommit`,
-   `TranscriptSnapshot`, and retention defaults; implement binding/rejection
-   (atomic `commit`), ID monotonicity, timestamp assignment sharing per batch
-   via `push_at`/`commit_at` (with `push`/`commit` using `Timestamp::now()`),
-   retention, commit-delta, and snapshot semantics with deterministic unit
-   tests. **Landed.**
+   `NoticeLevel`, `TranscriptLine`, `Transcript`, `TranscriptSnapshot`, and
+   retention defaults; implement binding/rejection (atomic `commit`), ID
+   monotonicity, timestamp assignment sharing per batch via
+   `push_at`/`commit_at` (with `push`/`commit` using `Timestamp::now()`),
+   count-only retention, and snapshot semantics with deterministic unit tests.
+   **Landed.**
 2. Wire the crate into `halbarad-renderer`, `halbarad-shell`,
    `halbarad-supervisor`, root dev-dependencies, and the perf harness. Move
    `NoticeLevel` from shell into the transcript crate and re-export it from
@@ -395,8 +395,8 @@ Without proposing AI behavior yet:
    supervisor tests.
 5. Simplify `PinnedRenderer`: remove internal `Transcript`, transcript
    accessors, and retention-limit ownership; keep only the resize replay window;
-   present committed deltas from `TranscriptCommit`, catch up retained lines,
-   and replay borrowed transcript history without minting new IDs.
+   catch up retained lines from the borrowed transcript and replay history
+   without minting new IDs.
 6. Replace shell string commit paths with typed unbound `TranscriptLine`
    commits for all variants; preserve prompt suppression/echo policy, notice
    queue/severity/flush ordering, script-output buffering and partial flush,

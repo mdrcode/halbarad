@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 
 use halbarad_transcript::{LineKind, NoticeLevel, TranscriptLine};
 
+use crate::text::transcript_line;
+
 const WARNING_STYLE: &str = "\x1b[33m";
 const ERROR_STYLE: &str = "\x1b[31m";
 const RESET_STYLE: &str = "\x1b[0m";
@@ -52,7 +54,7 @@ impl Notice {
         let kind = LineKind::ClientNotice { level: self.level };
         self.styled_lines()
             .into_iter()
-            .map(|text| TranscriptLine::new(text, kind))
+            .map(|text| transcript_line(text, kind))
             .collect()
     }
 }
