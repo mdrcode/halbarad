@@ -1,9 +1,8 @@
 use halbarad_command::{Command, CommandOwner};
 use halbarad_protocol::ProtocolEvent;
-use halbarad_telnet::extensions::{msdp, mssp};
 
 use super::gmcp_session::GmcpSession;
-use super::prompt_policy::{EchoMode, PromptPolicy};
+use super::prompt_policy::PromptPolicy;
 use crate::Engine;
 use crate::actions::EngineAction;
 use crate::events::EngineEvent;
@@ -30,22 +29,6 @@ impl TelnetEngine {
     pub fn reset_connection(&mut self) {
         self.policy.reset();
         self.gmcp.reset();
-    }
-
-    pub fn is_ready(&self) -> bool {
-        self.policy.ready()
-    }
-
-    pub fn echo(&self) -> Option<EchoMode> {
-        self.policy.echo()
-    }
-
-    pub fn msdp(&self) -> Option<&msdp::Msdp> {
-        self.gmcp.msdp.as_ref()
-    }
-
-    pub fn mssp(&self) -> Option<&mssp::Mssp> {
-        self.gmcp.mssp.as_ref()
     }
 }
 
@@ -108,14 +91,13 @@ impl TelnetEngine {
                 self.gmcp.handle_gmcp(&module, &raw, json.as_ref())
             }
             ProtocolEvent::Subnegotiation { option, payload } => {
-                if let Some(actions) = self.gmcp.handle_subnegotiation(option, &payload) {
-                    return actions;
+                if self.gmcp.handle_subnegotiation(option, &payload).is_none() {
+                    tracing::trace!(
+                        option = %option,
+                        bytes = payload.len(),
+                        "unhandled telnet subnegotiation"
+                    );
                 }
-                tracing::trace!(
-                    option = %option,
-                    bytes = payload.len(),
-                    "unhandled telnet subnegotiation"
-                );
                 Vec::new()
             }
             ProtocolEvent::Compression { enabled, option } => {
@@ -158,6 +140,7 @@ mod tests {
     use super::super::gmcp_session::KEEPALIVE_INTERVAL_MS;
     use super::*;
     use halbarad_protocol::{ServerLine, ServerPrompt};
+    use halbarad_telnet::extensions::{msdp, mssp};
     use halbarad_telnet::{CharacterEncoding, TelnetOption};
 
     fn prompt(text: &str) -> ServerPrompt {
@@ -254,12 +237,10 @@ mod tests {
     #[test]
     fn tracks_ready_and_prompts() {
         let mut engine = TelnetEngine::new();
-        assert!(!engine.is_ready());
         assert_eq!(
             engine.apply_connection(ProtocolEvent::Ready),
             [EngineAction::Readiness(true)]
         );
-        assert!(engine.is_ready());
         assert_eq!(
             engine.apply_connection(ProtocolEvent::ServerLine(ServerLine {
                 text: "hello".to_owned(),
@@ -274,30 +255,28 @@ mod tests {
                 })
             ]
         );
-        assert!(!engine.is_ready());
     }
 
     #[test]
     fn reset_connection_clears_transport_state() {
         let mut engine = TelnetEngine::new();
-        engine.apply_connection(ProtocolEvent::Ready);
-        engine.apply_connection(ProtocolEvent::Echo {
-            enabled: true,
-            sga: true,
-        });
+        engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Password:")));
         engine.apply_connection(ProtocolEvent::GmcpReady {
             advertised_specs: Vec::new(),
         });
-        engine.apply_connection(gmcp(r#"Room.Info {"name":"On a hill"}"#));
-        assert!(engine.is_ready());
-        assert!(engine.echo().is_some());
+        assert!(engine.apply(EngineEvent::Tick(0)).is_empty());
 
         Engine::reset_connection(&mut engine);
 
-        assert!(!engine.is_ready());
-        assert!(engine.echo().is_none());
-        assert!(engine.msdp().is_none());
-        assert!(engine.mssp().is_none());
+        assert!(
+            engine
+                .apply(EngineEvent::Tick(KEEPALIVE_INTERVAL_MS))
+                .is_empty()
+        );
+        assert_eq!(
+            engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Account>"))),
+            [EngineAction::ServerPrompt(prompt("Account>"))]
+        );
     }
 
     #[test]
@@ -324,13 +303,6 @@ mod tests {
                 EngineAction::Secret(true),
                 EngineAction::CharacterMode(false)
             ]
-        );
-        assert_eq!(
-            engine.echo(),
-            Some(EchoMode {
-                enabled: true,
-                sga: false
-            })
         );
         assert_eq!(
             engine.apply_connection(ProtocolEvent::Echo {
@@ -502,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_mssp_and_msdp_into_state() {
+    fn mssp_and_msdp_subnegotiations_produce_no_actions() {
         let mut engine = TelnetEngine::new();
         let mssp_payload = [
             mssp::VAR,
@@ -523,10 +495,6 @@ mod tests {
                     payload: mssp_payload.to_vec(),
                 })
                 .is_empty()
-        );
-        assert_eq!(
-            engine.mssp().and_then(|mssp| mssp.get("NAME")),
-            Some(["MUME".to_owned()].as_slice())
         );
 
         let msdp_payload = [
@@ -550,32 +518,22 @@ mod tests {
                 })
                 .is_empty()
         );
-        assert_eq!(
-            engine.msdp().and_then(|msdp| msdp.get("HEALTH")),
-            Some(&msdp::MsdpValue::Scalar("100".to_owned()))
-        );
 
-        assert_eq!(
-            engine.apply_connection(ProtocolEvent::Subnegotiation {
-                option: TelnetOption::Mssp,
-                payload: vec![mssp::VAR],
-            }),
-            []
+        assert!(
+            engine
+                .apply_connection(ProtocolEvent::Subnegotiation {
+                    option: TelnetOption::Mssp,
+                    payload: vec![mssp::VAR],
+                })
+                .is_empty()
         );
-        assert_eq!(
-            engine.apply_connection(ProtocolEvent::Subnegotiation {
-                option: TelnetOption::Msdp,
-                payload: vec![msdp::VAR, b'B', b'A', b'D'],
-            }),
-            []
-        );
-        assert_eq!(
-            engine.mssp().and_then(|mssp| mssp.get("NAME")),
-            Some(["MUME".to_owned()].as_slice())
-        );
-        assert_eq!(
-            engine.msdp().and_then(|msdp| msdp.get("HEALTH")),
-            Some(&msdp::MsdpValue::Scalar("100".to_owned()))
+        assert!(
+            engine
+                .apply_connection(ProtocolEvent::Subnegotiation {
+                    option: TelnetOption::Msdp,
+                    payload: vec![msdp::VAR, b'B', b'A', b'D'],
+                })
+                .is_empty()
         );
     }
 }

@@ -2,16 +2,8 @@
 
 use crate::actions::EngineAction;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EchoMode {
-    pub enabled: bool,
-    pub sga: bool,
-}
-
 #[derive(Debug, Default)]
 pub(super) struct PromptPolicy {
-    ready: bool,
-    echo: Option<EchoMode>,
     secret: bool,
     secret_from_prompt: bool,
     character_mode: bool,
@@ -22,17 +14,8 @@ impl PromptPolicy {
         *self = Self::default();
     }
 
-    pub(super) fn ready(&self) -> bool {
-        self.ready
-    }
-
-    pub(super) fn echo(&self) -> Option<EchoMode> {
-        self.echo
-    }
-
     /// Record a normal server line. Returns true if this newly entered secret mode.
     pub(super) fn note_line(&mut self, text: &str) -> bool {
-        self.ready = false;
         if is_secret_prompt(text) && !self.secret {
             self.secret = true;
             self.secret_from_prompt = true;
@@ -62,13 +45,11 @@ impl PromptPolicy {
         actions
     }
 
-    pub(super) fn ready_event(&mut self) -> Vec<EngineAction> {
-        self.ready = true;
+    pub(super) fn ready_event(&self) -> Vec<EngineAction> {
         vec![EngineAction::Readiness(true)]
     }
 
     pub(super) fn echo_event(&mut self, enabled: bool, sga: bool) -> Vec<EngineAction> {
-        self.echo = Some(EchoMode { enabled, sga });
         if enabled && !sga {
             tracing::debug!(enabled = enabled, sga = sga, "echo mode masked");
             self.secret = true;
@@ -111,7 +92,6 @@ impl PromptPolicy {
     pub(super) fn secret_input(&mut self) -> Vec<EngineAction> {
         self.secret = false;
         self.secret_from_prompt = false;
-        self.ready = false;
         vec![EngineAction::Readiness(false), EngineAction::SubmitSecret]
     }
 
@@ -126,8 +106,7 @@ impl PromptPolicy {
         actions
     }
 
-    pub(super) fn submit(&mut self) -> Vec<EngineAction> {
-        self.ready = false;
+    pub(super) fn submit(&self) -> Vec<EngineAction> {
         vec![EngineAction::Readiness(false)]
     }
 }

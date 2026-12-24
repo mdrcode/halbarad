@@ -17,11 +17,21 @@ use super::InputState;
 
 const BUSY_TICKS_PER_FRAME: u8 = 8;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum AppStatus {
+    Connection,
+    SecretInput,
+    SecretEnded,
+    SecretCancelled,
+    PromptEcho(String),
+}
+
 pub(crate) struct ViewState {
     pub(crate) renderer: Renderer<CrosstermTerminal>,
     pub(crate) help: HelpPane,
     pub(crate) script_output: OutputLineBuffer,
-    pub(crate) status: String,
+    pub(super) status: AppStatus,
+    connection_status: String,
     pub(crate) ready: bool,
     pub(crate) busy_frame: usize,
     pub(crate) busy_ticks: u8,
@@ -37,7 +47,8 @@ impl ViewState {
             renderer: Renderer::new(CrosstermTerminal::new(), config.resize_replay_lines)?,
             help: HelpPane::new(config.help.clone()),
             script_output: OutputLineBuffer::new(),
-            status: format!("connected: {endpoint}"),
+            status: AppStatus::Connection,
+            connection_status: connection_status(endpoint),
             ready: true,
             busy_frame: 0,
             busy_ticks: 0,
@@ -53,7 +64,18 @@ impl ViewState {
         self.ready = true;
         self.busy_frame = 0;
         self.busy_ticks = 0;
-        self.status = format!("connected: {endpoint}");
+        self.status = AppStatus::Connection;
+        self.connection_status = connection_status(endpoint);
+    }
+
+    pub(super) fn status_text(&self) -> &str {
+        match &self.status {
+            AppStatus::Connection => &self.connection_status,
+            AppStatus::SecretInput => "password input (masked)",
+            AppStatus::SecretEnded => "secret input ended",
+            AppStatus::SecretCancelled => "password input cancelled",
+            AppStatus::PromptEcho(text) => text,
+        }
     }
 
     pub(super) fn tick_busy(&mut self, busy_leader: &[String]) -> bool {
@@ -106,7 +128,7 @@ impl ViewState {
     ) -> String {
         let mut variables = vec![
             ("endpoint", endpoint),
-            ("app_status", self.status.as_str()),
+            ("app_status", self.status_text()),
             ("mode", input.mode()),
             ("prompt", input.prompt_text()),
         ];
@@ -248,5 +270,13 @@ impl ViewState {
                 character_mode: input.character_mode,
             },
         )
+    }
+}
+
+fn connection_status(endpoint: &str) -> String {
+    if endpoint == "disconnected" {
+        "disconnected".to_owned()
+    } else {
+        format!("connected: {endpoint}")
     }
 }

@@ -19,6 +19,7 @@ use super::notification::{NotificationOutcome, NotificationState};
 use super::prompt::LivePrompt;
 pub(super) use input::{InputOutcome, InputState};
 use vars::ShellVars;
+use view::AppStatus;
 pub(super) use view::ViewState;
 
 const COMPLETION_LIMIT: usize = 8;
@@ -104,7 +105,6 @@ impl ShellState {
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         self.flush_pending_output(transcript)?;
-        self.view.renderer.render(transcript, Vec::new(), None)?;
 
         self.input.reset_session();
         self.pending_prompt = None;
@@ -144,7 +144,7 @@ impl ShellState {
                 self.input.model.reset_transient();
                 self.input.secret = true;
                 self.input.model.set_sensitive(true);
-                self.view.status = "password input (masked)".to_owned();
+                self.view.status = AppStatus::SecretInput;
             }
             ShellAction::Secret(false) => {
                 if !self.input.secret {
@@ -156,8 +156,11 @@ impl ShellState {
                 self.input.character_mode = enabled;
                 self.input.model.reset_transient();
                 if enabled {
-                    self.input.secret = false;
-                    self.input.model.set_sensitive(false);
+                    let was_secret = self.input.secret;
+                    self.clear_secret_input();
+                    if was_secret || matches!(self.view.status, AppStatus::SecretInput) {
+                        self.view.status = AppStatus::Connection;
+                    }
                 }
             }
             ShellAction::ScriptOutput(chunk) => self.apply_script_output(&chunk, transcript)?,
@@ -192,16 +195,20 @@ impl ShellState {
         Ok(())
     }
 
-    pub(super) fn end_secret_input(&mut self) {
+    fn clear_secret_input(&mut self) {
         self.input.secret = false;
         self.input.model.reset_transient();
         self.input.model.set_sensitive(false);
-        self.view.status = "secret input ended".to_owned();
+    }
+
+    pub(super) fn end_secret_input(&mut self) {
+        self.clear_secret_input();
+        self.view.status = AppStatus::SecretEnded;
     }
 
     pub(super) fn set_prompt_echo(&mut self, policy: PromptEchoPolicy) {
         self.input.prompt_echo = policy;
-        self.view.status = format!("prompt echo: {policy}");
+        self.view.status = AppStatus::PromptEcho(format!("prompt echo: {policy}"));
     }
 
     pub(super) fn apply_input_action(&mut self, action: InputAction) -> InputOutcome {
@@ -354,9 +361,8 @@ impl ShellState {
                 let syntax = self.input_syntax();
                 if self.input.model.cancel_completion(&syntax) {
                 } else if self.input.secret {
-                    self.input.secret = false;
-                    self.input.model.set_sensitive(false);
-                    self.view.status = "password input cancelled".to_owned();
+                    self.clear_secret_input();
+                    self.view.status = AppStatus::SecretCancelled;
                 } else if self.input.model.has_selection() {
                     self.input.model.clear_selection();
                 } else {
@@ -484,10 +490,6 @@ impl ShellState {
             return Ok(());
         }
         transcript.commit(lines)?;
-        let dock = self.compose();
-        self.view
-            .renderer
-            .render(transcript, dock.lines, Some(dock.cursor))?;
         Ok(())
     }
 
@@ -989,6 +991,24 @@ mod tests {
     }
 
     #[test]
+    fn character_mode_clears_masked_secret_status() {
+        let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
+        let mut transcript = Transcript::default();
+
+        state
+            .apply(ShellAction::Secret(true), &mut transcript)
+            .unwrap();
+        assert_eq!(state.view.status_text(), "password input (masked)");
+
+        state
+            .apply(ShellAction::CharacterMode(true), &mut transcript)
+            .unwrap();
+        assert!(!state.input.secret);
+        assert!(state.input.character_mode);
+        assert_eq!(state.view.status_text(), "connected: a:1");
+    }
+
+    #[test]
     fn reset_session_clears_connection_state_and_keeps_history() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
         let mut transcript = Transcript::default();
@@ -1017,7 +1037,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(state.endpoint, "disconnected");
-        assert_eq!(state.view.status, "connected: disconnected");
+        assert_eq!(state.view.status_text(), "disconnected");
         assert_eq!(state.input.model.text(), "");
         assert!(!state.input.secret);
         assert!(!state.input.character_mode);

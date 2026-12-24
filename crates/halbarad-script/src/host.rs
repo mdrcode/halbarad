@@ -760,14 +760,12 @@ impl ScriptHost {
     pub(crate) fn on_event(&mut self, event: &ScriptEvent) -> Vec<ScriptAction> {
         self.state.borrow_mut().clear_actions();
         match event {
-            ScriptEvent::Line(text) => return self.on_line(text, false).0,
             ScriptEvent::Prompt(text) => return self.on_line(text, true).0,
             ScriptEvent::Gmcp {
                 module,
                 payload,
                 json,
             } => self.on_gmcp(module, payload, json.as_ref()),
-            ScriptEvent::GmcpReady => self.transition_gmcp_ready(None),
             ScriptEvent::GmcpDisabled => self.transition_gmcp_unready(),
             ScriptEvent::Tick(now) => self.run_timers(*now),
         }
@@ -1918,8 +1916,13 @@ fn install_timer(
 mod tests {
     use super::*;
 
-    fn line(text: &str) -> ScriptEvent {
-        ScriptEvent::Line(text.to_owned())
+    fn on_line(host: &mut ScriptHost, text: &str) -> Vec<ScriptAction> {
+        host.on_line(text, false).0
+    }
+
+    fn on_gmcp_ready(host: &mut ScriptHost) -> Vec<ScriptAction> {
+        let specs = host.effective_gmcp_specs();
+        host.on_gmcp_ready(specs)
     }
 
     fn gmcp(module: &str, payload: &str) -> ScriptEvent {
@@ -2077,7 +2080,7 @@ mod tests {
         )
         .unwrap();
 
-        let actions = host.on_event(&line("go"));
+        let actions = on_line(&mut host, "go");
         assert_eq!(actions.len(), 1);
         assert!(matches!(
             &actions[0],
@@ -2090,7 +2093,7 @@ mod tests {
     #[test]
     fn immediate_gmcp_ready_callback_restores_enclosing_timeout() {
         let mut host = ScriptHost::new(0).unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
         host.load_source(
             "late-ready.luau",
             r#"
@@ -2102,7 +2105,7 @@ mod tests {
         )
         .unwrap();
 
-        let actions = host.on_event(&line("go"));
+        let actions = on_line(&mut host, "go");
         assert_eq!(actions.len(), 1);
         assert!(matches!(
             &actions[0],
@@ -2126,7 +2129,7 @@ mod tests {
         )
         .unwrap();
 
-        let actions = host.on_event(&line("go"));
+        let actions = on_line(&mut host, "go");
         assert_eq!(actions.len(), 1);
         assert!(matches!(
             &actions[0],
@@ -2143,7 +2146,7 @@ mod tests {
             r#"gmcp.receive("M", function(data, raw) print(tostring(data) .. ":" .. #raw) end)"#,
         )
         .unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
         let payload = format!("\"{}\"", "x".repeat(GMCP_JSON_MAX_BYTES + 1));
 
         assert_eq!(
@@ -2174,7 +2177,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(host.on_event(&line("sandbox")).is_empty());
+        assert!(on_line(&mut host, "sandbox").is_empty());
     }
 
     #[test]
@@ -2192,7 +2195,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            host.on_event(&ScriptEvent::GmcpReady),
+            on_gmcp_ready(&mut host),
             [ScriptAction::SendGmcp(
                 "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
             )]
@@ -2213,16 +2216,16 @@ mod tests {
         )
         .unwrap();
 
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
         host.on_event(&gmcp("M", r#"{"value":1}"#));
         host.reset_connection();
 
         assert_eq!(
-            host.on_event(&line("go")),
+            on_line(&mut host, "go"),
             [ScriptAction::Print("kept".to_owned())]
         );
         assert_eq!(
-            host.on_event(&line("check")),
+            on_line(&mut host, "check"),
             [ScriptAction::Print("nil".to_owned())]
         );
     }
@@ -2317,7 +2320,7 @@ mod tests {
     #[test]
     fn gmcp_on_ready_runs_immediately_when_ready() {
         let mut host = ScriptHost::new(0).unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
         host.load_source(
             "gmcp.luau",
             r#"gmcp.on_ready(function() gmcp.register("Group") end)"#,
@@ -2348,7 +2351,7 @@ mod tests {
     #[test]
     fn reserved_gmcp_modules_do_not_replace_api_functions() {
         let mut host = ScriptHost::new(0).unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
         host.on_event(&gmcp("receive", r#"{"value":1}"#));
 
         host.load_source(
@@ -2371,7 +2374,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
 
         assert_eq!(
             host.on_event(&gmcp("Char.Vitals", r#"{"hp":10,"mana":20}"#)),
@@ -2393,7 +2396,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
 
         assert_eq!(
             host.on_event(&gmcp(
@@ -2416,7 +2419,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
 
         host.on_event(&gmcp("M", r#"{"value":7}"#));
         assert_eq!(
@@ -2437,7 +2440,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
 
         assert_eq!(
             host.on_event(&gmcp("M", "")),
@@ -2465,7 +2468,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            host.on_event(&line("state")),
+            on_line(&mut host, "state"),
             [ScriptAction::Print("false".to_owned())]
         );
         assert_eq!(
@@ -2474,7 +2477,7 @@ mod tests {
         );
         assert!(host.connect_connection().is_empty());
 
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
         assert_eq!(
             host.disconnect_connection(),
             [ScriptAction::Print("disconnected:false:false".to_owned())]
@@ -2564,10 +2567,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            host.on_event(&ScriptEvent::GmcpReady),
+            on_gmcp_ready(&mut host),
             [ScriptAction::Print("ready".to_owned())]
         );
-        assert!(host.on_event(&ScriptEvent::GmcpReady).is_empty());
+        assert!(on_gmcp_ready(&mut host).is_empty());
     }
 
     #[test]
@@ -2584,7 +2587,7 @@ mod tests {
 
         assert!(host.on_event(&gmcp("M", r#"{"value":1}"#)).is_empty());
         assert_eq!(
-            host.on_event(&line("raw")),
+            on_line(&mut host, "raw"),
             [ScriptAction::Print("nil".to_owned())]
         );
     }
@@ -2603,17 +2606,17 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            host.on_event(&line("check")),
+            on_line(&mut host, "check"),
             [ScriptAction::Print("false".to_owned())]
         );
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
         assert_eq!(
-            host.on_event(&line("check")),
+            on_line(&mut host, "check"),
             [ScriptAction::Print("true".to_owned())]
         );
         host.on_event(&ScriptEvent::GmcpDisabled);
         assert_eq!(
-            host.on_event(&line("check")),
+            on_line(&mut host, "check"),
             [ScriptAction::Print("false".to_owned())]
         );
     }
@@ -2625,7 +2628,7 @@ mod tests {
             .unwrap();
 
         assert!(host.effective_gmcp_modules().contains(&"Group".to_owned()));
-        assert!(host.on_event(&ScriptEvent::GmcpReady).is_empty());
+        assert!(on_gmcp_ready(&mut host).is_empty());
         assert_eq!(
             host.effective_gmcp_modules(),
             vec![
@@ -2652,7 +2655,7 @@ mod tests {
 
         let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
 
         std::fs::write(
             &path,
@@ -2712,7 +2715,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load(&first).unwrap();
         host.load(&second).unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
 
         std::fs::write(&first, "").unwrap();
         host.reload(&first).unwrap();
@@ -2752,11 +2755,11 @@ mod tests {
             "#,
         )
         .unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
 
-        assert!(host.on_event(&line("flap")).is_empty());
+        assert!(on_line(&mut host, "flap").is_empty());
         assert_eq!(
-            host.on_event(&line("add")),
+            on_line(&mut host, "add"),
             [ScriptAction::SendGmcp(
                 "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
             )]
@@ -2771,7 +2774,7 @@ mod tests {
             r#"gmcp.receive("M", function(data, raw) print(tostring(data) .. ":" .. #raw) end)"#,
         )
         .unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
         let payload = format!("{}1{}", "[".repeat(66), "]".repeat(66));
 
         assert_eq!(
@@ -2791,7 +2794,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        host.on_event(&ScriptEvent::GmcpReady);
+        on_gmcp_ready(&mut host);
 
         let actions = host.on_event(&gmcp("M", "{}"));
         assert_eq!(actions.len(), 2);
@@ -2813,7 +2816,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            host.on_event(&line("marker")),
+            on_line(&mut host, "marker"),
             [ScriptAction::Print("marker".to_owned())]
         );
     }
@@ -2831,9 +2834,9 @@ mod tests {
         )
         .unwrap();
 
-        assert!(host.on_event(&line("go")).is_empty());
+        assert!(on_line(&mut host, "go").is_empty());
         assert_eq!(
-            host.on_event(&line("later")),
+            on_line(&mut host, "later"),
             [ScriptAction::Print("later".to_owned())]
         );
     }
@@ -2852,7 +2855,7 @@ mod tests {
         )
         .unwrap();
 
-        let actions = host.on_event(&line("say hi"));
+        let actions = on_line(&mut host, "say hi");
         assert_eq!(
             actions,
             [
@@ -3002,7 +3005,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            host.on_event(&line("hello")),
+            on_line(&mut host, "hello"),
             [
                 ScriptAction::Print("first".to_owned()),
                 ScriptAction::Print("second".to_owned())
@@ -3057,7 +3060,7 @@ mod tests {
         )
         .unwrap();
 
-        let actions = host.on_event(&line("hello"));
+        let actions = on_line(&mut host, "hello");
         assert_eq!(actions.len(), 2);
         assert!(matches!(
             &actions[0],
@@ -3081,7 +3084,7 @@ mod tests {
         host.load(&path).unwrap();
         assert!(host.load(&path).is_err());
         assert_eq!(
-            host.on_event(&line("hello")),
+            on_line(&mut host, "hello"),
             [ScriptAction::Print("file".to_owned())]
         );
     }
@@ -3109,11 +3112,11 @@ mod tests {
         host.reload(&path).unwrap();
 
         assert_eq!(host.scripts().len(), 1);
-        assert!(host.on_event(&line("hello")).is_empty());
+        assert!(on_line(&mut host, "hello").is_empty());
         assert_eq!(host.on_input("go"), None);
         assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
         assert!(host.on_event(&gmcp("M", "{}")).is_empty());
-        assert!(host.on_event(&ScriptEvent::GmcpReady).is_empty());
+        assert!(on_gmcp_ready(&mut host).is_empty());
         assert!(host.on_event(&ScriptEvent::GmcpDisabled).is_empty());
     }
 
@@ -3133,7 +3136,7 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
         assert_eq!(
-            host.on_event(&line("hello")),
+            on_line(&mut host, "hello"),
             [ScriptAction::Print("old".to_owned())]
         );
 
@@ -3148,7 +3151,7 @@ mod tests {
         host.reload(&path).unwrap();
 
         assert_eq!(
-            host.on_event(&line("hello")),
+            on_line(&mut host, "hello"),
             [ScriptAction::Print("new".to_owned())]
         );
         assert_eq!(
@@ -3199,7 +3202,7 @@ mod tests {
         assert_eq!(scripts[0].gmcp_ready, 1);
 
         assert_eq!(
-            host.on_event(&line("hello")),
+            on_line(&mut host, "hello"),
             [ScriptAction::Print("new trigger".to_owned())]
         );
         assert_eq!(
@@ -3211,7 +3214,7 @@ mod tests {
             [ScriptAction::Print("new timer".to_owned())]
         );
         assert_eq!(
-            host.on_event(&ScriptEvent::GmcpReady),
+            on_gmcp_ready(&mut host),
             [ScriptAction::Print("new ready".to_owned())]
         );
         assert_eq!(
@@ -3254,7 +3257,7 @@ mod tests {
 
         let mut host = ScriptHost::new(0).unwrap();
         host.load(&path).unwrap();
-        assert!(host.on_event(&line("go")).is_empty());
+        assert!(on_line(&mut host, "go").is_empty());
         std::fs::write(&path, "").unwrap();
         host.reload(&path).unwrap();
         assert_eq!(host.on_input("later"), None);
@@ -3276,7 +3279,7 @@ mod tests {
         std::fs::write(&path, "trigger_literal(").unwrap();
         assert!(host.reload(&path).is_err());
         assert_eq!(
-            host.on_event(&line("hello")),
+            on_line(&mut host, "hello"),
             [ScriptAction::Print("old".to_owned())]
         );
 
@@ -3290,10 +3293,10 @@ mod tests {
         .unwrap();
         assert!(host.reload(&path).is_err());
         assert_eq!(
-            host.on_event(&line("hello")),
+            on_line(&mut host, "hello"),
             [ScriptAction::Print("old".to_owned())]
         );
-        assert!(host.on_event(&line("new")).is_empty());
+        assert!(on_line(&mut host, "new").is_empty());
     }
 
     #[test]
@@ -3342,7 +3345,7 @@ mod tests {
         assert_eq!(host.on_input("go"), None);
         assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
         assert!(host.on_event(&gmcp("M", "{}")).is_empty());
-        assert!(host.on_event(&ScriptEvent::GmcpReady).is_empty());
+        assert!(on_gmcp_ready(&mut host).is_empty());
         assert!(host.on_event(&ScriptEvent::GmcpDisabled).is_empty());
     }
 
@@ -3358,7 +3361,7 @@ mod tests {
         )
         .unwrap();
 
-        let actions = host.on_event(&line("go"));
+        let actions = on_line(&mut host, "go");
         assert_eq!(actions.len(), 2);
         assert!(matches!(
             &actions[0],
@@ -3403,7 +3406,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(host.on_event(&line("sandbox")).is_empty());
+        assert!(on_line(&mut host, "sandbox").is_empty());
     }
 
     #[test]
@@ -3433,7 +3436,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            host.on_event(&line("go")),
+            on_line(&mut host, "go"),
             vec![ScriptAction::ReplaceHints(vec![
                 CompletionHint {
                     text: "hiddensla".to_owned(),
@@ -3446,7 +3449,7 @@ mod tests {
             ])]
         );
         assert_eq!(
-            host.on_event(&line("clear")),
+            on_line(&mut host, "clear"),
             vec![ScriptAction::ReplaceHints(Vec::new())]
         );
     }
@@ -3469,7 +3472,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            host.on_event(&line("go")),
+            on_line(&mut host, "go"),
             vec![ScriptAction::ReplaceHints(vec![CompletionHint {
                 text: "good".to_owned(),
                 commands: Vec::new(),
@@ -3496,20 +3499,20 @@ mod tests {
         )
         .unwrap();
 
-        let actions = host.on_event(&line("bad-text"));
+        let actions = on_line(&mut host, "bad-text");
         assert!(matches!(
             actions.as_slice(),
             [ScriptAction::Error(text)]
                 if text.starts_with("script callback failed: hints-malformed.luau:")
         ));
-        let actions = host.on_event(&line("bad-commands"));
+        let actions = on_line(&mut host, "bad-commands");
         assert!(matches!(
             actions.as_slice(),
             [ScriptAction::Error(text)]
                 if text.starts_with("script callback failed: hints-malformed.luau:")
         ));
         assert_eq!(
-            host.on_event(&line("ok")),
+            on_line(&mut host, "ok"),
             vec![ScriptAction::Print("alive".to_owned())]
         );
     }

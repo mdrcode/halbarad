@@ -38,6 +38,7 @@ The shell is the **interactive presentation adapter** between the supervisor/app
   - multi-line text splitting
   - inline prompt + input composition
 - Commit into the supervisor-owned `Transcript` through `Transcript` binding/ID assignment, in display order.
+- Keep commits terminal-side-effect-free; `Shell::render` owns composing and drawing the live frame.
 - Truncate individual logical lines above the transcript line byte cap with a fast byte-length check and token/grapheme-aware slow path.
 - Preserve transcript across `/connect`, `/disconnect`, `/reset`, `/config`; flush pending output where appropriate.
 
@@ -50,7 +51,7 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 ### 6. Configuration and session lifecycle
 - Apply shell config (`apply_config`): banner, prompt, leaders, dock layout, title bindings, completion/notification settings, help text.
 - Expand templates using endpoint, status, mode, prompt, and shell variables.
-- Manage shell-side session reset: flush pending output, clear live dock, reset prompt/input/completion state, emit banner.
+- Manage shell-side session reset: flush pending output, reset prompt/input/completion state, and emit the banner; the next render replaces the live dock.
 - Startup `open` and shutdown `finish` behavior.
 
 ### 7. Input history presentation

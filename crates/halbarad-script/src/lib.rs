@@ -17,7 +17,6 @@ pub use host::{GlobalSnapshot, ScriptSummary};
 /// Input to the script host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ScriptEvent {
-    Line(String),
     Prompt(String),
     Tick(u64),
     Gmcp {
@@ -25,7 +24,6 @@ pub(crate) enum ScriptEvent {
         payload: String,
         json: Option<serde_json::Value>,
     },
-    GmcpReady,
     GmcpDisabled,
 }
 

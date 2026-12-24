@@ -14,5 +14,5 @@ pub mod traits;
 
 pub use actions::{CompletionHint, EngineAction};
 pub use events::EngineEvent;
-pub use telnet::{EchoMode, TelnetEngine};
+pub use telnet::TelnetEngine;
 pub use traits::Engine;

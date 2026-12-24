@@ -113,6 +113,11 @@ impl<T: Terminal> Renderer<T> {
         self.resize_replay_lines = resize_replay_lines;
     }
 
+    /// Number of terminal rows occupied by the last rendered dock.
+    pub fn rendered_dock_rows(&self) -> usize {
+        self.dock_rows as usize
+    }
+
     /// Set the terminal window title.
     pub fn set_title(&mut self, title: &str) -> Result<(), RenderError<T::Error>> {
         self.terminal.set_title(title)?;
@@ -154,7 +159,8 @@ impl<T: Terminal> Renderer<T> {
         cursor: Option<LiveCursor>,
     ) -> Result<(), RenderError<T::Error>> {
         let width = self.size.cols as usize;
-        let height = dock_height(&live, width);
+        let dock = wrap_dock(&live, width);
+        let height = dock.len();
 
         if height > 0 && height >= self.size.rows as usize {
             return Err(RenderError::DockTooTall {
@@ -164,7 +170,7 @@ impl<T: Terminal> Renderer<T> {
         }
 
         if self.resize_pending {
-            return self.replay(transcript, live, cursor);
+            return self.replay(transcript, live, dock, cursor);
         }
 
         let catch_up: Vec<&TranscriptLine> = match self.rendered_through {
@@ -175,7 +181,7 @@ impl<T: Terminal> Renderer<T> {
             None => transcript.lines().collect(),
         };
         if !catch_up.is_empty() {
-            self.paint_lines_with_live(&catch_up, live, cursor)?;
+            self.paint_lines_with_live(&catch_up, live, &dock, cursor)?;
             self.rendered_through = transcript.last_id();
             return Ok(());
         }
@@ -190,7 +196,7 @@ impl<T: Terminal> Renderer<T> {
         self.live = live;
         self.dock_rows = height as u16;
         self.dock_cursor = cursor;
-        self.draw_dock()?;
+        self.draw_dock(&dock)?;
         self.end_frame()
     }
 
@@ -198,18 +204,10 @@ impl<T: Terminal> Renderer<T> {
         &mut self,
         lines: &[&'a TranscriptLine],
         live: Vec<String>,
+        dock: &[String],
         cursor: Option<LiveCursor>,
     ) -> Result<(), RenderError<T::Error>> {
-        let width = self.size.cols as usize;
-        let height = dock_height(&live, width);
-
-        if height > 0 && height >= self.size.rows as usize {
-            return Err(RenderError::DockTooTall {
-                rows: height.min(u16::MAX as usize) as u16,
-                terminal_rows: self.size.rows,
-            });
-        }
-
+        let height = dock.len();
         let limit = self.size.rows.saturating_sub(height as u16);
         if !lines.is_empty() && limit == 0 {
             return Err(RenderError::NoHistorySpace);
@@ -223,7 +221,7 @@ impl<T: Terminal> Renderer<T> {
         self.live = live;
         self.dock_rows = height as u16;
         self.dock_cursor = cursor;
-        self.draw_dock()?;
+        self.draw_dock(dock)?;
         self.end_frame()
     }
 
@@ -244,18 +242,10 @@ impl<T: Terminal> Renderer<T> {
         &mut self,
         transcript: &Transcript,
         live: Vec<String>,
+        dock: Vec<String>,
         cursor: Option<LiveCursor>,
     ) -> Result<(), RenderError<T::Error>> {
-        let width = self.size.cols as usize;
-        let height = dock_height(&live, width);
-
-        if height > 0 && height >= self.size.rows as usize {
-            return Err(RenderError::DockTooTall {
-                rows: height.min(u16::MAX as usize) as u16,
-                terminal_rows: self.size.rows,
-            });
-        }
-
+        let height = dock.len();
         let limit = self.size.rows.saturating_sub(height as u16);
         let rows = self.wrap_replay_lines(transcript);
         if !rows.is_empty() && limit == 0 {
@@ -272,7 +262,7 @@ impl<T: Terminal> Renderer<T> {
         self.dock_rows = height as u16;
         self.dock_cursor = cursor;
         self.resize_pending = false;
-        self.draw_dock()?;
+        self.draw_dock(&dock)?;
         self.end_frame()?;
         self.rendered_through = transcript.last_id();
         Ok(())
@@ -351,23 +341,16 @@ impl<T: Terminal> Renderer<T> {
         Ok(())
     }
 
-    fn draw_dock(&mut self) -> Result<(), RenderError<T::Error>> {
+    fn draw_dock(&mut self, rows: &[String]) -> Result<(), RenderError<T::Error>> {
         if self.dock_rows == 0 {
             return Ok(());
         }
 
-        let width = self.size.cols as usize;
         let start = self.size.rows - self.dock_rows + 1;
-        let rows = self
-            .live
-            .iter()
-            .flat_map(|line| wrap_to_width(line, width))
-            .collect::<Vec<_>>();
-
         let mut buffer = Vec::new();
         append_cursor(&mut buffer, start, 1);
         buffer.extend_from_slice(b"\x1b[0J");
-        append_rows(&mut buffer, &rows);
+        append_rows(&mut buffer, rows);
 
         if let Some(cursor) = self.dock_cursor {
             let row = cursor.row.min(self.dock_rows - 1);
@@ -412,11 +395,11 @@ fn append_scroll_lines(buffer: &mut Vec<u8>, rows: u16) {
     }
 }
 
-fn dock_height(lines: &[String], width: usize) -> usize {
+fn wrap_dock(lines: &[String], width: usize) -> Vec<String> {
     lines
         .iter()
-        .map(|line| wrap_to_width(line, width).len())
-        .sum()
+        .flat_map(|line| wrap_to_width(line, width))
+        .collect()
 }
 
 #[cfg(test)]

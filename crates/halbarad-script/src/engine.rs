@@ -204,7 +204,6 @@ impl<E> ScriptedEngine<E> {
     fn script_event(&self, event: &EngineEvent) -> Option<ScriptEvent> {
         match event {
             EngineEvent::Connection(event) => match event {
-                ProtocolEvent::ServerLine(line) => Some(ScriptEvent::Line(line.text.clone())),
                 ProtocolEvent::ServerPrompt(prompt) => {
                     Some(ScriptEvent::Prompt(prompt.text.clone()))
                 }
@@ -213,7 +212,6 @@ impl<E> ScriptedEngine<E> {
                     payload: raw.clone(),
                     json: json.clone(),
                 }),
-                ProtocolEvent::GmcpReady { .. } => Some(ScriptEvent::GmcpReady),
                 ProtocolEvent::GmcpDisabled => Some(ScriptEvent::GmcpDisabled),
                 _ => None,
             },

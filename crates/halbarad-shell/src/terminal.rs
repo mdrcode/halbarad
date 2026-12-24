@@ -78,16 +78,16 @@ impl Shell for TerminalShell {
     fn render(&mut self, transcript: &mut Transcript) -> Result<(usize, TerminalSize), ShellError> {
         self.state.refresh_bound_title()?;
         let dock = self.state.compose();
-        let rows = dock.lines.len();
         let size = self.state.view.renderer.size();
-        let content_size = TerminalSize {
-            cols: size.cols,
-            rows: content_rows(size.rows, rows),
-        };
         self.state
             .view
             .renderer
             .render(transcript, dock.lines, Some(dock.cursor))?;
+        let rows = self.state.view.renderer.rendered_dock_rows();
+        let content_size = TerminalSize {
+            cols: size.cols,
+            rows: content_rows(size.rows, rows),
+        };
         Ok((rows, content_size))
     }
 

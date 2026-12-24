@@ -26,7 +26,7 @@ pub enum ShellAction {
         title: Option<String>,
         body: String,
     },
-    /// Queue a player-facing notice for the next transcript flush.
+    /// Commit a player-facing notice immediately in action order.
     Notice(Notice),
     /// Replace the session-scoped completion hints supplied by scripts.
     ReplaceHints(Vec<CompletionHint>),

@@ -25,6 +25,8 @@ pub struct SupervisorConfig {
     pub script_root: Option<PathBuf>,
     pub gmcp_modules: Option<Vec<String>>,
     pub config_path: Option<PathBuf>,
+    /// Startup/configuration endpoint. Consumed and cleared by the supervisor;
+    /// the live endpoint is owned by `SessionLifecycle`.
     pub endpoint: Option<String>,
 }
 
@@ -70,7 +72,10 @@ impl SupervisorBuilder {
         let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
         engine.set_gmcp_baseline(config.gmcp_modules.as_deref());
 
-        let endpoint = config.endpoint.as_deref().map(normalize_endpoint);
+        let endpoint = config
+            .endpoint
+            .take()
+            .map(|endpoint| normalize_endpoint(&endpoint));
         let mut session = SessionLifecycle::new(engine, journal);
         help::apply(&mut config.shell);
         let transcript = Transcript::new(config.shell.transcript_lines)?;
@@ -91,7 +96,7 @@ impl SupervisorBuilder {
             pending_actions.extend(session.connect(endpoint).await?);
         }
         let context = match &endpoint {
-            Some(endpoint) => ContextTracker::new(endpoint),
+            Some(endpoint) => ContextTracker::new(&endpoint),
             None => ContextTracker::disconnected(),
         };
 
@@ -176,7 +181,10 @@ impl Supervisor {
             }
         };
         help::apply(&mut new_config.shell);
-        let configured_endpoint = new_config.endpoint.as_deref().map(normalize_endpoint);
+        let configured_endpoint = new_config
+            .endpoint
+            .take()
+            .map(|endpoint| normalize_endpoint(&endpoint));
 
         if self.session.is_connected() {
             if let Some(endpoint) = configured_endpoint.as_deref()
