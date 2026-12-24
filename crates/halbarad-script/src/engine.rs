@@ -5,7 +5,7 @@ use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent, ScriptHost};
 use halbarad_command::{Command, CommandOwner};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
-use halbarad_protocol::ConnectionEvent;
+use halbarad_protocol::ProtocolEvent;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
@@ -178,17 +178,17 @@ impl<E> ScriptedEngine<E> {
     fn script_event(&self, event: &EngineEvent) -> Option<ScriptEvent> {
         match event {
             EngineEvent::Connection(event) => match event {
-                ConnectionEvent::ServerLine(line) => Some(ScriptEvent::Line(line.text.clone())),
-                ConnectionEvent::ServerPrompt(prompt) => {
+                ProtocolEvent::ServerLine(line) => Some(ScriptEvent::Line(line.text.clone())),
+                ProtocolEvent::ServerPrompt(prompt) => {
                     Some(ScriptEvent::Prompt(prompt.text.clone()))
                 }
-                ConnectionEvent::Gmcp { module, raw, json } => Some(ScriptEvent::Gmcp {
+                ProtocolEvent::Gmcp { module, raw, json } => Some(ScriptEvent::Gmcp {
                     module: module.clone(),
                     payload: raw.clone(),
                     json: json.clone(),
                 }),
-                ConnectionEvent::GmcpReady { .. } => Some(ScriptEvent::GmcpReady),
-                ConnectionEvent::GmcpDisabled => Some(ScriptEvent::GmcpDisabled),
+                ProtocolEvent::GmcpReady { .. } => Some(ScriptEvent::GmcpReady),
+                ProtocolEvent::GmcpDisabled => Some(ScriptEvent::GmcpDisabled),
                 _ => None,
             },
             // Aliases run before this conversion; input is never a trigger event.
@@ -219,7 +219,7 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
             }
         }
 
-        if let EngineEvent::Connection(ConnectionEvent::ServerLine(line)) = &event {
+        if let EngineEvent::Connection(ProtocolEvent::ServerLine(line)) = &event {
             let styled = StyledLine::parse_ansi(&line.text, false);
             let (script_actions, mutation) = self.host.on_line(&styled.plain_text(), false);
             let mutated = mutation.apply(styled);
@@ -229,7 +229,7 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
             return actions;
         }
 
-        if let EngineEvent::Connection(ConnectionEvent::GmcpReady { advertised_specs }) = &event {
+        if let EngineEvent::Connection(ProtocolEvent::GmcpReady { advertised_specs }) = &event {
             let script_actions = self.host.on_gmcp_ready(advertised_specs.clone());
             let mut actions = self.engine.apply(event);
             actions.extend(script_actions.into_iter().map(map_action));
@@ -628,8 +628,8 @@ mod tests {
     use halbarad_engine::TelnetEngine;
     use halbarad_protocol::ServerLine;
 
-    fn gmcp_ready() -> ConnectionEvent {
-        ConnectionEvent::GmcpReady {
+    fn gmcp_ready() -> ProtocolEvent {
+        ProtocolEvent::GmcpReady {
             advertised_specs: default_gmcp_baseline_specs(),
         }
     }
@@ -642,7 +642,7 @@ mod tests {
     }
 
     fn server_event(text: impl Into<String>) -> EngineEvent {
-        EngineEvent::Connection(ConnectionEvent::ServerLine(server_line(text)))
+        EngineEvent::Connection(ProtocolEvent::ServerLine(server_line(text)))
     }
 
     #[test]
@@ -898,7 +898,7 @@ mod tests {
                 .apply(line())
                 .contains(&EngineAction::ScriptOutput("1".to_owned()))
         );
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
+        engine.apply(EngineEvent::Connection(ProtocolEvent::GmcpDisabled));
         engine.apply(EngineEvent::Connection(gmcp_ready()));
         assert!(
             engine
@@ -1013,7 +1013,7 @@ mod tests {
             .unwrap();
         engine.apply(server_event("go"));
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady {
+        let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::GmcpReady {
             advertised_specs: vec![
                 "Core 1".to_owned(),
                 "Char 1".to_owned(),
@@ -1154,7 +1154,7 @@ mod tests {
             )
             .unwrap();
         engine.apply(EngineEvent::Connection(gmcp_ready()));
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled));
+        engine.apply(EngineEvent::Connection(ProtocolEvent::GmcpDisabled));
 
         let actions = engine.apply(EngineEvent::Tick(10));
         assert!(actions.contains(&EngineAction::ScriptOutput("false:timer".to_owned())));
@@ -1241,7 +1241,7 @@ mod tests {
             .unwrap();
         engine.apply(EngineEvent::Connection(gmcp_ready()));
         engine.apply(EngineEvent::Connection(
-            ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
+            ProtocolEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
         ));
 
         assert!(engine.reset_vm().unwrap());
@@ -1323,7 +1323,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(gmcp_ready()));
 
         let actions = engine.apply(EngineEvent::Connection(
-            ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
+            ProtocolEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
         ));
         assert!(actions.contains(&EngineAction::ScriptOutput("10".to_owned())));
     }
@@ -1363,7 +1363,7 @@ mod tests {
         engine.apply(EngineEvent::Connection(gmcp_ready()));
 
         let actions = engine.apply(EngineEvent::Connection(
-            ConnectionEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
+            ProtocolEvent::gmcp(b"Char.Vitals {\"hp\":10}").unwrap(),
         ));
 
         assert!(actions.contains(&EngineAction::ScriptOutput("gmcp".to_owned())));
@@ -1723,7 +1723,7 @@ mod tests {
             )
             .unwrap();
 
-        let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerPrompt(
+        let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerPrompt(
             halbarad_protocol::ServerPrompt {
                 text: "prompt".to_owned(),
                 generation: 1,

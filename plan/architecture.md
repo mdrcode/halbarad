@@ -259,7 +259,7 @@ a no-op.
   parsing, MCCP2/3, CHARSET, prompt assembly (`ServerOutputBuffer`), and raw
   subnegotiation.
 - `halbarad-protocol` owns the transport-free synchronous session and protocol
-  vocabulary: `ConnectionEvent` (`ServerPrompt`, `ServerLine`, `Ready`, `Echo`,
+  vocabulary: `ProtocolEvent` (`ServerPrompt`, `ServerLine`, `Ready`, `Echo`,
   `Gmcp`, `GmcpReady`, `GmcpDisabled`, `Charset`, `Compression`,
   `ProtocolError`, `Subnegotiation`), `TerminalSize`, and the protocol journal
   record/journal seam (`Origin`, exhaustive `ProtocolObservation`, `SessionStart`,

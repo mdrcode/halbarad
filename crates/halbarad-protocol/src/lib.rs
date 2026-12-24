@@ -9,7 +9,7 @@ pub mod events;
 pub mod observation;
 pub mod types;
 
-pub use events::{ConnectionEvent, ServerLine, ServerPrompt};
+pub use events::{ProtocolEvent, ServerLine, ServerPrompt};
 pub use observation::{
     Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
 };

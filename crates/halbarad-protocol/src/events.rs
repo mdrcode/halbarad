@@ -16,9 +16,9 @@ pub struct ServerLine {
     pub generation: u64,
 }
 
-/// Decoded event delivered by the connection adapter to the session engine.
+/// Decoded protocol event delivered by the connection adapter to the session engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ConnectionEvent {
+pub enum ProtocolEvent {
     /// Server prompt flushed by IAC GA; render live, not as history.
     ServerPrompt(ServerPrompt),
     /// A completed line from the prompt buffer, tagged so a just-submitted
@@ -51,8 +51,8 @@ pub enum ConnectionEvent {
     },
 }
 
-impl ConnectionEvent {
-    /// Decode a GMCP subnegotiation payload into a connection event.
+impl ProtocolEvent {
+    /// Decode a GMCP subnegotiation payload into a protocol event.
     ///
     /// Returns `None` for invalid UTF-8 or an invalid GMCP envelope; the
     /// caller should preserve the original subnegotiation in that case.

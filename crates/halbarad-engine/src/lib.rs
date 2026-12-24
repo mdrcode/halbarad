@@ -2,7 +2,7 @@
 //!
 //! This crate owns Telnet session policy: readiness, ECHO/SGA state, password
 //! prompts, extension state, and local engine commands. `TelnetEngine`
-//! consumes `halbarad_protocol::ConnectionEvent` and Telnet vocabulary
+//! consumes `halbarad_protocol::ProtocolEvent` and Telnet vocabulary
 //! directly.
 //!
 //! `Engine` is a synchronous event/action port with no I/O or async code.

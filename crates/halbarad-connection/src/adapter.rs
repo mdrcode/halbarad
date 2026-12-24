@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use halbarad_protocol::{
-    ConnectionEvent, Origin, ProtocolJournal, ProtocolObservation, ServerLine, ServerPrompt,
+    Origin, ProtocolEvent, ProtocolJournal, ProtocolObservation, ServerLine, ServerPrompt,
     SessionEndDetail, SessionStart, TerminalSize,
 };
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
@@ -27,7 +27,7 @@ pub struct TelnetConnection {
     session: TelnetSession,
     input: BytesMut,
     output: ServerOutputBuffer,
-    events: VecDeque<ConnectionEvent>,
+    events: VecDeque<ProtocolEvent>,
     mccp3: Option<MccpEncoder>,
     encoding: CharacterEncoding,
     journal: Option<Arc<dyn ProtocolJournal>>,
@@ -138,12 +138,12 @@ impl TelnetConnection {
                     if command == TelnetCommand::GoAhead {
                         if let Some(prompt) = self.output.snapshot_prompt() {
                             self.events
-                                .push_back(ConnectionEvent::ServerPrompt(ServerPrompt {
+                                .push_back(ProtocolEvent::ServerPrompt(ServerPrompt {
                                     text: prompt.text,
                                     generation: prompt.generation,
                                 }));
                         }
-                        self.events.push_back(ConnectionEvent::Ready);
+                        self.events.push_back(ProtocolEvent::Ready);
                     }
                 }
                 TelnetEvent::Negotiation { command, option } => {
@@ -165,16 +165,16 @@ impl TelnetConnection {
                             payload = %String::from_utf8_lossy(&payload),
                             "gmcp payload"
                         );
-                        if let Some(event) = ConnectionEvent::gmcp(&payload) {
+                        if let Some(event) = ProtocolEvent::gmcp(&payload) {
                             self.events.push_back(event);
                         } else {
                             tracing::warn!(bytes = payload.len(), "malformed gmcp subnegotiation");
                             self.events
-                                .push_back(ConnectionEvent::Subnegotiation { option, payload });
+                                .push_back(ProtocolEvent::Subnegotiation { option, payload });
                         }
                     } else {
                         self.events
-                            .push_back(ConnectionEvent::Subnegotiation { option, payload });
+                            .push_back(ProtocolEvent::Subnegotiation { option, payload });
                     }
                 }
                 TelnetEvent::EchoMode { enabled, sga } => {
@@ -183,8 +183,7 @@ impl TelnetConnection {
                         enabled,
                         sga,
                     });
-                    self.events
-                        .push_back(ConnectionEvent::Echo { enabled, sga });
+                    self.events.push_back(ProtocolEvent::Echo { enabled, sga });
                 }
                 TelnetEvent::GmcpReady { advertised_specs } => {
                     self.record(|| ProtocolObservation::GmcpReady {
@@ -192,13 +191,13 @@ impl TelnetConnection {
                         advertised_specs: advertised_specs.clone(),
                     });
                     self.events
-                        .push_back(ConnectionEvent::GmcpReady { advertised_specs });
+                        .push_back(ProtocolEvent::GmcpReady { advertised_specs });
                 }
                 TelnetEvent::GmcpDisabled => {
                     self.record(|| ProtocolObservation::GmcpDisabled {
                         origin: Origin::Server,
                     });
-                    self.events.push_back(ConnectionEvent::GmcpDisabled);
+                    self.events.push_back(ProtocolEvent::GmcpDisabled);
                 }
                 TelnetEvent::Charset { encoding } => {
                     self.record(|| ProtocolObservation::Charset {
@@ -206,7 +205,7 @@ impl TelnetConnection {
                         encoding,
                     });
                     self.encoding = encoding;
-                    self.events.push_back(ConnectionEvent::Charset(encoding));
+                    self.events.push_back(ProtocolEvent::Charset(encoding));
                 }
                 TelnetEvent::Compression { enabled, option } => {
                     self.record(|| ProtocolObservation::Compression {
@@ -218,14 +217,14 @@ impl TelnetConnection {
                         self.mccp3 = enabled.then(MccpEncoder::new);
                     }
                     self.events
-                        .push_back(ConnectionEvent::Compression { enabled, option });
+                        .push_back(ProtocolEvent::Compression { enabled, option });
                 }
                 TelnetEvent::Error(error) => {
                     self.record(|| ProtocolObservation::Error {
                         origin: Origin::Server,
                         message: error.clone(),
                     });
-                    self.events.push_back(ConnectionEvent::ProtocolError(error));
+                    self.events.push_back(ProtocolEvent::ProtocolError(error));
                 }
             }
         }
@@ -244,21 +243,19 @@ impl TelnetConnection {
             payload: bytes.into(),
         });
         for line in lines {
-            self.events
-                .push_back(ConnectionEvent::ServerLine(ServerLine {
-                    text: line.text,
-                    generation: line.generation,
-                }));
+            self.events.push_back(ProtocolEvent::ServerLine(ServerLine {
+                text: line.text,
+                generation: line.generation,
+            }));
         }
     }
 
     fn flush_pending_prompt(&mut self) {
         if let Some(prompt) = self.output.take_prompt() {
-            self.events
-                .push_back(ConnectionEvent::ServerLine(ServerLine {
-                    text: prompt.text,
-                    generation: prompt.generation,
-                }));
+            self.events.push_back(ProtocolEvent::ServerLine(ServerLine {
+                text: prompt.text,
+                generation: prompt.generation,
+            }));
         }
     }
 
@@ -378,7 +375,7 @@ impl TelnetConnection {
     }
 
     /// Yield the next decoded event. `None` means the connection ended.
-    pub async fn next_event(&mut self) -> Option<ConnectionEvent> {
+    pub async fn next_event(&mut self) -> Option<ProtocolEvent> {
         loop {
             if let Some(event) = self.events.pop_front() {
                 return Some(event);
@@ -405,7 +402,7 @@ impl TelnetConnection {
                 Ok(0) => {
                     self.session_end_detail = Some(SessionEndDetail::ServerEof);
                     return self.output.take_prompt().map(|prompt| {
-                        ConnectionEvent::ServerLine(ServerLine {
+                        ProtocolEvent::ServerLine(ServerLine {
                             text: prompt.text,
                             generation: prompt.generation,
                         })
@@ -489,7 +486,7 @@ mod tests {
 
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::GmcpDisabled)
+            Some(ProtocolEvent::GmcpDisabled)
         );
     }
 
@@ -506,7 +503,7 @@ mod tests {
 
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::Gmcp {
+            Some(ProtocolEvent::Gmcp {
                 module: "Char.Vitals".to_owned(),
                 raw: "{\"hp\":10}".to_owned(),
                 json: Some(serde_json::json!({ "hp": 10 })),
@@ -527,7 +524,7 @@ mod tests {
 
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::Subnegotiation {
+            Some(ProtocolEvent::Subnegotiation {
                 option: TelnetOption::Gmcp,
                 payload: vec![0xff, 0xfe],
             })
@@ -545,12 +542,12 @@ mod tests {
 
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::ServerPrompt(ServerPrompt {
+            Some(ProtocolEvent::ServerPrompt(ServerPrompt {
                 text: "prompt> ".to_owned(),
                 generation: 1,
             }))
         );
-        assert_eq!(connection.events.pop_front(), Some(ConnectionEvent::Ready));
+        assert_eq!(connection.events.pop_front(), Some(ProtocolEvent::Ready));
     }
 
     #[test]
@@ -561,7 +558,7 @@ mod tests {
         connection.push_data(b"\nworld".to_vec());
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::ServerLine(ServerLine {
+            Some(ProtocolEvent::ServerLine(ServerLine {
                 text: "hello".to_owned(),
                 generation: 1,
             }))
@@ -606,7 +603,7 @@ mod tests {
         connection.flush_pending_prompt();
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::ServerLine(ServerLine {
+            Some(ProtocolEvent::ServerLine(ServerLine {
                 text: "trailing text".to_owned(),
                 generation: 1,
             }))
@@ -625,12 +622,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::Charset(CharacterEncoding::Latin1))
+            Some(ProtocolEvent::Charset(CharacterEncoding::Latin1))
         );
         connection.push_data(b"Caf\xe9\r\n".to_vec());
         assert_eq!(
             connection.events.pop_front(),
-            Some(ConnectionEvent::ServerLine(ServerLine {
+            Some(ProtocolEvent::ServerLine(ServerLine {
                 text: "Café".to_owned(),
                 generation: 1,
             }))
@@ -718,7 +715,7 @@ mod tests {
         let mut enabled = false;
         for _ in 0..10 {
             match connection.next_event().await {
-                Some(ConnectionEvent::Compression {
+                Some(ProtocolEvent::Compression {
                     enabled: true,
                     option: TelnetOption::Mccp3,
                 }) => {

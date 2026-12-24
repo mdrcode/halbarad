@@ -1,5 +1,5 @@
 use halbarad_command::{Command, CommandOwner};
-use halbarad_protocol::ConnectionEvent;
+use halbarad_protocol::ProtocolEvent;
 use halbarad_telnet::extensions::{msdp, mssp};
 
 use super::gmcp_session::GmcpSession;
@@ -11,7 +11,7 @@ use crate::events::EngineEvent;
 /// Stateful Telnet session engine.
 ///
 /// This orchestrates readiness, prompt/secret policy, and GMCP lifecycle. It
-/// consumes `ConnectionEvent`, `ServerPrompt`, `ServerLine`, `TelnetOption`,
+/// consumes `ProtocolEvent`, `ServerPrompt`, `ServerLine`, `TelnetOption`,
 /// and `CharacterEncoding`. Prompt/secret policy lives in `prompt_policy`, GMCP
 /// lifecycle in `gmcp_session`, and local commands use the shared command
 /// registry. Game semantics belong in Lua scripts.
@@ -71,9 +71,9 @@ impl Engine for TelnetEngine {
 }
 
 impl TelnetEngine {
-    fn apply_connection(&mut self, event: ConnectionEvent) -> Vec<EngineAction> {
+    fn apply_connection(&mut self, event: ProtocolEvent) -> Vec<EngineAction> {
         match event {
-            ConnectionEvent::ServerLine(line) => {
+            ProtocolEvent::ServerLine(line) => {
                 tracing::trace!(line = %line.text, "server prompt line");
                 let secret = self.policy.note_line(&line.text);
                 let mut actions = vec![
@@ -86,28 +86,28 @@ impl TelnetEngine {
                 }
                 actions
             }
-            ConnectionEvent::ServerPrompt(prompt) => {
+            ProtocolEvent::ServerPrompt(prompt) => {
                 let mut actions = vec![EngineAction::ServerPrompt(prompt.clone())];
                 actions.extend(self.policy.prompt(&prompt.text));
                 actions
             }
-            ConnectionEvent::Ready => {
+            ProtocolEvent::Ready => {
                 tracing::debug!("server ready");
                 self.policy.ready_event()
             }
-            ConnectionEvent::Echo { enabled, sga } => self.policy.echo_event(enabled, sga),
-            ConnectionEvent::GmcpReady { .. } => {
+            ProtocolEvent::Echo { enabled, sga } => self.policy.echo_event(enabled, sga),
+            ProtocolEvent::GmcpReady { .. } => {
                 self.gmcp.ready();
                 Vec::new()
             }
-            ConnectionEvent::GmcpDisabled => {
+            ProtocolEvent::GmcpDisabled => {
                 self.gmcp.disabled();
                 Vec::new()
             }
-            ConnectionEvent::Gmcp { module, raw, json } => {
+            ProtocolEvent::Gmcp { module, raw, json } => {
                 self.gmcp.handle_gmcp(&module, &raw, json.as_ref())
             }
-            ConnectionEvent::Subnegotiation { option, payload } => {
+            ProtocolEvent::Subnegotiation { option, payload } => {
                 if let Some(actions) = self.gmcp.handle_subnegotiation(option, &payload) {
                     return actions;
                 }
@@ -118,7 +118,7 @@ impl TelnetEngine {
                 );
                 Vec::new()
             }
-            ConnectionEvent::Compression { enabled, option } => {
+            ProtocolEvent::Compression { enabled, option } => {
                 tracing::debug!(
                     enabled = enabled,
                     option = option.name(),
@@ -126,11 +126,11 @@ impl TelnetEngine {
                 );
                 Vec::new()
             }
-            ConnectionEvent::ProtocolError(message) => {
+            ProtocolEvent::ProtocolError(message) => {
                 tracing::warn!(error = %message, "telnet protocol error");
                 vec![EngineAction::Warning(format!("telnet error: {message}"))]
             }
-            ConnectionEvent::Charset(encoding) => {
+            ProtocolEvent::Charset(encoding) => {
                 tracing::debug!(encoding = %encoding, "charset negotiated");
                 Vec::new()
             }
@@ -167,33 +167,33 @@ mod tests {
         }
     }
 
-    fn gmcp(payload: &str) -> ConnectionEvent {
-        ConnectionEvent::gmcp(payload.as_bytes()).unwrap()
+    fn gmcp(payload: &str) -> ProtocolEvent {
+        ProtocolEvent::gmcp(payload.as_bytes()).unwrap()
     }
 
     #[test]
     fn password_prompt_is_idempotent_until_a_normal_prompt() {
         let mut engine = TelnetEngine::new();
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
+            engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Account password:"))),
             [
                 EngineAction::ServerPrompt(prompt("Account password:")),
                 EngineAction::Secret(true)
             ]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
+            engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Account password:"))),
             [EngineAction::ServerPrompt(prompt("Account password:"))]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account>"))),
+            engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Account>"))),
             [
                 EngineAction::ServerPrompt(prompt("Account>")),
                 EngineAction::Secret(false)
             ]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account>"))),
+            engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Account>"))),
             [EngineAction::ServerPrompt(prompt("Account>"))]
         );
     }
@@ -201,13 +201,13 @@ mod tests {
     #[test]
     fn secret_submission_leaves_secret_mode() {
         let mut engine = TelnetEngine::new();
-        engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Password:")));
+        engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Password:")));
         assert_eq!(
             engine.apply(EngineEvent::SecretInput),
             [EngineAction::Readiness(false), EngineAction::SubmitSecret]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Password:"))),
+            engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Password:"))),
             [
                 EngineAction::ServerPrompt(prompt("Password:")),
                 EngineAction::Secret(true)
@@ -219,14 +219,14 @@ mod tests {
     fn secret_prompt_wins_over_echo_character_mode() {
         let mut engine = TelnetEngine::new();
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
+            engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Account password:"))),
             [
                 EngineAction::ServerPrompt(prompt("Account password:")),
                 EngineAction::Secret(true)
             ]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Echo {
+            engine.apply_connection(ProtocolEvent::Echo {
                 enabled: true,
                 sga: true,
             }),
@@ -237,12 +237,12 @@ mod tests {
         );
 
         let mut engine = TelnetEngine::new();
-        engine.apply_connection(ConnectionEvent::Echo {
+        engine.apply_connection(ProtocolEvent::Echo {
             enabled: true,
             sga: true,
         });
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ServerPrompt(prompt("Account password:"))),
+            engine.apply_connection(ProtocolEvent::ServerPrompt(prompt("Account password:"))),
             [
                 EngineAction::ServerPrompt(prompt("Account password:")),
                 EngineAction::Secret(true),
@@ -256,12 +256,12 @@ mod tests {
         let mut engine = TelnetEngine::new();
         assert!(!engine.is_ready());
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Ready),
+            engine.apply_connection(ProtocolEvent::Ready),
             [EngineAction::Readiness(true)]
         );
         assert!(engine.is_ready());
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ServerLine(ServerLine {
+            engine.apply_connection(ProtocolEvent::ServerLine(ServerLine {
                 text: "hello".to_owned(),
                 generation: 1,
             })),
@@ -280,12 +280,12 @@ mod tests {
     #[test]
     fn reset_connection_clears_transport_state() {
         let mut engine = TelnetEngine::new();
-        engine.apply_connection(ConnectionEvent::Ready);
-        engine.apply_connection(ConnectionEvent::Echo {
+        engine.apply_connection(ProtocolEvent::Ready);
+        engine.apply_connection(ProtocolEvent::Echo {
             enabled: true,
             sga: true,
         });
-        engine.apply_connection(ConnectionEvent::GmcpReady {
+        engine.apply_connection(ProtocolEvent::GmcpReady {
             advertised_specs: Vec::new(),
         });
         engine.apply_connection(gmcp(r#"Room.Info {"name":"On a hill"}"#));
@@ -316,7 +316,7 @@ mod tests {
     fn tracks_echo_and_sga() {
         let mut engine = TelnetEngine::new();
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Echo {
+            engine.apply_connection(ProtocolEvent::Echo {
                 enabled: true,
                 sga: false,
             }),
@@ -333,7 +333,7 @@ mod tests {
             })
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Echo {
+            engine.apply_connection(ProtocolEvent::Echo {
                 enabled: false,
                 sga: false,
             }),
@@ -343,7 +343,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Echo {
+            engine.apply_connection(ProtocolEvent::Echo {
                 enabled: true,
                 sga: true,
             }),
@@ -397,7 +397,7 @@ mod tests {
         let mut engine = TelnetEngine::new();
         assert!(
             engine
-                .apply(EngineEvent::Connection(ConnectionEvent::GmcpReady {
+                .apply(EngineEvent::Connection(ProtocolEvent::GmcpReady {
                     advertised_specs: Vec::new()
                 }))
                 .is_empty()
@@ -421,13 +421,13 @@ mod tests {
     #[test]
     fn gmcp_disable_resets_lifecycle() {
         let mut engine = TelnetEngine::new();
-        engine.apply(EngineEvent::Connection(ConnectionEvent::GmcpReady {
+        engine.apply(EngineEvent::Connection(ProtocolEvent::GmcpReady {
             advertised_specs: Vec::new(),
         }));
         engine.apply_connection(gmcp(r#"Room.Info {"name":"On a hill"}"#));
         assert!(
             engine
-                .apply(EngineEvent::Connection(ConnectionEvent::GmcpDisabled))
+                .apply(EngineEvent::Connection(ProtocolEvent::GmcpDisabled))
                 .is_empty()
         );
         assert!(
@@ -442,7 +442,7 @@ mod tests {
         let mut engine = TelnetEngine::new();
         assert!(
             engine
-                .apply_connection(ConnectionEvent::Charset(CharacterEncoding::Latin1))
+                .apply_connection(ProtocolEvent::Charset(CharacterEncoding::Latin1))
                 .is_empty()
         );
     }
@@ -452,7 +452,7 @@ mod tests {
         let mut engine = TelnetEngine::new();
         assert!(
             engine
-                .apply_connection(ConnectionEvent::Subnegotiation {
+                .apply_connection(ProtocolEvent::Subnegotiation {
                     option: TelnetOption::Other(99),
                     payload: vec![1, 2, 3],
                 })
@@ -465,14 +465,14 @@ mod tests {
         let mut engine = TelnetEngine::new();
         assert!(
             engine
-                .apply_connection(ConnectionEvent::Compression {
+                .apply_connection(ProtocolEvent::Compression {
                     enabled: true,
                     option: TelnetOption::Mccp2,
                 })
                 .is_empty()
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::ProtocolError(
+            engine.apply_connection(ProtocolEvent::ProtocolError(
                 "decompression failed".to_owned()
             )),
             [EngineAction::Warning(
@@ -518,7 +518,7 @@ mod tests {
         ];
         assert!(
             engine
-                .apply_connection(ConnectionEvent::Subnegotiation {
+                .apply_connection(ProtocolEvent::Subnegotiation {
                     option: TelnetOption::Mssp,
                     payload: mssp_payload.to_vec(),
                 })
@@ -544,7 +544,7 @@ mod tests {
         ];
         assert!(
             engine
-                .apply_connection(ConnectionEvent::Subnegotiation {
+                .apply_connection(ProtocolEvent::Subnegotiation {
                     option: TelnetOption::Msdp,
                     payload: msdp_payload.to_vec(),
                 })
@@ -556,14 +556,14 @@ mod tests {
         );
 
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Subnegotiation {
+            engine.apply_connection(ProtocolEvent::Subnegotiation {
                 option: TelnetOption::Mssp,
                 payload: vec![mssp::VAR],
             }),
             []
         );
         assert_eq!(
-            engine.apply_connection(ConnectionEvent::Subnegotiation {
+            engine.apply_connection(ProtocolEvent::Subnegotiation {
                 option: TelnetOption::Msdp,
                 payload: vec![msdp::VAR, b'B', b'A', b'D'],
             }),

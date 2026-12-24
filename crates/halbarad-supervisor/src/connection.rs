@@ -2,7 +2,7 @@ use std::io;
 use std::sync::Arc;
 
 use halbarad_connection::TelnetConnection;
-use halbarad_protocol::{ConnectionEvent, ProtocolJournal, SessionEndDetail, TerminalSize};
+use halbarad_protocol::{ProtocolEvent, ProtocolJournal, SessionEndDetail, TerminalSize};
 
 pub(crate) struct ConnectionSlot {
     connection: Option<Box<TelnetConnection>>,
@@ -63,7 +63,7 @@ impl ConnectionSlot {
         }
     }
 
-    pub(crate) async fn next_event(&mut self) -> Option<ConnectionEvent> {
+    pub(crate) async fn next_event(&mut self) -> Option<ProtocolEvent> {
         match &mut self.connection {
             Some(connection) => connection.next_event().await,
             None => std::future::pending().await,

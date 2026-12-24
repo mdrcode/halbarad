@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use halbarad::config::ConfigDocument;
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
-use halbarad_protocol::{ConnectionEvent, ServerLine, ServerPrompt};
+use halbarad_protocol::{ProtocolEvent, ServerLine, ServerPrompt};
 use halbarad_script::ScriptedEngine;
 
 fn gmcp_ready() -> EngineEvent {
-    EngineEvent::Connection(ConnectionEvent::GmcpReady {
+    EngineEvent::Connection(ProtocolEvent::GmcpReady {
         advertised_specs: halbarad_telnet::gmcp::DEFAULT_MODULES
             .iter()
             .map(|module| format!("{} {}", module.name, module.version))
@@ -149,7 +149,7 @@ fn mume_shell_vars_provider_sets_bindings_from_gmcp() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     engine.apply(gmcp(
         "Char.Name {\"name\":\"Helfric\",\"fullname\":\"Helfric the Man\"}",
     ));
@@ -212,7 +212,7 @@ fn mume_room_chars_does_not_filter_colliding_group_ids() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     engine.apply(gmcp(
         "Group.Set [{\"id\":1,\"type\":\"you\"},{\"id\":2,\"name\":\"pack horse\",\"label\":\"p\",\"type\":\"npc\"}]",
     ));
@@ -235,7 +235,7 @@ fn mume_room_chars_filters_only_labelled_group_members() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     engine.apply(gmcp("Room.Info {\"id\":123,\"name\":\"Room\"}"));
     engine.apply(gmcp(
         "Group.Set [{\"id\":1,\"type\":\"you\"},{\"id\":2,\"name\":\"Gimli\",\"mapid\":123,\"type\":\"ally\"}]",
@@ -264,7 +264,7 @@ fn mume_room_chars_uses_the_category_order() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     engine.apply(gmcp(
         "Room.Chars.Set [{\"id\":1,\"name\":\"target\",\"flags\":[\"opponent\"],\"type\":\"enemy\"},{\"id\":2,\"name\":\"fighting-you\",\"fighting\":\"you\",\"type\":\"enemy\"},{\"id\":3,\"name\":\"enemy\",\"type\":\"enemy\"},{\"id\":4,\"name\":\"fighting-other\",\"fighting\":9,\"type\":\"neutral\"},{\"id\":5,\"name\":\"ally\",\"type\":\"ally\"},{\"id\":6,\"name\":\"npc\",\"type\":\"npc\"}]",
     ));
@@ -284,7 +284,7 @@ fn mume_char_critical_lists_urgent_conditions_only() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     let names = ["mume_char_critical".to_owned()];
     assert_eq!(engine.shell_vars(&names)["mume_char_critical"], "");
 
@@ -315,7 +315,7 @@ fn mume_room_chars_state_survives_reload() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     engine.apply(gmcp(
         "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true}]",
     ));
@@ -338,7 +338,7 @@ fn mume_shell_vars_state_survives_reload() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
     engine.apply(gmcp(
         "Char.Vitals {\"hp-string\":\"Fine\",\"hp\":71,\"maxhp\":100,\"mood\":\"wimpy\",\"position\":\"standing\"}",
@@ -376,7 +376,7 @@ fn mume_shell_vars_provider_enables_channels_once() {
     load_shell_vars(&mut engine);
     engine.apply(gmcp_ready());
     let list = EngineEvent::Connection(
-        ConnectionEvent::gmcp(br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#).unwrap(),
+        ProtocolEvent::gmcp(br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#).unwrap(),
     );
     let actions = engine.apply(list.clone());
     assert!(actions.contains(&EngineAction::SendGmcp(
@@ -425,7 +425,7 @@ fn mume_herbs_script_appends_short_names() {
     engine.load_script(script_path("herbs.luau")).unwrap();
 
     let line = "A small plant grows here, with long, pointed leaves and flowers at its top.";
-    let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerLine(
+    let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
         ServerLine {
             text: line.to_owned(),
             generation: 1,
@@ -437,7 +437,7 @@ fn mume_herbs_script_appends_short_names() {
     })));
 
     let line = "A sad-looking misty plant is lying on the ground, its stem broken off.";
-    let actions = engine.apply(EngineEvent::Connection(ConnectionEvent::ServerLine(
+    let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
         ServerLine {
             text: line.to_owned(),
             generation: 1,
@@ -456,9 +456,9 @@ fn mume_xp_per_kill_script_attributes_xp() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     let line = |text: &str| {
-        EngineEvent::Connection(ConnectionEvent::ServerLine(ServerLine {
+        EngineEvent::Connection(ProtocolEvent::ServerLine(ServerLine {
             text: text.to_owned(),
             generation: 1,
         }))
@@ -547,7 +547,7 @@ fn mume_xp_per_kill_script_attributes_xp() {
     engine.apply(gmcp("Char.Vitals {\"xp\":6300}"));
     engine.apply(line(share));
     for _ in 0..6 {
-        engine.apply(EngineEvent::Connection(ConnectionEvent::ServerPrompt(
+        engine.apply(EngineEvent::Connection(ProtocolEvent::ServerPrompt(
             ServerPrompt {
                 text: "prompt".to_owned(),
                 generation: 1,
@@ -604,7 +604,7 @@ fn combat_script_detects_not_fighting_to_fighting_transition() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
 
     let actions = engine.apply(gmcp("Char.Vitals {\"position\":\"standing\"}"));
     assert!(actions.is_empty());
@@ -649,7 +649,7 @@ fn mume_completion_hints_tracks_room_door_names() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
 
     let actions = engine.apply(gmcp(
         r#"Room.Info {"id":123,"exits":{"n":{"name":"gate"},"e":{},"d":{"name":"trapdoor","flags":["closed"]}}}"#,
@@ -702,9 +702,9 @@ fn mume_exits_parses_mmapper_hidden_door_suffixes() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     let line = |text: &str| {
-        EngineEvent::Connection(ConnectionEvent::ServerLine(ServerLine {
+        EngineEvent::Connection(ProtocolEvent::ServerLine(ServerLine {
             text: text.to_owned(),
             generation: 1,
         }))
@@ -760,7 +760,7 @@ fn mume_completion_hints_seeds_from_cached_room_info_on_load() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     engine.apply(gmcp(
         r#"Room.Info {"id":123,"exits":{"n":{"name":"gate"},"w":{}}}"#,
     ));
@@ -779,7 +779,7 @@ fn mume_comms_script_records_and_queries_tells_group_and_narrates() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     engine.apply(gmcp(
         r#"Comm.Channel.List [{"caption":"Tales","command":"narrate","name":"tales"},{"caption":"Tells","command":"tell","name":"tells"},{"caption":"Says","command":"say","name":"says"}]"#,
     ));
@@ -911,7 +911,7 @@ fn mume_comms_script_defaults_to_ten_rows_and_accepts_count() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     for index in 1..=12 {
         let name = format!("Player{index:02}");
         engine.apply(gmcp(&format!(
@@ -943,7 +943,7 @@ fn mume_comms_script_limits_player_history_to_ten_by_default() {
     engine.apply(gmcp_ready());
 
     let gmcp =
-        |payload: &str| EngineEvent::Connection(ConnectionEvent::gmcp(payload.as_bytes()).unwrap());
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
     for index in 1..=12 {
         engine.apply(gmcp(&format!(
             r#"Comm.Channel.Text {{"channel":"tells","talker":"Frodo","talker-type":"player","text":"Frodo tells you 'm{index}'"}}"#

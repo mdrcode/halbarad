@@ -502,7 +502,7 @@ mod tests {
 
     use halbarad_engine::EngineEvent;
     use halbarad_input::{InputLine, InputLineFragment};
-    use halbarad_protocol::{ConnectionEvent, TerminalSize};
+    use halbarad_protocol::{ProtocolEvent, TerminalSize};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 
@@ -1134,7 +1134,7 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap();
-            let ready = matches!(event, ConnectionEvent::GmcpReady { .. });
+            let ready = matches!(event, ProtocolEvent::GmcpReady { .. });
             engine.apply(EngineEvent::Connection(event));
             if ready {
                 break;

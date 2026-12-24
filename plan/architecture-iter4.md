@@ -35,7 +35,7 @@ lifecycle are each accumulating multiple jobs.
   `terminal_session` module; `halbarad-renderer` is now a crossterm-free drawing
   sink (smell #5 resolved).
 - **Protocol vocabulary split:** added transport-free `halbarad-protocol` for
-  `ConnectionEvent`/`ServerPrompt`/`ServerLine`/`TerminalSize` and the protocol
+  `ProtocolEvent`/`ServerPrompt`/`ServerLine`/`TerminalSize` and the protocol
   journal record seam; `halbarad-connection` is now only the async
   `TelnetConnection` adapter. Engine, shell, script, and diagnostics no longer
   depend on the async adapter (smell #1 resolved).
@@ -56,7 +56,7 @@ lifecycle are each accumulating multiple jobs.
 ### 1. Resolved: sync vocabulary split into `halbarad-protocol`
 
 `halbarad-protocol` now owns the transport-free synchronous vocabulary:
-`ConnectionEvent`, `ServerPrompt`, `ServerLine`, `TerminalSize`, `Origin`,
+`ProtocolEvent`, `ServerPrompt`, `ServerLine`, `TerminalSize`, `Origin`,
 exhaustive `ProtocolObservation`, `SessionStart`, `SessionEndReason`,
 `SessionEndDetail`, and `ProtocolJournal`.
 
@@ -174,7 +174,7 @@ wait for a real test/frontend requirement.
 `src/diagnostics/replay.rs` (`ReplaySource`, `render_engine`, and `simulate`) was
 deleted. `diagnostics show` only reads the logical journal and reconstructs a
 transcript with `ServerOutputBuffer`; it does not run the engine or duplicate
-`ConnectionEvent` projection. `ServerOutputBuffer` still lives in
+`ProtocolEvent` projection. `ServerOutputBuffer` still lives in
 `halbarad-telnet`; relocate it with the vocabulary split in smell #1 only if
 needed.
 

@@ -645,7 +645,7 @@ mod end_to_end_tests {
     use std::sync::Arc;
 
     use halbarad_connection::TelnetConnection;
-    use halbarad_protocol::ConnectionEvent;
+    use halbarad_protocol::ProtocolEvent;
     use sea_orm::EntityTrait;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -681,7 +681,7 @@ mod end_to_end_tests {
 
         let mut saw_line = false;
         while let Some(event) = connection.next_event().await {
-            if matches!(event, ConnectionEvent::ServerLine(_)) {
+            if matches!(event, ProtocolEvent::ServerLine(_)) {
                 saw_line = true;
                 break;
             }

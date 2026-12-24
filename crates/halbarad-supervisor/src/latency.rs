@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use halbarad_protocol::ConnectionEvent;
+use halbarad_protocol::ProtocolEvent;
 
 const TARGET: &str = "halbarad::latency";
 
@@ -39,10 +39,10 @@ impl LatencyProbe {
         }
     }
 
-    pub(super) fn begin_server_event(&mut self, event: &ConnectionEvent) {
+    pub(super) fn begin_server_event(&mut self, event: &ProtocolEvent) {
         let kind = match event {
-            ConnectionEvent::ServerPrompt(_) => "prompt",
-            ConnectionEvent::ServerLine(_) => "line",
+            ProtocolEvent::ServerPrompt(_) => "prompt",
+            ProtocolEvent::ServerLine(_) => "line",
             _ => return,
         };
         if enabled() {
