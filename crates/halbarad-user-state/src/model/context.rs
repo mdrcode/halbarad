@@ -62,6 +62,7 @@ impl UserContext {
         matches!(self, Self::Disconnected)
     }
 
+    #[cfg(test)]
     pub fn is_endpoint_only(&self) -> bool {
         matches!(
             self,

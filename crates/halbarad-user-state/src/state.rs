@@ -53,20 +53,18 @@ impl UserStateConfig {
 /// Durable user-state facade.
 pub struct UserState {
     db: DatabaseConnection,
-    config: UserStateConfig,
+    limits: InputLimits,
 }
 
 impl UserState {
-    /// Open the database under `HALBARAD_HOME_DIR`.
-    pub async fn open_default() -> Result<Self> {
-        Self::open(UserStateConfig::from_env()?).await
-    }
-
     /// Open a database connection and apply pending migrations.
     pub async fn open(config: UserStateConfig) -> Result<Self> {
         let db = open_connection(&config).await?;
         Migrator::up(&db, None).await?;
-        Ok(Self { db, config })
+        Ok(Self {
+            db,
+            limits: input_limits(&config),
+        })
     }
 
     /// Open an additional connection without applying migrations.
@@ -75,7 +73,10 @@ impl UserState {
     /// available for tools and tests that need an independent connection.
     pub async fn open_reader(config: UserStateConfig) -> Result<Self> {
         let db = open_connection(&config).await?;
-        Ok(Self { db, config })
+        Ok(Self {
+            db,
+            limits: input_limits(&config),
+        })
     }
 
     /// Record one raw input line with its fragments and flushed expansions.
@@ -87,10 +88,6 @@ impl UserState {
         repeat_count: u32,
         fragments: &[SubmittedLineFragment],
     ) -> Result<()> {
-        let limits = InputLimits {
-            max_expansions_per_submission: self.config.max_expansions_per_submission,
-            max_line_bytes: self.config.max_line_bytes,
-        };
         input::record_submitted_line(
             &self.db,
             context,
@@ -98,7 +95,7 @@ impl UserState {
             recalled_history,
             repeat_count,
             fragments,
-            limits,
+            self.limits,
         )
         .await
     }
@@ -122,6 +119,13 @@ impl UserState {
         limit: usize,
     ) -> Result<Vec<StoredSubmittedLine>> {
         input::stored_submitted_lines(&self.db, context, limit).await
+    }
+}
+
+fn input_limits(config: &UserStateConfig) -> InputLimits {
+    InputLimits {
+        max_expansions_per_submission: config.max_expansions_per_submission,
+        max_line_bytes: config.max_line_bytes,
     }
 }
 

@@ -41,16 +41,12 @@ impl Default for Registry {
 }
 
 impl Registry {
-    pub fn add(&mut self, module: &str, version: u32) {
+    fn add(&mut self, module: &str, version: u32) {
         if let Some(existing) = self.modules.iter_mut().find(|(name, _)| name == module) {
             existing.1 = version;
         } else {
             self.modules.push((module.to_owned(), version));
         }
-    }
-
-    pub fn remove(&mut self, module: &str) {
-        self.modules.retain(|(name, _)| name != module);
     }
 
     pub fn set<'a>(&mut self, modules: impl IntoIterator<Item = &'a str>) {
@@ -72,13 +68,7 @@ impl Registry {
     }
 
     pub fn supports_set(&self) -> String {
-        let modules = self
-            .specs()
-            .into_iter()
-            .map(|spec| format!("\"{spec}\""))
-            .collect::<Vec<_>>()
-            .join(",");
-        format!("Core.Supports.Set [{modules}]")
+        crate::gmcp::core::supports_set(&self.specs())
     }
 }
 

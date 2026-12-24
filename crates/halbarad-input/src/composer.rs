@@ -58,11 +58,6 @@ impl Composer {
         (anchor != self.cursor).then(|| anchor.min(self.cursor)..anchor.max(self.cursor))
     }
 
-    pub fn selected_text(&self) -> Option<&str> {
-        self.selection_range()
-            .map(|range| &self.text[range.start..range.end])
-    }
-
     pub fn select_all(&mut self) {
         self.selection_anchor = Some(0);
         self.cursor = self.text.len();
@@ -942,7 +937,7 @@ mod tests {
         composer.move_home();
         composer.move_right_selecting();
         composer.move_right_selecting();
-        assert_eq!(composer.selected_text(), Some("he"));
+        assert_eq!(composer.selection_range(), Some(0..2));
         composer.insert_char('X');
         assert_eq!(composer.text(), "Xllo");
         assert_eq!(composer.cursor(), 1);

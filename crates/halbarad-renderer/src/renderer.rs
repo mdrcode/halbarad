@@ -68,9 +68,7 @@ pub struct Renderer<T: Terminal> {
     terminal: T,
     size: Size,
     history_end: u16,
-    live: Vec<String>,
     dock_rows: u16,
-    dock_cursor: Option<LiveCursor>,
     resize_replay_lines: usize,
     resize_pending: bool,
     rendered_through: Option<LineId>,
@@ -90,9 +88,7 @@ impl<T: Terminal> Renderer<T> {
             terminal,
             size,
             history_end: 0,
-            live: Vec::new(),
             dock_rows: 0,
-            dock_cursor: None,
             resize_replay_lines,
             resize_pending: false,
             rendered_through: None,
@@ -170,7 +166,7 @@ impl<T: Terminal> Renderer<T> {
         }
 
         if self.resize_pending {
-            return self.replay(transcript, live, dock, cursor);
+            return self.replay(transcript, dock, cursor);
         }
 
         let catch_up: Vec<&TranscriptLine> = match self.rendered_through {
@@ -181,7 +177,7 @@ impl<T: Terminal> Renderer<T> {
             None => transcript.lines().collect(),
         };
         if !catch_up.is_empty() {
-            self.paint_lines_with_live(&catch_up, live, &dock, cursor)?;
+            self.paint_lines_with_live(&catch_up, &dock, cursor)?;
             self.rendered_through = transcript.last_id();
             return Ok(());
         }
@@ -193,17 +189,14 @@ impl<T: Terminal> Renderer<T> {
         self.clear_dock()?;
         self.scroll_for_dock(height)?;
 
-        self.live = live;
         self.dock_rows = height as u16;
-        self.dock_cursor = cursor;
-        self.draw_dock(&dock)?;
+        self.draw_dock(&dock, cursor)?;
         self.end_frame()
     }
 
     fn paint_lines_with_live<'a>(
         &mut self,
         lines: &[&'a TranscriptLine],
-        live: Vec<String>,
         dock: &[String],
         cursor: Option<LiveCursor>,
     ) -> Result<(), RenderError<T::Error>> {
@@ -218,10 +211,8 @@ impl<T: Terminal> Renderer<T> {
         self.clear_dock()?;
         self.scroll_for_dock(height)?;
         self.append_history_rows(&rows, limit)?;
-        self.live = live;
         self.dock_rows = height as u16;
-        self.dock_cursor = cursor;
-        self.draw_dock(dock)?;
+        self.draw_dock(dock, cursor)?;
         self.end_frame()
     }
 
@@ -241,7 +232,6 @@ impl<T: Terminal> Renderer<T> {
     fn replay(
         &mut self,
         transcript: &Transcript,
-        live: Vec<String>,
         dock: Vec<String>,
         cursor: Option<LiveCursor>,
     ) -> Result<(), RenderError<T::Error>> {
@@ -256,13 +246,10 @@ impl<T: Terminal> Renderer<T> {
         self.terminal.write_all(CLEAR_SCREEN_AND_SCROLLBACK)?;
         self.history_end = 0;
         self.dock_rows = 0;
-        self.dock_cursor = None;
         self.append_history_rows(&rows, limit)?;
-        self.live = live;
         self.dock_rows = height as u16;
-        self.dock_cursor = cursor;
         self.resize_pending = false;
-        self.draw_dock(&dock)?;
+        self.draw_dock(&dock, cursor)?;
         self.end_frame()?;
         self.rendered_through = transcript.last_id();
         Ok(())
@@ -341,7 +328,11 @@ impl<T: Terminal> Renderer<T> {
         Ok(())
     }
 
-    fn draw_dock(&mut self, rows: &[String]) -> Result<(), RenderError<T::Error>> {
+    fn draw_dock(
+        &mut self,
+        rows: &[String],
+        cursor: Option<LiveCursor>,
+    ) -> Result<(), RenderError<T::Error>> {
         if self.dock_rows == 0 {
             return Ok(());
         }
@@ -352,10 +343,9 @@ impl<T: Terminal> Renderer<T> {
         buffer.extend_from_slice(b"\x1b[0J");
         append_rows(&mut buffer, rows);
 
-        if let Some(cursor) = self.dock_cursor {
+        if let Some(cursor) = cursor {
             let row = cursor.row.min(self.dock_rows - 1);
             let col = cursor.col.min(self.size.cols.saturating_sub(1));
-            self.dock_cursor = Some(LiveCursor { row, col });
             append_cursor(&mut buffer, start + row, col + 1);
         }
 
@@ -452,6 +442,8 @@ mod tests {
     struct TestRenderer {
         renderer: Renderer<MockTerminal>,
         transcript: Transcript,
+        last_live: Vec<String>,
+        last_cursor: Option<LiveCursor>,
     }
 
     impl TestRenderer {
@@ -459,6 +451,8 @@ mod tests {
             Ok(Self {
                 renderer: Renderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES)?,
                 transcript: Transcript::default(),
+                last_live: Vec::new(),
+                last_cursor: None,
             })
         }
 
@@ -466,6 +460,8 @@ mod tests {
             Self {
                 renderer: Renderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap(),
                 transcript: Transcript::new(max_lines).unwrap(),
+                last_live: Vec::new(),
+                last_cursor: None,
             }
         }
 
@@ -477,6 +473,8 @@ mod tests {
             Self {
                 renderer: Renderer::new(terminal, resize_replay_lines).unwrap(),
                 transcript: Transcript::new(max_lines).unwrap(),
+                last_live: Vec::new(),
+                last_cursor: None,
             }
         }
 
@@ -495,8 +493,8 @@ mod tests {
                 .map(|text| TranscriptLine::new(text, LineKind::ServerOutput))
                 .collect::<Vec<_>>();
             self.transcript.commit(lines).unwrap();
-            let live = self.renderer.live.clone();
-            let cursor = self.renderer.dock_cursor;
+            let live = self.last_live.clone();
+            let cursor = self.last_cursor;
             self.renderer.render(&self.transcript, live, cursor)
         }
 
@@ -511,11 +509,19 @@ mod tests {
                 .map(|text| TranscriptLine::new(text, LineKind::ServerOutput))
                 .collect::<Vec<_>>();
             self.transcript.commit(lines).unwrap();
-            self.renderer.render(&self.transcript, live, cursor)
+            self.renderer
+                .render(&self.transcript, live.clone(), cursor)?;
+            self.last_live = live;
+            self.last_cursor = cursor;
+            Ok(())
         }
 
         fn render_live(&mut self, lines: Vec<String>) -> Result<(), RenderError<Infallible>> {
-            self.renderer.render(&self.transcript, lines, None)
+            self.renderer
+                .render(&self.transcript, lines.clone(), None)?;
+            self.last_live = lines;
+            self.last_cursor = None;
+            Ok(())
         }
 
         fn render_live_with_cursor(
@@ -523,7 +529,11 @@ mod tests {
             lines: Vec<String>,
             cursor: LiveCursor,
         ) -> Result<(), RenderError<Infallible>> {
-            self.renderer.render(&self.transcript, lines, Some(cursor))
+            self.renderer
+                .render(&self.transcript, lines.clone(), Some(cursor))?;
+            self.last_live = lines;
+            self.last_cursor = Some(cursor);
+            Ok(())
         }
     }
 
@@ -698,7 +708,7 @@ mod tests {
         renderer.push_history(vec![styled.to_owned()]).unwrap();
         renderer.render_live(vec!["x".to_owned()]).unwrap();
         renderer.terminal.take();
-        let before_replay = renderer.transcript().snapshot();
+        let before_replay = renderer.transcript().lines().cloned().collect::<Vec<_>>();
 
         renderer.terminal.size = Size { cols: 5, rows: 6 };
         renderer.refresh_size().unwrap();
@@ -716,7 +726,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![styled]
         );
-        assert_eq!(renderer.transcript().snapshot(), before_replay);
+        assert_eq!(
+            renderer.transcript().lines().cloned().collect::<Vec<_>>(),
+            before_replay
+        );
         assert_eq!(renderer.history_end, 2);
         assert_eq!(renderer.dock_rows, 1);
     }
@@ -1026,18 +1039,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["one", "two"]
         );
-        let snapshot = renderer.transcript().snapshot();
+        let lines = renderer.transcript().lines().cloned().collect::<Vec<_>>();
         assert_eq!(
-            snapshot
-                .lines()
-                .iter()
-                .map(TranscriptLine::text)
-                .collect::<Vec<_>>(),
+            lines.iter().map(TranscriptLine::text).collect::<Vec<_>>(),
             ["one", "two"]
         );
         assert!(
-            snapshot
-                .lines()
+            lines
                 .iter()
                 .all(|line| { line.id().is_some() && line.timestamp().is_some() })
         );

@@ -24,17 +24,12 @@ impl TelnetEngine {
     pub fn new() -> Self {
         Self::default()
     }
-
-    /// Clear transport-scoped state without touching the engine lifetime.
-    pub fn reset_connection(&mut self) {
-        self.policy.reset();
-        self.gmcp.reset();
-    }
 }
 
 impl Engine for TelnetEngine {
     fn reset_connection(&mut self) {
-        TelnetEngine::reset_connection(self);
+        self.policy.reset();
+        self.gmcp.reset();
     }
 
     fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {

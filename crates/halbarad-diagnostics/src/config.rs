@@ -3,18 +3,6 @@ use std::path::{Path, PathBuf};
 use halbarad_environment::HalbaradEnvironment;
 use std::time::Duration;
 
-/// Protocol journal toggles. Raw wire journaling is deferred.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JournalConfig {
-    pub logical: bool,
-}
-
-impl Default for JournalConfig {
-    fn default() -> Self {
-        Self { logical: true }
-    }
-}
-
 /// Bounded writer queue. Overflow disables journaling for the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueConfig {
@@ -52,7 +40,6 @@ impl Default for RetentionConfig {
 pub struct DiagnosticsConfig {
     pub enabled: bool,
     pub database_url: String,
-    pub journal: JournalConfig,
     pub queue: QueueConfig,
     pub retention: RetentionConfig,
 }
@@ -84,7 +71,6 @@ impl DiagnosticsConfig {
                     || "sqlite::memory:".to_owned(),
                     |path| database_url_for_path(&path),
                 ),
-            journal: JournalConfig::default(),
             queue: QueueConfig::default(),
             retention: RetentionConfig {
                 max_age: environment.retention_days.map_or(defaults.max_age, |days| {
@@ -105,10 +91,6 @@ impl DiagnosticsConfig {
             enabled: false,
             ..Self::default()
         }
-    }
-
-    pub fn is_journaling(&self) -> bool {
-        self.enabled && self.journal.logical
     }
 }
 
@@ -140,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_config_does_not_journal() {
-        assert!(!DiagnosticsConfig::disabled().is_journaling());
+    fn disabled_config_is_disabled() {
+        assert!(!DiagnosticsConfig::disabled().enabled);
     }
 }

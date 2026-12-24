@@ -106,7 +106,6 @@ struct HostState {
     connection_connected: bool,
     connection_connect_callbacks: Vec<ScriptCallback>,
     connection_disconnect_callbacks: Vec<ScriptCallback>,
-    gmcp_baseline: BTreeSet<String>,
     gmcp_baseline_specs: Vec<String>,
     gmcp_desired: BTreeMap<u64, BTreeSet<String>>,
     gmcp_supports_dirty: bool,
@@ -151,7 +150,6 @@ pub struct GlobalSnapshot {
 
 #[derive(Clone, Debug)]
 struct ScriptRecord {
-    path: PathBuf,
     script_generation: u64,
     banner: Option<String>,
 }
@@ -306,7 +304,6 @@ impl ScriptHost {
         {
             let mut state = state.borrow_mut();
             state.now_ms = now_ms;
-            state.gmcp_baseline = default_gmcp_baseline_names();
             state.gmcp_baseline_specs = default_gmcp_baseline_specs();
         }
         let callback_context = CallbackContext {
@@ -364,7 +361,6 @@ impl ScriptHost {
         self.loaded.insert(
             canonical.clone(),
             ScriptRecord {
-                path: canonical,
                 script_generation,
                 banner: banner.clone(),
             },
@@ -409,7 +405,6 @@ impl ScriptHost {
         self.loaded.insert(
             canonical.clone(),
             ScriptRecord {
-                path: canonical,
                 script_generation,
                 banner: banner.clone(),
             },
@@ -428,9 +423,9 @@ impl ScriptHost {
         let state = self.state.borrow();
         let mut summaries = self
             .loaded
-            .values()
-            .map(|record| ScriptSummary {
-                path: record.path.clone(),
+            .iter()
+            .map(|(path, record)| ScriptSummary {
+                path: path.clone(),
                 triggers: state
                     .triggers
                     .iter()
@@ -478,9 +473,8 @@ impl ScriptHost {
         let banner = self.load_source_inner(&path, source, script_generation)?;
         self.load_order.push(path.clone());
         self.loaded.insert(
-            path.clone(),
+            path,
             ScriptRecord {
-                path,
                 script_generation,
                 banner,
             },
@@ -624,16 +618,15 @@ impl ScriptHost {
 
     /// Replace the host-owned GMCP baseline modules (full module specs).
     pub(crate) fn set_gmcp_baseline(&mut self, specs: &[String]) {
-        let names = specs
-            .iter()
-            .map(|spec| gmcp_spec_name(spec))
-            .collect::<BTreeSet<_>>();
         let mut state = self.state.borrow_mut();
-        state.gmcp_baseline = names;
         state.gmcp_baseline_specs = specs.to_vec();
         state.gmcp_supports_dirty = true;
         drop(state);
         self.flush_gmcp_supports();
+    }
+
+    pub(crate) fn gmcp_baseline_specs(&self) -> Vec<String> {
+        self.state.borrow().gmcp_baseline_specs.clone()
     }
 
     /// Effective desired GMCP modules from the baseline and all script owners.
@@ -1182,13 +1175,6 @@ fn is_reserved_gmcp_module(module: &str) -> bool {
         .is_some_and(|key| GMCP_RESERVED_KEYS.contains(&key))
 }
 
-fn default_gmcp_baseline_names() -> BTreeSet<String> {
-    gmcp_protocol::DEFAULT_MODULES
-        .iter()
-        .map(|module| module.name.to_owned())
-        .collect()
-}
-
 pub(crate) fn default_gmcp_baseline_specs() -> Vec<String> {
     gmcp_protocol::DEFAULT_MODULES
         .iter()
@@ -1204,7 +1190,10 @@ fn gmcp_spec_name(spec: &str) -> String {
 
 fn effective_gmcp_specs_from_state(state: &HostState) -> Vec<String> {
     let mut specs = state.gmcp_baseline_specs.clone();
-    let mut known = state.gmcp_baseline.clone();
+    let mut known = specs
+        .iter()
+        .map(|spec| gmcp_spec_name(spec))
+        .collect::<BTreeSet<_>>();
     for module in desired_gmcp_set(state) {
         if known.insert(module.clone()) {
             specs.push(format!("{module} 1"));
@@ -1214,7 +1203,11 @@ fn effective_gmcp_specs_from_state(state: &HostState) -> Vec<String> {
 }
 
 fn desired_gmcp_set(state: &HostState) -> BTreeSet<String> {
-    let mut desired = state.gmcp_baseline.clone();
+    let mut desired = state
+        .gmcp_baseline_specs
+        .iter()
+        .map(|spec| gmcp_spec_name(spec))
+        .collect::<BTreeSet<_>>();
     for modules in state.gmcp_desired.values() {
         desired.extend(modules.iter().cloned());
     }

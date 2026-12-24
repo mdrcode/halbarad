@@ -16,11 +16,11 @@ use vte::{Params, Perform};
 use crate::entities::{protocol_logical, sessions};
 use crate::util::now_micros;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ReadyState {
     Pending,
     Ready,
-    Failed,
+    Failed(Arc<str>),
 }
 
 #[derive(Clone, Copy)]
@@ -35,7 +35,6 @@ pub(crate) enum Command {
     Start {
         uuid: String,
         start: SessionStart,
-        journal: String,
         started_at_micros: i64,
     },
     Observation {
@@ -72,9 +71,7 @@ pub(crate) struct Shared {
     pub dropped: AtomicU64,
     pub disabled: AtomicBool,
     pub ready: watch::Sender<ReadyState>,
-    pub open_error: Mutex<Option<String>>,
     pub done: watch::Sender<bool>,
-    pub journal: String,
 }
 
 impl Shared {
@@ -90,8 +87,8 @@ impl Shared {
 
     pub(crate) fn mark_failed(&self, error: String) {
         tracing::error!(error = %error, "diagnostics worker failed");
-        *self.open_error.lock().unwrap() = Some(error);
-        self.ready.send_replace(ReadyState::Failed);
+        self.ready
+            .send_replace(ReadyState::Failed(Arc::from(error)));
     }
 
     pub(crate) fn finish(&self) {
@@ -194,7 +191,6 @@ async fn write_batch(
                         Command::Start {
                             uuid,
                             start,
-                            journal,
                             started_at_micros,
                         } => {
                             flush_events(txn, &mut pending).await?;
@@ -206,7 +202,8 @@ async fn write_batch(
                                 end_detail: Set(None),
                                 endpoint: Set(start.endpoint),
                                 client_version: Set(start.client_version),
-                                journal: Set(journal),
+                                // Legacy compatibility metadata from the removed journal toggle.
+                                journal: Set("{}".to_owned()),
                                 event_count: Set(0),
                                 payload_bytes: Set(0),
                                 ..Default::default()
@@ -550,9 +547,7 @@ mod tests {
             dropped: AtomicU64::new(0),
             disabled: AtomicBool::new(false),
             ready: watch::channel(ReadyState::Pending).0,
-            open_error: Mutex::new(None),
             done: watch::channel(false).0,
-            journal: "{}".to_owned(),
         })
     }
 

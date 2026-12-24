@@ -63,8 +63,6 @@ pub struct TelnetSession {
     local_offered: BTreeSet<TelnetOption>,
     remote_offered: BTreeSet<TelnetOption>,
     compression: Option<MccpDecoder>,
-    compression_option: Option<TelnetOption>,
-    outgoing_mccp3: bool,
     charset: CharacterEncoding,
     charset_pending: bool,
     gmcp: gmcp::Registry,
@@ -81,8 +79,6 @@ impl TelnetSession {
             local_offered: BTreeSet::new(),
             remote_offered: BTreeSet::new(),
             compression: None,
-            compression_option: None,
-            outgoing_mccp3: false,
             charset: CharacterEncoding::Utf8,
             charset_pending: false,
             gmcp: gmcp::Registry::default(),
@@ -94,24 +90,8 @@ impl TelnetSession {
         self.gmcp.set(modules.iter().map(String::as_str));
     }
 
-    pub fn compression_active(&self) -> bool {
-        self.compression.is_some()
-    }
-
-    pub fn outgoing_mccp3_active(&self) -> bool {
-        self.outgoing_mccp3
-    }
-
-    pub fn config(&self) -> &SessionConfig {
-        &self.config
-    }
-
     pub fn charset(&self) -> CharacterEncoding {
         self.charset
-    }
-
-    pub fn local_enabled(&self) -> &BTreeSet<TelnetOption> {
-        &self.local_enabled
     }
 
     pub fn remote_enabled(&self) -> &BTreeSet<TelnetOption> {
@@ -137,10 +117,6 @@ impl TelnetSession {
         events
     }
 
-    pub fn set_terminal_type(&mut self, terminal_type: impl Into<String>) {
-        self.config.terminal_type = terminal_type.into();
-    }
-
     pub fn set_window_size(&mut self, width: u16, height: u16) -> Vec<TelnetEvent> {
         self.config.window_size = Naws::new(width, height);
         if self.local_enabled.contains(&TelnetOption::Naws) {
@@ -160,12 +136,10 @@ impl TelnetSession {
         for &byte in bytes {
             if let Some(decoder) = self.compression.as_mut() {
                 let mut decompressed = Vec::new();
-                let option = self.compression_option.unwrap_or(TelnetOption::Mccp2);
                 let result = decoder.feed(&[byte], &mut decompressed);
                 let finished = decoder.is_finished();
                 if let Err(error) = result {
                     self.compression = None;
-                    self.compression_option = None;
                     self.remote_enabled.remove(&TelnetOption::Mccp2);
                     self.remote_offered.remove(&TelnetOption::Mccp2);
                     send_negotiation(Negotiation::Dont, TelnetOption::Mccp2, &mut events);
@@ -178,7 +152,7 @@ impl TelnetSession {
                     self.feed_plain_byte(byte, &mut events);
                 }
                 if finished {
-                    self.stop_compression(option, &mut events);
+                    self.stop_compression(TelnetOption::Mccp2, &mut events);
                 }
             } else {
                 self.feed_plain_byte(byte, &mut events);
@@ -212,7 +186,6 @@ impl TelnetSession {
 
     fn start_compression(&mut self, option: TelnetOption, events: &mut Vec<TelnetEvent>) {
         self.compression = Some(MccpDecoder::new());
-        self.compression_option = Some(option);
         events.push(TelnetEvent::Compression {
             enabled: true,
             option,
@@ -221,7 +194,6 @@ impl TelnetSession {
 
     fn stop_compression(&mut self, option: TelnetOption, events: &mut Vec<TelnetEvent>) {
         if self.compression.take().is_some() {
-            self.compression_option = None;
             events.push(TelnetEvent::Compression {
                 enabled: false,
                 option,
@@ -336,7 +308,7 @@ impl TelnetSession {
                     send_negotiation(Negotiation::Dont, TelnetOption::Mccp3, events);
                     return;
                 }
-                self.remote_enabled.insert(TelnetOption::Mccp3);
+                let newly_enabled = self.remote_enabled.insert(TelnetOption::Mccp3);
                 let mut bytes = Vec::new();
                 let mut frames = Vec::new();
                 if !self.remote_offered.contains(&TelnetOption::Mccp3) {
@@ -347,8 +319,7 @@ impl TelnetSession {
                     });
                     encode_negotiation(Negotiation::Do, TelnetOption::Mccp3, &mut bytes);
                 }
-                if !self.outgoing_mccp3 {
-                    self.outgoing_mccp3 = true;
+                if newly_enabled {
                     frames.push(OutboundFrame::Subnegotiation {
                         option: TelnetOption::Mccp3,
                         payload: Vec::new(),
@@ -366,10 +337,9 @@ impl TelnetSession {
                 }
             }
             Negotiation::Wont => {
-                self.remote_enabled.remove(&TelnetOption::Mccp3);
+                let was_enabled = self.remote_enabled.remove(&TelnetOption::Mccp3);
                 self.remote_offered.remove(&TelnetOption::Mccp3);
-                if self.outgoing_mccp3 {
-                    self.outgoing_mccp3 = false;
+                if was_enabled {
                     events.push(TelnetEvent::Compression {
                         enabled: false,
                         option: TelnetOption::Mccp3,
@@ -698,7 +668,7 @@ mod tests {
         });
         let events = session.feed(&[255, 253, 31]); // IAC DO NAWS
 
-        assert!(session.local_enabled().contains(&TelnetOption::Naws));
+        assert!(session.local_enabled.contains(&TelnetOption::Naws));
         let mut codec = TelnetCodec::new();
         let mut decoded = Vec::new();
         codec.feed(&sent_bytes(&events), &mut decoded);
@@ -715,7 +685,7 @@ mod tests {
     fn refuses_unsupported_local_option() {
         let mut session = TelnetSession::new(SessionConfig::default());
         let events = session.feed(&[255, 253, 200]); // IAC DO 200
-        assert!(!session.local_enabled().contains(&TelnetOption::Other(200)));
+        assert!(!session.local_enabled.contains(&TelnetOption::Other(200)));
         assert_eq!(
             sent_bytes(&events),
             [255, 252, 200] // IAC WONT 200
@@ -997,14 +967,11 @@ mod tests {
             enabled: true,
             option: TelnetOption::Mccp3
         }));
-        assert!(session.outgoing_mccp3_active());
-
         let events = session.feed(&[255, 252, 87]); // IAC WONT MCCP3
         assert!(events.contains(&TelnetEvent::Compression {
             enabled: false,
             option: TelnetOption::Mccp3
         }));
-        assert!(!session.outgoing_mccp3_active());
         assert!(!session.remote_enabled().contains(&TelnetOption::Mccp3));
     }
 
@@ -1021,6 +988,6 @@ mod tests {
             )
         );
         assert!(sent_bytes(&events).ends_with(&[255, 254, 86])); // IAC DONT MCCP2
-        assert!(!session.compression_active());
+        assert!(session.compression.is_none());
     }
 }

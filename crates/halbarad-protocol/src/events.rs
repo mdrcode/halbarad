@@ -1,7 +1,7 @@
 use halbarad_telnet::{CharacterEncoding, TelnetOption};
 use serde_json::Value;
 
-/// A live server prompt tagged with its transport generation.
+/// A live server prompt tagged with its prompt-buffer generation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerPrompt {
     pub text: String,

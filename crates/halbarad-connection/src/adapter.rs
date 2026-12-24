@@ -11,8 +11,7 @@ use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
 use halbarad_telnet::session::{SessionConfig, TelnetSession};
 use halbarad_telnet::{
-    CharacterEncoding, MccpEncoder, OutboundFrame, ServerLine as BufferServerLine,
-    ServerOutputBuffer,
+    MccpEncoder, OutboundFrame, ServerLine as BufferServerLine, ServerOutputBuffer,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -20,8 +19,9 @@ use zeroize::Zeroize;
 
 /// Telnet-aware TCP connection.
 ///
-/// Negotiation, NAWS, and terminal-type handling live in this module; this
-/// adapter owns the socket, line assembly, and the async transport API.
+/// Option negotiation and session policy live in `halbarad-telnet::TelnetSession`;
+/// this adapter owns the socket, line assembly, MCCP3 framing, journaling, and
+/// the async transport API.
 pub struct TelnetConnection {
     stream: Option<TcpStream>,
     session: TelnetSession,
@@ -29,7 +29,6 @@ pub struct TelnetConnection {
     output: ServerOutputBuffer,
     events: VecDeque<ProtocolEvent>,
     mccp3: Option<MccpEncoder>,
-    encoding: CharacterEncoding,
     journal: Option<Arc<dyn ProtocolJournal>>,
     session_id: Option<String>,
     session_end_detail: Option<SessionEndDetail>,
@@ -45,7 +44,6 @@ impl TelnetConnection {
             output: ServerOutputBuffer::new(),
             events: VecDeque::new(),
             mccp3: None,
-            encoding: CharacterEncoding::Utf8,
             journal: None,
             session_id: None,
             session_end_detail: None,
@@ -118,6 +116,20 @@ impl TelnetConnection {
         } else {
             self.write_bytes(bytes).await
         }
+    }
+
+    async fn finish_outgoing_mccp3(&mut self) -> io::Result<()> {
+        let Some(mut encoder) = self.mccp3.take() else {
+            return Ok(());
+        };
+        let mut trailer = Vec::new();
+        let result = match encoder.finish(&mut trailer) {
+            Ok(()) if self.stream.is_some() => self.write_bytes(&trailer).await,
+            Ok(()) => Ok(()),
+            Err(error) => Err(io::Error::other(error.to_string())),
+        };
+        trailer.zeroize();
+        result
     }
 
     async fn handle_events(&mut self, events: Vec<TelnetEvent>) -> io::Result<()> {
@@ -204,7 +216,6 @@ impl TelnetConnection {
                         origin: Origin::Server,
                         encoding,
                     });
-                    self.encoding = encoding;
                     self.events.push_back(ProtocolEvent::Charset(encoding));
                 }
                 TelnetEvent::Compression { enabled, option } => {
@@ -214,7 +225,11 @@ impl TelnetConnection {
                         option,
                     });
                     if option == halbarad_telnet::TelnetOption::Mccp3 {
-                        self.mccp3 = enabled.then(MccpEncoder::new);
+                        if enabled {
+                            self.mccp3 = Some(MccpEncoder::new());
+                        } else {
+                            self.finish_outgoing_mccp3().await?;
+                        }
                     }
                     self.events
                         .push_back(ProtocolEvent::Compression { enabled, option });
@@ -233,10 +248,10 @@ impl TelnetConnection {
 
     fn push_data(&mut self, bytes: Vec<u8>) {
         let mut lines = Vec::<BufferServerLine>::new();
-        let decoded = self.encoding.decode(&bytes);
+        let encoding = self.session.charset();
+        let decoded = encoding.decode(&bytes);
         self.output.feed(&decoded, &mut lines);
         drop(decoded);
-        let encoding = self.encoding;
         self.record(move || ProtocolObservation::ApplicationData {
             origin: Origin::Server,
             encoding,
@@ -260,8 +275,8 @@ impl TelnetConnection {
     }
 
     async fn send_wire(&mut self, line: &str, secret: bool) -> io::Result<()> {
-        let mut encoded = self.encoding.encode(line);
-        let encoding = self.encoding;
+        let encoding = self.session.charset();
+        let mut encoded = encoding.encode(line);
         let mut bytes = self.session.encode_client_data(&encoded);
         bytes.extend_from_slice(b"\r\n");
         if secret {
@@ -301,7 +316,6 @@ impl TelnetConnection {
         self.session = TelnetSession::new(SessionConfig::default());
         self.apply_gmcp_modules();
         self.mccp3 = None;
-        self.encoding = CharacterEncoding::Utf8;
         self.input.clear();
         self.output.clear();
         self.events.clear();
@@ -361,8 +375,8 @@ impl TelnetConnection {
 
     /// Send raw terminal input bytes without adding line endings.
     pub async fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let input = self.encoding.encode_bytes(bytes);
-        let encoding = self.encoding;
+        let encoding = self.session.charset();
+        let input = encoding.encode_bytes(bytes);
         let mut encoded = self.session.encode_client_data(&input);
         self.record(move || ProtocolObservation::ApplicationData {
             origin: Origin::Client,
@@ -435,12 +449,16 @@ impl TelnetConnection {
     }
 
     async fn close_inner(&mut self, detail: SessionEndDetail) -> io::Result<()> {
+        if let Err(error) = self.finish_outgoing_mccp3().await {
+            tracing::warn!(%error, "failed to finish MCCP3 stream");
+            self.session_end_detail
+                .get_or_insert(SessionEndDetail::WriteError);
+        }
         let detail = self.session_end_detail.unwrap_or(detail);
         self.end_journal_session(detail);
         if let Some(mut stream) = self.stream.take() {
             let _ = stream.shutdown().await;
         }
-        self.mccp3 = None;
         self.input.clear();
         self.output.clear();
         self.events.clear();
@@ -475,6 +493,7 @@ fn observation_from_frame(frame: OutboundFrame) -> ProtocolObservation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use halbarad_telnet::CharacterEncoding;
 
     #[tokio::test]
     async fn forwards_gmcp_disabled() {
@@ -614,12 +633,10 @@ mod tests {
     #[tokio::test]
     async fn decodes_latin1_prompt_lines() {
         let mut connection = TelnetConnection::new();
-        connection
-            .handle_events(vec![TelnetEvent::Charset {
-                encoding: CharacterEncoding::Latin1,
-            }])
-            .await
-            .unwrap();
+        let events = connection.session.feed(&[
+            255, 250, 42, 2, b'L', b'a', b't', b'i', b'n', b'-', b'1', 255, 240,
+        ]);
+        connection.handle_events(events).await.unwrap();
         assert_eq!(
             connection.events.pop_front(),
             Some(ProtocolEvent::Charset(CharacterEncoding::Latin1))
@@ -706,6 +723,20 @@ mod tests {
                 assert!(read > 0);
                 raw.extend_from_slice(&buffer[..read]);
             }
+
+            socket.write_all(&[255, 252, 87]).await.unwrap(); // IAC WONT MCCP3
+            loop {
+                if !raw.is_empty() {
+                    decoder.feed(&raw, &mut decoded).unwrap();
+                    raw.clear();
+                }
+                if decoder.is_finished() {
+                    break;
+                }
+                let read = socket.read(&mut buffer).await.unwrap();
+                assert!(read > 0);
+                raw.extend_from_slice(&buffer[..read]);
+            }
             decoded
         });
 
@@ -729,6 +760,22 @@ mod tests {
         assert!(enabled);
         connection.send_line("hello").await.unwrap();
 
+        let mut disabled = false;
+        for _ in 0..10 {
+            match connection.next_event().await {
+                Some(ProtocolEvent::Compression {
+                    enabled: false,
+                    option: TelnetOption::Mccp3,
+                }) => {
+                    disabled = true;
+                    break;
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        assert!(disabled);
+
         let decoded = timeout(Duration::from_secs(2), server)
             .await
             .unwrap()
@@ -750,6 +797,7 @@ mod journal_tests {
 
     use super::*;
     use halbarad_protocol::{ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart};
+    use halbarad_telnet::CharacterEncoding;
 
     type EndedSession = (String, SessionEndDetail);
 

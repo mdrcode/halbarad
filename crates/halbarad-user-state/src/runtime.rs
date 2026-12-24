@@ -56,9 +56,7 @@ enum UserStateCommand {
         context: UserContext,
         reply: oneshot::Sender<anyhow::Result<Vec<String>>>,
     },
-    Shutdown {
-        reply: oneshot::Sender<()>,
-    },
+    Shutdown,
 }
 
 /// Clonable, fail-open runtime handle passed to context-aware components.
@@ -138,6 +136,7 @@ impl UserStateHandle {
         })
     }
 
+    #[cfg(test)]
     pub async fn load_history(&self, context: &UserContext) -> anyhow::Result<Vec<String>> {
         self.start_history_load(context).await
     }
@@ -190,15 +189,7 @@ impl UserStateService {
     async fn shutdown_with_timeout(self, timeout: Duration) {
         let Self { handle, mut worker } = self;
         let shutdown = async {
-            let (reply, ack) = oneshot::channel();
-            if handle
-                .sender
-                .send(UserStateCommand::Shutdown { reply })
-                .await
-                .is_ok()
-            {
-                let _ = ack.await;
-            }
+            let _ = handle.sender.send(UserStateCommand::Shutdown).await;
             (&mut worker).await
         };
         match tokio::time::timeout(timeout, shutdown).await {
@@ -305,20 +296,19 @@ async fn service_loop(
                 }
             }
             UserStateCommand::LoadHistory { context, reply } => {
+                if reply.is_closed() {
+                    continue;
+                }
                 let result = store
                     .recent_raw_history(&context, HISTORY_RECALL_LIMIT)
                     .await
                     .map(|rows| rows.into_iter().rev().map(|row| row.raw_input).collect());
                 if let Err(error) = &result {
                     tracing::warn!(%error, "user-state history load failed");
-                    set_warning(&warning, READ_WARNING);
                 }
                 let _ = reply.send(result);
             }
-            UserStateCommand::Shutdown { reply } => {
-                let _ = reply.send(());
-                break;
-            }
+            UserStateCommand::Shutdown => break,
         }
     }
 }

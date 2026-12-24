@@ -66,32 +66,6 @@ fn default_transcript_enforces_its_line_bound() {
 }
 
 #[test]
-fn snapshot_is_an_independent_owned_copy() {
-    let mut transcript = Transcript::new(10).unwrap();
-    transcript.commit(["one", "two"].map(line)).unwrap();
-    let snapshot = transcript.snapshot();
-    transcript.push(line("three")).unwrap();
-
-    assert_eq!(
-        snapshot
-            .lines()
-            .iter()
-            .map(TranscriptLine::text)
-            .collect::<Vec<_>>(),
-        ["one", "two"]
-    );
-    assert_eq!(snapshot.len(), 2);
-    assert_eq!(
-        snapshot
-            .into_lines()
-            .iter()
-            .map(TranscriptLine::text)
-            .collect::<Vec<_>>(),
-        ["one", "two"]
-    );
-}
-
-#[test]
 fn binding_assigns_monotonic_ids_and_timestamps() {
     let mut transcript = Transcript::new(10).unwrap();
     let timestamp = Timestamp::from_unix_millis(1234);
@@ -192,18 +166,6 @@ fn set_limits_preserves_ids_and_timestamps() {
     assert_eq!(retained.text(), "three");
     assert_eq!(retained.id(), Some(LineId(3)));
     assert_eq!(retained.timestamp(), Some(timestamp));
-}
-
-#[test]
-fn snapshot_preserves_binding_metadata() {
-    let mut transcript = Transcript::new(10).unwrap();
-    let timestamp = Timestamp::from_unix_millis(5);
-    transcript.push_at(line("one"), timestamp).unwrap();
-    let snapshot = transcript.snapshot();
-    let line = &snapshot.lines()[0];
-
-    assert_eq!(line.id(), Some(LineId(1)));
-    assert_eq!(line.timestamp(), Some(timestamp));
 }
 
 #[test]

@@ -24,7 +24,6 @@ pub struct ScriptLoadOutcome {
 pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
-    gmcp_baseline_specs: Vec<String>,
 }
 
 impl<E> ScriptedEngine<E> {
@@ -107,7 +106,6 @@ impl<E> ScriptedEngine<E> {
         Ok(Self {
             engine,
             host: ScriptHost::new(0)?,
-            gmcp_baseline_specs: default_gmcp_baseline_specs(),
         })
     }
 
@@ -142,8 +140,7 @@ impl<E> ScriptedEngine<E> {
             Some(modules) => modules.to_vec(),
             None => default_gmcp_baseline_specs(),
         };
-        self.gmcp_baseline_specs = specs;
-        self.host.set_gmcp_baseline(&self.gmcp_baseline_specs);
+        self.host.set_gmcp_baseline(&specs);
     }
 
     /// Effective baseline plus script-desired GMCP modules for the handshake.
@@ -157,8 +154,9 @@ impl<E> ScriptedEngine<E> {
         let now_ms = self.host.now_ms();
         let snapshot = self.host.gmcp_snapshot();
         let connected = self.host.connection_connected();
+        let baseline = self.host.gmcp_baseline_specs();
         let mut host = ScriptHost::new(now_ms)?;
-        host.set_gmcp_baseline(&self.gmcp_baseline_specs);
+        host.set_gmcp_baseline(&baseline);
         host.seed_gmcp_cache(&snapshot.raw);
         host.set_connection_connected(connected);
         self.host = host;

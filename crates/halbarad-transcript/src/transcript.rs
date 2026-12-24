@@ -153,13 +153,6 @@ impl Transcript {
         self.lines.is_empty()
     }
 
-    /// Clone the retained lines for an on-demand consumer.
-    pub fn snapshot(&self) -> TranscriptSnapshot {
-        TranscriptSnapshot {
-            lines: self.lines.iter().cloned().collect(),
-        }
-    }
-
     fn ensure_unbound(&self, line: &TranscriptLine) -> Result<(), BindError> {
         if line.id().is_some() || line.timestamp().is_some() {
             return Err(BindError::AlreadyBound);
@@ -180,32 +173,6 @@ impl Transcript {
         }
         self.lines.push_back(line);
         id
-    }
-}
-
-/// Owned snapshot of retained transcript lines.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TranscriptSnapshot {
-    lines: Vec<TranscriptLine>,
-}
-
-impl TranscriptSnapshot {
-    /// Retained logical lines, oldest first.
-    pub fn lines(&self) -> &[TranscriptLine] {
-        &self.lines
-    }
-
-    /// Consume the snapshot and return its lines.
-    pub fn into_lines(self) -> Vec<TranscriptLine> {
-        self.lines
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.lines.len()
     }
 }
 

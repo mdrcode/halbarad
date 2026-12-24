@@ -7,7 +7,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// as a prompt. A bare CR clears the prompt before the next character; CRLF
 /// completes the existing line. Backspace and ANSI erase/edit controls modify
 /// the prompt. SGR sequences are preserved per cell; other ANSI controls are
-/// consumed. Cursor movement supports CSI A/B/C/D/G/H/f.
+/// consumed. Cursor movement supports CSI C/D/G/H/f; CSI A/B are ignored.
 #[derive(Debug)]
 pub struct ServerOutputBuffer {
     cells: Vec<Cell>,

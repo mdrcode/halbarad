@@ -235,10 +235,6 @@ impl TelnetOption {
             Self::Other(_) => "UNKNOWN",
         }
     }
-
-    pub fn is_known(self) -> bool {
-        !matches!(self, Self::Other(_))
-    }
 }
 
 impl fmt::Display for TelnetOption {

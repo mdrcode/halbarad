@@ -1,7 +1,7 @@
 /// Minimal terminal sink used by the renderer.
 ///
-/// The application owns terminal lifecycle (raw mode, alternate-screen
-/// overlays); the renderer only writes frames and queries size.
+/// The shell/supervisor owns terminal lifecycle (raw mode, input streams, and
+/// overlays); the renderer writes main-screen frames and queries size.
 pub trait Terminal {
     type Error: std::error::Error + Send + Sync + 'static;
 

@@ -22,16 +22,6 @@ pub mod naws {
             payload.extend_from_slice(&self.height.to_be_bytes());
             payload
         }
-
-        pub fn decode(payload: &[u8]) -> Option<Self> {
-            if payload.len() < 4 {
-                return None;
-            }
-            Some(Self {
-                width: u16::from_be_bytes([payload[0], payload[1]]),
-                height: u16::from_be_bytes([payload[2], payload[3]]),
-            })
-        }
     }
 }
 
@@ -60,10 +50,6 @@ pub mod ttype {
         payload.extend_from_slice(terminal_type.as_bytes());
         payload
     }
-
-    pub fn encode_send() -> Vec<u8> {
-        vec![SEND]
-    }
 }
 
 pub mod msdp {
@@ -86,19 +72,6 @@ pub mod msdp {
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
     pub struct Msdp {
         pub variables: BTreeMap<String, MsdpValue>,
-    }
-
-    impl Msdp {
-        pub fn get(&self, name: &str) -> Option<&MsdpValue> {
-            self.variables.get(name)
-        }
-    }
-
-    pub fn request(variable: &str) -> Vec<u8> {
-        let mut payload = Vec::with_capacity(1 + variable.len());
-        payload.push(VAR);
-        payload.extend_from_slice(variable.as_bytes());
-        payload
     }
 
     /// Parse an MSDP subnegotiation payload into variables, tables, and arrays.
@@ -223,12 +196,6 @@ pub mod mssp {
         pub variables: BTreeMap<String, Vec<String>>,
     }
 
-    impl Mssp {
-        pub fn get(&self, name: &str) -> Option<&[String]> {
-            self.variables.get(name).map(Vec::as_slice)
-        }
-    }
-
     /// Parse an MSSP subnegotiation payload. Repeated values are preserved in order.
     pub fn parse(payload: &[u8]) -> Option<Mssp> {
         let mut variables: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -275,10 +242,9 @@ mod tests {
     use msdp::MsdpValue;
 
     #[test]
-    fn naws_round_trip() {
+    fn naws_encodes_window_size() {
         let naws = naws::Naws::new(132, 43);
-        assert_eq!(naws::Naws::decode(&naws.encode()), Some(naws));
-        assert_eq!(naws::Naws::decode(&[0, 80]), None);
+        assert_eq!(naws.encode(), [0, 132, 0, 43]);
     }
 
     #[test]
@@ -288,7 +254,7 @@ mod tests {
             Some(ttype::TerminalType::Is(b"HALBARAD".to_vec()))
         );
         assert_eq!(
-            ttype::parse(&ttype::encode_send()),
+            ttype::parse(&[ttype::SEND]),
             Some(ttype::TerminalType::Send)
         );
     }
@@ -319,10 +285,13 @@ mod tests {
         ];
         let message = mssp::parse(&payload).unwrap();
         assert_eq!(
-            message.get("PORT"),
+            message.variables.get("PORT").map(Vec::as_slice),
             Some(["80".to_owned(), "23".to_owned()].as_slice())
         );
-        assert_eq!(message.get("NAME"), Some(["Hal".to_owned()].as_slice()));
+        assert_eq!(
+            message.variables.get("NAME").map(Vec::as_slice),
+            Some(["Hal".to_owned()].as_slice())
+        );
     }
 
     #[test]
@@ -360,7 +329,7 @@ mod tests {
             msdp::TABLE_CLOSE,
         ];
         let message = msdp::parse(&payload).unwrap();
-        let Some(MsdpValue::Table(room)) = message.get("ROOM") else {
+        let Some(MsdpValue::Table(room)) = message.variables.get("ROOM") else {
             panic!("expected ROOM table");
         };
         assert_eq!(
@@ -398,7 +367,7 @@ mod tests {
         ];
         let message = msdp::parse(&payload).unwrap();
         assert_eq!(
-            message.get("COMMANDS"),
+            message.variables.get("COMMANDS"),
             Some(&MsdpValue::Array(vec![
                 MsdpValue::Scalar("LIST".to_owned()),
                 MsdpValue::Scalar("SEND".to_owned()),
@@ -431,7 +400,7 @@ mod tests {
         ];
         let message = msdp::parse(&payload).unwrap();
         assert_eq!(
-            message.get("REPORT"),
+            message.variables.get("REPORT"),
             Some(&MsdpValue::Array(vec![
                 MsdpValue::Scalar("HEALTH".to_owned()),
                 MsdpValue::Scalar("MANA".to_owned()),

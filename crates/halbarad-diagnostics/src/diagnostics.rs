@@ -9,10 +9,12 @@ use sea_orm_migration::MigratorTrait;
 use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use crate::config::{DiagnosticsConfig, database_path};
 use crate::migration::Migrator;
 use crate::retention;
+use crate::util::now_micros;
 use crate::writer::{self, Command, Queue, ReadyState, Shared};
 
 /// Read-only diagnostics counters.
@@ -52,13 +54,9 @@ impl Diagnostics {
     /// Disabled configurations return a no-op handle. Journal commands are
     /// queued while the worker opens the database and applies migrations.
     pub fn start(config: DiagnosticsConfig) -> Result<Self> {
-        if !config.is_journaling() {
+        if !config.enabled {
             return Ok(Self { inner: None });
         }
-        let journal = serde_json::json!({
-            "logical": config.journal.logical,
-        })
-        .to_string();
         let (tx, rx) = mpsc::channel(config.queue.max_events.max(1));
         let shared = Arc::new(Shared {
             db: Mutex::new(None),
@@ -68,9 +66,7 @@ impl Diagnostics {
             dropped: AtomicU64::new(0),
             disabled: AtomicBool::new(false),
             ready: watch::channel(ReadyState::Pending).0,
-            open_error: Mutex::new(None),
             done: watch::channel(false).0,
-            journal,
         });
         let queue = Arc::new(Queue {
             tx,
@@ -84,19 +80,13 @@ impl Diagnostics {
         Ok(Self { inner: Some(queue) })
     }
 
-    pub fn logical_journal(&self) -> crate::ProtocolLogicalJournal {
-        crate::ProtocolLogicalJournal {
-            inner: self.inner.clone(),
-        }
-    }
-
     /// Protocol journal adapter when journaling is enabled.
     ///
     /// Returns `None` for disabled diagnostics so connections can skip protocol
     /// observation construction entirely.
     pub fn protocol_journal(&self) -> Option<Arc<dyn ProtocolJournal>> {
         self.is_enabled()
-            .then(|| Arc::new(self.logical_journal()) as Arc<dyn ProtocolJournal>)
+            .then(|| Arc::new(self.clone()) as Arc<dyn ProtocolJournal>)
     }
 
     async fn wait_ready(&self) -> Result<()> {
@@ -105,12 +95,9 @@ impl Diagnostics {
         };
         let mut ready = queue.shared.ready.subscribe();
         loop {
-            if let Some(error) = queue.shared.open_error.lock().unwrap().clone() {
-                return Err(anyhow!(error));
-            }
-            match *ready.borrow() {
+            match &*ready.borrow() {
                 ReadyState::Ready => return Ok(()),
-                ReadyState::Failed => return Err(anyhow!("diagnostics worker failed")),
+                ReadyState::Failed(error) => return Err(anyhow!(error.to_string())),
                 ReadyState::Pending => {}
             }
             if ready.changed().await.is_err() {
@@ -133,18 +120,18 @@ impl Diagnostics {
     pub fn is_ready(&self) -> bool {
         self.inner
             .as_ref()
-            .is_some_and(|queue| *queue.shared.ready.borrow() == ReadyState::Ready)
+            .is_some_and(|queue| matches!(&*queue.shared.ready.borrow(), ReadyState::Ready))
     }
 
     pub fn stats(&self) -> DiagnosticsStats {
         let Some(queue) = &self.inner else {
             return DiagnosticsStats::default();
         };
-        let ready = *queue.shared.ready.borrow();
+        let ready = queue.shared.ready.borrow();
         DiagnosticsStats {
             enabled: true,
-            ready: ready == ReadyState::Ready,
-            failed: ready == ReadyState::Failed,
+            ready: matches!(&*ready, ReadyState::Ready),
+            failed: matches!(&*ready, ReadyState::Failed(_)),
             disabled: queue.shared.disabled.load(Ordering::Relaxed),
             enqueued: queue.shared.enqueued.load(Ordering::Relaxed),
             written: queue.shared.written.load(Ordering::Relaxed),
@@ -196,19 +183,14 @@ impl Diagnostics {
         let Some(queue) = &self.inner else {
             return;
         };
-        if queue.tx.is_closed() {
-            return;
-        }
         let mut done = queue.shared.done.subscribe();
         if *done.borrow() {
             return;
         }
         let result = timeout(DIAGNOSTICS_TIMEOUT, async {
-            queue
-                .tx
-                .send(Command::Shutdown)
-                .await
-                .map_err(|error| error.to_string())?;
+            if queue.tx.send(Command::Shutdown).await.is_err() && !*done.borrow() {
+                return Err("diagnostics worker stopped".to_owned());
+            }
             loop {
                 if *done.borrow() {
                     return Ok::<(), String>(());
@@ -243,15 +225,36 @@ impl Diagnostics {
 
 impl ProtocolJournal for Diagnostics {
     fn start_session(&self, start: SessionStart) -> Option<String> {
-        self.logical_journal().start_session(start)
+        let queue = self.inner.as_ref()?;
+        let id = Uuid::now_v7().to_string();
+        let command = Command::Start {
+            uuid: id.clone(),
+            start,
+            started_at_micros: now_micros(),
+        };
+        queue.enqueue(command).then_some(id)
     }
 
     fn record(&self, session_id: &str, observation: ProtocolObservation) {
-        self.logical_journal().record(session_id, observation);
+        let Some(queue) = self.inner.as_ref() else {
+            return;
+        };
+        queue.enqueue(Command::Observation {
+            session_uuid: session_id.to_owned(),
+            observation,
+            recorded_at_micros: now_micros(),
+        });
     }
 
     fn end_session(&self, session_id: &str, detail: SessionEndDetail) {
-        self.logical_journal().end_session(session_id, detail);
+        let Some(queue) = self.inner.as_ref() else {
+            return;
+        };
+        queue.enqueue(Command::End {
+            session_uuid: session_id.to_owned(),
+            detail,
+            ended_at_micros: now_micros(),
+        });
     }
 }
 
