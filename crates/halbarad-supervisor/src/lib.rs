@@ -11,6 +11,7 @@ mod notice;
 mod outcome;
 mod script_commands;
 mod scripts;
+mod session;
 mod supervisor;
 
 pub use supervisor::{Supervisor, SupervisorBuilder, SupervisorConfig};

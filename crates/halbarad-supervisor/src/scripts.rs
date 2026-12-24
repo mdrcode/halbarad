@@ -1,23 +1,23 @@
 use std::path::{Path, PathBuf};
 
-use halbarad_engine::{EngineAction, TelnetEngine};
-use halbarad_script::ScriptedEngine;
+use halbarad_engine::EngineAction;
 use halbarad_shell::Notice;
 
 use super::connection::ConnectionSlot;
 use super::notice::usage_notice;
 use super::script_commands::{display_script_path, lifecycle_notice};
+use super::session::SessionLifecycle;
 
 pub(super) async fn load_config_scripts(
-    engine: &mut ScriptedEngine<TelnetEngine>,
-    connection: &mut ConnectionSlot,
+    session: &mut SessionLifecycle,
     scripts: &[PathBuf],
     script_root: Option<&Path>,
     notices: &mut Vec<Notice>,
     runtime_actions: &mut Vec<EngineAction>,
 ) {
     for script in scripts {
-        match engine.load_script_split(script) {
+        let result = session.engine_mut().load_script_split(script);
+        match result {
             Ok(loaded) => {
                 if !loaded.loaded {
                     continue;
@@ -28,7 +28,13 @@ pub(super) async fn load_config_scripts(
                     &display_script_path(script, script_root),
                     loaded.banner.as_deref(),
                 ));
-                apply_config_load_actions(actions, connection, notices, runtime_actions).await;
+                apply_config_load_actions(
+                    actions,
+                    session.connection_mut(),
+                    notices,
+                    runtime_actions,
+                )
+                .await;
                 runtime_actions.extend(loaded.callback_actions);
             }
             Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
@@ -84,6 +90,9 @@ pub(super) async fn apply_config_load_actions(
 
 #[cfg(test)]
 mod tests {
+    use halbarad_engine::TelnetEngine;
+    use halbarad_script::ScriptedEngine;
+
     use super::*;
 
     #[tokio::test]
@@ -92,19 +101,11 @@ mod tests {
         let path = dir.path().join("gmcp.luau");
         std::fs::write(&path, r#"send_gmcp("Char.Vitals {}")"#).unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let mut connection = ConnectionSlot::disconnected();
+        let mut session =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let mut notices = Vec::new();
 
-        load_config_scripts(
-            &mut engine,
-            &mut connection,
-            &[path],
-            None,
-            &mut notices,
-            &mut Vec::new(),
-        )
-        .await;
+        load_config_scripts(&mut session, &[path], None, &mut notices, &mut Vec::new()).await;
 
         assert!(notices.contains(&Notice::warning(
             "script gmcp ignored during config load: Char.Vitals {}"
@@ -121,14 +122,13 @@ mod tests {
         )
         .unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let mut connection = ConnectionSlot::disconnected();
+        let mut session =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let mut notices = Vec::new();
         let mut runtime_actions = Vec::new();
 
         load_config_scripts(
-            &mut engine,
-            &mut connection,
+            &mut session,
             &[path],
             None,
             &mut notices,
@@ -153,20 +153,11 @@ mod tests {
         let path = dir.path().join("send.luau");
         std::fs::write(&path, r#"send("look")"#).unwrap();
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-
-        let mut connection = ConnectionSlot::disconnected();
+        let mut session =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let mut notices = Vec::new();
 
-        load_config_scripts(
-            &mut engine,
-            &mut connection,
-            &[path],
-            None,
-            &mut notices,
-            &mut Vec::new(),
-        )
-        .await;
+        load_config_scripts(&mut session, &[path], None, &mut notices, &mut Vec::new()).await;
 
         assert!(notices.contains(&Notice::warning(
             "script send ignored during config load: look"

@@ -1,10 +1,9 @@
 use std::io;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
+use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_protocol::ProtocolEvent;
-use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, SubmittedLine, UserContext};
@@ -19,6 +18,7 @@ use super::history::HistoryCoordinator;
 use super::latency::LatencyProbe;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
+use super::session::SessionLifecycle;
 
 enum Wake<Input> {
     History(Option<Vec<String>>),
@@ -29,13 +29,10 @@ enum Wake<Input> {
 
 pub(super) async fn run<S: Shell>(
     ui: &mut S,
-    engine: &mut ScriptedEngine<TelnetEngine>,
-    connection: &mut ConnectionSlot,
+    session: &mut SessionLifecycle,
     context: &mut ContextTracker,
     history: &mut HistoryCoordinator,
-    endpoint: &str,
     script_root: Option<&Path>,
-    started: Instant,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {
@@ -55,9 +52,7 @@ pub(super) async fn run<S: Shell>(
             if history.sync(ui, context.current()) {
                 dirty = true;
             }
-            flush_input(&mut outbound, connection).await?;
-            connection.set_gmcp_modules(engine.gmcp_modules());
-            flush_gmcp(&mut outbound, connection).await?;
+            flush_outbound(&mut outbound, session).await?;
         }
         if let Some(warning) = history.take_warning() {
             apply_notice(ui, Notice::warning(warning), transcript)?;
@@ -67,7 +62,7 @@ pub(super) async fn run<S: Shell>(
             probe.begin_frame();
             let (rows, content_size) = ui.render(transcript).map_err(boxed_error)?;
             if reported_size != Some(content_size) {
-                connection.resize(content_size).await?;
+                session.connection_mut().resize(content_size).await?;
                 reported_size = Some(content_size);
             }
             probe.finish_frame(rows);
@@ -78,7 +73,7 @@ pub(super) async fn run<S: Shell>(
             loaded = history.wait_loaded() => Wake::History(loaded),
             event = ui.next_input() => Wake::Input(event),
             _ = ticker.tick() => Wake::Tick,
-            event = connection.next_event() => Wake::Connection(event),
+            event = session.connection_mut().next_event() => Wake::Connection(event),
         };
 
         match wake {
@@ -93,7 +88,7 @@ pub(super) async fn run<S: Shell>(
                 apply_runtime_actions(
                     ui,
                     context,
-                    engine.apply(EngineEvent::Connection(event)),
+                    session.engine_mut().apply(EngineEvent::Connection(event)),
                     &mut outbound,
                     &mut dirty,
                     transcript,
@@ -104,20 +99,18 @@ pub(super) async fn run<S: Shell>(
                 if !dirty {
                     probe.cancel_server_event();
                 }
-                flush_input(&mut outbound, connection).await?;
-                connection.set_gmcp_modules(engine.gmcp_modules());
-                flush_gmcp(&mut outbound, connection).await?;
+                flush_outbound(&mut outbound, session).await?;
             }
             Wake::Connection(None) => {
                 outcome = ShellOutcome::ConnectionLost;
                 running = false;
             }
             Wake::Tick => {
-                let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let elapsed_ms = session.elapsed_ms();
                 apply_runtime_actions(
                     ui,
                     context,
-                    engine.apply(EngineEvent::Tick(elapsed_ms)),
+                    session.engine_mut().apply(EngineEvent::Tick(elapsed_ms)),
                     &mut outbound,
                     &mut dirty,
                     transcript,
@@ -125,11 +118,9 @@ pub(super) async fn run<S: Shell>(
                 if history.sync(ui, context.current()) {
                     dirty = true;
                 }
-                flush_input(&mut outbound, connection).await?;
-                connection.set_gmcp_modules(engine.gmcp_modules());
-                flush_gmcp(&mut outbound, connection).await?;
+                flush_outbound(&mut outbound, session).await?;
                 if !ui.shell_var_names().is_empty() {
-                    let values = engine.shell_vars(ui.shell_var_names());
+                    let values = session.engine().shell_vars(ui.shell_var_names());
                     if ui.set_shell_vars(values) {
                         dirty = true;
                     }
@@ -150,14 +141,14 @@ pub(super) async fn run<S: Shell>(
                         running = false;
                     }
                     ShellInput::Bytes(bytes) => {
-                        connection.send_bytes(&bytes).await?;
+                        session.connection_mut().send_bytes(&bytes).await?;
                     }
                     ShellInput::Empty => outbound.inputs.push(String::new()),
                     ShellInput::Secret(password) => {
                         let password = Zeroizing::new(password);
                         probe.begin_submit();
                         let mut send_secret = false;
-                        for action in engine.apply(EngineEvent::SecretInput) {
+                        for action in session.engine_mut().apply(EngineEvent::SecretInput) {
                             match action {
                                 EngineAction::SubmitSecret => send_secret = true,
                                 EngineAction::SubmitInput(_) => {}
@@ -176,7 +167,10 @@ pub(super) async fn run<S: Shell>(
                                 transcript,
                             )
                             .map_err(boxed_error)?;
-                            connection.send_secret(password.as_str()).await?;
+                            session
+                                .connection_mut()
+                                .send_secret(password.as_str())
+                                .await?;
                             secret_input = true;
                         }
                     }
@@ -186,10 +180,8 @@ pub(super) async fn run<S: Shell>(
                         match handle_submit(
                             ui,
                             context,
-                            engine,
-                            connection,
+                            session,
                             script_root,
-                            endpoint,
                             input_line,
                             &mut outbound,
                             transcript,
@@ -223,14 +215,12 @@ pub(super) async fn run<S: Shell>(
                     probe.cancel_submit();
                     break;
                 }
-                connection.set_gmcp_modules(engine.gmcp_modules());
-                let line_count = flush_input(&mut outbound, connection).await?;
+                let line_count = flush_outbound(&mut outbound, session).await?;
                 if secret_input || line_count > 0 {
                     probe.finish_submit(line_count, secret_input);
                 } else {
                     probe.cancel_submit();
                 }
-                flush_gmcp(&mut outbound, connection).await?;
                 if let Some((submission_context, submitted_line)) = pending_submitted_line {
                     history.record(submission_context, submitted_line);
                 }
@@ -256,6 +246,16 @@ fn apply_runtime_actions<S: Shell>(
         *dirty = true;
     }
     Ok(())
+}
+
+async fn flush_outbound(
+    outbound: &mut Outbound,
+    session: &mut SessionLifecycle,
+) -> anyhow::Result<usize> {
+    let line_count = flush_input(outbound, session.connection_mut()).await?;
+    session.sync_gmcp_modules();
+    flush_gmcp(outbound, session.connection_mut()).await?;
+    Ok(line_count)
 }
 
 async fn flush_input(

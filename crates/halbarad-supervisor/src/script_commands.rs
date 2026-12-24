@@ -2,25 +2,27 @@ use std::io::Write;
 use std::path::Path;
 
 use halbarad_command::Command;
-use halbarad_engine::{Engine, EngineAction};
+use halbarad_engine::{EngineAction, TelnetEngine};
 use halbarad_script::ScriptedEngine;
+
+use super::session::SessionLifecycle;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
-pub(super) fn handle<E: Engine>(
-    engine: &mut ScriptedEngine<E>,
+pub(super) fn handle(
+    session: &mut SessionLifecycle,
     command: Command,
     args: &str,
     script_root: Option<&Path>,
 ) -> Vec<EngineAction> {
     match command {
-        Command::Globals => globals_command(engine, args),
-        Command::Scripts => scripts_command(engine, args, script_root),
+        Command::Globals => globals_command(session.engine_mut(), args),
+        Command::Scripts => scripts_command(session, args, script_root),
         _ => unreachable!("script command handler only receives /scripts and /globals"),
     }
 }
 
-fn load_command<E: Engine>(engine: &mut ScriptedEngine<E>, path: &str) -> Vec<EngineAction> {
+fn load_command(engine: &mut ScriptedEngine<TelnetEngine>, path: &str) -> Vec<EngineAction> {
     if path.is_empty() {
         return vec![EngineAction::Usage(Command::Scripts)];
     }
@@ -37,7 +39,7 @@ fn load_command<E: Engine>(engine: &mut ScriptedEngine<E>, path: &str) -> Vec<En
     }
 }
 
-fn reload_command<E: Engine>(engine: &mut ScriptedEngine<E>, path: &str) -> Vec<EngineAction> {
+fn reload_command(engine: &mut ScriptedEngine<TelnetEngine>, path: &str) -> Vec<EngineAction> {
     if path.is_empty() {
         return vec![EngineAction::Usage(Command::Scripts)];
     }
@@ -58,13 +60,13 @@ fn reload_command<E: Engine>(engine: &mut ScriptedEngine<E>, path: &str) -> Vec<
     }
 }
 
-fn reload_all_scripts<E: Engine>(
-    engine: &mut ScriptedEngine<E>,
+fn reload_all_scripts(
+    session: &mut SessionLifecycle,
     script_root: Option<&Path>,
 ) -> Vec<EngineAction> {
-    let paths = engine.loaded_script_paths_in_order();
-    let old_ready = match engine.reset_vm() {
-        Ok(ready) => ready,
+    let paths = session.engine().loaded_script_paths_in_order();
+    let reset = match session.begin_vm_reset() {
+        Ok(reset) => reset,
         Err(error) => {
             tracing::error!(%error, "script VM reset failed");
             return vec![EngineAction::Error(format!("reset failed: {error:#}"))];
@@ -75,7 +77,8 @@ fn reload_all_scripts<E: Engine>(
         actions.push(EngineAction::Notice("no scripts loaded".to_owned()));
     }
     for path in paths {
-        match engine.load_script_strict(&path) {
+        let result = session.engine_mut().load_script_strict(&path);
+        match result {
             Ok(outcome) => {
                 actions.extend(outcome.actions);
                 actions.push(lifecycle_notice(
@@ -90,13 +93,11 @@ fn reload_all_scripts<E: Engine>(
             }
         }
     }
-    if old_ready {
-        actions.extend(engine.activate_connected_gmcp());
-    }
+    actions.extend(session.finish_vm_reset(reset));
     actions
 }
 
-fn globals_command<E: Engine>(engine: &mut ScriptedEngine<E>, args: &str) -> Vec<EngineAction> {
+fn globals_command(engine: &mut ScriptedEngine<TelnetEngine>, args: &str) -> Vec<EngineAction> {
     if args.is_empty() {
         return vec![EngineAction::Usage(Command::Globals)];
     }
@@ -131,7 +132,7 @@ fn globals_command<E: Engine>(engine: &mut ScriptedEngine<E>, args: &str) -> Vec
     }
 }
 
-fn globals_list<E: Engine>(engine: &ScriptedEngine<E>) -> Vec<EngineAction> {
+fn globals_list(engine: &ScriptedEngine<TelnetEngine>) -> Vec<EngineAction> {
     let names = engine.script_global_names();
     if names.is_empty() {
         vec![EngineAction::Notice("no globals".to_owned())]
@@ -143,7 +144,7 @@ fn globals_list<E: Engine>(engine: &ScriptedEngine<E>) -> Vec<EngineAction> {
     }
 }
 
-fn globals_show<E: Engine>(engine: &ScriptedEngine<E>, name: &str) -> Vec<EngineAction> {
+fn globals_show(engine: &ScriptedEngine<TelnetEngine>, name: &str) -> Vec<EngineAction> {
     let snapshot = match engine.global_json(name) {
         Ok(Some(snapshot)) => snapshot,
         Ok(None) => {
@@ -202,7 +203,7 @@ fn globals_show<E: Engine>(engine: &ScriptedEngine<E>, name: &str) -> Vec<Engine
     actions
 }
 
-fn globals_clear<E: Engine>(engine: &ScriptedEngine<E>, name: &str) -> Vec<EngineAction> {
+fn globals_clear(engine: &ScriptedEngine<TelnetEngine>, name: &str) -> Vec<EngineAction> {
     match engine.clear_global(name) {
         Ok(true) => vec![EngineAction::Notice(format!("Cleared {name}"))],
         Ok(false) => vec![EngineAction::Error(format!("global not found: {name}"))],
@@ -210,8 +211,8 @@ fn globals_clear<E: Engine>(engine: &ScriptedEngine<E>, name: &str) -> Vec<Engin
     }
 }
 
-fn globals_export<E: Engine>(
-    engine: &ScriptedEngine<E>,
+fn globals_export(
+    engine: &ScriptedEngine<TelnetEngine>,
     name: &str,
     path: &str,
 ) -> Vec<EngineAction> {
@@ -272,26 +273,26 @@ fn globals_export<E: Engine>(
     actions
 }
 
-fn scripts_command<E: Engine>(
-    engine: &mut ScriptedEngine<E>,
+fn scripts_command(
+    session: &mut SessionLifecycle,
     args: &str,
     script_root: Option<&Path>,
 ) -> Vec<EngineAction> {
     if args.is_empty() {
-        return list_scripts(engine);
+        return list_scripts(session.engine());
     }
     let (subcommand, rest) = args
         .split_once(' ')
         .map_or((args, ""), |(subcommand, rest)| (subcommand, rest.trim()));
     match subcommand {
-        "load" => load_command(engine, rest),
-        "reload" => reload_command(engine, rest),
-        "reload-all" if rest.is_empty() => reload_all_scripts(engine, script_root),
+        "load" => load_command(session.engine_mut(), rest),
+        "reload" => reload_command(session.engine_mut(), rest),
+        "reload-all" if rest.is_empty() => reload_all_scripts(session, script_root),
         _ => vec![EngineAction::Usage(Command::Scripts)],
     }
 }
 
-fn list_scripts<E: Engine>(engine: &ScriptedEngine<E>) -> Vec<EngineAction> {
+fn list_scripts(engine: &ScriptedEngine<TelnetEngine>) -> Vec<EngineAction> {
     let scripts = engine.scripts();
     if scripts.is_empty() {
         return vec![EngineAction::Notice("no scripts loaded".to_owned())];
@@ -358,7 +359,7 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::TempDir;
 
-    fn run(engine: &mut ScriptedEngine<TelnetEngine>, line: &str) -> Vec<EngineAction> {
+    fn run(engine: &mut SessionLifecycle, line: &str) -> Vec<EngineAction> {
         let (command, args) = Command::parse_for(CommandOwner::App, line).expect("known command");
         handle(engine, command, args, None)
     }
@@ -395,14 +396,15 @@ mod tests {
             "trigger_literal('hello', function() print('loaded') end)",
         );
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let actions = run(&mut engine, &format!("/scripts load {}", path.display()));
         assert_eq!(
             actions,
             [EngineAction::Notice(format!("Loaded: {}", path.display()))]
         );
 
-        let actions = engine.apply(server_line("hello"));
+        let actions = engine.engine_mut().apply(server_line("hello"));
         assert!(actions.contains(&EngineAction::ScriptOutput("loaded".to_owned())));
     }
 
@@ -415,7 +417,8 @@ mod tests {
             r#"trigger_literal("hello", function() print("old") end)"#,
         );
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         run(&mut engine, &format!("/scripts load {}", path.display()));
 
         std::fs::write(
@@ -431,7 +434,7 @@ mod tests {
                 path.display()
             ))]
         );
-        let actions = engine.apply(server_line("hello"));
+        let actions = engine.engine_mut().apply(server_line("hello"));
         assert!(actions.contains(&EngineAction::ScriptOutput("new".to_owned())));
         assert!(!actions.contains(&EngineAction::ScriptOutput("old".to_owned())));
     }
@@ -445,7 +448,8 @@ mod tests {
             r#"script_banner(" first "); script_banner("second")"#,
         );
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let actions = run(&mut engine, &format!("/scripts load {}", path.display()));
         assert_eq!(
             actions,
@@ -481,7 +485,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = script_file(&dir, "script.luau", r#"script_banner("first\nsecond")"#);
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let actions = run(&mut engine, &format!("/scripts load {}", path.display()));
         assert!(matches!(
             actions.as_slice(),
@@ -502,7 +507,8 @@ mod tests {
             "#,
         );
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let actions = run(&mut engine, "/scripts");
         assert_eq!(
             actions,
@@ -530,7 +536,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = script_file(&dir, "missing.luau", "print('x')");
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let actions = run(&mut engine, &format!("/scripts reload {}", path.display()));
         assert!(matches!(
             actions.as_slice(),
@@ -556,7 +563,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = script_file(&dir, "script.luau", "x = 1");
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         run(&mut engine, &format!("/scripts load {}", path.display()));
         let actions = run(&mut engine, &format!("/scripts load {}", path.display()));
         assert!(matches!(
@@ -574,9 +582,10 @@ mod tests {
             r#"gmcp.on_ready(function() gmcp.register("Group") end)"#,
         );
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.load_script(&path).unwrap();
-        engine.apply(gmcp_ready());
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
+        engine.engine_mut().load_script(&path).unwrap();
+        engine.engine_mut().apply(gmcp_ready());
 
         let actions = run(&mut engine, "/scripts reload-all");
         let supports = actions
@@ -603,17 +612,23 @@ mod tests {
             r#"after(5000, function() print("timer") end)"#,
         );
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         assert_eq!(
             run(&mut engine, "/scripts reload-all"),
             [EngineAction::Notice("no scripts loaded".to_owned())]
         );
-        engine.apply(EngineEvent::Tick(300_000));
-        engine.load_script(&path).unwrap();
+        engine.engine_mut().apply(EngineEvent::Tick(300_000));
+        engine.engine_mut().load_script(&path).unwrap();
         run(&mut engine, "/scripts reload-all");
 
-        assert!(engine.apply(EngineEvent::Tick(300_025)).is_empty());
-        let actions = engine.apply(EngineEvent::Tick(305_000));
+        assert!(
+            engine
+                .engine_mut()
+                .apply(EngineEvent::Tick(300_025))
+                .is_empty()
+        );
+        let actions = engine.engine_mut().apply(EngineEvent::Tick(305_000));
         assert!(actions.contains(&EngineAction::ScriptOutput("timer".to_owned())));
     }
 
@@ -637,10 +652,11 @@ mod tests {
             "#,
         );
 
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         run(&mut engine, &format!("/scripts load {}", first.display()));
         run(&mut engine, &format!("/scripts load {}", second.display()));
-        engine.apply(gmcp_ready());
+        engine.engine_mut().apply(gmcp_ready());
 
         let first_source = std::fs::read_to_string(&first)
             .unwrap()
@@ -662,22 +678,23 @@ mod tests {
                     == "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"
         )));
 
-        let actions = engine.apply(server_line("x"));
+        let actions = engine.engine_mut().apply(server_line("x"));
         assert!(actions.contains(&EngineAction::ScriptOutput("new:a".to_owned())));
-        let actions = engine.apply(server_line("y"));
+        let actions = engine.engine_mut().apply(server_line("y"));
         assert!(actions.contains(&EngineAction::ScriptOutput("new:b".to_owned())));
     }
 
-    fn load_globals(engine: &mut ScriptedEngine<TelnetEngine>, source: &str) {
+    fn load_globals(engine: &mut SessionLifecycle, source: &str) {
         let dir = tempfile::tempdir().unwrap();
         let path = script_file(&dir, "globals.luau", source);
-        engine.load_script(&path).unwrap();
+        engine.engine_mut().load_script(&path).unwrap();
     }
 
     #[test]
     fn globals_list_show_and_export_json() {
         let dir = tempfile::tempdir().unwrap();
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         assert_eq!(
             run(&mut engine, "/globals list"),
             [EngineAction::Notice("no globals".to_owned())]
@@ -751,7 +768,8 @@ mod tests {
 
     #[test]
     fn globals_clear_removes_script_global_and_protects_host_globals() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         load_globals(
             &mut engine,
             r#"
@@ -796,7 +814,8 @@ mod tests {
     fn globals_show_and_export_warn_on_json_key_collisions() {
         let dir = tempfile::tempdir().unwrap();
         let export = dir.path().join("collision.json");
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         load_globals(
             &mut engine,
             r#"
@@ -837,7 +856,8 @@ mod tests {
 
     #[test]
     fn globals_show_truncates_cycles_and_rejects_bad_usage() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         let mut source = String::from("big = {");
         for index in 1..=30 {
             source.push_str(&format!("k{index:02} = {index}, "));
@@ -884,7 +904,8 @@ mod tests {
     #[test]
     fn globals_serialization_budget_marks_show_and_fails_export() {
         let dir = tempfile::tempdir().unwrap();
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         load_globals(
             &mut engine,
             r#"

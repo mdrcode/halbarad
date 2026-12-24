@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
@@ -10,13 +9,14 @@ use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
-use super::connection::{ConnectionSlot, normalize_endpoint};
+use super::connection::normalize_endpoint;
 use super::event_loop;
 use super::help;
 use super::history::HistoryCoordinator;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
 use super::scripts::load_config_scripts;
+use super::session::SessionLifecycle;
 
 #[derive(Default)]
 pub struct SupervisorConfig {
@@ -33,12 +33,8 @@ type ConfigLoader = Arc<dyn Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send
 pub struct Supervisor {
     config: SupervisorConfig,
     config_loader: Option<ConfigLoader>,
-    journal: Option<Arc<dyn ProtocolJournal>>,
-    engine: ScriptedEngine<TelnetEngine>,
-    connection: ConnectionSlot,
-    session_endpoint: String,
+    session: SessionLifecycle,
     context: ContextTracker,
-    epoch: Instant,
     pending_notices: Vec<Notice>,
     pending_actions: Vec<EngineAction>,
     transcript: Transcript,
@@ -75,8 +71,7 @@ impl SupervisorBuilder {
         engine.set_gmcp_baseline(config.gmcp_modules.as_deref());
 
         let endpoint = config.endpoint.as_deref().map(normalize_endpoint);
-        let epoch = Instant::now();
-        let mut connection = ConnectionSlot::disconnected();
+        let mut session = SessionLifecycle::new(engine, journal);
         help::apply(&mut config.shell);
         let transcript = Transcript::new(config.shell.transcript_lines)?;
         let mut pending_notices = Vec::new();
@@ -85,8 +80,7 @@ impl SupervisorBuilder {
             pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
         }
         load_config_scripts(
-            &mut engine,
-            &mut connection,
+            &mut session,
             &config.scripts,
             config.script_root.as_deref(),
             &mut pending_notices,
@@ -94,27 +88,18 @@ impl SupervisorBuilder {
         )
         .await;
         if let Some(endpoint) = &endpoint {
-            let gmcp_modules = engine.gmcp_modules();
-            connection
-                .connect(endpoint, journal.as_ref(), Some(&gmcp_modules))
-                .await?;
-            pending_actions.extend(engine.connection_connected());
-            connection.set_gmcp_modules(engine.gmcp_modules());
+            pending_actions.extend(session.connect(endpoint).await?);
         }
-        let (session_endpoint, context) = match &endpoint {
-            Some(endpoint) => (endpoint.clone(), ContextTracker::new(endpoint)),
-            None => ("disconnected".to_owned(), ContextTracker::disconnected()),
+        let context = match &endpoint {
+            Some(endpoint) => ContextTracker::new(endpoint),
+            None => ContextTracker::disconnected(),
         };
 
         Ok(Supervisor {
             config,
             config_loader,
-            journal,
-            engine,
-            connection,
-            session_endpoint,
+            session,
             context,
-            epoch,
             pending_notices,
             pending_actions,
             transcript,
@@ -143,26 +128,17 @@ impl Supervisor {
         if names.is_empty() {
             return;
         }
-        let values = self.engine.shell_vars(names);
+        let values = self.session.engine().shell_vars(names);
         ui.set_shell_vars(values);
     }
 
     async fn connect_endpoint(&mut self, new_endpoint: &str) -> Result<(), Notice> {
-        if self.connection.is_connected() {
-            return Err(already_connected_notice(&self.session_endpoint));
+        if self.session.is_connected() {
+            return Err(already_connected_notice(self.session.endpoint()));
         }
-        let gmcp_modules = self.engine.gmcp_modules();
-        self.engine.reset_connection();
-        match self
-            .connection
-            .connect(new_endpoint, self.journal.as_ref(), Some(&gmcp_modules))
-            .await
-        {
-            Ok(()) => {
-                let actions = self.engine.connection_connected();
+        match self.session.connect(new_endpoint).await {
+            Ok(actions) => {
                 self.pending_actions.extend(actions);
-                self.connection.set_gmcp_modules(self.engine.gmcp_modules());
-                self.session_endpoint = new_endpoint.to_owned();
                 self.context.set_endpoint(new_endpoint);
                 Ok(())
             }
@@ -202,17 +178,17 @@ impl Supervisor {
         help::apply(&mut new_config.shell);
         let configured_endpoint = new_config.endpoint.as_deref().map(normalize_endpoint);
 
-        if self.connection.is_connected() {
+        if self.session.is_connected() {
             if let Some(endpoint) = configured_endpoint.as_deref()
-                && endpoint != self.session_endpoint
+                && endpoint != self.session.endpoint()
             {
                 self.pending_notices.push(Notice::info(format!(
                     "config endpoint {endpoint} ignored while connected to {}",
-                    self.session_endpoint
+                    self.session.endpoint()
                 )));
             }
-            let old_ready = match self.engine.reset_vm() {
-                Ok(ready) => ready,
+            let reset = match self.session.begin_vm_reset() {
+                Ok(reset) => reset,
                 Err(error) => {
                     self.pending_notices
                         .push(Notice::error(format!("reset failed: {error:#}")));
@@ -224,24 +200,21 @@ impl Supervisor {
                 .set_limits(self.config.shell.transcript_lines)?;
             ui.apply_config(self.config.shell.clone())
                 .map_err(boxed_error)?;
-            self.engine
+            self.session
+                .engine_mut()
                 .set_gmcp_baseline(self.config.gmcp_modules.as_deref());
             self.pending_notices
                 .push(Notice::info(format!("Reloaded: {}", path.display())));
             load_config_scripts(
-                &mut self.engine,
-                &mut self.connection,
+                &mut self.session,
                 &self.config.scripts,
                 self.config.script_root.as_deref(),
                 &mut self.pending_notices,
                 &mut self.pending_actions,
             )
             .await;
-            if old_ready {
-                let actions = self.engine.activate_connected_gmcp();
-                self.pending_actions.extend(actions);
-            }
-            self.connection.set_gmcp_modules(self.engine.gmcp_modules());
+            let actions = self.session.finish_vm_reset(reset);
+            self.pending_actions.extend(actions);
             self.repoll_shell_vars(ui);
             return Ok(());
         }
@@ -257,8 +230,7 @@ impl Supervisor {
         new_engine.set_gmcp_baseline(new_config.gmcp_modules.as_deref());
 
         self.config = new_config;
-        self.engine = new_engine;
-        self.epoch = Instant::now();
+        self.session.replace_engine(new_engine);
         self.transcript
             .set_limits(self.config.shell.transcript_lines)?;
         ui.apply_config(self.config.shell.clone())
@@ -266,8 +238,7 @@ impl Supervisor {
         self.pending_notices
             .push(Notice::info(format!("Reloaded: {}", path.display())));
         load_config_scripts(
-            &mut self.engine,
-            &mut self.connection,
+            &mut self.session,
             &self.config.scripts,
             self.config.script_root.as_deref(),
             &mut self.pending_notices,
@@ -280,21 +251,9 @@ impl Supervisor {
             return Ok(());
         };
 
-        let gmcp_modules = self.engine.gmcp_modules();
-        match self
-            .connection
-            .connect(
-                &configured_endpoint,
-                self.journal.as_ref(),
-                Some(&gmcp_modules),
-            )
-            .await
-        {
-            Ok(()) => {
-                let actions = self.engine.connection_connected();
+        match self.session.connect(&configured_endpoint).await {
+            Ok(actions) => {
                 self.pending_actions.extend(actions);
-                self.connection.set_gmcp_modules(self.engine.gmcp_modules());
-                self.session_endpoint = configured_endpoint.clone();
                 self.context.set_endpoint(&configured_endpoint);
                 ui.reset_session(&configured_endpoint, &mut self.transcript)
                     .map_err(boxed_error)?;
@@ -309,21 +268,16 @@ impl Supervisor {
     }
 
     async fn handle_reset<S: Shell>(&mut self, ui: &mut S) -> anyhow::Result<()> {
-        let old_ready = match self.engine.reset_vm() {
-            Ok(ready) => ready,
+        let reset = match self.session.begin_vm_reset() {
+            Ok(reset) => reset,
             Err(error) => {
                 self.pending_notices
                     .push(Notice::error(format!("reset failed: {error:#}")));
                 return Ok(());
             }
         };
-        if self.connection.is_connected() {
-            if old_ready {
-                let actions = self.engine.activate_connected_gmcp();
-                self.pending_actions.extend(actions);
-            }
-            self.connection.set_gmcp_modules(self.engine.gmcp_modules());
-        }
+        let actions = self.session.finish_vm_reset(reset);
+        self.pending_actions.extend(actions);
         self.repoll_shell_vars(ui);
         self.pending_notices
             .push(Notice::info("Reset: script VM cleared"));
@@ -333,16 +287,14 @@ impl Supervisor {
     async fn run_loop<S: Shell>(&mut self) -> anyhow::Result<()> {
         let mut history = HistoryCoordinator::new(self.user_state.handle());
         let mut ui = match S::open(
-            &self.session_endpoint,
+            self.session.endpoint(),
             self.config.shell.clone(),
             &mut self.transcript,
         ) {
             Ok(ui) => ui,
             Err(error) => {
-                if let Err(close_error) = self
-                    .connection
-                    .close_with_detail(SessionEndDetail::Error)
-                    .await
+                if let Err(close_error) =
+                    self.session.close_transport(SessionEndDetail::Error).await
                 {
                     tracing::warn!(
                         error = %close_error,
@@ -363,13 +315,10 @@ impl Supervisor {
                 }
                 let outcome = event_loop::run(
                     &mut ui,
-                    &mut self.engine,
-                    &mut self.connection,
+                    &mut self.session,
                     &mut self.context,
                     &mut history,
-                    &self.session_endpoint,
                     self.config.script_root.as_deref(),
-                    self.epoch,
                     &mut self.pending_actions,
                     &mut self.transcript,
                 )
@@ -387,9 +336,9 @@ impl Supervisor {
                     }
                     ShellOutcome::Connect(new_endpoint) => {
                         let new_endpoint = normalize_endpoint(&new_endpoint);
-                        if self.connection.is_connected() {
+                        if self.session.is_connected() {
                             self.pending_notices
-                                .push(already_connected_notice(&self.session_endpoint));
+                                .push(already_connected_notice(self.session.endpoint()));
                         } else {
                             match self.connect_endpoint(&new_endpoint).await {
                                 Ok(()) => {
@@ -403,43 +352,34 @@ impl Supervisor {
                         }
                     }
                     ShellOutcome::Disconnect => {
-                        if !self.connection.is_connected() {
+                        if !self.session.is_connected() {
                             self.pending_notices.push(Notice::info("not connected"));
                         } else {
-                            if let Err(error) = self
-                                .connection
-                                .close_with_detail(SessionEndDetail::Disconnect)
-                                .await
-                            {
+                            let outcome =
+                                self.session.disconnect(SessionEndDetail::Disconnect).await;
+                            if let Err(error) = outcome.close_result {
                                 self.pending_notices
                                     .push(Notice::error(format!("disconnect failed: {error}")));
                             }
-                            let actions = self.engine.connection_disconnected();
-                            self.pending_actions.extend(actions);
-                            self.session_endpoint = "disconnected".to_owned();
+                            self.pending_actions.extend(outcome.actions);
                             self.context.disconnect();
-                            ui.reset_session("disconnected", &mut self.transcript)
+                            ui.reset_session(self.session.endpoint(), &mut self.transcript)
                                 .map_err(boxed_error)?;
                             history.sync(&mut ui, self.context.current());
                             self.repoll_shell_vars(&mut ui);
                         }
                     }
                     ShellOutcome::ConnectionLost => {
-                        if let Err(error) = self
-                            .connection
-                            .close_with_detail(SessionEndDetail::Error)
-                            .await
-                        {
+                        let outcome = self.session.disconnect(SessionEndDetail::Error).await;
+                        if let Err(error) = outcome.close_result {
                             tracing::warn!(
                                 %error,
                                 "connection close failed after server disconnect"
                             );
                         }
-                        let actions = self.engine.connection_disconnected();
-                        self.pending_actions.extend(actions);
-                        self.session_endpoint = "disconnected".to_owned();
+                        self.pending_actions.extend(outcome.actions);
                         self.context.disconnect();
-                        ui.reset_session("disconnected", &mut self.transcript)
+                        ui.reset_session(self.session.endpoint(), &mut self.transcript)
                             .map_err(boxed_error)?;
                         history.sync(&mut ui, self.context.current());
                         self.repoll_shell_vars(&mut ui);
@@ -454,10 +394,7 @@ impl Supervisor {
         match lifecycle_result {
             Ok(()) => {
                 let finish_result = ui.finish(&mut self.transcript).map_err(boxed_error);
-                let close_result = self
-                    .connection
-                    .close_with_detail(SessionEndDetail::Quit)
-                    .await;
+                let close_result = self.session.close_transport(SessionEndDetail::Quit).await;
                 match (finish_result, close_result) {
                     (Err(error), Err(close_error)) => {
                         tracing::warn!(
@@ -478,10 +415,8 @@ impl Supervisor {
                         "shell finish failed after lifecycle error"
                     );
                 }
-                if let Err(close_error) = self
-                    .connection
-                    .close_with_detail(SessionEndDetail::Error)
-                    .await
+                if let Err(close_error) =
+                    self.session.close_transport(SessionEndDetail::Error).await
                 {
                     tracing::warn!(
                         error = %close_error,
@@ -500,6 +435,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::io;
     use std::sync::{Arc, Mutex};
+    use std::time::Instant;
 
     use halbarad_engine::EngineEvent;
     use halbarad_input::{InputLine, InputLineFragment};
@@ -508,6 +444,7 @@ mod tests {
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 
     use super::*;
+    use crate::connection::ConnectionSlot;
 
     #[derive(Default)]
     struct Recorder {
@@ -845,12 +782,8 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: None,
-            journal: None,
-            engine,
-            connection: ConnectionSlot::disconnected(),
-            session_endpoint: "disconnected".to_owned(),
+            session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
-            epoch: old_epoch,
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
@@ -858,11 +791,13 @@ mod tests {
         };
 
         assert!(supervisor.connect_endpoint(&unreachable).await.is_err());
-        assert_eq!(supervisor.epoch, old_epoch);
-        assert!(!supervisor.connection.is_connected());
+        assert_eq!(supervisor.session.started_at(), old_epoch);
+        assert!(!supervisor.session.is_connected());
+        assert_eq!(supervisor.session.endpoint(), "disconnected");
         assert_eq!(
             supervisor
-                .engine
+                .session
+                .engine()
                 .shell_vars(&["marker".to_owned()])
                 .get("marker")
                 .map(String::as_str),
@@ -870,12 +805,13 @@ mod tests {
         );
 
         supervisor.connect_endpoint(&first_endpoint).await.unwrap();
-        assert!(supervisor.connection.is_connected());
-        assert_eq!(supervisor.epoch, old_epoch);
-        assert_eq!(supervisor.session_endpoint, first_endpoint);
+        assert!(supervisor.session.is_connected());
+        assert_eq!(supervisor.session.started_at(), old_epoch);
+        assert_eq!(supervisor.session.endpoint(), first_endpoint);
         assert_eq!(
             supervisor
-                .engine
+                .session
+                .engine()
                 .shell_vars(&["marker".to_owned()])
                 .get("marker")
                 .map(String::as_str),
@@ -891,17 +827,20 @@ mod tests {
             format!("already connected to {first_endpoint}; disconnect first")
         );
 
-        supervisor.connection.close().await.unwrap();
-        supervisor.engine.reset_connection();
-        supervisor.session_endpoint = "disconnected".to_owned();
+        let outcome = supervisor
+            .session
+            .disconnect(SessionEndDetail::Closed)
+            .await;
+        outcome.close_result.unwrap();
         supervisor.context.disconnect();
 
         supervisor.connect_endpoint(&second_endpoint).await.unwrap();
-        assert_eq!(supervisor.epoch, old_epoch);
-        assert_eq!(supervisor.session_endpoint, second_endpoint);
+        assert_eq!(supervisor.session.started_at(), old_epoch);
+        assert_eq!(supervisor.session.endpoint(), second_endpoint);
         assert_eq!(
             supervisor
-                .engine
+                .session
+                .engine()
                 .shell_vars(&["marker".to_owned()])
                 .get("marker")
                 .map(String::as_str),
@@ -909,10 +848,14 @@ mod tests {
         );
         assert_eq!(
             supervisor.context.current().endpoint(),
-            Some(supervisor.session_endpoint.as_str())
+            Some(supervisor.session.endpoint())
         );
 
-        supervisor.connection.close().await.unwrap();
+        supervisor
+            .session
+            .close_transport(SessionEndDetail::Closed)
+            .await
+            .unwrap();
         first_accept.abort();
         second_accept.abort();
         supervisor.user_state.shutdown().await;
@@ -962,12 +905,8 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: None,
-            journal: None,
-            engine,
-            connection: ConnectionSlot::disconnected(),
-            session_endpoint: "disconnected".to_owned(),
+            session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
-            epoch: Instant::now(),
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
@@ -977,7 +916,7 @@ mod tests {
         supervisor.connect_endpoint(&endpoint).await.unwrap();
         let _ = tokio::time::timeout(
             tokio::time::Duration::from_secs(2),
-            supervisor.connection.next_event(),
+            supervisor.session.connection_mut().next_event(),
         )
         .await;
         let bytes = tokio::time::timeout(tokio::time::Duration::from_secs(5), server)
@@ -986,7 +925,10 @@ mod tests {
             .unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("\"Group 1\""));
 
-        let _ = supervisor.connection.close().await;
+        let _ = supervisor
+            .session
+            .close_transport(SessionEndDetail::Closed)
+            .await;
         supervisor.user_state.shutdown().await;
     }
 
@@ -1038,12 +980,8 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: None,
-            journal: None,
-            engine,
-            connection: ConnectionSlot::disconnected(),
-            session_endpoint: "disconnected".to_owned(),
+            session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
-            epoch: Instant::now(),
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
@@ -1052,7 +990,7 @@ mod tests {
         supervisor.connect_endpoint(&endpoint).await.unwrap();
         let _ = tokio::time::timeout(
             tokio::time::Duration::from_secs(2),
-            supervisor.connection.next_event(),
+            supervisor.session.connection_mut().next_event(),
         )
         .await;
 
@@ -1062,7 +1000,10 @@ mod tests {
             .unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("\"Group 1\""));
 
-        let _ = supervisor.connection.close().await;
+        let _ = supervisor
+            .session
+            .close_transport(SessionEndDetail::Closed)
+            .await;
         supervisor.user_state.shutdown().await;
     }
 
@@ -1158,12 +1099,14 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: Some(Arc::new(loader)),
-            journal: None,
-            engine,
-            connection,
-            session_endpoint: endpoint.clone(),
+            session: SessionLifecycle::from_parts_for_test(
+                endpoint.clone(),
+                connection,
+                None,
+                engine,
+                Instant::now(),
+            ),
             context: ContextTracker::disconnected(),
-            epoch: Instant::now(),
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
@@ -1178,8 +1121,8 @@ mod tests {
             .handle_load_config(&mut shell, config_path.clone(), &mut history)
             .await
             .unwrap();
-        assert!(supervisor.connection.is_connected());
-        assert_eq!(supervisor.session_endpoint, endpoint);
+        assert!(supervisor.session.is_connected());
+        assert_eq!(supervisor.session.endpoint(), endpoint);
         let notices = supervisor
             .pending_notices
             .iter()
@@ -1227,13 +1170,10 @@ mod tests {
 
         let outcome = event_loop::run(
             &mut shell,
-            &mut supervisor.engine,
-            &mut supervisor.connection,
+            &mut supervisor.session,
             &mut supervisor.context,
             &mut history,
-            &endpoint,
             supervisor.config.script_root.as_deref(),
-            supervisor.epoch,
             &mut supervisor.pending_actions,
             &mut supervisor.transcript,
         )
@@ -1251,7 +1191,11 @@ mod tests {
         assert!(bytes.contains("connect-send"));
         assert!(bytes.contains("ready-send"));
 
-        supervisor.connection.close().await.unwrap();
+        supervisor
+            .session
+            .close_transport(SessionEndDetail::Closed)
+            .await
+            .unwrap();
         supervisor.user_state.shutdown().await;
     }
 
@@ -1273,12 +1217,8 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: None,
-            journal: None,
-            engine,
-            connection: ConnectionSlot::disconnected(),
-            session_endpoint: "disconnected".to_owned(),
+            session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
-            epoch: old_epoch,
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
@@ -1287,18 +1227,23 @@ mod tests {
 
         supervisor.connect_endpoint(&endpoint).await.unwrap();
 
-        assert!(supervisor.connection.is_connected());
-        assert_eq!(supervisor.epoch, old_epoch);
+        assert!(supervisor.session.is_connected());
+        assert_eq!(supervisor.session.started_at(), old_epoch);
         assert_eq!(
             supervisor
-                .engine
+                .session
+                .engine()
                 .shell_vars(&["marker".to_owned()])
                 .get("marker")
                 .map(String::as_str),
             Some("kept")
         );
 
-        supervisor.connection.close().await.unwrap();
+        supervisor
+            .session
+            .close_transport(SessionEndDetail::Closed)
+            .await
+            .unwrap();
         accept.abort();
         supervisor.user_state.shutdown().await;
     }

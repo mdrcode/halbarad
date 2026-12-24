@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 4
 
-**Status:** review complete; B-107, B-108, and smells #1/#3/#5 actioned; remaining plan below
+**Status:** review complete; B-107, B-108, and smells #1/#3/#4/#5/#6 actioned; remaining plan below
 **Baseline:** review `4f8bd49`; updated `a7f64d616d`
 **Related:** `plan/archive/architecture-iter3.md`, `plan/backlog.md`,
 `plan/archive/session-lifecycle.md`
@@ -12,9 +12,10 @@ The core layering around `halbarad-transcript`, `halbarad-input`,
 transcript ownership boundary is especially good: supervisor owns `Transcript`,
 shell schedules commits, renderer only borrows it.
 
-The significant smells are on the **session/application boundary**: transport
-vocabulary, UI/shell responsibilities, script command policy, and terminal
-lifecycle are each accumulating multiple jobs.
+The original significant smells were on the **session/application boundary**:
+transport vocabulary, UI/shell responsibilities, script command policy, terminal
+lifecycle, and connection/VM lifecycle. All are resolved except the broader
+shell responsibility audit tracked under **B-109**.
 
 ## Completed since review
 
@@ -39,6 +40,11 @@ lifecycle are each accumulating multiple jobs.
   journal record seam; `halbarad-connection` is now only the async
   `TelnetConnection` adapter. Engine, shell, script, and diagnostics no longer
   depend on the async adapter (smell #1 resolved).
+- **Session lifecycle coordinator:** added supervisor `SessionLifecycle`, owning
+  endpoint, connection, journal, engine, and engine-clock start. Connect,
+  disconnect, VM reset, engine replacement, and GMCP module sync are explicit
+  transitions; callers request transitions instead of interleaving five side
+  effects (smell #4 resolved).
 
 ## What holds up
 
@@ -116,37 +122,20 @@ before script aliases/engine input. `halbarad-script` no longer depends on
 script loading still uses the typed load outcome and emits its lifecycle notice
 at the supervisor boundary.
 
-### 4. Connection/GMCP/VM lifecycle is an implicit state machine spread across three components
+### 4. Resolved: connection/GMCP/VM lifecycle centralized in `SessionLifecycle`
 
-The supervisor manually sequences lifecycle calls across `ScriptedEngine`,
-`TelnetEngine`, and `ConnectionSlot` in several paths:
+`SessionLifecycle` (`crates/halbarad-supervisor/src/session.rs`) owns the
+supervisor's endpoint, `ConnectionSlot`, protocol journal, `ScriptedEngine`, and
+engine-clock start. It exposes explicit transitions for connect, disconnect,
+quit cleanup, engine replacement, two-step VM reset, and GMCP module sync.
 
-- `engine.gmcp_modules()` → `connection.connect(...)` →
-  `engine.connection_connected()` →
-  `connection.set_gmcp_modules(engine.gmcp_modules())` in build, `/connect`, and
-  `/config` paths (`crates/halbarad-supervisor/src/supervisor.rs:96`, `:153`,
-  `:281`).
-- `reset_vm()` returns a bool, then the supervisor separately calls
-  `activate_connected_gmcp()` and reapplies connection modules.
-- The event loop repeats `connection.set_gmcp_modules(engine.gmcp_modules())`
-  after tick, input, and connection actions
-  (`crates/halbarad-supervisor/src/event_loop.rs:51`, `:89`, `:107`, `:196`).
-- Script host separately tracks `connection_connected`, GMCP ready, cached raw
-  GMCP, and desired modules.
-
-**Impact:** lifecycle correctness depends on callers remembering the right
-sequence and order; new lifecycle paths are easy to get subtly wrong. This is
-already visible complexity in the recent VM/GMCP work.
-
-**Action:** centralize session/connection transitions in one lifecycle
-coordinator (or explicit transition method) that owns:
-
-- VM generation/reset
-- connection open/close
-- effective GMCP module recomputation and handshake update
-- script connection-hook activation
-
-Callers should request a transition, not manually interleave five side effects.
+Connect pins handshake modules before resetting connection state, runs connect
+hooks only after transport success, then resyncs modules; disconnect closes
+transport and runs disconnect hooks/reset exactly once; VM reset uses a token so
+config scripts or `/scripts reload-all` load between begin and finish while
+still emitting one full `Supports.Set` after ready callbacks. The event loop
+now has one flush helper that flushes input, syncs modules, and flushes GMCP,
+replacing four repeated call-site sequences.
 
 ### 5. Resolved: terminal session ownership moved to shell
 
@@ -182,9 +171,8 @@ needed.
 3. **Done** — Moved script command/file/UI policy out of `ScriptedEngine`
    into supervisor (`script_commands.rs`); script crate remains typed VM/API
    only (smell #3 resolved).
-4. **Pending; /gmcp decision done** — Centralize connection/VM/GMCP lifecycle
-   transitions (smell #4). Unblocked; preserve current lifecycle behavior with
-   regression coverage.
+4. **Done** — Centralized connection/VM/GMCP lifecycle transitions in
+   supervisor `SessionLifecycle` (smell #4 resolved).
 5. **Done** — Moved terminal mode/input ownership and the crossterm backend
    into shell `terminal_session`; renderer is now a crossterm-free drawing sink
    (smell #5 resolved).

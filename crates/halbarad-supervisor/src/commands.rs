@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use halbarad_command::{Command, CommandOwner};
-use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
+use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_script::ScriptedEngine;
 use halbarad_shell::{PromptEchoPolicy, Shell};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{
@@ -11,10 +10,10 @@ use halbarad_user_state::{
 };
 
 use super::actions::{Outbound, apply_engine_action};
-use super::connection::ConnectionSlot;
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 use super::script_commands;
+use super::session::SessionLifecycle;
 
 fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
     SubmittedLine {
@@ -42,10 +41,8 @@ pub(super) fn discard_unflushed_expansions(submitted_line: &mut SubmittedLine) {
 pub(super) fn handle_submit<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
-    engine: &mut ScriptedEngine<TelnetEngine>,
-    connection: &ConnectionSlot,
+    session: &mut SessionLifecycle,
     script_root: Option<&Path>,
-    endpoint: &str,
     input_line: InputLine,
     outbound: &mut Outbound,
     transcript: &mut Transcript,
@@ -65,8 +62,8 @@ pub(super) fn handle_submit<S: Shell>(
                     ));
                 }
                 Command::Connect => {
-                    if connection.is_connected() {
-                        apply_notice(ui, already_connected_notice(endpoint), transcript)?;
+                    if session.is_connected() {
+                        apply_notice(ui, already_connected_notice(session.endpoint()), transcript)?;
                         continue;
                     }
                     if args.is_empty() {
@@ -104,7 +101,7 @@ pub(super) fn handle_submit<S: Shell>(
                     continue;
                 }
                 Command::Globals | Command::Scripts => {
-                    let actions = script_commands::handle(engine, command, args, script_root);
+                    let actions = script_commands::handle(session, command, args, script_root);
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,
@@ -120,7 +117,7 @@ pub(super) fn handle_submit<S: Shell>(
             }
         }
         apply_submitted_actions(
-            engine.apply(EngineEvent::Input(line)),
+            session.engine_mut().apply(EngineEvent::Input(line)),
             &mut submitted_line,
             index,
             ui,
