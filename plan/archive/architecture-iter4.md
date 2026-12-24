@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 4
 
-**Status:** review complete; B-107, B-108, and smells #1/#3/#4/#5/#6 actioned; remaining plan below
+**Status:** complete; archived. B-107, B-108, and smells #1/#3/#4/#5/#6 resolved; broader shell audit remains B-109
 **Baseline:** review `4f8bd49`; updated `a7f64d616d`
 **Related:** `plan/archive/architecture-iter3.md`, `plan/backlog.md`,
 `plan/archive/session-lifecycle.md`
