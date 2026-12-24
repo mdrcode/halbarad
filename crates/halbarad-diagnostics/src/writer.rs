@@ -38,9 +38,9 @@ pub(crate) enum Command {
         journal: String,
         started_at_micros: i64,
     },
-    Event {
+    Observation {
         session_uuid: String,
-        event: ProtocolObservation,
+        observation: ProtocolObservation,
         recorded_at_micros: i64,
     },
     End {
@@ -117,7 +117,7 @@ impl Queue {
             self.shared.enqueued.fetch_sub(1, Ordering::Relaxed);
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
             self.shared
-                .disable(&format!("queue rejected event: {error}"));
+                .disable(&format!("queue rejected observation: {error}"));
             return false;
         }
         true
@@ -224,22 +224,22 @@ async fn write_batch(
                             );
                             written += 1;
                         }
-                        Command::Event {
+                        Command::Observation {
                             session_uuid,
-                            event,
+                            observation,
                             recorded_at_micros,
                         } => {
-                            let origin = event.origin();
-                            let kind = event.kind();
+                            let origin = observation.origin();
+                            let kind = observation.kind();
                             let EventColumns {
                                 payload,
                                 meta,
                                 preview,
                                 gmcp_module,
                                 payload_bytes,
-                            } = observation_columns(event);
+                            } = observation_columns(observation);
                             let Some(state) = next_seqs.get_mut(&session_uuid) else {
-                                tracing::warn!(%session_uuid, "dropping event without session start");
+                                tracing::warn!(%session_uuid, "dropping observation without session start");
                                 continue;
                             };
                             state.seq += 1;
@@ -556,10 +556,10 @@ mod tests {
         })
     }
 
-    fn event() -> Command {
-        Command::Event {
+    fn observation() -> Command {
+        Command::Observation {
             session_uuid: "session".to_owned(),
-            event: ProtocolObservation::ApplicationData {
+            observation: ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
                 encoding: CharacterEncoding::Utf8,
                 payload: bytes::Bytes::from_static(b"hello"),
@@ -585,8 +585,8 @@ mod tests {
             shared: shared.clone(),
         };
 
-        assert!(queue.enqueue(event()));
-        assert!(!queue.enqueue(event()));
+        assert!(queue.enqueue(observation()));
+        assert!(!queue.enqueue(observation()));
         assert!(shared.disabled.load(Ordering::Relaxed));
 
         let _ = rx.try_recv();

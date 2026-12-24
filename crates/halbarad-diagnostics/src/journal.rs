@@ -29,9 +29,9 @@ impl ProtocolJournal for ProtocolLogicalJournal {
         let Some(queue) = self.inner.as_ref() else {
             return;
         };
-        queue.enqueue(Command::Event {
+        queue.enqueue(Command::Observation {
             session_uuid: session_id.to_owned(),
-            event: observation,
+            observation,
             recorded_at_micros: now_micros(),
         });
     }
