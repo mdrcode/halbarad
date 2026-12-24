@@ -147,7 +147,6 @@ mod tests {
                 banner = "B ${endpoint}"
 
                 [shell.dock]
-                blank_before = false
                 order = ["content1", "input", "content2", "content3", "content4"]
 
                 [shell.dock.content1]
@@ -169,7 +168,6 @@ mod tests {
         assert_eq!(document.shell.banner, "B ${endpoint}");
         assert!(document.shell.help.is_empty());
         assert!(document.shell.completions.is_empty());
-        assert!(!document.shell.dock.blank_before);
         assert_eq!(document.shell.dock.rows[0].fill, "-");
         assert_eq!(document.shell.dock.rows[0].left, "${prompt}");
         assert_eq!(document.shell.dock_order.slots().len(), 5);

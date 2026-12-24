@@ -1,6 +1,6 @@
 //! Pure formatting for the live dock chrome.
 
-use halbarad_input::{Completion, display_width};
+use halbarad_input::Completion;
 
 pub(super) fn completion_line(completion: &Completion) -> String {
     let mut line = String::new();
@@ -26,14 +26,6 @@ pub(super) fn reverse_search_leader(query: &str, failed: bool) -> String {
     } else {
         format!("(reverse-i-search) '{query}': ")
     }
-}
-
-pub(super) fn blank_leader(configured: bool, transcript_ends_blank: bool) -> bool {
-    configured && !transcript_ends_blank
-}
-
-pub(super) fn is_blank_line(line: &str) -> bool {
-    display_width(line) == 0
 }
 
 #[cfg(test)]
@@ -69,15 +61,5 @@ mod tests {
             reverse_search_leader("zzz", true),
             "(failed reverse-i-search) 'zzz': "
         );
-    }
-
-    #[test]
-    fn blank_leader_is_skipped_after_blank_transcript() {
-        assert!(blank_leader(true, false));
-        assert!(!blank_leader(true, true));
-        assert!(!blank_leader(false, false));
-        assert!(is_blank_line(""));
-        assert!(is_blank_line("\x1b[0m"));
-        assert!(!is_blank_line("text"));
     }
 }

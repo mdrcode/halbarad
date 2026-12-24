@@ -221,11 +221,6 @@ fn apply_dock(value: &toml::Value, config: &mut ShellConfig) -> Result<(), Strin
     let table = value
         .as_table()
         .ok_or_else(|| "shell.dock must be a table".to_owned())?;
-    if let Some(value) = table.get("blank_before") {
-        config.dock.blank_before = value
-            .as_bool()
-            .ok_or_else(|| "shell.dock.blank_before must be a boolean".to_owned())?;
-    }
     if let Some(value) = table.get("order") {
         config.dock_order = dock_order(value)?;
     }
@@ -546,7 +541,6 @@ mod tests {
         let value: toml::Value = toml::from_str(
             r#"
                 [shell.dock]
-                blank_before = false
                 order = ["content1", "input", "content2", "content3", "content4"]
 
                 [shell.dock.content1]
@@ -571,7 +565,6 @@ mod tests {
         )
         .unwrap();
         let config = ShellConfig::from_value(&value).unwrap();
-        assert!(!config.dock.blank_before);
         assert_eq!(config.dock_order.slots().len(), 5);
         assert_eq!(config.dock.rows[0].left, "${prompt}");
         assert_eq!(config.dock.rows[0].right, "${completion}");

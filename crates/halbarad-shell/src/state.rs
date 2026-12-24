@@ -14,7 +14,6 @@ use crate::notice::{Notice, NoticeQueue};
 use crate::prompt_echo::PromptEchoPolicy;
 use crate::text::{split_lines, transcript_line};
 
-use super::chrome::is_blank_line;
 use super::config::ShellConfig;
 use super::keymap::InputAction;
 use super::notification::{NotificationOutcome, NotificationState};
@@ -520,9 +519,7 @@ impl ShellState {
         if lines.is_empty() {
             return Ok(());
         }
-        let last_transcript_blank = lines.last().is_some_and(|line| is_blank_line(line.text()));
         transcript.commit(lines)?;
-        self.view.last_transcript_blank = last_transcript_blank;
         let dock = self.compose();
         self.view
             .renderer
@@ -960,7 +957,6 @@ mod tests {
         });
         state.view.help.open();
         state.view.help.scroll_down(10);
-        state.view.last_transcript_blank = true;
 
         let mut new = ShellConfig::default();
         new.dock.rows[0].left = "${keep} ${newvar}".to_owned();
@@ -992,7 +988,6 @@ mod tests {
             ["earlier"]
         );
         assert!(state.input.model.completion().is_some());
-        assert!(state.view.last_transcript_blank);
     }
 
     #[test]
@@ -1036,7 +1031,6 @@ mod tests {
         state.view.ready = false;
         state.view.busy_frame = 3;
         state.view.busy_ticks = 7;
-        state.view.last_transcript_blank = true;
 
         state
             .reset_session("disconnected", &mut transcript)
@@ -1059,7 +1053,6 @@ mod tests {
             ["earlier"]
         );
         assert!(!state.input.model.is_history_navigating());
-        assert!(!state.view.last_transcript_blank);
     }
 
     #[test]

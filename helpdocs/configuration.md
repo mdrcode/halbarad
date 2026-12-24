@@ -110,7 +110,6 @@ The live dock is composed of four content rows and one input row:
 
 ```toml
 [shell.dock]
-blank_before = false
 order = ["content1", "input", "content2", "content3", "content4"]
 
 [shell.dock.content1]
@@ -136,7 +135,6 @@ busy_leader = ["○", "◎", "○"]
 
 - `order` must contain exactly one `input` slot; content slots are
   `content1`–`content4`.
-- `blank_before` inserts a blank row above the dock; default `true`.
 - Each content row accepts `fill` (empty or one single-cell character),
   `base_style` (ANSI SGR prefix), `left`, `center`, `right`, and
   `hide_if_empty`. Slots carrying their own ANSI styling must cancel `base_style`

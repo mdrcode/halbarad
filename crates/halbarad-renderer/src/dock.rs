@@ -33,17 +33,15 @@ impl Default for ContentRow {
     }
 }
 
-/// Live-dock layout: blank-line policy and four content rows.
+/// Live-dock layout: four content rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockLayout {
-    pub blank_before: bool,
     pub rows: [ContentRow; 4],
 }
 
 impl Default for DockLayout {
     fn default() -> Self {
         Self {
-            blank_before: true,
             rows: [
                 ContentRow {
                     fill: String::new(),
@@ -184,23 +182,19 @@ pub fn render_dock(width: usize, height: usize, content: DockContent<'_>) -> Doc
         DockSlot::Content3 => usize::from(content_lines[2].is_some()),
         DockSlot::Content4 => usize::from(content_lines[3].is_some()),
     };
-    let dock_rows = usize::from(content.layout.blank_before)
-        + content
-            .order
-            .slots()
-            .iter()
-            .copied()
-            .map(slot_rows)
-            .sum::<usize>();
+    let dock_rows = content
+        .order
+        .slots()
+        .iter()
+        .copied()
+        .map(slot_rows)
+        .sum::<usize>();
     let reserved = output_rows.len() + dock_rows;
     let max_help = height.saturating_sub(reserved + 1);
     let help_rows = content.help.render(width, max_help);
 
     let mut lines = output_rows;
     lines.extend(help_rows);
-    if content.layout.blank_before {
-        lines.push(String::new());
-    }
 
     let mut input_line = None;
     let mut content1_line = None;
@@ -347,10 +341,7 @@ mod tests {
     }
 
     fn layout(rows: [ContentRow; 4]) -> DockLayout {
-        DockLayout {
-            blank_before: false,
-            rows,
-        }
+        DockLayout { rows }
     }
 
     #[test]

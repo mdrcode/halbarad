@@ -8,7 +8,7 @@ use halbarad_renderer::{
     ContentRow, DockContent, DockLayout, DockView, HelpPane, Renderer, render_dock,
 };
 
-use crate::chrome::{blank_leader, completion_line, reverse_search_leader};
+use crate::chrome::{completion_line, reverse_search_leader};
 use crate::config::{ShellConfig, expand_template};
 use crate::output_line_buffer::OutputLineBuffer;
 use crate::terminal_session::CrosstermTerminal;
@@ -26,7 +26,6 @@ pub(crate) struct ViewState {
     pub(crate) busy_frame: usize,
     pub(crate) busy_ticks: u8,
     pub(crate) title: Option<String>,
-    pub(crate) last_transcript_blank: bool,
 }
 
 impl ViewState {
@@ -43,7 +42,6 @@ impl ViewState {
             busy_frame: 0,
             busy_ticks: 0,
             title: None,
-            last_transcript_blank: false,
         })
     }
 
@@ -237,10 +235,7 @@ impl ViewState {
                 hide_if_empty: row.hide_if_empty,
             }
         });
-        let layout = DockLayout {
-            blank_before: blank_leader(config.dock.blank_before, self.last_transcript_blank),
-            rows,
-        };
+        let layout = DockLayout { rows };
         render_dock(
             width,
             size.rows as usize,
