@@ -1,5 +1,3 @@
-use std::collections::VecDeque;
-
 use halbarad_transcript::{LineKind, NoticeLevel, TranscriptLine};
 
 use crate::text::transcript_line;
@@ -59,41 +57,6 @@ impl Notice {
     }
 }
 
-pub(crate) const NOTICE_QUEUE_CAPACITY: usize = 32;
-
-pub(crate) struct NoticeQueue {
-    notices: VecDeque<Notice>,
-}
-
-impl NoticeQueue {
-    pub(crate) fn new() -> Self {
-        Self {
-            notices: VecDeque::with_capacity(NOTICE_QUEUE_CAPACITY),
-        }
-    }
-
-    pub(crate) fn push(&mut self, notice: Notice) {
-        if self.notices.len() == NOTICE_QUEUE_CAPACITY {
-            self.notices.pop_front();
-        }
-        self.notices.push_back(notice);
-    }
-
-    pub(crate) fn drain(&mut self) -> Vec<Notice> {
-        self.notices.drain(..).collect()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.notices.is_empty()
-    }
-}
-
-impl Default for NoticeQueue {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,40 +87,5 @@ mod tests {
         assert_eq!(Notice::error("bad").styled_lines(), ["\x1b[31mbad\x1b[0m"]);
         assert_eq!(Notice::info("plain\n").styled_lines(), ["plain"]);
         assert!(Notice::info("").styled_lines().is_empty());
-    }
-
-    #[test]
-    fn queue_preserves_fifo_order() {
-        let mut queue = NoticeQueue::new();
-        queue.push(Notice::info("first"));
-        queue.push(Notice::warning("second"));
-        let drained = queue.drain();
-        assert_eq!(
-            drained
-                .iter()
-                .map(|notice| notice.text.as_str())
-                .collect::<Vec<_>>(),
-            ["first", "second"]
-        );
-        assert!(queue.is_empty());
-    }
-
-    #[test]
-    fn queue_drops_oldest_when_full() {
-        let mut queue = NoticeQueue::new();
-        for index in 0..=NOTICE_QUEUE_CAPACITY {
-            queue.push(Notice::info(index.to_string()));
-        }
-        let drained = queue.drain();
-        assert_eq!(drained.len(), NOTICE_QUEUE_CAPACITY);
-        assert_eq!(
-            drained.first().map(|notice| notice.text.as_str()),
-            Some("1")
-        );
-        assert_eq!(
-            drained.last().map(|notice| notice.text.as_str()),
-            Some(NOTICE_QUEUE_CAPACITY.to_string().as_str())
-        );
-        assert!(queue.is_empty());
     }
 }

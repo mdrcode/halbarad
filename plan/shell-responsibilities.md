@@ -31,11 +31,10 @@ The shell is the **interactive presentation adapter** between the supervisor/app
   - standalone prompt echoes → `ServerPromptEcho`
   - local input echo → `UserInput`
   - complete script-output lines → `ScriptOutput`
-  - queued notices → `ClientNotice { level }`
+  - notices → `ClientNotice { level }`
   - expanded startup/reset banner → `ClientBanner`
-- Buffer/queue/coalesce where presentation semantics require it:
+- Shape and buffer where presentation semantics require it:
   - `OutputLineBuffer` for chunked script output
-  - notice queue and flush ordering
   - multi-line text splitting
   - inline prompt + input composition
 - Commit into the supervisor-owned `Transcript` through `Transcript` binding/ID assignment, in display order.
@@ -44,7 +43,7 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 
 ### 5. Presentation actions and notices
 - Apply `ShellAction`s: server prompts/lines, readiness, secret, character mode, script output, engine output, notices, notifications, completion hints.
-- Own `NoticeQueue`, notice ANSI styling, severity preservation, and notice flushing.
+- Own notice ANSI styling and severity preservation; commit notices directly in action order.
 - Own shell-local `app_status` wording for connection, prompt-echo, and secret-input state; protocol/session telemetry is logged instead of routed through shell status events.
 - Apply notices, including persistence warnings routed by the supervisor, and turn password-sent events into notices.
 
@@ -86,7 +85,7 @@ Shell is overloaded in the broad sense: terminal lifecycle, input/editor, comple
 
 But the commit-scheduler role is at the right layer **for now**:
 
-- It depends on shell-owned live state: live prompt, prompt-echo policy, input leader/echo plan, notice queue, script-output buffer, banner template, shell vars.
+- It depends on shell-owned live state: live prompt, prompt-echo policy, input leader/echo plan, script-output buffer, banner template, shell vars.
 - Moving scheduling out now would drag those presentation policies along with it or create a back-and-forth between shell and supervisor for every line.
 - Supervisor ownership of `Transcript` keeps storage/lifetime/AI queries out of shell; shell only decides when and in what order presentation intents become committed lines.
 

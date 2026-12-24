@@ -10,7 +10,6 @@ use halbarad_renderer::DockView;
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
 
 use crate::actions::ShellAction;
-use crate::notice::{Notice, NoticeQueue};
 use crate::prompt_echo::PromptEchoPolicy;
 use crate::text::{split_lines, transcript_line};
 
@@ -31,7 +30,6 @@ pub(super) struct ShellState {
     pub(super) view: ViewState,
     pending_prompt: Option<LivePrompt>,
     notification: NotificationState,
-    notices: NoticeQueue,
     shell_vars: ShellVars,
 }
 
@@ -47,7 +45,6 @@ impl ShellState {
             view: ViewState::new(endpoint, &config)?,
             pending_prompt: None,
             notification: NotificationState::default(),
-            notices: NoticeQueue::new(),
             shell_vars,
             config,
         };
@@ -167,7 +164,9 @@ impl ShellState {
             ShellAction::EngineOutput(text) => {
                 self.push_text(&text, LineKind::ServerOutput, transcript)?;
             }
-            ShellAction::Notice(notice) => self.enqueue_notice(notice),
+            ShellAction::Notice(notice) => {
+                self.commit_prepared_lines(transcript, notice.transcript_lines())?;
+            }
             ShellAction::ReplaceHints(hints) => {
                 let hints = self.filter_hints(hints);
                 self.input.model.replace_hints(hints);
@@ -407,45 +406,20 @@ impl ShellState {
         self.refresh_completion_preview();
     }
 
-    pub(super) fn enqueue_notice(&mut self, notice: Notice) {
-        self.notices.push(notice);
-    }
-
-    pub(super) fn flush_notices(
-        &mut self,
-        transcript: &mut Transcript,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let lines = self.take_notice_lines();
-        self.commit_prepared_lines(transcript, lines)
-    }
-
-    /// Flush queued notices and any partial script output through the normal
-    /// transcript commit path.
+    /// Flush any partial script output through the normal transcript commit path.
     pub(super) fn flush_pending_output(
         &mut self,
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.flush_notices(transcript)?;
         let remaining = self.view.script_output.finish();
         if !remaining.is_empty() {
             let lines = remaining
                 .into_iter()
                 .map(|text| transcript_line(text, LineKind::ScriptOutput))
                 .collect();
-            self.commit_lines_with_notices(transcript, lines)?;
+            self.commit_prepared_lines(transcript, lines)?;
         }
         Ok(())
-    }
-
-    fn take_notice_lines(&mut self) -> Vec<TranscriptLine> {
-        if self.notices.is_empty() {
-            return Vec::new();
-        }
-        self.notices
-            .drain()
-            .into_iter()
-            .flat_map(|notice| notice.transcript_lines())
-            .collect()
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {
@@ -472,7 +446,7 @@ impl ShellState {
                 .into_iter()
                 .map(|text| transcript_line(text, LineKind::ScriptOutput))
                 .collect();
-            self.commit_lines_with_notices(transcript, lines)?;
+            self.commit_prepared_lines(transcript, lines)?;
         }
         Ok(())
     }
@@ -488,7 +462,7 @@ impl ShellState {
             .into_iter()
             .map(|line| transcript_line(line, kind))
             .collect::<Vec<_>>();
-        self.commit_lines_with_notices(transcript, lines)
+        self.commit_prepared_lines(transcript, lines)
     }
 
     /// Commit one complete logical line, including an empty line.
@@ -498,17 +472,7 @@ impl ShellState {
         kind: LineKind,
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.commit_lines_with_notices(transcript, vec![transcript_line(line, kind)])
-    }
-
-    fn commit_lines_with_notices(
-        &mut self,
-        transcript: &mut Transcript,
-        lines: Vec<TranscriptLine>,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let mut all_lines = self.take_notice_lines();
-        all_lines.extend(lines);
-        self.commit_prepared_lines(transcript, all_lines)
+        self.commit_prepared_lines(transcript, vec![transcript_line(line, kind)])
     }
 
     fn commit_prepared_lines(
@@ -630,6 +594,7 @@ impl ShellState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notice::Notice;
     use halbarad_protocol::ServerPrompt;
     use halbarad_transcript::{LineId, NoticeLevel, Timestamp};
 
@@ -737,7 +702,7 @@ mod tests {
     }
 
     #[test]
-    fn notice_queue_commits_before_next_history_with_level_and_kind() {
+    fn notice_commits_immediately_with_level_and_kind() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
         let mut transcript = Transcript::default();
 
@@ -747,7 +712,18 @@ mod tests {
                 &mut transcript,
             )
             .unwrap();
-        assert!(transcript.is_empty());
+
+        let lines = transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            lines[0].kind(),
+            LineKind::ClientNotice {
+                level: NoticeLevel::Warning
+            }
+        );
+        assert_eq!(lines[0].text(), "\x1b[33mcareful\x1b[0m");
+        assert_eq!(lines[0].id().map(LineId::get), Some(1));
+        assert!(lines[0].timestamp().is_some());
 
         state
             .apply(
@@ -761,14 +737,6 @@ mod tests {
 
         let lines = transcript.lines().collect::<Vec<_>>();
         assert_eq!(lines.len(), 2);
-        assert_eq!(
-            lines[0].kind(),
-            LineKind::ClientNotice {
-                level: NoticeLevel::Warning
-            }
-        );
-        assert_eq!(lines[0].text(), "\x1b[33mcareful\x1b[0m");
-        assert_eq!(lines[0].id().map(LineId::get), Some(1));
         assert_eq!(lines[1].kind(), LineKind::ServerOutput);
         assert_eq!(lines[1].text(), "server");
         assert_eq!(lines[1].id().map(LineId::get), Some(2));
@@ -776,20 +744,30 @@ mod tests {
     }
 
     #[test]
-    fn flush_time_timestamps_apply_to_queued_notices_and_script_partials() {
+    fn notice_commits_immediately_and_script_partial_stamps_at_flush() {
         let mut state = ShellState::new("a:1", ShellConfig::default()).unwrap();
         let mut transcript = Transcript::default();
 
         state
-            .apply(ShellAction::Notice(Notice::info("queued")), &mut transcript)
+            .apply(
+                ShellAction::Notice(Notice::info("immediate")),
+                &mut transcript,
+            )
             .unwrap();
+        let notice_timestamp = transcript
+            .lines()
+            .next()
+            .and_then(TranscriptLine::timestamp)
+            .expect("bound notice timestamp")
+            .unix_millis();
+
         state
             .apply(
                 ShellAction::ScriptOutput("partial".to_owned()),
                 &mut transcript,
             )
             .unwrap();
-        assert!(transcript.is_empty());
+        assert_eq!(transcript.lines().count(), 1);
 
         let before = Timestamp::now().unix_millis();
         state.flush_pending_output(&mut transcript).unwrap();
@@ -805,10 +783,12 @@ mod tests {
         );
         assert_eq!(lines[1].kind(), LineKind::ScriptOutput);
         assert_eq!(lines[1].text(), "partial");
-        assert!(lines.iter().all(|line| {
-            let timestamp = line.timestamp().expect("bound timestamp");
-            timestamp.unix_millis() >= before && timestamp.unix_millis() <= after
-        }));
+        assert!(notice_timestamp <= before);
+        let partial_timestamp = lines[1]
+            .timestamp()
+            .expect("bound script timestamp")
+            .unix_millis();
+        assert!(partial_timestamp >= before && partial_timestamp <= after);
     }
 
     #[test]
