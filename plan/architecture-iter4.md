@@ -36,7 +36,7 @@ lifecycle are each accumulating multiple jobs.
   sink (smell #5 resolved).
 - **Protocol vocabulary split:** added transport-free `halbarad-protocol` for
   `ConnectionEvent`/`ServerPrompt`/`ServerLine`/`TerminalSize` and the protocol
-  journal record/emitter seam; `halbarad-connection` is now only the async
+  journal record seam; `halbarad-connection` is now only the async
   `TelnetConnection` adapter. Engine, shell, script, and diagnostics no longer
   depend on the async adapter (smell #1 resolved).
 
@@ -58,7 +58,7 @@ lifecycle are each accumulating multiple jobs.
 `halbarad-protocol` now owns the transport-free synchronous vocabulary:
 `ConnectionEvent`, `ServerPrompt`, `ServerLine`, `TerminalSize`, `Origin`,
 exhaustive `ProtocolObservation`, `SessionStart`, `SessionEndReason`,
-`SessionEndDetail`, and `ProtocolEmitter`.
+`SessionEndDetail`, and `ProtocolJournal`.
 
 `halbarad-connection` now contains only `TelnetConnection` and depends on
 `halbarad-protocol`/`halbarad-telnet`; it no longer re-exports a sibling crate.

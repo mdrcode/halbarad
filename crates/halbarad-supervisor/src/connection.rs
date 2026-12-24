@@ -2,7 +2,7 @@ use std::io;
 use std::sync::Arc;
 
 use halbarad_connection::TelnetConnection;
-use halbarad_protocol::{ConnectionEvent, ProtocolEmitter, SessionEndDetail, TerminalSize};
+use halbarad_protocol::{ConnectionEvent, ProtocolJournal, SessionEndDetail, TerminalSize};
 
 pub(crate) struct ConnectionSlot {
     connection: Option<Box<TelnetConnection>>,
@@ -20,10 +20,10 @@ impl ConnectionSlot {
     pub(crate) async fn connect(
         &mut self,
         endpoint: &str,
-        emitter: Option<&Arc<dyn ProtocolEmitter>>,
+        journal: Option<&Arc<dyn ProtocolJournal>>,
         gmcp_modules: Option<&[String]>,
     ) -> io::Result<()> {
-        *self = connect_transport(endpoint, emitter, gmcp_modules).await?;
+        *self = connect_transport(endpoint, journal, gmcp_modules).await?;
         Ok(())
     }
 }
@@ -101,15 +101,15 @@ pub(crate) fn normalize_endpoint(endpoint: &str) -> String {
 
 async fn connect_transport(
     endpoint: &str,
-    emitter: Option<&Arc<dyn ProtocolEmitter>>,
+    journal: Option<&Arc<dyn ProtocolJournal>>,
     gmcp_modules: Option<&[String]>,
 ) -> io::Result<ConnectionSlot> {
     let mut connection = TelnetConnection::new();
     if let Some(modules) = gmcp_modules {
         connection = connection.with_gmcp_modules(modules.to_vec());
     }
-    if let Some(emitter) = emitter {
-        connection.set_protocol_emitter(Some(Arc::clone(emitter)));
+    if let Some(journal) = journal {
+        connection.set_protocol_journal(Some(Arc::clone(journal)));
     }
     connection.connect(endpoint).await?;
     Ok(ConnectionSlot {

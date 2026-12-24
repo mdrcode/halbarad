@@ -6,11 +6,11 @@
 //! emission seam without coupling the transport adapter to the journal crate.
 
 pub mod events;
-pub mod protocol;
+pub mod observation;
 pub mod types;
 
 pub use events::{ConnectionEvent, ServerLine, ServerPrompt};
-pub use protocol::{
-    Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
+pub use observation::{
+    Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionEndReason, SessionStart,
 };
 pub use types::TerminalSize;

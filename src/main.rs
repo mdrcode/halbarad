@@ -84,7 +84,7 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
             None
         }
     };
-    let emitter = diagnostics.as_ref().and_then(Diagnostics::protocol_emitter);
+    let journal = diagnostics.as_ref().and_then(Diagnostics::protocol_journal);
 
     let result = async {
         let supervisor = Supervisor::builder(supervisor_config)
@@ -92,7 +92,7 @@ async fn run(options: RunOptions) -> anyhow::Result<()> {
                 let config_doc = ConfigDocument::from_file(path)?;
                 Ok(config::make_supervisor_config(&config_doc))
             })
-            .with_emitter(emitter)
+            .with_journal(journal)
             .build()
             .await?;
         supervisor.run::<TerminalShell>().await

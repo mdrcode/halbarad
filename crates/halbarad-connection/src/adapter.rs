@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use halbarad_protocol::{
-    ConnectionEvent, Origin, ProtocolEmitter, ProtocolObservation, ServerLine, ServerPrompt,
+    ConnectionEvent, Origin, ProtocolJournal, ProtocolObservation, ServerLine, ServerPrompt,
     SessionEndDetail, SessionStart, TerminalSize,
 };
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
@@ -30,7 +30,7 @@ pub struct TelnetConnection {
     events: VecDeque<ConnectionEvent>,
     mccp3: Option<MccpEncoder>,
     encoding: CharacterEncoding,
-    emitter: Option<Arc<dyn ProtocolEmitter>>,
+    journal: Option<Arc<dyn ProtocolJournal>>,
     session_id: Option<String>,
     session_end_detail: Option<SessionEndDetail>,
     gmcp_modules: Option<Vec<String>>,
@@ -46,7 +46,7 @@ impl TelnetConnection {
             events: VecDeque::new(),
             mccp3: None,
             encoding: CharacterEncoding::Utf8,
-            emitter: None,
+            journal: None,
             session_id: None,
             session_end_detail: None,
             gmcp_modules: None,
@@ -75,15 +75,15 @@ impl TelnetConnection {
         }
     }
 
-    fn emit(&self, build: impl FnOnce() -> ProtocolObservation) {
-        if let (Some(emitter), Some(session_id)) = (&self.emitter, &self.session_id) {
-            emitter.emit(session_id, build());
+    fn record(&self, build: impl FnOnce() -> ProtocolObservation) {
+        if let (Some(journal), Some(session_id)) = (&self.journal, &self.session_id) {
+            journal.record(session_id, build());
         }
     }
 
     fn end_journal_session(&mut self, detail: SessionEndDetail) {
-        if let (Some(emitter), Some(session_id)) = (&self.emitter, self.session_id.take()) {
-            emitter.end_session(&session_id, detail);
+        if let (Some(journal), Some(session_id)) = (&self.journal, self.session_id.take()) {
+            journal.end_session(&session_id, detail);
         }
     }
 
@@ -126,12 +126,12 @@ impl TelnetConnection {
                 TelnetEvent::Data(bytes) => self.push_data(bytes),
                 TelnetEvent::Send { frames, bytes } => {
                     for frame in frames {
-                        self.emit(move || observation_from_frame(frame));
+                        self.record(move || observation_from_frame(frame));
                     }
                     self.write_outgoing(&bytes).await?;
                 }
                 TelnetEvent::Command(command) => {
-                    self.emit(|| ProtocolObservation::Command {
+                    self.record(|| ProtocolObservation::Command {
                         origin: Origin::Server,
                         command,
                     });
@@ -147,14 +147,14 @@ impl TelnetConnection {
                     }
                 }
                 TelnetEvent::Negotiation { command, option } => {
-                    self.emit(|| ProtocolObservation::Negotiation {
+                    self.record(|| ProtocolObservation::Negotiation {
                         origin: Origin::Server,
                         command,
                         option,
                     });
                 }
                 TelnetEvent::Subnegotiation { option, payload } => {
-                    self.emit(|| ProtocolObservation::Subnegotiation {
+                    self.record(|| ProtocolObservation::Subnegotiation {
                         origin: Origin::Server,
                         option,
                         payload: Bytes::copy_from_slice(&payload),
@@ -178,7 +178,7 @@ impl TelnetConnection {
                     }
                 }
                 TelnetEvent::EchoMode { enabled, sga } => {
-                    self.emit(|| ProtocolObservation::Echo {
+                    self.record(|| ProtocolObservation::Echo {
                         origin: Origin::Server,
                         enabled,
                         sga,
@@ -187,7 +187,7 @@ impl TelnetConnection {
                         .push_back(ConnectionEvent::Echo { enabled, sga });
                 }
                 TelnetEvent::GmcpReady { advertised_specs } => {
-                    self.emit(|| ProtocolObservation::GmcpReady {
+                    self.record(|| ProtocolObservation::GmcpReady {
                         origin: Origin::Server,
                         advertised_specs: advertised_specs.clone(),
                     });
@@ -195,13 +195,13 @@ impl TelnetConnection {
                         .push_back(ConnectionEvent::GmcpReady { advertised_specs });
                 }
                 TelnetEvent::GmcpDisabled => {
-                    self.emit(|| ProtocolObservation::GmcpDisabled {
+                    self.record(|| ProtocolObservation::GmcpDisabled {
                         origin: Origin::Server,
                     });
                     self.events.push_back(ConnectionEvent::GmcpDisabled);
                 }
                 TelnetEvent::Charset { encoding } => {
-                    self.emit(|| ProtocolObservation::Charset {
+                    self.record(|| ProtocolObservation::Charset {
                         origin: Origin::Server,
                         encoding,
                     });
@@ -209,7 +209,7 @@ impl TelnetConnection {
                     self.events.push_back(ConnectionEvent::Charset(encoding));
                 }
                 TelnetEvent::Compression { enabled, option } => {
-                    self.emit(|| ProtocolObservation::Compression {
+                    self.record(|| ProtocolObservation::Compression {
                         origin: Origin::Server,
                         enabled,
                         option,
@@ -221,7 +221,7 @@ impl TelnetConnection {
                         .push_back(ConnectionEvent::Compression { enabled, option });
                 }
                 TelnetEvent::Error(error) => {
-                    self.emit(|| ProtocolObservation::Error {
+                    self.record(|| ProtocolObservation::Error {
                         origin: Origin::Server,
                         message: error.clone(),
                     });
@@ -238,7 +238,7 @@ impl TelnetConnection {
         self.output.feed(&decoded, &mut lines);
         drop(decoded);
         let encoding = self.encoding;
-        self.emit(move || ProtocolObservation::ApplicationData {
+        self.record(move || ProtocolObservation::ApplicationData {
             origin: Origin::Server,
             encoding,
             payload: bytes.into(),
@@ -268,14 +268,14 @@ impl TelnetConnection {
         let mut bytes = self.session.encode_client_data(&encoded);
         bytes.extend_from_slice(b"\r\n");
         if secret {
-            self.emit(|| ProtocolObservation::Secret {
+            self.record(|| ProtocolObservation::Secret {
                 origin: Origin::Client,
                 bytes: encoded.len(),
                 channel: "line",
             });
             encoded.zeroize();
         } else {
-            self.emit(move || ProtocolObservation::ApplicationData {
+            self.record(move || ProtocolObservation::ApplicationData {
                 origin: Origin::Client,
                 encoding,
                 payload: encoded.into(),
@@ -309,8 +309,8 @@ impl TelnetConnection {
         self.output.clear();
         self.events.clear();
         self.session_end_detail = None;
-        self.session_id = self.emitter.as_ref().and_then(|emitter| {
-            emitter.start_session(SessionStart {
+        self.session_id = self.journal.as_ref().and_then(|journal| {
+            journal.start_session(SessionStart {
                 endpoint: endpoint.to_owned(),
                 client_version: env!("CARGO_PKG_VERSION").to_owned(),
             })
@@ -350,7 +350,7 @@ impl TelnetConnection {
             return Ok(());
         }
         tracing::trace!(direction = "out", payload = %message, "gmcp payload");
-        self.emit(|| ProtocolObservation::Subnegotiation {
+        self.record(|| ProtocolObservation::Subnegotiation {
             origin: Origin::Client,
             option: TelnetOption::Gmcp,
             payload: Bytes::copy_from_slice(message.as_bytes()),
@@ -367,7 +367,7 @@ impl TelnetConnection {
         let input = self.encoding.encode_bytes(bytes);
         let encoding = self.encoding;
         let mut encoded = self.session.encode_client_data(&input);
-        self.emit(move || ProtocolObservation::ApplicationData {
+        self.record(move || ProtocolObservation::ApplicationData {
             origin: Origin::Client,
             encoding,
             payload: input.into(),
@@ -450,9 +450,9 @@ impl TelnetConnection {
         Ok(())
     }
 
-    /// Attach a logical protocol emitter.
-    pub fn set_protocol_emitter(&mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) {
-        self.emitter = emitter;
+    /// Attach a logical protocol journal.
+    pub fn set_protocol_journal(&mut self, journal: Option<Arc<dyn ProtocolJournal>>) {
+        self.journal = journal;
     }
 }
 
@@ -748,26 +748,26 @@ mod tests {
 }
 
 #[cfg(test)]
-mod emitter_tests {
+mod journal_tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use halbarad_protocol::{ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart};
+    use halbarad_protocol::{ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart};
 
     type EndedSession = (String, SessionEndDetail);
 
     #[derive(Clone, Default)]
-    struct EmitterSink {
+    struct JournalSink {
         events: Arc<Mutex<Vec<(String, ProtocolObservation)>>>,
         ended: Arc<Mutex<Vec<EndedSession>>>,
     }
 
-    impl ProtocolEmitter for EmitterSink {
+    impl ProtocolJournal for JournalSink {
         fn start_session(&self, _start: SessionStart) -> Option<String> {
             Some("session".to_owned())
         }
 
-        fn emit(&self, session_id: &str, event: ProtocolObservation) {
+        fn record(&self, session_id: &str, event: ProtocolObservation) {
             self.events
                 .lock()
                 .unwrap()
@@ -783,21 +783,21 @@ mod emitter_tests {
     }
 
     #[test]
-    fn disabled_emitter_does_not_build_events() {
+    fn disabled_journal_does_not_build_observations() {
         let connection = TelnetConnection::new();
-        connection.emit(|| panic!("event built without an emitter"));
+        connection.record(|| panic!("observation built without a journal"));
     }
 
     #[test]
     fn emits_inbound_application_data() {
-        let emitter = EmitterSink::default();
+        let journal = JournalSink::default();
         let mut connection = TelnetConnection::new();
-        connection.set_protocol_emitter(Some(Arc::new(emitter.clone())));
+        connection.set_protocol_journal(Some(Arc::new(journal.clone())));
         connection.session_id = Some("session".to_owned());
 
         connection.push_data(b"\x1b[31mred\x1b[0m\n".to_vec());
 
-        let events = emitter.events.lock().unwrap();
+        let events = journal.events.lock().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(
             events[0].1,
@@ -811,9 +811,9 @@ mod emitter_tests {
 
     #[tokio::test]
     async fn emits_outbound_frames_as_logical_observations_before_write() {
-        let emitter = EmitterSink::default();
+        let journal = JournalSink::default();
         let mut connection = TelnetConnection::new();
-        connection.set_protocol_emitter(Some(Arc::new(emitter.clone())));
+        connection.set_protocol_journal(Some(Arc::new(journal.clone())));
         connection.session_id = Some("session".to_owned());
 
         let _ = connection
@@ -833,7 +833,7 @@ mod emitter_tests {
             }])
             .await;
 
-        let events = emitter.events.lock().unwrap();
+        let events = journal.events.lock().unwrap();
         assert_eq!(events.len(), 3);
         assert_eq!(
             events[0].1,
@@ -862,14 +862,14 @@ mod emitter_tests {
 
     #[tokio::test]
     async fn secret_send_emits_redacted_marker() {
-        let emitter = EmitterSink::default();
+        let journal = JournalSink::default();
         let mut connection = TelnetConnection::new();
-        connection.set_protocol_emitter(Some(Arc::new(emitter.clone())));
+        connection.set_protocol_journal(Some(Arc::new(journal.clone())));
         connection.session_id = Some("session".to_owned());
 
         let _ = connection.send_wire("hunter2", true).await;
 
-        let events = emitter.events.lock().unwrap();
+        let events = journal.events.lock().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(
             events[0].1,
@@ -883,15 +883,15 @@ mod emitter_tests {
 
     #[tokio::test]
     async fn close_preserves_error_end_detail() {
-        let emitter = EmitterSink::default();
+        let journal = JournalSink::default();
         let mut connection = TelnetConnection::new();
-        connection.set_protocol_emitter(Some(Arc::new(emitter.clone())));
+        connection.set_protocol_journal(Some(Arc::new(journal.clone())));
         connection.session_id = Some("session".to_owned());
         connection.session_end_detail = Some(SessionEndDetail::WriteError);
 
         connection.close().await.unwrap();
 
-        let ended = emitter.ended.lock().unwrap();
+        let ended = journal.ended.lock().unwrap();
         assert_eq!(
             ended.as_slice(),
             [("session".to_owned(), SessionEndDetail::WriteError)]
@@ -900,14 +900,14 @@ mod emitter_tests {
 
     #[tokio::test]
     async fn close_ends_journal_session() {
-        let emitter = EmitterSink::default();
+        let journal = JournalSink::default();
         let mut connection = TelnetConnection::new();
-        connection.set_protocol_emitter(Some(Arc::new(emitter.clone())));
+        connection.set_protocol_journal(Some(Arc::new(journal.clone())));
         connection.session_id = Some("session".to_owned());
 
         connection.close().await.unwrap();
 
-        let ended = emitter.ended.lock().unwrap();
+        let ended = journal.ended.lock().unwrap();
         assert_eq!(
             ended.as_slice(),
             [("session".to_owned(), SessionEndDetail::Closed)]

@@ -4,7 +4,7 @@ use halbarad_diagnostics::{
     Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig, SessionStore,
 };
 use halbarad_protocol::{
-    Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
+    Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetCommand, TelnetOption};
 
@@ -28,7 +28,7 @@ async fn seed(url: &str) -> String {
             client_version: "test".to_owned(),
         })
         .unwrap();
-    diagnostics.emit(
+    diagnostics.record(
         &id,
         ProtocolObservation::ApplicationData {
             origin: Origin::Server,
@@ -36,7 +36,7 @@ async fn seed(url: &str) -> String {
             payload: b"\x1b[31mred\x1b[0m\n".to_vec().into(),
         },
     );
-    diagnostics.emit(
+    diagnostics.record(
         &id,
         ProtocolObservation::ApplicationData {
             origin: Origin::Server,
@@ -44,21 +44,21 @@ async fn seed(url: &str) -> String {
             payload: b"HP: 100> ".to_vec().into(),
         },
     );
-    diagnostics.emit(
+    diagnostics.record(
         &id,
         ProtocolObservation::Command {
             origin: Origin::Server,
             command: halbarad_telnet::protocol::TelnetCommand::GoAhead,
         },
     );
-    diagnostics.emit(
+    diagnostics.record(
         &id,
         ProtocolObservation::GmcpReady {
             origin: Origin::Server,
             advertised_specs: vec!["Core 1".to_owned()],
         },
     );
-    diagnostics.emit(
+    diagnostics.record(
         &id,
         ProtocolObservation::Subnegotiation {
             origin: Origin::Server,
@@ -374,7 +374,7 @@ async fn round_trips_every_observation_variant() {
     assert_eq!(observations.len(), expected.len());
 
     for observation in observations {
-        journal.emit(&id, observation);
+        journal.record(&id, observation);
     }
     journal.end_session(&id, SessionEndDetail::Quit);
     journal.flush().await;

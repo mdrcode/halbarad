@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig};
-use halbarad_protocol::{Origin, ProtocolEmitter, ProtocolObservation, SessionStart};
+use halbarad_protocol::{Origin, ProtocolJournal, ProtocolObservation, SessionStart};
 use halbarad_telnet::CharacterEncoding;
 use serial_test::serial;
 use tokio::runtime::Builder;
@@ -44,12 +44,12 @@ fn measures_diagnostics_throughput() {
         .expect("journaling enabled");
 
     for _ in 0..1_000 {
-        diagnostics.emit(&id, event());
+        diagnostics.record(&id, event());
     }
 
     let start = Instant::now();
     for _ in 0..EVENTS {
-        diagnostics.emit(&id, event());
+        diagnostics.record(&id, event());
     }
     let enqueue = start.elapsed();
 

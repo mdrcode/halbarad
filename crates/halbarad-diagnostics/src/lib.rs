@@ -1,7 +1,7 @@
 //! Local diagnostics for Halbarad.
 //!
 //! The first slice stores logical protocol events in SQLite through SeaORM.
-//! Connections emit normalized records through `halbarad_protocol::ProtocolEmitter`;
+//! Connections record normalized observations through `halbarad_protocol::ProtocolJournal`;
 //! this crate owns the queue, writer, migrations, retention, and SeaORM facade.
 
 mod config;
@@ -26,7 +26,7 @@ mod tests {
     use std::sync::Arc;
 
     use halbarad_protocol::{
-        Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
+        Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -57,7 +57,7 @@ mod tests {
     async fn writes_session_and_events() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -91,7 +91,7 @@ mod tests {
     async fn writes_application_preview_and_meta() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -123,7 +123,7 @@ mod tests {
     async fn leaves_subnegotiation_preview_null() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::Subnegotiation {
                 origin: Origin::Server,
@@ -160,7 +160,7 @@ mod tests {
     async fn finds_events_by_preview() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -185,7 +185,7 @@ mod tests {
     async fn writes_client_negotiation_metadata() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::Negotiation {
                 origin: Origin::Client,
@@ -225,7 +225,7 @@ mod tests {
     async fn stats_track_enqueued_and_written_commands() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -259,7 +259,7 @@ mod tests {
         .await
         .unwrap();
         let id = start(&diagnostics);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -308,7 +308,7 @@ mod tests {
     async fn timestamps_are_captured_before_writing() {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -340,7 +340,7 @@ mod tests {
         let diagnostics = Diagnostics::open(config()).await.unwrap();
         let id = start(&diagnostics);
         diagnostics.end_session(&id, SessionEndDetail::Closed);
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -367,7 +367,7 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..3 {
             let id = start(&diagnostics);
-            diagnostics.emit(
+            diagnostics.record(
                 &id,
                 ProtocolObservation::ApplicationData {
                     origin: Origin::Server,
@@ -451,12 +451,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn protocol_emitter_tracks_journaling_enabled() {
+    async fn protocol_journal_tracks_journaling_enabled() {
         let disabled = Diagnostics::start(DiagnosticsConfig::disabled()).unwrap();
-        assert!(disabled.protocol_emitter().is_none());
+        assert!(disabled.protocol_journal().is_none());
 
         let enabled = Diagnostics::start(config()).unwrap();
-        assert!(enabled.protocol_emitter().is_some());
+        assert!(enabled.protocol_journal().is_some());
         enabled.shutdown().await;
     }
 
@@ -481,7 +481,7 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use halbarad_protocol::{
-        Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
+        Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ConnectionTrait, EntityTrait, Statement};
@@ -513,7 +513,7 @@ mod file_tests {
                 client_version: "test".to_owned(),
             })
             .unwrap();
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -558,7 +558,7 @@ mod file_tests {
                 client_version: "test".to_owned(),
             })
             .unwrap();
-        diagnostics.emit(
+        diagnostics.record(
             &id,
             ProtocolObservation::ApplicationData {
                 origin: Origin::Server,
@@ -676,7 +676,7 @@ mod end_to_end_tests {
         .await
         .unwrap();
         let mut connection = TelnetConnection::new();
-        connection.set_protocol_emitter(Some(Arc::new(diagnostics.clone())));
+        connection.set_protocol_journal(Some(Arc::new(diagnostics.clone())));
         connection.connect(&address.to_string()).await.unwrap();
 
         let mut saw_line = false;

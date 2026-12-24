@@ -1,7 +1,7 @@
 //! Protocol observation seam.
 //!
-//! The connection adapter owns the protocol boundary and emits normalized
-//! observations here. Diagnostics journals implement [`ProtocolEmitter`]; other
+//! The connection adapter owns the protocol boundary and records normalized
+//! observations here. Diagnostics journals implement [`ProtocolJournal`]; other
 //! observers can implement it without depending on the database layer.
 
 use bytes::Bytes;
@@ -197,12 +197,12 @@ impl SessionEndDetail {
     }
 }
 
-/// Synchronous, non-blocking protocol observer.
+/// Synchronous, non-blocking protocol journal.
 ///
 /// Implementations must not block the connection loop. `start_session` returns
 /// the generated session id, or `None` when journaling is disabled.
-pub trait ProtocolEmitter: Send + Sync {
+pub trait ProtocolJournal: Send + Sync {
     fn start_session(&self, start: SessionStart) -> Option<String>;
-    fn emit(&self, session_id: &str, observation: ProtocolObservation);
+    fn record(&self, session_id: &str, observation: ProtocolObservation);
     fn end_session(&self, session_id: &str, detail: SessionEndDetail);
 }

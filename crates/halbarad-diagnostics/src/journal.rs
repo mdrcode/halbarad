@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use halbarad_protocol::{ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart};
+use halbarad_protocol::{ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart};
 use uuid::Uuid;
 
 use crate::util::now_micros;
@@ -12,7 +12,7 @@ pub struct ProtocolLogicalJournal {
     pub(crate) inner: Option<Arc<Queue>>,
 }
 
-impl ProtocolEmitter for ProtocolLogicalJournal {
+impl ProtocolJournal for ProtocolLogicalJournal {
     fn start_session(&self, start: SessionStart) -> Option<String> {
         let queue = self.inner.as_ref()?;
         let id = Uuid::now_v7().to_string();
@@ -25,13 +25,13 @@ impl ProtocolEmitter for ProtocolLogicalJournal {
         queue.enqueue(command).then_some(id)
     }
 
-    fn emit(&self, session_id: &str, event: ProtocolObservation) {
+    fn record(&self, session_id: &str, observation: ProtocolObservation) {
         let Some(queue) = self.inner.as_ref() else {
             return;
         };
         queue.enqueue(Command::Event {
             session_uuid: session_id.to_owned(),
-            event,
+            event: observation,
             recorded_at_micros: now_micros(),
         });
     }

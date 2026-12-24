@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use halbarad_protocol::{
-    Origin, ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart,
+    Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetOption};
 use serial_test::serial;
@@ -11,14 +11,14 @@ use crate::GLOBAL;
 
 const EVENTS: usize = 100_000;
 
-struct DiscardEmitter;
+struct DiscardJournal;
 
-impl ProtocolEmitter for DiscardEmitter {
+impl ProtocolJournal for DiscardJournal {
     fn start_session(&self, _start: SessionStart) -> Option<String> {
         Some("bench".to_owned())
     }
 
-    fn emit(&self, _session_id: &str, _event: ProtocolObservation) {}
+    fn record(&self, _session_id: &str, _observation: ProtocolObservation) {}
 
     fn end_session(&self, _session_id: &str, _detail: SessionEndDetail) {}
 }
@@ -57,11 +57,11 @@ fn secret() -> ProtocolObservation {
     }
 }
 
-fn measure(name: &str, emitter: &DiscardEmitter, build: fn() -> ProtocolObservation) {
+fn measure(name: &str, journal: &DiscardJournal, build: fn() -> ProtocolObservation) {
     let region = Region::new(GLOBAL);
     let started = Instant::now();
     for _ in 0..EVENTS {
-        emitter.emit("bench", build());
+        journal.record("bench", build());
     }
     let elapsed = started.elapsed();
     let stats = region.change();
@@ -77,9 +77,9 @@ fn measure(name: &str, emitter: &DiscardEmitter, build: fn() -> ProtocolObservat
 #[serial]
 #[ignore = "manual protocol event overhead measurement"]
 fn measures_protocol_event_overhead() {
-    let emitter = DiscardEmitter;
-    measure("application", &emitter, application);
-    measure("negotiation", &emitter, negotiation);
-    measure("subnegotiation", &emitter, subnegotiation);
-    measure("secret", &emitter, secret);
+    let journal = DiscardJournal;
+    measure("application", &journal, application);
+    measure("negotiation", &journal, negotiation);
+    measure("subnegotiation", &journal, subnegotiation);
+    measure("secret", &journal, secret);
 }

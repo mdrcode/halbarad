@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use halbarad_protocol::{ProtocolEmitter, ProtocolObservation, SessionEndDetail, SessionStart};
+use halbarad_protocol::{ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 use tokio::runtime::Builder;
@@ -90,13 +90,13 @@ impl Diagnostics {
         }
     }
 
-    /// Protocol emitter adapter when journaling is enabled.
+    /// Protocol journal adapter when journaling is enabled.
     ///
     /// Returns `None` for disabled diagnostics so connections can skip protocol
-    /// event construction entirely.
-    pub fn protocol_emitter(&self) -> Option<Arc<dyn ProtocolEmitter>> {
+    /// observation construction entirely.
+    pub fn protocol_journal(&self) -> Option<Arc<dyn ProtocolJournal>> {
         self.is_enabled()
-            .then(|| Arc::new(self.logical_journal()) as Arc<dyn ProtocolEmitter>)
+            .then(|| Arc::new(self.logical_journal()) as Arc<dyn ProtocolJournal>)
     }
 
     async fn wait_ready(&self) -> Result<()> {
@@ -241,13 +241,13 @@ impl Diagnostics {
     }
 }
 
-impl ProtocolEmitter for Diagnostics {
+impl ProtocolJournal for Diagnostics {
     fn start_session(&self, start: SessionStart) -> Option<String> {
         self.logical_journal().start_session(start)
     }
 
-    fn emit(&self, session_id: &str, event: ProtocolObservation) {
-        self.logical_journal().emit(session_id, event);
+    fn record(&self, session_id: &str, observation: ProtocolObservation) {
+        self.logical_journal().record(session_id, observation);
     }
 
     fn end_session(&self, session_id: &str, detail: SessionEndDetail) {

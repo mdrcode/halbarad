@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
-use halbarad_protocol::{ProtocolEmitter, SessionEndDetail};
+use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
 use halbarad_transcript::Transcript;
@@ -33,7 +33,7 @@ type ConfigLoader = Arc<dyn Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send
 pub struct Supervisor {
     config: SupervisorConfig,
     config_loader: Option<ConfigLoader>,
-    emitter: Option<Arc<dyn ProtocolEmitter>>,
+    journal: Option<Arc<dyn ProtocolJournal>>,
     engine: ScriptedEngine<TelnetEngine>,
     connection: ConnectionSlot,
     session_endpoint: String,
@@ -47,13 +47,13 @@ pub struct Supervisor {
 
 pub struct SupervisorBuilder {
     config: SupervisorConfig,
-    emitter: Option<Arc<dyn ProtocolEmitter>>,
+    journal: Option<Arc<dyn ProtocolJournal>>,
     config_loader: Option<ConfigLoader>,
 }
 
 impl SupervisorBuilder {
-    pub fn with_emitter(mut self, emitter: Option<Arc<dyn ProtocolEmitter>>) -> Self {
-        self.emitter = emitter;
+    pub fn with_journal(mut self, journal: Option<Arc<dyn ProtocolJournal>>) -> Self {
+        self.journal = journal;
         self
     }
 
@@ -68,7 +68,7 @@ impl SupervisorBuilder {
     pub async fn build(self) -> anyhow::Result<Supervisor> {
         let Self {
             mut config,
-            emitter,
+            journal,
             config_loader,
         } = self;
         let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
@@ -96,7 +96,7 @@ impl SupervisorBuilder {
         if let Some(endpoint) = &endpoint {
             let gmcp_modules = engine.gmcp_modules();
             connection
-                .connect(endpoint, emitter.as_ref(), Some(&gmcp_modules))
+                .connect(endpoint, journal.as_ref(), Some(&gmcp_modules))
                 .await?;
             pending_actions.extend(engine.connection_connected());
             connection.set_gmcp_modules(engine.gmcp_modules());
@@ -109,7 +109,7 @@ impl SupervisorBuilder {
         Ok(Supervisor {
             config,
             config_loader,
-            emitter,
+            journal,
             engine,
             connection,
             session_endpoint,
@@ -127,7 +127,7 @@ impl Supervisor {
     pub fn builder(config: SupervisorConfig) -> SupervisorBuilder {
         SupervisorBuilder {
             config,
-            emitter: None,
+            journal: None,
             config_loader: None,
         }
     }
@@ -155,7 +155,7 @@ impl Supervisor {
         self.engine.reset_connection();
         match self
             .connection
-            .connect(new_endpoint, self.emitter.as_ref(), Some(&gmcp_modules))
+            .connect(new_endpoint, self.journal.as_ref(), Some(&gmcp_modules))
             .await
         {
             Ok(()) => {
@@ -285,7 +285,7 @@ impl Supervisor {
             .connection
             .connect(
                 &configured_endpoint,
-                self.emitter.as_ref(),
+                self.journal.as_ref(),
                 Some(&gmcp_modules),
             )
             .await
@@ -844,7 +844,7 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: None,
-            emitter: None,
+            journal: None,
             engine,
             connection: ConnectionSlot::disconnected(),
             session_endpoint: "disconnected".to_owned(),
@@ -961,7 +961,7 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: None,
-            emitter: None,
+            journal: None,
             engine,
             connection: ConnectionSlot::disconnected(),
             session_endpoint: "disconnected".to_owned(),
@@ -1037,7 +1037,7 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: None,
-            emitter: None,
+            journal: None,
             engine,
             connection: ConnectionSlot::disconnected(),
             session_endpoint: "disconnected".to_owned(),
@@ -1157,7 +1157,7 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: Some(Arc::new(loader)),
-            emitter: None,
+            journal: None,
             engine,
             connection,
             session_endpoint: endpoint.clone(),
@@ -1271,7 +1271,7 @@ mod tests {
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
             config_loader: None,
-            emitter: None,
+            journal: None,
             engine,
             connection: ConnectionSlot::disconnected(),
             session_endpoint: "disconnected".to_owned(),
