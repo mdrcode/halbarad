@@ -318,16 +318,16 @@ shell_server_event_to_render:  [server event] ───────────�
 
 ```text
 metric="shell_submit_to_send" duration_us=... lines=... secret=...
-metric="shell_server_event_to_render" duration_us=... event_kind="prompt"|"line"|"raw_line"
+metric="shell_server_event_to_render" duration_us=... event_kind="prompt"|"line"
 metric="shell_frame_render" duration_us=... rows=...
 ```
 
-`event_kind=prompt` is a live server prompt, `line` is a completed server line,
-and `raw_line` is the generic/fixture connection line.
+`event_kind=prompt` is a live server prompt, and `line` is a completed server
+line.
 
-`tests/perf/pty.rs::measures_trace_latency` drives N commands through the shell
-with tracing enabled and reports these metrics. Set `HALBARAD_PERF_SAMPLES` for
-N:
+`tests/perf/pty.rs::measures_trace_latency` drives N commands through the echo
+fixture (`line`) and N through the prompt fixture (`prompt`) with tracing
+enabled and reports these metrics. Set `HALBARAD_PERF_SAMPLES` for N:
 
 ```sh
 HALBARAD_PERF_SAMPLES=30000 \
@@ -335,8 +335,9 @@ HALBARAD_PERF_SAMPLES=30000 \
   -- --ignored --nocapture
 ```
 
-The reported `n` is the actual sample count per metric; `shell_frame_render`
-may be larger than N because it also fires for non-submit frames.
+The reported `n` is the actual sample count per metric; `shell_frame_render` and
+`shell_submit_to_send` aggregate both fixtures, and `shell_frame_render` may also
+fire for non-submit frames.
 
 Record manually with:
 
@@ -373,17 +374,18 @@ microseconds. Use one row per metric; append the event kind to
 ./runbook/perf-testing.sh --release
 ```
 
-Latest full harness run (2026-12-22, release; synthetic n=1000, flood n=100,
-trace n=1000 submissions). All values are microseconds:
+Latest full harness run (2026-12-23, release; synthetic n=1000, flood n=100,
+trace n=1000 submissions per fixture). All values are microseconds:
 
 | Metric | n | p50 | p95 | p99 | max |
 |---|---:|---:|---:|---:|---:|
-| `pty_keypress_to_render` | 1000 | 195 | 278 | 379 | 711 |
-| `pty_keypress_to_render_load_diagnostics_on_1000hz` | 100 | 291 | 692 | 860 | 888 |
-| `pty_keypress_to_render_load_diagnostics_off_1000hz` | 100 | 208 | 391 | 430 | 455 |
-| `shell_frame_render` | 4001 | 100 | 267 | 310 | 370 |
-| `shell_server_event_to_render:line` | 998 | 162 | 309 | 365 | 588 |
-| `shell_submit_to_send` | 1000 | 5 | 10 | 23 | 73 |
+| `pty_keypress_to_render` | 1000 | 183 | 260 | 408 | 658 |
+| `pty_keypress_to_render_load_diagnostics_on_1000hz` | 100 | 255 | 773 | 1047 | 1434 |
+| `pty_keypress_to_render_load_diagnostics_off_1000hz` | 100 | 197 | 376 | 402 | 480 |
+| `shell_frame_render` | 7845 | 88 | 282 | 316 | 1506 |
+| `shell_server_event_to_render:line` | 920 | 158 | 305 | 419 | 692 |
+| `shell_server_event_to_render:prompt` | 993 | 77 | 169 | 207 | 424 |
+| `shell_submit_to_send` | 2000 | 5 | 10 | 26 | 75 |
 
 Earlier reference run (2026-12-13; `HALBARAD_PERF_SAMPLES=10000`; flood smoke at
 100 samples, 1,000 lines/s):
@@ -397,19 +399,19 @@ Earlier reference run (2026-12-13; `HALBARAD_PERF_SAMPLES=10000`; flood smoke at
 | `shell_server_event_to_render:raw_line` | 10000 | 2966 | 5764 | 5865 | 6380 | 10000 | 106 | 263 | 275 | 446 |
 | `shell_submit_to_send` | 10000 | 1482 | 3004 | 3075 | 4126 | 10000 | 31 | 156 | 162 | 312 |
 
-Latest diagnostics/protocol overhead (2026-12-22, release):
+Latest diagnostics/protocol overhead (2026-12-23, release):
 
 | Metric | Release |
 |---|---:|
 | diagnostics events | 50,000 |
-| diagnostics enqueue | 8.32 ms (166 ns/event) |
-| diagnostics drain | 197.17 ms |
-| diagnostics total | 205.49 ms |
-| diagnostics throughput | 243,325 events/s |
-| `protocol_event_application` | 21 ns/event (1 alloc, 45 B) |
-| `protocol_event_telnet_send` | 38 ns/event (2 allocs, 35 B) |
-| `protocol_event_subnegotiation` | 22 ns/event (1 alloc, 32 B) |
-| `protocol_event_secret` | 2 ns/event (0 allocs, 0 B) |
+| diagnostics enqueue | 8.15 ms (162 ns/event) |
+| diagnostics drain | 196.81 ms |
+| diagnostics total | 204.96 ms |
+| diagnostics throughput | 243,953 events/s |
+| `protocol_event_application` | 16 ns/event (1 alloc, 45 B) |
+| `protocol_event_negotiation` | 0 ns/event (0 allocs, 0 B) |
+| `protocol_event_subnegotiation` | 16 ns/event (1 alloc, 32 B) |
+| `protocol_event_secret` | 0 ns/event (0 allocs, 0 B) |
 
 Previous diagnostics/protocol overhead (2026-12-13):
 
@@ -426,13 +428,13 @@ Previous diagnostics/protocol overhead (2026-12-13):
 
 ### Flood rate sweep
 
-Latest full harness release flood (2026-12-22, 100 samples, 1,000 Hz). Values
+Latest full harness release flood (2026-12-23, 100 samples, 1,000 Hz). Values
 are microseconds:
 
 | Diagnostics | p50 | p95 | p99 | max |
 |---|---:|---:|---:|---:|
-| on | 291 | 692 | 860 | 888 |
-| off | 208 | 391 | 430 | 455 |
+| on | 255 | 773 | 1047 | 1434 |
+| off | 197 | 376 | 402 | 480 |
 
 Earlier rate sweep (2026-12-13; debug at 100 samples; release at 1,000 samples).
 Values are microseconds:

@@ -9,10 +9,12 @@ const MAX_BULK_LINES: usize = 100_000;
 
 static ECHO_ENDPOINT: LazyLock<String> = LazyLock::new(|| start_server(Behavior::Echo));
 static SILENT_ENDPOINT: LazyLock<String> = LazyLock::new(|| start_server(Behavior::Silent));
+static PROMPT_ENDPOINT: LazyLock<String> = LazyLock::new(|| start_server(Behavior::Prompt));
 
 #[derive(Clone, Copy)]
 enum Behavior {
     Echo,
+    Prompt,
     Silent,
 }
 
@@ -30,6 +32,10 @@ pub fn echo_endpoint() -> &'static str {
 
 pub fn silent_endpoint() -> &'static str {
     &SILENT_ENDPOINT
+}
+
+pub fn prompt_endpoint() -> &'static str {
+    &PROMPT_ENDPOINT
 }
 
 fn start_server(behavior: Behavior) -> String {
@@ -69,6 +75,7 @@ fn serve_connection(mut socket: TcpStream, behavior: Behavior) {
                         line.clear();
                         let result = match behavior {
                             Behavior::Echo => handle_line(&mut socket, &text),
+                            Behavior::Prompt => write_prompt_frame(&mut socket),
                             Behavior::Silent => write_frame(&mut socket, &[]),
                         };
                         if !result {
@@ -140,5 +147,13 @@ fn write_frame(socket: &mut TcpStream, payload: &[u8]) -> bool {
         return false;
     }
     // IAC GA marks the server ready for the next input.
+    socket.write_all(&[255, 249]).is_ok()
+}
+
+fn write_prompt_frame(socket: &mut TcpStream) -> bool {
+    if socket.write_all(b"prompt> ").is_err() {
+        return false;
+    }
+    // IAC GA flushes the partial line as a ServerPrompt event.
     socket.write_all(&[255, 249]).is_ok()
 }

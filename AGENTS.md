@@ -35,7 +35,7 @@ model of our architecture as a whole.
 - Tokio
 - SeaORM
 
-# Coding Convention
+# Conventions
 
 - **Errors:** workspace crates return `Box<dyn Error + Send + Sync>` at their
   boundaries; the binary CLI (`main.rs`) uses qualified `anyhow::Result`
@@ -44,3 +44,6 @@ model of our architecture as a whole.
   its public items through a crate's API (no `pub use halbarad_x as ...` or
   `pub use halbarad_x::Type`). Consumers depend on the owning crate directly;
   re-export only modules/items owned by the current crate.
+- **Diff summaries include LOC split by impl +/- and test +/-:** When I ask you
+  to summarize a diff, include the lines of code (LOC) split by implementation
+  changes (+/-) and test changes (+/-).

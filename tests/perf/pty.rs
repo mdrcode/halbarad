@@ -63,14 +63,18 @@ fn on_composer(screen: &termlens::Screen, predicate: impl Fn(&str) -> bool) -> b
     composer_row(screen).is_some_and(|row| predicate(&screen.row_text(row)))
 }
 
-fn trace_harness(diagnostics_dir: &Path, home: &Path) -> termlens::Result<Terminal> {
+fn trace_harness(
+    endpoint: &str,
+    diagnostics_dir: &Path,
+    home: &Path,
+) -> termlens::Result<Terminal> {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .env("HALBARAD_HOME_DIR", home)
         .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir)
         .env("HALBARAD_DIAGNOSTICS", "0")
-        .arg(crate::common::echo_endpoint())
+        .arg(endpoint)
         .env("RUST_LOG", "halbarad::latency=trace")
         .timeout(Duration::from_secs(600))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))
@@ -116,15 +120,15 @@ fn report_trace(groups: &BTreeMap<String, Vec<u64>>) {
     }
 }
 
-#[test]
-#[serial]
-#[ignore = "manual trace latency measurement"]
-fn measures_trace_latency() -> termlens::Result<()> {
-    let samples = sample_count();
+fn collect_trace(
+    endpoint: &str,
+    samples: usize,
+    groups: &mut BTreeMap<String, Vec<u64>>,
+) -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let log = dir.path().join("halbarad-diagnostics.log");
-    let mut terminal = trace_harness(dir.path(), home.path())?;
+    let mut terminal = trace_harness(endpoint, dir.path(), home.path())?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| composer_row(screen).is_some())?;
 
@@ -137,17 +141,23 @@ fn measures_trace_latency() -> termlens::Result<()> {
     assert!(terminal.wait_exit()?.success());
 
     let text = fs::read_to_string(&log).unwrap();
-    let mut groups: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     for line in text.lines() {
         if let Some((key, duration)) = trace_sample(line) {
             groups.entry(key).or_default().push(duration);
         }
     }
-    assert!(
-        !groups.is_empty(),
-        "no latency metrics in {}",
-        log.display()
-    );
+    Ok(())
+}
+
+#[test]
+#[serial]
+#[ignore = "manual trace latency measurement"]
+fn measures_trace_latency() -> termlens::Result<()> {
+    let samples = sample_count();
+    let mut groups: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    collect_trace(crate::common::echo_endpoint(), samples, &mut groups)?;
+    collect_trace(crate::common::prompt_endpoint(), samples, &mut groups)?;
+    assert!(!groups.is_empty(), "no latency metrics recorded");
     report_trace(&groups);
     Ok(())
 }
