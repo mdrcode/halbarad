@@ -1424,6 +1424,7 @@ fn character_mode_sends_raw_keys() -> termlens::Result<()> {
     let server = thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         socket.write_all(&[255, 251, 1, 255, 251, 3]).unwrap(); // WILL ECHO, WILL SGA
+        socket.write_all(b"echo negotiation ready\r\n").unwrap();
         socket
             .set_read_timeout(Some(StdDuration::from_millis(100)))
             .unwrap();
@@ -1456,7 +1457,8 @@ fn character_mode_sends_raw_keys() -> termlens::Result<()> {
         .args([endpoint])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
-    terminal.wait_until(|screen| screen.contains("character mode"))?;
+    terminal
+        .wait_until(|screen| screen.contains("echo negotiation ready") && !screen.contains("❯"))?;
     terminal.send_str("abc")?;
     let bytes = received.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(bytes.windows(3).any(|window| window == b"abc"));
