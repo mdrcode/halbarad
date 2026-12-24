@@ -18,8 +18,6 @@ pub use context::ContextTracker;
 pub use input::StoredSubmittedLine;
 pub use input::{HistoryEntry, SubmittedLineExpansion, SubmittedLineFragment};
 pub use model::context::UserContext;
-pub use model::input::{input_expansions, input_fragments, input_history};
-pub use model::migration::Migrator;
 pub use runtime::{RecordError, SubmittedLine, UserStateHandle, UserStateService};
 pub use state::{UserState, UserStateConfig};
 

@@ -99,7 +99,6 @@ mod tests {
             end_reason: Set(ended_at.map(|_| "normal".to_owned())),
             endpoint: Set("test:4000".to_owned()),
             client_version: Set("test".to_owned()),
-            journal: Set("{}".to_owned()),
             ..Default::default()
         }
     }

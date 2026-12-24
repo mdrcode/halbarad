@@ -202,8 +202,6 @@ async fn write_batch(
                                 end_detail: Set(None),
                                 endpoint: Set(start.endpoint),
                                 client_version: Set(start.client_version),
-                                // Legacy compatibility metadata from the removed journal toggle.
-                                journal: Set("{}".to_owned()),
                                 event_count: Set(0),
                                 payload_bytes: Set(0),
                                 ..Default::default()

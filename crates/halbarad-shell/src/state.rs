@@ -1,4 +1,4 @@
-mod input;
+pub(super) mod input;
 mod vars;
 mod view;
 
@@ -17,10 +17,9 @@ use super::config::ShellConfig;
 use super::keymap::InputAction;
 use super::notification::{NotificationOutcome, NotificationState};
 use super::prompt::LivePrompt;
-pub(super) use input::{InputOutcome, InputState};
+use input::{InputOutcome, InputState};
 use vars::ShellVars;
-use view::AppStatus;
-pub(super) use view::ViewState;
+use view::{AppStatus, ViewState};
 
 const COMPLETION_LIMIT: usize = 8;
 

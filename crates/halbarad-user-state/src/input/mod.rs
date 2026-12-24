@@ -1,8 +1,4 @@
-mod operations;
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use operations::stored_submitted_lines;
-pub(crate) use operations::{recent_raw_history, record_submitted_line};
+pub(crate) mod operations;
 
 pub(crate) const DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION: usize = 128;
 pub(crate) const DEFAULT_MAX_LINE_BYTES: usize = 64 * 1024;

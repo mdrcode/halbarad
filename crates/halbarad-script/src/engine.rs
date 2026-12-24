@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::host::default_gmcp_baseline_specs;
+use crate::host::{GlobalSnapshot, ScriptHost, ScriptSummary};
 use crate::line::{LineOutcome, StyledLine};
-use crate::{GlobalSnapshot, ScriptAction, ScriptEvent, ScriptHost, ScriptSummary};
+use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_protocol::ProtocolEvent;
 

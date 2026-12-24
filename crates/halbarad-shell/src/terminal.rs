@@ -14,7 +14,8 @@ use super::config::ShellConfig;
 use super::keymap::KeyContext;
 use super::prompt_echo::PromptEchoPolicy;
 use super::raw_input::character_input;
-use super::state::{InputOutcome, ShellState};
+use super::state::ShellState;
+use super::state::input::InputOutcome;
 use super::submit::{ShellInput, submit};
 
 /// Terminal UI surface: shell state, renderer, and terminal input session.

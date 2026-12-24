@@ -33,7 +33,7 @@ async fn main() -> anyhow::Result<()> {
             if let Some(warning) = telemetry_warning {
                 eprintln!("halbarad: telemetry disabled: {warning}");
             }
-            diagnostics::run(&args).await?
+            diagnostics::run::run(&args).await?
         }
         Invocation::Run(options) => run(options, telemetry_warning).await?,
     }

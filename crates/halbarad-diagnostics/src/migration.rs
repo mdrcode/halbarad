@@ -24,7 +24,6 @@ mod m20261209_000001_create_diagnostics_tables {
         EndDetail,
         Endpoint,
         ClientVersion,
-        Journal,
         EventCount,
         PayloadBytes,
     }
@@ -75,7 +74,6 @@ mod m20261209_000001_create_diagnostics_tables {
                         .col(ColumnDef::new(Sessions::EndDetail).string())
                         .col(ColumnDef::new(Sessions::Endpoint).string().not_null())
                         .col(ColumnDef::new(Sessions::ClientVersion).string().not_null())
-                        .col(ColumnDef::new(Sessions::Journal).string().not_null())
                         .col(
                             ColumnDef::new(Sessions::EventCount)
                                 .big_integer()

@@ -104,15 +104,6 @@ pub(super) fn render_transcript(
                 meta_i64(meta.as_ref(), "bytes").unwrap_or(0),
                 meta_str(meta.as_ref(), "channel").unwrap_or("?"),
             )?,
-            // Legacy journals stored outbound frame batches as one event.
-            "telnet_send" => {
-                let frames = meta
-                    .as_ref()
-                    .and_then(|meta| meta.get("frames"))
-                    .map(Value::to_string)
-                    .unwrap_or_else(|| "[]".to_owned());
-                writeln!(out, "[telnet_send] {frames}")?;
-            }
             other => writeln!(out, "[{other}]")?,
         }
     }
@@ -252,7 +243,6 @@ mod tests {
                 end_detail: Some("closed".to_owned()),
                 endpoint: "test:4000".to_owned(),
                 client_version: "test".to_owned(),
-                journal: "{}".to_owned(),
                 event_count: 3,
                 payload_bytes: 22,
             },

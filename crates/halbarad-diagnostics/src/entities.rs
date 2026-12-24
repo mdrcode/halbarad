@@ -16,7 +16,6 @@ pub mod sessions {
         pub end_detail: Option<String>,
         pub endpoint: String,
         pub client_version: String,
-        pub journal: String,
         pub event_count: i64,
         pub payload_bytes: i64,
     }

@@ -1,7 +1,5 @@
 mod cli;
 mod format;
 mod list;
-mod run;
+pub(crate) mod run;
 mod show;
-
-pub use run::run;

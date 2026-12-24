@@ -16,7 +16,6 @@ mod writer;
 pub use config::{DiagnosticsConfig, QueueConfig, RetentionConfig};
 pub use diagnostics::{Diagnostics, DiagnosticsStats};
 pub use entities::{protocol_logical, sessions};
-pub use migration::Migrator;
 pub use read::{ReplaySession, SessionStore, SessionSummary};
 
 #[cfg(test)]
@@ -486,6 +485,7 @@ mod file_tests {
     use sea_orm_migration::MigratorTrait;
 
     use super::*;
+    use crate::migration::Migrator;
 
     #[tokio::test]
     async fn creates_file_database() {
@@ -610,6 +610,18 @@ mod file_tests {
         assert!(names.contains(&"gmcp_module".to_owned()));
         assert!(names.contains(&"payload_bytes".to_owned()));
         assert!(!names.contains(&"detail".to_owned()));
+        let session_columns = db
+            .query_all(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT name FROM pragma_table_info('sessions')",
+            ))
+            .await
+            .unwrap();
+        let session_names: Vec<String> = session_columns
+            .iter()
+            .map(|row| row.try_get("", "name").unwrap())
+            .collect();
+        assert!(!session_names.contains(&"journal".to_owned()));
         Migrator::down(&db, None).await.unwrap();
         let sessions = db
             .query_one(Statement::from_string(

@@ -13,7 +13,7 @@ use crate::config::{ShellConfig, expand_template};
 use crate::output_line_buffer::OutputLineBuffer;
 use crate::terminal_session::CrosstermTerminal;
 
-use super::InputState;
+use super::input::InputState;
 
 const BUSY_TICKS_PER_FRAME: u8 = 8;
 

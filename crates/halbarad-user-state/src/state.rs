@@ -88,7 +88,7 @@ impl UserState {
         repeat_count: u32,
         fragments: &[SubmittedLineFragment],
     ) -> Result<()> {
-        input::record_submitted_line(
+        input::operations::record_submitted_line(
             &self.db,
             context,
             raw_input,
@@ -106,7 +106,7 @@ impl UserState {
         context: &UserContext,
         limit: usize,
     ) -> Result<Vec<HistoryEntry>> {
-        input::recent_raw_history(&self.db, context, limit).await
+        input::operations::recent_raw_history(&self.db, context, limit).await
     }
 
     /// Return newest-first submissions with ordered fragments and expansions.
@@ -118,7 +118,7 @@ impl UserState {
         context: &UserContext,
         limit: usize,
     ) -> Result<Vec<StoredSubmittedLine>> {
-        input::stored_submitted_lines(&self.db, context, limit).await
+        input::operations::stored_submitted_lines(&self.db, context, limit).await
     }
 }
 
