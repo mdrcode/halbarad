@@ -45,6 +45,19 @@ pub(super) async fn run<S: Shell>(
     let mut ticker = interval(Duration::from_millis(25));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
+    macro_rules! connection_try {
+        ($expr:expr) => {
+            match $expr {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::warn!(%error, "connection write failed");
+                    outcome = ShellOutcome::ConnectionLost;
+                    break;
+                }
+            }
+        };
+    }
+
     while running {
         if !pending_actions.is_empty() {
             let actions = std::mem::take(pending_actions);
@@ -52,7 +65,7 @@ pub(super) async fn run<S: Shell>(
             if history.sync(ui, context.current()) {
                 dirty = true;
             }
-            flush_outbound(&mut outbound, session).await?;
+            let _ = connection_try!(flush_outbound(&mut outbound, session).await);
         }
         if let Some(warning) = history.take_warning() {
             apply_notice(ui, Notice::warning(warning), transcript)?;
@@ -62,7 +75,7 @@ pub(super) async fn run<S: Shell>(
             probe.begin_frame();
             let (rows, content_size) = ui.render(transcript).map_err(boxed_error)?;
             if reported_size != Some(content_size) {
-                session.connection_mut().resize(content_size).await?;
+                let _ = connection_try!(session.connection_mut().resize(content_size).await);
                 reported_size = Some(content_size);
             }
             probe.finish_frame(rows);
@@ -99,7 +112,7 @@ pub(super) async fn run<S: Shell>(
                 if !dirty {
                     probe.cancel_server_event();
                 }
-                flush_outbound(&mut outbound, session).await?;
+                let _ = connection_try!(flush_outbound(&mut outbound, session).await);
             }
             Wake::Connection(None) => {
                 outcome = ShellOutcome::ConnectionLost;
@@ -118,7 +131,7 @@ pub(super) async fn run<S: Shell>(
                 if history.sync(ui, context.current()) {
                     dirty = true;
                 }
-                flush_outbound(&mut outbound, session).await?;
+                let _ = connection_try!(flush_outbound(&mut outbound, session).await);
                 if !ui.shell_var_names().is_empty() {
                     let values = session.engine().shell_vars(ui.shell_var_names());
                     if ui.set_shell_vars(values) {
@@ -141,7 +154,7 @@ pub(super) async fn run<S: Shell>(
                         running = false;
                     }
                     ShellInput::Bytes(bytes) => {
-                        session.connection_mut().send_bytes(&bytes).await?;
+                        let _ = connection_try!(session.connection_mut().send_bytes(&bytes).await);
                     }
                     ShellInput::Empty => outbound.inputs.push(String::new()),
                     ShellInput::Secret(password) => {
@@ -162,15 +175,17 @@ pub(super) async fn run<S: Shell>(
                             }
                         }
                         if send_secret {
+                            let _ = connection_try!(
+                                session
+                                    .connection_mut()
+                                    .send_secret(password.as_str())
+                                    .await
+                            );
                             ui.apply_action(
                                 ShellAction::Notice(Notice::info("password sent")),
                                 transcript,
                             )
                             .map_err(boxed_error)?;
-                            session
-                                .connection_mut()
-                                .send_secret(password.as_str())
-                                .await?;
                             secret_input = true;
                         }
                     }
@@ -215,7 +230,7 @@ pub(super) async fn run<S: Shell>(
                     probe.cancel_submit();
                     break;
                 }
-                let line_count = flush_outbound(&mut outbound, session).await?;
+                let line_count = connection_try!(flush_outbound(&mut outbound, session).await);
                 if secret_input || line_count > 0 {
                     probe.finish_submit(line_count, secret_input);
                 } else {
@@ -251,7 +266,7 @@ fn apply_runtime_actions<S: Shell>(
 async fn flush_outbound(
     outbound: &mut Outbound,
     session: &mut SessionLifecycle,
-) -> anyhow::Result<usize> {
+) -> io::Result<usize> {
     let line_count = flush_input(outbound, session.connection_mut()).await?;
     session.sync_gmcp_modules();
     flush_gmcp(outbound, session.connection_mut()).await?;
@@ -261,7 +276,7 @@ async fn flush_outbound(
 async fn flush_input(
     outbound: &mut Outbound,
     connection: &mut ConnectionSlot,
-) -> anyhow::Result<usize> {
+) -> io::Result<usize> {
     let lines = std::mem::take(&mut outbound.inputs);
     let count = lines.len();
     for mut line in lines {
@@ -272,10 +287,7 @@ async fn flush_input(
     Ok(count)
 }
 
-async fn flush_gmcp(
-    outbound: &mut Outbound,
-    connection: &mut ConnectionSlot,
-) -> anyhow::Result<()> {
+async fn flush_gmcp(outbound: &mut Outbound, connection: &mut ConnectionSlot) -> io::Result<()> {
     for message in std::mem::take(&mut outbound.gmcp) {
         connection.send_gmcp(&message).await?;
     }

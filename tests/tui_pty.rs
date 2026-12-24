@@ -2326,6 +2326,87 @@ fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
 }
 
 #[test]
+fn telemetry_failure_leaves_shell_running_with_notice() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let blocked = dir.path().join("blocked");
+    std::fs::write(&blocked, "not a directory").unwrap();
+
+    let mut terminal = plain_builder_with_home(&fresh_home_dir())
+        .env("HALBARAD_DIAGNOSTICS_DIR", blocked.join("diagnostics"))
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| {
+        screen.contains("Halbarad shell") && screen.contains("telemetry disabled")
+    })?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn failed_startup_config_leaves_shell_running() -> termlens::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.toml");
+
+    let mut terminal = plain_builder_with_home(&fresh_home_dir())
+        .args(["--config", missing.to_str().unwrap()])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| {
+        screen.contains("Halbarad shell")
+            && screen.contains("config failed:")
+            && screen.contains("Connection: disconnected")
+    })?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
+fn failed_startup_endpoint_leaves_shell_running() -> termlens::Result<()> {
+    use std::net::TcpListener;
+
+    let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = reserved.local_addr().unwrap();
+    drop(reserved);
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("startup.luau");
+    std::fs::write(&script, r#"print("startup script loaded\n")"#).unwrap();
+    let config = dir.path().join("shell.toml");
+    std::fs::write(
+        &config,
+        format!("endpoint = \"{endpoint}\"\nscripts = [\"startup.luau\"]\n"),
+    )
+    .unwrap();
+
+    let mut terminal = plain_builder_with_home(&fresh_home_dir())
+        .args(["--config", config.to_str().unwrap()])
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| {
+        screen.contains("Connection: disconnected")
+            && screen.contains("connect failed:")
+            && screen.contains("startup script loaded")
+            && screen.contains("Loaded: startup.luau")
+    })?;
+    assert_eq!(
+        terminal
+            .screen()
+            .full_text()
+            .matches("Halbarad shell")
+            .count(),
+        1
+    );
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn config_failure_notice_is_rendered() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.toml");

@@ -107,13 +107,14 @@ impl ViewState {
         endpoint: &str,
         input: &InputState,
         shell_vars: &BTreeMap<String, String>,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    ) {
         let title = self.title_text(config, endpoint, input, shell_vars);
         if self.title.as_deref() != Some(title.as_str()) {
-            self.renderer.set_title(&title)?;
+            if let Err(error) = self.renderer.set_title(&title) {
+                tracing::warn!(%error, "window title update failed");
+            }
             self.title = Some(title);
         }
-        Ok(())
     }
 }
 

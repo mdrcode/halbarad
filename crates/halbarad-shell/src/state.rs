@@ -50,7 +50,7 @@ impl ShellState {
             config,
         };
         state.reload_completion();
-        state.refresh_title()?;
+        state.refresh_title();
         Ok(state)
     }
 
@@ -68,7 +68,7 @@ impl ShellState {
         if !self.input.model.is_empty() {
             self.refresh_completion_preview();
         }
-        self.refresh_title()?;
+        self.refresh_title();
         Ok(())
     }
 
@@ -110,7 +110,7 @@ impl ShellState {
         self.pending_prompt = None;
         self.view.reset_session(endpoint);
         self.endpoint = endpoint.to_owned();
-        self.refresh_title()?;
+        self.refresh_title();
         let banner = self.banner_text();
         self.push_text(&banner, LineKind::ClientBanner, transcript)?;
         Ok(())
@@ -183,7 +183,6 @@ impl ShellState {
                     NotificationOutcome::Sequence(sequence) => {
                         if let Err(error) = self.view.renderer.write_osc(&sequence) {
                             tracing::warn!(%error, "notification write failed");
-                            return Err(error.into());
                         }
                     }
                     NotificationOutcome::Skipped(reason) => {
@@ -524,20 +523,20 @@ impl ShellState {
         Ok(())
     }
 
-    pub(super) fn refresh_title(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
+    pub(super) fn refresh_title(&mut self) {
         self.view.refresh_title(
             &self.config,
             &self.endpoint,
             &self.input,
             self.shell_vars.values(),
-        )
+        );
     }
 
-    pub(super) fn refresh_bound_title(&mut self) -> Result<(), Box<dyn Error + Send + Sync>> {
+    pub(super) fn refresh_bound_title(&mut self) {
         if self.config.bindings.title.is_empty() {
-            return Ok(());
+            return;
         }
-        self.refresh_title()
+        self.refresh_title();
     }
 
     pub(super) fn compound_delimiter(&self) -> char {

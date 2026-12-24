@@ -47,11 +47,18 @@ pub struct SupervisorBuilder {
     config: SupervisorConfig,
     journal: Option<Arc<dyn ProtocolJournal>>,
     config_loader: Option<ConfigLoader>,
+    startup_notices: Vec<Notice>,
 }
 
 impl SupervisorBuilder {
     pub fn with_journal(mut self, journal: Option<Arc<dyn ProtocolJournal>>) -> Self {
         self.journal = journal;
+        self
+    }
+
+    /// Add notices generated before the shell exists to the startup queue.
+    pub fn with_startup_notices(mut self, notices: impl IntoIterator<Item = Notice>) -> Self {
+        self.startup_notices.extend(notices);
         self
     }
 
@@ -68,6 +75,7 @@ impl SupervisorBuilder {
             mut config,
             journal,
             config_loader,
+            startup_notices,
         } = self;
         let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
         engine.set_gmcp_baseline(config.gmcp_modules.as_deref());
@@ -79,7 +87,7 @@ impl SupervisorBuilder {
         let mut session = SessionLifecycle::new(engine, journal);
         help::apply(&mut config.shell);
         let transcript = Transcript::new(config.shell.transcript_lines)?;
-        let mut pending_notices = Vec::new();
+        let mut pending_notices = startup_notices;
         let mut pending_actions = Vec::new();
         if let Some(path) = &config.config_path {
             pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
@@ -93,11 +101,17 @@ impl SupervisorBuilder {
         )
         .await;
         if let Some(endpoint) = &endpoint {
-            pending_actions.extend(session.connect(endpoint).await?);
+            match session.connect(endpoint).await {
+                Ok(actions) => pending_actions.extend(actions),
+                Err(error) => {
+                    pending_notices.push(Notice::error(format!("connect failed: {error}")))
+                }
+            }
         }
-        let context = match &endpoint {
-            Some(endpoint) => ContextTracker::new(&endpoint),
-            None => ContextTracker::disconnected(),
+        let context = if session.is_connected() {
+            ContextTracker::new(session.endpoint())
+        } else {
+            ContextTracker::disconnected()
         };
 
         Ok(Supervisor {
@@ -119,6 +133,7 @@ impl Supervisor {
             config,
             journal: None,
             config_loader: None,
+            startup_notices: Vec::new(),
         }
     }
 
@@ -181,6 +196,12 @@ impl Supervisor {
             }
         };
         help::apply(&mut new_config.shell);
+        if new_config.shell.transcript_lines == 0 {
+            self.pending_notices.push(Notice::error(
+                "config failed: shell.transcript_lines must be at least 1",
+            ));
+            return Ok(());
+        }
         let configured_endpoint = new_config
             .endpoint
             .take()

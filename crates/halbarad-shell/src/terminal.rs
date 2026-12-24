@@ -76,7 +76,7 @@ impl Shell for TerminalShell {
     }
 
     fn render(&mut self, transcript: &mut Transcript) -> Result<(usize, TerminalSize), ShellError> {
-        self.state.refresh_bound_title()?;
+        self.state.refresh_bound_title();
         let dock = self.state.compose();
         let size = self.state.view.renderer.size();
         self.state
@@ -167,7 +167,7 @@ impl Shell for TerminalShell {
 
     fn finish(&mut self, transcript: &mut Transcript) -> Result<(), ShellError> {
         self.state.flush_pending_output(transcript)?;
-        self.state.refresh_bound_title()?;
+        self.state.refresh_bound_title();
         self.state
             .view
             .renderer

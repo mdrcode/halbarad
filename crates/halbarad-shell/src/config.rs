@@ -168,7 +168,7 @@ impl ShellConfig {
                 non_negative_count(value, "shell.completion_carousel_chars")?;
         }
         if let Some(value) = shell.get("transcript_lines") {
-            config.transcript_lines = non_negative_count(value, "shell.transcript_lines")?;
+            config.transcript_lines = positive_count(value, "shell.transcript_lines")?;
         }
         if let Some(value) = shell.get("resize_replay_lines") {
             config.resize_replay_lines = non_negative_count(value, "shell.resize_replay_lines")?;
@@ -328,6 +328,14 @@ fn non_negative_count(value: &toml::Value, name: &str) -> Result<usize, String> 
         .as_integer()
         .ok_or_else(|| format!("{name} must be an integer"))?;
     usize::try_from(count).map_err(|_| format!("{name} must be non-negative"))
+}
+
+fn positive_count(value: &toml::Value, name: &str) -> Result<usize, String> {
+    let count = non_negative_count(value, name)?;
+    if count == 0 {
+        return Err(format!("{name} must be at least 1"));
+    }
+    Ok(count)
 }
 
 fn string_field<'a>(value: &'a toml::Value, name: &str) -> Result<&'a str, String> {
@@ -504,6 +512,10 @@ mod tests {
                 "shell.transcript_lines must be non-negative",
             ),
             (
+                "[shell]\ntranscript_lines = 0",
+                "shell.transcript_lines must be at least 1",
+            ),
+            (
                 "[shell]\nresize_replay_lines = 1.5",
                 "shell.resize_replay_lines must be an integer",
             ),
@@ -653,9 +665,9 @@ mod tests {
         assert_eq!(defaults.resize_replay_lines, DEFAULT_RESIZE_REPLAY_LINES);
 
         let value: toml::Value =
-            toml::from_str("[shell]\ntranscript_lines = 0\nresize_replay_lines = 3\n").unwrap();
+            toml::from_str("[shell]\ntranscript_lines = 5\nresize_replay_lines = 3\n").unwrap();
         let config = ShellConfig::from_value(&value).unwrap();
-        assert_eq!(config.transcript_lines, 0);
+        assert_eq!(config.transcript_lines, 5);
         assert_eq!(config.resize_replay_lines, 3);
     }
 

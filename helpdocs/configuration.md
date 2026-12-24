@@ -1,7 +1,9 @@
 # Configuration
 
 Halbarad reads a TOML configuration file. Unknown sections and keys are ignored;
-invalid values for recognized keys fail configuration loading with an error.
+invalid values for recognized keys fail configuration loading. At startup, a
+missing or invalid config leaves the default configuration active and displays a
+`config failed:` notice in the shell; `/config` can apply a corrected file.
 
 ## Loading configuration
 
@@ -11,8 +13,11 @@ Startup accepts an explicit config path:
 halbarad --config profiles/mume.toml [endpoint]
 ```
 
-A positional endpoint overrides `endpoint` from the config file. Halbarad does
-not yet auto-discover a config file in the app home; pass one with `--config`.
+A positional endpoint overrides `endpoint` from the config file. Startup
+options are a convenience for the initial config and connection setup; a failed
+startup connection leaves the shell running disconnected with a `connect
+failed:` notice, and `/connect` can retry later. Halbarad does not yet
+auto-discover a config file in the app home; pass one with `--config`.
 
 At runtime:
 
