@@ -8,7 +8,6 @@ publish = false
 [dependencies]
 anyhow = "1"
 globset = "0.4"
-halbarad-command = { path = "../halbarad-command" }
 halbarad-engine = { path = "../halbarad-engine" }
 halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-telnet = { path = "../halbarad-telnet" }

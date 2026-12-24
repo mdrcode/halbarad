@@ -4,7 +4,6 @@
 pub enum CommandOwner {
     App,
     Engine,
-    Script,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,14 +80,14 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         command: Command::Globals,
-        owner: CommandOwner::Script,
+        owner: CommandOwner::App,
         name: "/globals",
         args: "list|show <name>|export <name> <path>|clear <name>",
         description: "inspect, export, or clear Lua globals",
     },
     CommandSpec {
         command: Command::Scripts,
-        owner: CommandOwner::Script,
+        owner: CommandOwner::App,
         name: "/scripts",
         args: "[load <path>|reload <path>|reload-all]",
         description: "list or manage loaded scripts",
@@ -156,19 +155,19 @@ mod tests {
         );
         assert_eq!(Command::parse_for(CommandOwner::Engine, "/quit"), None);
         assert_eq!(
-            Command::parse_for(CommandOwner::Script, "/scripts load scripts/foo bar.luau"),
+            Command::parse_for(CommandOwner::App, "/scripts load scripts/foo bar.luau"),
             Some((Command::Scripts, "load scripts/foo bar.luau"))
         );
         assert_eq!(
-            Command::parse_for(CommandOwner::Script, "/globals show mume_state"),
+            Command::parse_for(CommandOwner::App, "/globals show mume_state"),
             Some((Command::Globals, "show mume_state"))
         );
         assert_eq!(
-            Command::parse_for(CommandOwner::Script, "/globals export state out/state.json"),
+            Command::parse_for(CommandOwner::App, "/globals export state out/state.json"),
             Some((Command::Globals, "export state out/state.json"))
         );
         assert_eq!(
-            Command::parse_for(CommandOwner::Script, "/globals clear state"),
+            Command::parse_for(CommandOwner::App, "/globals clear state"),
             Some((Command::Globals, "clear state"))
         );
         assert_eq!(
@@ -181,8 +180,8 @@ mod tests {
         );
         assert_eq!(Command::parse_for(CommandOwner::Engine, "/scripts"), None);
         assert_eq!(
-            Command::parse_for(CommandOwner::Script, "/connect host:1"),
-            None
+            Command::parse_for(CommandOwner::App, "/connect host:1"),
+            Some((Command::Connect, "host:1"))
         );
     }
 

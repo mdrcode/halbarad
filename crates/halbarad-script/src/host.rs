@@ -143,10 +143,10 @@ struct Timer {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct GlobalJson {
-    pub(crate) value: JsonValue,
-    pub(crate) truncated: bool,
-    pub(crate) key_collision: bool,
+pub struct GlobalSnapshot {
+    pub value: JsonValue,
+    pub truncated: bool,
+    pub key_collision: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -157,13 +157,13 @@ struct ScriptRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ScriptSummary {
-    pub(crate) path: PathBuf,
-    pub(crate) triggers: usize,
-    pub(crate) aliases: usize,
-    pub(crate) timers: usize,
-    pub(crate) gmcp: usize,
-    pub(crate) gmcp_ready: usize,
+pub struct ScriptSummary {
+    pub path: PathBuf,
+    pub triggers: usize,
+    pub aliases: usize,
+    pub timers: usize,
+    pub gmcp: usize,
+    pub gmcp_ready: usize,
 }
 
 struct TimeoutGuard {
@@ -564,7 +564,7 @@ impl ScriptHost {
     }
 
     /// JSON encoding of a global's current value; `None` when absent or nil.
-    pub(crate) fn global_json(&self, name: &str) -> Result<Option<GlobalJson>, String> {
+    pub(crate) fn global_json(&self, name: &str) -> Result<Option<GlobalSnapshot>, String> {
         let value = self
             .lua
             .globals()
@@ -576,7 +576,7 @@ impl ScriptHost {
         let mut visiting = HashSet::new();
         let mut budget = JsonBudget::new();
         let value = lua_value_to_json(&value, &mut visiting, &mut budget, 0);
-        Ok(Some(GlobalJson {
+        Ok(Some(GlobalSnapshot {
             value,
             truncated: budget.truncated,
             key_collision: budget.key_collision,

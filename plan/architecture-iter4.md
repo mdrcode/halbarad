@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 4
 
-**Status:** review complete; B-107, B-108, and smells #1/#5 actioned; remaining plan below
+**Status:** review complete; B-107, B-108, and smells #1/#3/#5 actioned; remaining plan below
 **Baseline:** review `4f8bd49`; updated `a7f64d616d`
 **Related:** `plan/archive/architecture-iter3.md`, `plan/backlog.md`,
 `plan/archive/session-lifecycle.md`
@@ -100,29 +100,21 @@ size and the broader shell method surface remain tracked under **B-109**.
 supervisor `HistoryCoordinator`; keep **B-109** open for the broader shell
 responsibility audit.
 
-### 3. `ScriptedEngine` owns command policy, file I/O, and user-facing formatting
+### 3. Resolved: script command/file/UI policy moved out of `ScriptedEngine`
 
-`ScriptedEngine` is supposed to be an engine decorator with a Luau host, but
-`crates/halbarad-script/src/engine.rs` (1,740 lines) also owns:
+`ScriptedEngine` now returns typed outcomes and data (`ScriptLoadOutcome`,
+`ScriptSummary`, `GlobalSnapshot`) instead of command notices or formatted
+errors. VM loading/reloading, script listing, ordered loaded paths, global
+inspection/clear, and lifecycle primitives remain in `halbarad-script`;
+`/scripts` and `/globals` parsing, path display, notice/error wording, JSON
+presentation, filesystem export policy, and reload-all orchestration live in
+supervisor `script_commands.rs`.
 
-- `/scripts` and `/globals` parsing and dispatch (`:525`)
-- user-facing notice/error formatting
-- display-path shortening against cwd
-- filesystem export with create-new/error cleanup in `globals_export` (`:467`)
-- reload-all lifecycle orchestration and script notice strings
-
-The actual host is 3,516 lines (`crates/halbarad-script/src/host.rs`), so
-scripting already carries a lot of complexity.
-
-**Impact:** command UX, filesystem policy, and presentation wording cannot change
-without touching the scripting/VM crate; the script layer is no longer just an
-event/action decorator. It also makes the script crate depend on
-`halbarad-command`, `halbarad-engine`, and `halbarad-protocol`.
-
-**Action:** keep `ScriptHost`/`ScriptedEngine` focused on VM lifecycle,
-rules/timers, output mutation, and script event/action translation. Move
-slash-command parsing/export policy and user-facing strings into a supervisor/app
-command service; return typed outcomes instead of formatted notices.
+`/scripts` and `/globals` are now app-owned commands dispatched by supervisor
+before script aliases/engine input. `halbarad-script` no longer depends on
+`halbarad-command`, and `CommandOwner::Script` is removed. Startup config
+script loading still uses the typed load outcome and emits its lifecycle notice
+at the supervisor boundary.
 
 ### 4. Connection/GMCP/VM lifecycle is an implicit state machine spread across three components
 
@@ -187,8 +179,9 @@ needed.
    ownership out of `Shell` with layered `InputHistory` and supervisor
    `HistoryCoordinator` (smell #2 concrete subset). Broader shell responsibility
    audit remains under B-109.
-3. **Pending** — Move script command/file policy out of `ScriptedEngine`
-   (smell #3). Do this before the lifecycle refactor.
+3. **Done** — Moved script command/file/UI policy out of `ScriptedEngine`
+   into supervisor (`script_commands.rs`); script crate remains typed VM/API
+   only (smell #3 resolved).
 4. **Pending; /gmcp decision done** — Centralize connection/VM/GMCP lifecycle
    transitions (smell #4). Unblocked; preserve current lifecycle behavior with
    regression coverage.
@@ -197,5 +190,4 @@ needed.
    (smell #5 resolved).
 
 **B-107** and **B-108** are closed. **B-109** remains the umbrella audit for
-shell responsibilities and overlaps with step 2. The script command-policy
-boundary remains the main smell not captured as a standalone backlog item.
+shell responsibilities and overlaps with step 2.

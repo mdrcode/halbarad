@@ -72,7 +72,6 @@ impl SupervisorBuilder {
             config_loader,
         } = self;
         let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
-        engine.set_script_root(config.script_root.clone());
         engine.set_gmcp_baseline(config.gmcp_modules.as_deref());
 
         let endpoint = config.endpoint.as_deref().map(normalize_endpoint);
@@ -89,6 +88,7 @@ impl SupervisorBuilder {
             &mut engine,
             &mut connection,
             &config.scripts,
+            config.script_root.as_deref(),
             &mut pending_notices,
             &mut pending_actions,
         )
@@ -224,7 +224,6 @@ impl Supervisor {
                 .set_limits(self.config.shell.transcript_lines)?;
             ui.apply_config(self.config.shell.clone())
                 .map_err(boxed_error)?;
-            self.engine.set_script_root(self.config.script_root.clone());
             self.engine
                 .set_gmcp_baseline(self.config.gmcp_modules.as_deref());
             self.pending_notices
@@ -233,6 +232,7 @@ impl Supervisor {
                 &mut self.engine,
                 &mut self.connection,
                 &self.config.scripts,
+                self.config.script_root.as_deref(),
                 &mut self.pending_notices,
                 &mut self.pending_actions,
             )
@@ -254,7 +254,6 @@ impl Supervisor {
                 return Ok(());
             }
         };
-        new_engine.set_script_root(new_config.script_root.clone());
         new_engine.set_gmcp_baseline(new_config.gmcp_modules.as_deref());
 
         self.config = new_config;
@@ -270,6 +269,7 @@ impl Supervisor {
             &mut self.engine,
             &mut self.connection,
             &self.config.scripts,
+            self.config.script_root.as_deref(),
             &mut self.pending_notices,
             &mut self.pending_actions,
         )
@@ -368,6 +368,7 @@ impl Supervisor {
                     &mut self.context,
                     &mut history,
                     &self.session_endpoint,
+                    self.config.script_root.as_deref(),
                     self.epoch,
                     &mut self.pending_actions,
                     &mut self.transcript,
@@ -1231,6 +1232,7 @@ mod tests {
             &mut supervisor.context,
             &mut history,
             &endpoint,
+            supervisor.config.script_root.as_deref(),
             supervisor.epoch,
             &mut supervisor.pending_actions,
             &mut supervisor.transcript,

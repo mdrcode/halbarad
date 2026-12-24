@@ -36,17 +36,10 @@ fn load(source: &str) -> (ScriptedEngine<NullEngine>, TempDir) {
     std::fs::write(&path, source).unwrap();
 
     let mut engine = ScriptedEngine::new(NullEngine).unwrap();
-    let actions = engine.apply(EngineEvent::Input(format!(
-        "/scripts load {}",
-        path.display()
-    )));
-    assert!(
-        actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("Loaded:")
-        )),
-        "script failed to load: {actions:?}"
-    );
+    let outcome = engine
+        .load_script_strict(&path)
+        .unwrap_or_else(|error| panic!("script failed to load: {error}"));
+    assert!(outcome.loaded);
     (engine, dir)
 }
 

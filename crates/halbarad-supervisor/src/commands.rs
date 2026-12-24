@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbarad_command::{Command, CommandOwner};
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
@@ -14,6 +14,7 @@ use super::actions::{Outbound, apply_engine_action};
 use super::connection::ConnectionSlot;
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
+use super::script_commands;
 
 fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
     SubmittedLine {
@@ -43,7 +44,7 @@ pub(super) fn handle_submit<S: Shell>(
     context: &mut ContextTracker,
     engine: &mut ScriptedEngine<TelnetEngine>,
     connection: &ConnectionSlot,
-
+    script_root: Option<&Path>,
     endpoint: &str,
     input_line: InputLine,
     outbound: &mut Outbound,
@@ -102,23 +103,55 @@ pub(super) fn handle_submit<S: Shell>(
                     apply_notice(ui, usage_notice(Command::Quit), transcript)?;
                     continue;
                 }
-                Command::Globals | Command::Password | Command::Scripts => {
-                    unreachable!("parse_for filters app commands")
+                Command::Globals | Command::Scripts => {
+                    let actions = script_commands::handle(engine, command, args, script_root);
+                    apply_submitted_actions(
+                        actions,
+                        &mut submitted_line,
+                        index,
+                        ui,
+                        context,
+                        outbound,
+                        transcript,
+                    )?;
+                    continue;
                 }
+                Command::Password => unreachable!("parse_for filters app commands"),
             }
         }
-        for action in engine.apply(EngineEvent::Input(line)) {
-            if let EngineAction::SubmitInput(text) = &action {
-                submitted_line.fragments[index]
-                    .expansions
-                    .push(SubmittedLineExpansion {
-                        expanded_input: text.clone(),
-                    });
-            }
-            apply_engine_action(ui, context, action, outbound, transcript)?;
-        }
+        apply_submitted_actions(
+            engine.apply(EngineEvent::Input(line)),
+            &mut submitted_line,
+            index,
+            ui,
+            context,
+            outbound,
+            transcript,
+        )?;
     }
     Ok((None, submitted_line))
+}
+
+fn apply_submitted_actions<S: Shell>(
+    actions: impl IntoIterator<Item = EngineAction>,
+    submitted_line: &mut SubmittedLine,
+    index: usize,
+    ui: &mut S,
+    context: &mut ContextTracker,
+    outbound: &mut Outbound,
+    transcript: &mut Transcript,
+) -> anyhow::Result<()> {
+    for action in actions {
+        if let EngineAction::SubmitInput(text) = &action {
+            submitted_line.fragments[index]
+                .expansions
+                .push(SubmittedLineExpansion {
+                    expanded_input: text.clone(),
+                });
+        }
+        apply_engine_action(ui, context, action, outbound, transcript)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

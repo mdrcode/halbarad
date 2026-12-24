@@ -10,8 +10,9 @@ mod line;
 mod mutation_api;
 mod rule;
 
-pub use engine::{ScriptLoadActions, ScriptedEngine};
+pub use engine::{ScriptLoadOutcome, ScriptedEngine};
 pub(crate) use host::ScriptHost;
+pub use host::{GlobalSnapshot, ScriptSummary};
 
 /// Input to the script host.
 #[derive(Clone, Debug, PartialEq, Eq)]

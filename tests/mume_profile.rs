@@ -682,10 +682,13 @@ fn mume_completion_hints_tracks_room_door_names() {
     let actions = engine.apply(gmcp(r#"Room.UpdateExits {"n":{"name":"gate"}}"#));
     assert_eq!(completion_hint_texts(&actions), ["gate", "portcullis"]);
 
-    let actions = engine
+    let outcome = engine
         .reload_script(script_path("completion_hints.luau"))
         .unwrap();
-    assert_eq!(completion_hint_texts(&actions), ["gate", "portcullis"]);
+    assert_eq!(
+        completion_hint_texts(&outcome.actions),
+        ["gate", "portcullis"]
+    );
 
     engine.reload_script(script_path("exits.luau")).unwrap();
     let actions = engine.apply(gmcp(r#"Room.UpdateExits {"s":false}"#));
@@ -766,10 +769,10 @@ fn mume_completion_hints_seeds_from_cached_room_info_on_load() {
     ));
 
     engine.load_script(script_path("exits.luau")).unwrap();
-    let actions = engine
+    let outcome = engine
         .load_script(script_path("completion_hints.luau"))
         .unwrap();
-    assert_eq!(completion_hint_texts(&actions), ["gate"]);
+    assert_eq!(completion_hint_texts(&outcome.actions), ["gate"]);
 }
 
 #[test]

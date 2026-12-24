@@ -1,4 +1,5 @@
 use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
@@ -33,6 +34,7 @@ pub(super) async fn run<S: Shell>(
     context: &mut ContextTracker,
     history: &mut HistoryCoordinator,
     endpoint: &str,
+    script_root: Option<&Path>,
     started: Instant,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
@@ -186,6 +188,7 @@ pub(super) async fn run<S: Shell>(
                             context,
                             engine,
                             connection,
+                            script_root,
                             endpoint,
                             input_line,
                             &mut outbound,

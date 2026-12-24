@@ -2,53 +2,58 @@ use std::path::{Path, PathBuf};
 
 use crate::host::default_gmcp_baseline_specs;
 use crate::line::{LineOutcome, StyledLine};
-use crate::{ScriptAction, ScriptEvent, ScriptHost};
-use halbarad_command::{Command, CommandOwner};
+use crate::{GlobalSnapshot, ScriptAction, ScriptEvent, ScriptHost, ScriptSummary};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_protocol::ProtocolEvent;
 
-const GLOBALS_SHOW_MAX_LINES: usize = 20;
-
-/// Engine actions returned by loading a script.
+/// Result of loading or reloading a script.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct ScriptLoadActions {
+pub struct ScriptLoadOutcome {
+    /// Whether the script was actually loaded.
+    pub loaded: bool,
     /// Actions emitted directly while executing the script.
     pub actions: Vec<EngineAction>,
     /// Actions emitted by callbacks invoked immediately during load, such as
     /// `connection.on_connect` while already connected.
     pub callback_actions: Vec<EngineAction>,
+    /// Single-line banner declared by the script, if any.
+    pub banner: Option<String>,
 }
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
 pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
-    display_root: Option<PathBuf>,
     gmcp_baseline_specs: Vec<String>,
 }
 
 impl<E> ScriptedEngine<E> {
     /// Load a config-provided script if it is not already loaded.
-    pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<EngineAction>, String> {
-        self.load_script_inner(path.as_ref(), false)
-            .map(|loaded| loaded.actions)
+    pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<ScriptLoadOutcome, String> {
+        self.load_script_inner(path.as_ref(), false, false)
     }
 
     /// Load a script and separate immediate callback actions from load actions.
     pub fn load_script_split(
         &mut self,
         path: impl AsRef<Path>,
-    ) -> Result<ScriptLoadActions, String> {
-        self.load_script_inner(path.as_ref(), true)
+    ) -> Result<ScriptLoadOutcome, String> {
+        self.load_script_inner(path.as_ref(), true, false)
+    }
+
+    /// Load a script file, erroring if its canonical path is already loaded.
+    pub fn load_script_strict(
+        &mut self,
+        path: impl AsRef<Path>,
+    ) -> Result<ScriptLoadOutcome, String> {
+        self.load_script_inner(path.as_ref(), false, true)
     }
 
     /// Reload a loaded script.
-    pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<Vec<EngineAction>, String> {
+    pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<ScriptLoadOutcome, String> {
         let path = path.as_ref();
         match self.host.reload(path) {
-            Ok(banner) => Ok(self
-                .finish_script_load(path, "Reloaded", banner.as_deref(), false)
-                .actions),
+            Ok(banner) => Ok(self.finish_script_load(banner.as_deref(), false)),
             Err(error) => Err(format!("{error:#}")),
         }
     }
@@ -57,42 +62,44 @@ impl<E> ScriptedEngine<E> {
         &mut self,
         path: &Path,
         capture_callback_actions: bool,
-    ) -> Result<ScriptLoadActions, String> {
+        strict: bool,
+    ) -> Result<ScriptLoadOutcome, String> {
         let capture = capture_callback_actions.then(|| self.host.capture_callback_actions());
-        let result = self.host.load_if_needed(path);
+        let result = if strict {
+            self.host.load(path).map(Some)
+        } else {
+            match self.host.load_if_needed(path) {
+                Ok(true) => Ok(Some(self.host.banner_for(path))),
+                Ok(false) => Ok(None),
+                Err(error) => Err(error),
+            }
+        };
         drop(capture);
         match result {
-            Ok(true) => {
-                let banner = self.host.banner_for(path);
-                Ok(self.finish_script_load(
-                    path,
-                    "Loaded",
-                    banner.as_deref(),
-                    capture_callback_actions,
-                ))
+            Ok(Some(banner)) => {
+                Ok(self.finish_script_load(banner.as_deref(), capture_callback_actions))
             }
-            Ok(false) => Ok(ScriptLoadActions::default()),
+            Ok(None) => Ok(ScriptLoadOutcome::default()),
             Err(error) => Err(format!("{error:#}")),
         }
     }
 
     fn finish_script_load(
         &mut self,
-        path: &Path,
-        verb: &str,
         banner: Option<&str>,
         capture_callback_actions: bool,
-    ) -> ScriptLoadActions {
-        let mut actions = self.take_script_actions();
+    ) -> ScriptLoadOutcome {
+        let actions = self.take_script_actions();
         let callback_actions = if capture_callback_actions {
             self.take_callback_actions()
         } else {
             Vec::new()
         };
-        actions.push(lifecycle_notice(verb, &self.display_path(path), banner));
-        ScriptLoadActions {
+        ScriptLoadOutcome {
+            loaded: true,
             actions,
             callback_actions,
+            banner: banner.map(str::to_owned),
         }
     }
 
@@ -100,14 +107,33 @@ impl<E> ScriptedEngine<E> {
         Ok(Self {
             engine,
             host: ScriptHost::new(0)?,
-            display_root: None,
             gmcp_baseline_specs: default_gmcp_baseline_specs(),
         })
     }
 
-    /// Set the root used to shorten config-loaded script paths in notices.
-    pub fn set_script_root(&mut self, root: Option<PathBuf>) {
-        self.display_root = root;
+    /// Loaded scripts, sorted by canonical path.
+    pub fn scripts(&self) -> Vec<ScriptSummary> {
+        self.host.scripts()
+    }
+
+    /// Loaded canonical paths in original load order.
+    pub fn loaded_script_paths_in_order(&self) -> Vec<PathBuf> {
+        self.host.loaded_paths_in_order()
+    }
+
+    /// Script-defined global names, excluding standard and host API globals.
+    pub fn script_global_names(&self) -> Vec<String> {
+        self.host.script_global_names()
+    }
+
+    /// JSON encoding of a global's current value; `None` when absent or nil.
+    pub fn global_json(&self, name: &str) -> Result<Option<GlobalSnapshot>, String> {
+        self.host.global_json(name)
+    }
+
+    /// Clear a script global by setting it to nil. Returns false when absent.
+    pub fn clear_global(&self, name: &str) -> Result<bool, String> {
+        self.host.clear_global(name)
     }
 
     /// Replace the host-owned GMCP baseline modules advertised by the handshake.
@@ -211,9 +237,6 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
 
     fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {
         if let EngineEvent::Input(line) = &event {
-            if let Some(actions) = self.script_command(line) {
-                return actions;
-            }
             if let Some(actions) = self.host.on_input(line) {
                 return actions.into_iter().map(map_action).collect();
             }
@@ -272,292 +295,6 @@ fn apply_server_line_mutation(actions: &mut Vec<EngineAction>, mutated: LineOutc
 }
 
 impl<E> ScriptedEngine<E> {
-    fn script_command(&mut self, line: &str) -> Option<Vec<EngineAction>> {
-        let (command, args) = Command::parse_for(CommandOwner::Script, line)?;
-        Some(match command {
-            Command::Globals => self.globals_command(args),
-            Command::Scripts => self.scripts_command(args),
-            _ => return None,
-        })
-    }
-
-    fn load_command(&mut self, path: &str) -> Vec<EngineAction> {
-        if path.is_empty() {
-            return vec![EngineAction::Usage(Command::Scripts)];
-        }
-        match self.host.load(path) {
-            Ok(banner) => {
-                let mut actions = self.take_script_actions();
-                actions.push(lifecycle_notice("Loaded", path, banner.as_deref()));
-                actions
-            }
-            Err(error) => {
-                tracing::error!(path = %path, %error, "script load failed");
-                vec![EngineAction::Error(format!("load failed: {error:#}"))]
-            }
-        }
-    }
-
-    fn reload_command(&mut self, path: &str) -> Vec<EngineAction> {
-        if path.is_empty() {
-            return vec![EngineAction::Usage(Command::Scripts)];
-        }
-        match self.host.reload(path) {
-            Ok(banner) => {
-                let mut actions = self.take_script_actions();
-                actions.push(lifecycle_notice("Reloaded", path, banner.as_deref()));
-                actions
-            }
-            Err(error) => {
-                tracing::error!(path = %path, %error, "script reload failed");
-                vec![EngineAction::Error(format!("reload failed: {error:#}"))]
-            }
-        }
-    }
-
-    fn reload_all_scripts(&mut self) -> Vec<EngineAction> {
-        let paths = self.host.loaded_paths_in_order();
-        let old_ready = match self.reset_vm() {
-            Ok(ready) => ready,
-            Err(error) => {
-                tracing::error!(%error, "script VM reset failed");
-                return vec![EngineAction::Error(format!("reset failed: {error:#}"))];
-            }
-        };
-        let mut actions = Vec::new();
-        if paths.is_empty() {
-            actions.push(EngineAction::Notice("no scripts loaded".to_owned()));
-        }
-        for path in paths {
-            match self.host.load(&path) {
-                Ok(banner) => {
-                    actions.extend(self.take_script_actions());
-                    actions.push(lifecycle_notice(
-                        "Reloaded",
-                        &self.display_path(&path),
-                        banner.as_deref(),
-                    ));
-                }
-                Err(error) => {
-                    tracing::error!(path = %path.display(), %error, "script reload failed");
-                    actions.push(EngineAction::Error(format!("reload failed: {error:#}")));
-                }
-            }
-        }
-        if old_ready {
-            actions.extend(self.activate_connected_gmcp());
-        }
-        actions
-    }
-
-    fn globals_command(&mut self, args: &str) -> Vec<EngineAction> {
-        if args.is_empty() {
-            return vec![EngineAction::Usage(Command::Globals)];
-        }
-        let (subcommand, rest) = split_whitespace_token(args);
-        match subcommand {
-            "list" if rest.is_empty() => self.globals_list(),
-            "show" => {
-                let (name, extra) = split_whitespace_token(rest);
-                if name.is_empty() || !extra.is_empty() {
-                    vec![EngineAction::Usage(Command::Globals)]
-                } else {
-                    self.globals_show(name)
-                }
-            }
-            "export" => {
-                let (name, path) = split_whitespace_token(rest);
-                if name.is_empty() || path.is_empty() {
-                    vec![EngineAction::Usage(Command::Globals)]
-                } else {
-                    self.globals_export(name, path)
-                }
-            }
-            "clear" => {
-                let (name, extra) = split_whitespace_token(rest);
-                if name.is_empty() || !extra.is_empty() {
-                    vec![EngineAction::Usage(Command::Globals)]
-                } else {
-                    self.globals_clear(name)
-                }
-            }
-            _ => vec![EngineAction::Usage(Command::Globals)],
-        }
-    }
-
-    fn globals_list(&self) -> Vec<EngineAction> {
-        let names = self.host.script_global_names();
-        if names.is_empty() {
-            vec![EngineAction::Notice("no globals".to_owned())]
-        } else {
-            vec![EngineAction::Notice(format!(
-                "globals: {}",
-                names.join(", ")
-            ))]
-        }
-    }
-
-    fn globals_show(&self, name: &str) -> Vec<EngineAction> {
-        let snapshot = match self.host.global_json(name) {
-            Ok(Some(snapshot)) => snapshot,
-            Ok(None) => {
-                return vec![EngineAction::Error(format!("global not found: {name}"))];
-            }
-            Err(error) => {
-                return vec![EngineAction::Error(format!("show failed: {error}"))];
-            }
-        };
-        let json = match serde_json::to_string_pretty(&snapshot.value) {
-            Ok(json) => json,
-            Err(error) => {
-                return vec![EngineAction::Error(format!("show failed: {error}"))];
-            }
-        };
-        let bytes = json.len();
-        let lines = json.lines().collect::<Vec<_>>();
-        let total_lines = lines.len();
-        let shown = total_lines.min(GLOBALS_SHOW_MAX_LINES);
-        let mut output = String::new();
-        for (index, line) in lines.iter().take(shown).enumerate() {
-            if index > 0 {
-                output.push('\n');
-            }
-            if index == 0 {
-                output.push_str(name);
-                output.push_str(" = ");
-            }
-            output.push_str(line);
-        }
-        output.push('\n');
-        let line_suffix = if total_lines == 1 { "" } else { "s" };
-        if shown < total_lines {
-            if snapshot.truncated {
-                output.push_str(&format!(
-                    "... truncated: showing {shown} of {total_lines} partial lines; {bytes} bytes JSON (serialization budget reached)"
-                ));
-            } else {
-                output.push_str(&format!(
-                    "... truncated: showing {shown} of {total_lines} lines; {bytes} bytes JSON total"
-                ));
-            }
-        } else if snapshot.truncated {
-            output.push_str(&format!(
-                "{name}: {bytes} bytes JSON, {total_lines} line{line_suffix}; serialization budget reached"
-            ));
-        } else {
-            output.push_str(&format!(
-                "{name}: {bytes} bytes JSON, {total_lines} line{line_suffix}"
-            ));
-        }
-        let mut actions = vec![EngineAction::Notice(output)];
-        if snapshot.key_collision {
-            actions.push(lossy_json_warning(name));
-        }
-        actions
-    }
-
-    fn globals_clear(&self, name: &str) -> Vec<EngineAction> {
-        match self.host.clear_global(name) {
-            Ok(true) => vec![EngineAction::Notice(format!("Cleared {name}"))],
-            Ok(false) => vec![EngineAction::Error(format!("global not found: {name}"))],
-            Err(error) => vec![EngineAction::Error(format!("clear failed: {error}"))],
-        }
-    }
-
-    fn globals_export(&mut self, name: &str, path: &str) -> Vec<EngineAction> {
-        let snapshot = match self.host.global_json(name) {
-            Ok(Some(snapshot)) => snapshot,
-            Ok(None) => {
-                return vec![EngineAction::Error(format!("global not found: {name}"))];
-            }
-            Err(error) => {
-                return vec![EngineAction::Error(format!("export failed: {error}"))];
-            }
-        };
-        if snapshot.truncated {
-            return vec![EngineAction::Error(
-                "export failed: value exceeds JSON serialization budget".to_owned(),
-            )];
-        }
-        let mut json = match serde_json::to_string_pretty(&snapshot.value) {
-            Ok(json) => json,
-            Err(error) => {
-                return vec![EngineAction::Error(format!("export failed: {error}"))];
-            }
-        };
-        json.push('\n');
-        let bytes = json.len();
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                return vec![EngineAction::Error(format!(
-                    "export failed: file already exists: {path}"
-                ))];
-            }
-            Err(error) => {
-                return vec![EngineAction::Error(format!("export failed: {error}"))];
-            }
-        };
-        if let Err(error) = std::io::Write::write_all(&mut file, json.as_bytes()) {
-            drop(file);
-            if let Err(cleanup_error) = std::fs::remove_file(path) {
-                tracing::warn!(
-                    path = %path,
-                    error = %cleanup_error,
-                    "failed to remove partial globals export"
-                );
-            }
-            return vec![EngineAction::Error(format!("export failed: {error}"))];
-        }
-        let mut actions = vec![EngineAction::Notice(format!(
-            "Exported {name} to {path} ({bytes} bytes)"
-        ))];
-        if snapshot.key_collision {
-            actions.push(lossy_json_warning(name));
-        }
-        actions
-    }
-
-    fn scripts_command(&mut self, args: &str) -> Vec<EngineAction> {
-        if args.is_empty() {
-            return self.list_scripts();
-        }
-        let (subcommand, rest) = args
-            .split_once(' ')
-            .map_or((args, ""), |(subcommand, rest)| (subcommand, rest.trim()));
-        match subcommand {
-            "load" => self.load_command(rest),
-            "reload" => self.reload_command(rest),
-            "reload-all" if rest.is_empty() => self.reload_all_scripts(),
-            _ => vec![EngineAction::Usage(Command::Scripts)],
-        }
-    }
-
-    fn list_scripts(&self) -> Vec<EngineAction> {
-        let scripts = self.host.scripts();
-        if scripts.is_empty() {
-            return vec![EngineAction::Notice("no scripts loaded".to_owned())];
-        }
-        scripts
-            .into_iter()
-            .map(|script| {
-                EngineAction::Notice(format!(
-                    "{}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
-                    script.path.display(),
-                    script.triggers,
-                    script.aliases,
-                    script.timers,
-                    script.gmcp,
-                    script.gmcp_ready,
-                ))
-            })
-            .collect()
-    }
-
     fn take_script_actions(&mut self) -> Vec<EngineAction> {
         self.host
             .take_actions()
@@ -573,42 +310,6 @@ impl<E> ScriptedEngine<E> {
             .map(map_action)
             .collect()
     }
-    fn display_path(&self, path: &Path) -> String {
-        if let Some(root) = &self.display_root
-            && let Ok(relative) = path.strip_prefix(root)
-        {
-            return relative.display().to_string();
-        }
-        std::env::current_dir()
-            .ok()
-            .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
-            .unwrap_or_else(|| path.to_path_buf())
-            .display()
-            .to_string()
-    }
-}
-
-fn lossy_json_warning(name: &str) -> EngineAction {
-    EngineAction::Warning(format!(
-        "{name}: multiple Lua table keys map to one JSON key; JSON is lossy"
-    ))
-}
-
-fn split_whitespace_token(args: &str) -> (&str, &str) {
-    match args.find(char::is_whitespace) {
-        Some(index) => (&args[..index], args[index..].trim()),
-        None => (args, ""),
-    }
-}
-
-fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineAction {
-    let mut text = format!("{verb}: {path}");
-    if let Some(banner) = banner.filter(|banner| !banner.is_empty()) {
-        text.push_str(" [");
-        text.push_str(banner);
-        text.push(']');
-    }
-    EngineAction::Notice(text)
 }
 
 fn map_action(action: ScriptAction) -> EngineAction {
@@ -704,65 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn load_command_loads_a_file_without_reaching_the_engine() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("script.luau");
-        std::fs::write(
-            &path,
-            "trigger_literal('hello', function() print('loaded') end)",
-        )
-        .unwrap();
-
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            path.display()
-        )));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Notice(text)] if text.starts_with("Loaded: ")
-        ));
-
-        let actions = engine.apply(server_event("hello"));
-        assert!(actions.contains(&EngineAction::ScriptOutput("loaded".to_owned())));
-    }
-
-    #[test]
-    fn scripts_reload_command_replaces_registrations() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("script.luau");
-        std::fs::write(
-            &path,
-            r#"trigger_literal("hello", function() print("old") end)"#,
-        )
-        .unwrap();
-
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            path.display()
-        )));
-
-        std::fs::write(
-            &path,
-            r#"trigger_literal("hello", function() print("new") end)"#,
-        )
-        .unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/scripts reload {}",
-            path.display()
-        )));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Notice(text)] if text.starts_with("Reloaded: ")
-        ));
-        let actions = engine.apply(server_event("hello"));
-        assert!(actions.contains(&EngineAction::ScriptOutput("new".to_owned())));
-        assert!(!actions.contains(&EngineAction::ScriptOutput("old".to_owned())));
-    }
-
-    #[test]
-    fn load_and_reload_notices_include_script_banners() {
+    fn load_and_reload_outcomes_include_script_banners() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.luau");
         std::fs::write(
@@ -772,34 +415,17 @@ mod tests {
         .unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.load_script(&path).unwrap();
-        assert_eq!(
-            actions,
-            [EngineAction::Notice(format!(
-                "Loaded: {} [second]",
-                path.display()
-            ))]
-        );
+        let outcome = engine.load_script(&path).unwrap();
+        assert!(outcome.loaded);
+        assert_eq!(outcome.banner.as_deref(), Some("second"));
 
         std::fs::write(&path, r#"script_banner("third")"#).unwrap();
-        let actions = engine.reload_script(&path).unwrap();
-        assert_eq!(
-            actions,
-            [EngineAction::Notice(format!(
-                "Reloaded: {} [third]",
-                path.display()
-            ))]
-        );
+        let outcome = engine.reload_script(&path).unwrap();
+        assert_eq!(outcome.banner.as_deref(), Some("third"));
 
         std::fs::write(&path, r#"script_banner("   ")"#).unwrap();
-        let actions = engine.reload_script(&path).unwrap();
-        assert_eq!(
-            actions,
-            [EngineAction::Notice(format!(
-                "Reloaded: {}",
-                path.display()
-            ))]
-        );
+        let outcome = engine.reload_script(&path).unwrap();
+        assert_eq!(outcome.banner, None);
     }
 
     #[test]
@@ -809,70 +435,8 @@ mod tests {
         std::fs::write(&path, r#"script_banner("first\nsecond")"#).unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            path.display()
-        )));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Error(text)]
-                if text.starts_with("load failed:") && text.contains("single line")
-        ));
-    }
-
-    #[test]
-    fn scripts_command_lists_loaded_scripts() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("script.luau");
-        std::fs::write(
-            &path,
-            r#"
-                trigger_literal("hello", function() end)
-                alias_literal("go", function() end)
-            "#,
-        )
-        .unwrap();
-
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input("/scripts".to_owned()));
-        assert_eq!(
-            actions,
-            [EngineAction::Notice("no scripts loaded".to_owned())]
-        );
-
-        engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            path.display()
-        )));
-        let actions = engine.apply(EngineEvent::Input("/scripts".to_owned()));
-        let listing = actions
-            .iter()
-            .filter_map(|action| match action {
-                EngineAction::Notice(text) => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(listing.len(), 1);
-        assert!(listing[0].contains(&path.display().to_string()));
-        assert!(listing[0].contains("triggers=1"));
-        assert!(listing[0].contains("aliases=1"));
-    }
-
-    #[test]
-    fn lifecycle_commands_reject_unloaded_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("missing.luau");
-        std::fs::write(&path, "print('x')").unwrap();
-
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/scripts reload {}",
-            path.display()
-        )));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Error(text)] if text.starts_with("reload failed:")
-        ));
+        let error = engine.load_script_strict(&path).unwrap_err();
+        assert!(error.contains("single line"), "unexpected error: {error}");
     }
 
     #[test]
@@ -955,12 +519,10 @@ mod tests {
         .unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            path.display()
-        )));
+        let outcome = engine.load_script(&path).unwrap();
         assert!(
-            !actions
+            !outcome
+                .actions
                 .iter()
                 .any(|action| matches!(action, EngineAction::SendGmcp(_)))
         );
@@ -969,36 +531,6 @@ mod tests {
         assert!(actions.contains(&EngineAction::SendGmcp(
             "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned()
         )));
-    }
-
-    #[test]
-    fn reload_all_emits_single_supports_set_after_ready_callbacks() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("gmcp.luau");
-        std::fs::write(
-            &path,
-            r#"gmcp.on_ready(function() gmcp.register("Group") end)"#,
-        )
-        .unwrap();
-
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.load_script(&path).unwrap();
-        engine.apply(EngineEvent::Connection(gmcp_ready()));
-
-        let actions = engine.apply(EngineEvent::Input("/scripts reload-all".to_owned()));
-        let supports = actions
-            .iter()
-            .filter_map(|action| match action {
-                EngineAction::SendGmcp(text) if text.starts_with("Core.Supports.Set") => {
-                    Some(text.as_str())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            supports,
-            ["Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"]
-        );
     }
 
     #[test]
@@ -1038,19 +570,8 @@ mod tests {
         std::fs::write(&bad, r#"trigger_literal("bad", function() end"#).unwrap();
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            good.display()
-        )));
-
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            bad.display()
-        )));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Error(text)] if text.starts_with("load failed:")
-        ));
+        engine.load_script_strict(&good).unwrap();
+        assert!(engine.load_script_strict(&bad).is_err());
 
         assert!(
             engine
@@ -1161,72 +682,6 @@ mod tests {
     }
 
     #[test]
-    fn reload_all_preserves_script_clock_for_timers() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("timer.luau");
-        std::fs::write(&path, r#"after(5000, function() print("timer") end)"#).unwrap();
-
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.apply(EngineEvent::Tick(300_000));
-        engine.load_script(&path).unwrap();
-        engine.apply(EngineEvent::Input("/scripts reload-all".to_owned()));
-
-        assert!(engine.apply(EngineEvent::Tick(300_025)).is_empty());
-        let actions = engine.apply(EngineEvent::Tick(305_000));
-        assert!(actions.contains(&EngineAction::ScriptOutput("timer".to_owned())));
-    }
-
-    #[test]
-    fn scripts_reload_all_rebuilds_current_set_in_order_and_syncs_gmcp() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = dir.path().join("first.luau");
-        let second = dir.path().join("second.luau");
-        let first_source = r#"
-            shared = "old"
-            gmcp.register("Group")
-            trigger_literal("x", function() print(shared .. ":a") end)
-        "#;
-        let second_source = r#"
-            trigger_literal("y", function() print((shared or "nil") .. ":b") end)
-        "#;
-        std::fs::write(&first, first_source).unwrap();
-        std::fs::write(&second, second_source).unwrap();
-
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            first.display()
-        )));
-        engine.apply(EngineEvent::Input(format!(
-            "/scripts load {}",
-            second.display()
-        )));
-        engine.apply(EngineEvent::Connection(gmcp_ready()));
-
-        std::fs::write(&first, first_source.replace("old", "new")).unwrap();
-        let actions = engine.apply(EngineEvent::Input("/scripts reload-all".to_owned()));
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("Reloaded:") && text.contains("first.luau")
-        )));
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("Reloaded:") && text.contains("second.luau")
-        )));
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::SendGmcp(text)
-                if text
-                    == "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"
-        )));
-
-        let actions = engine.apply(server_event("x"));
-        assert!(actions.contains(&EngineAction::ScriptOutput("new:a".to_owned())));
-        let actions = engine.apply(server_event("y"));
-        assert!(actions.contains(&EngineAction::ScriptOutput("new:b".to_owned())));
-    }
-
-    #[test]
     fn reset_vm_clears_scripts_and_advertises_baseline_supports() {
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         engine
@@ -1288,8 +743,12 @@ mod tests {
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         let _ = engine.connection_connected();
         assert!(!engine.reset_vm().unwrap());
-        let actions = engine.load_script(&path).unwrap();
-        assert!(actions.contains(&EngineAction::ScriptOutput("late connect".to_owned())));
+        let outcome = engine.load_script(&path).unwrap();
+        assert!(
+            outcome
+                .actions
+                .contains(&EngineAction::ScriptOutput("late connect".to_owned()))
+        );
         let actions = engine.connection_disconnected();
         assert!(actions.contains(&EngineAction::ScriptOutput("disconnect hook".to_owned())));
         assert!(engine.connection_disconnected().is_empty());
@@ -1441,269 +900,6 @@ mod tests {
         assert!(actions.contains(&EngineAction::ServerLine(server_line(
             "one \x1b[1mtwo\x1b[0m"
         ))));
-    }
-
-    #[test]
-    fn globals_list_show_and_export_json() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals list".to_owned())),
-            [EngineAction::Notice("no globals".to_owned())]
-        );
-        engine
-            .host_mut()
-            .load_source(
-                "globals.luau",
-                r#"
-                    answer = 42
-                    mume_state = { hp = 42, tags = { "a", "b" }, nested = { ok = true } }
-                    callback = function() end
-                "#,
-            )
-            .unwrap();
-
-        let actions = engine.apply(EngineEvent::Input("/globals list".to_owned()));
-        assert_eq!(
-            actions,
-            [EngineAction::Notice(
-                "globals: answer, callback, mume_state".to_owned()
-            )]
-        );
-
-        let actions = engine.apply(EngineEvent::Input("/globals show mume_state".to_owned()));
-        let [EngineAction::Notice(text)] = actions.as_slice() else {
-            panic!("expected one notice, got {actions:?}");
-        };
-        assert!(text.starts_with("mume_state = {\n"));
-        assert!(text.contains("\"hp\": 42"));
-        assert!(text.contains("\"tags\": [\n    \"a\",\n    \"b\"\n  ]"));
-        assert!(text.contains("bytes JSON"));
-
-        let export = dir.path().join("state.json");
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/globals export mume_state {}",
-            export.display()
-        )));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Notice(text)]
-                if text.starts_with("Exported mume_state to ") && text.contains("bytes")
-        ));
-        let contents = std::fs::read_to_string(&export).unwrap();
-        assert!(contents.ends_with('\n'));
-        let value: serde_json::Value = serde_json::from_str(&contents).unwrap();
-        assert_eq!(value["hp"], 42);
-        assert_eq!(value["tags"], serde_json::json!(["a", "b"]));
-        assert_eq!(value["nested"]["ok"], true);
-
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/globals export mume_state {}",
-            export.display()
-        )));
-        assert_eq!(
-            actions,
-            [EngineAction::Error(format!(
-                "export failed: file already exists: {}",
-                export.display()
-            ))]
-        );
-        assert_eq!(std::fs::read_to_string(&export).unwrap(), contents);
-
-        let missing = dir.path().join("missing.json");
-        assert_eq!(
-            engine.apply(EngineEvent::Input(format!(
-                "/globals export missing {}",
-                missing.display()
-            ))),
-            [EngineAction::Error("global not found: missing".to_owned())]
-        );
-        assert!(!missing.exists());
-    }
-
-    #[test]
-    fn globals_clear_removes_script_global_and_protects_host_globals() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine
-            .host_mut()
-            .load_source(
-                "globals.luau",
-                r#"
-                    transient = { value = 1 }
-                    kept = 2
-                "#,
-            )
-            .unwrap();
-
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals clear transient".to_owned())),
-            [EngineAction::Notice("Cleared transient".to_owned())]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals list".to_owned())),
-            [EngineAction::Notice("globals: kept".to_owned())]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals show transient".to_owned())),
-            [EngineAction::Error(
-                "global not found: transient".to_owned()
-            )]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals clear transient".to_owned())),
-            [EngineAction::Error(
-                "global not found: transient".to_owned()
-            )]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals clear gmcp".to_owned())),
-            [EngineAction::Error(
-                "clear failed: cannot clear standard or host API global: gmcp".to_owned()
-            )]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals clear kept extra".to_owned())),
-            [EngineAction::Usage(Command::Globals)]
-        );
-    }
-
-    #[test]
-    fn globals_show_and_export_warn_on_json_key_collisions() {
-        let dir = tempfile::tempdir().unwrap();
-        let export = dir.path().join("collision.json");
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine
-            .host_mut()
-            .load_source(
-                "globals.luau",
-                r#"
-                    collision = {}
-                    collision[1] = "integer"
-                    collision["1"] = "string"
-                    collision[true] = "boolean"
-                    collision["true"] = "boolean-string"
-                    local a, b = {}, {}
-                    collision[a] = "table-a"
-                    collision[b] = "table-b"
-                "#,
-            )
-            .unwrap();
-        let warning = EngineAction::Warning(
-            "collision: multiple Lua table keys map to one JSON key; JSON is lossy".to_owned(),
-        );
-
-        let actions = engine.apply(EngineEvent::Input("/globals show collision".to_owned()));
-        assert!(actions.contains(&warning));
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("collision = {")
-        )));
-
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/globals export collision {}",
-            export.display()
-        )));
-        assert!(actions.contains(&warning));
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("Exported collision to ")
-        )));
-        let value: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&export).unwrap()).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn globals_show_truncates_cycles_and_rejects_bad_usage() {
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        let mut source = String::from("big = {");
-        for index in 1..=30 {
-            source.push_str(&format!("k{index:02} = {index}, "));
-        }
-        source.push_str("}; cycle = {}; cycle.self = cycle");
-        engine
-            .host_mut()
-            .load_source("globals.luau", &source)
-            .unwrap();
-
-        let actions = engine.apply(EngineEvent::Input("/globals show big".to_owned()));
-        let [EngineAction::Notice(text)] = actions.as_slice() else {
-            panic!("expected one notice, got {actions:?}");
-        };
-        assert_eq!(text.lines().count(), GLOBALS_SHOW_MAX_LINES + 1);
-        assert!(text.contains("... truncated: showing 20 of "));
-        assert!(text.contains("bytes JSON total"));
-
-        let actions = engine.apply(EngineEvent::Input("/globals show cycle".to_owned()));
-        let [EngineAction::Notice(text)] = actions.as_slice() else {
-            panic!("expected one notice, got {actions:?}");
-        };
-        assert!(text.contains("\"<cycle>\""));
-
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals show missing".to_owned())),
-            [EngineAction::Error("global not found: missing".to_owned())]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals".to_owned())),
-            [EngineAction::Usage(Command::Globals)]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals list extra".to_owned())),
-            [EngineAction::Usage(Command::Globals)]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals show".to_owned())),
-            [EngineAction::Usage(Command::Globals)]
-        );
-        assert_eq!(
-            engine.apply(EngineEvent::Input("/globals export name".to_owned())),
-            [EngineAction::Usage(Command::Globals)]
-        );
-    }
-
-    #[test]
-    fn globals_serialization_budget_marks_show_and_fails_export() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine
-            .host_mut()
-            .load_source(
-                "budget.luau",
-                r#"
-                    huge = {}
-                    for i = 1, 10001 do huge[i] = i end
-                    huge_string = string.rep("x", 3 * 1024 * 1024)
-                "#,
-            )
-            .unwrap();
-
-        let actions = engine.apply(EngineEvent::Input("/globals show huge".to_owned()));
-        let [EngineAction::Notice(text)] = actions.as_slice() else {
-            panic!("expected one notice, got {actions:?}");
-        };
-        assert!(text.contains("partial lines"));
-        assert!(text.contains("serialization budget reached"));
-
-        let export = dir.path().join("huge.json");
-        let actions = engine.apply(EngineEvent::Input(format!(
-            "/globals export huge {}",
-            export.display()
-        )));
-        assert_eq!(
-            actions,
-            [EngineAction::Error(
-                "export failed: value exceeds JSON serialization budget".to_owned()
-            )]
-        );
-        assert!(!export.exists());
-
-        let actions = engine.apply(EngineEvent::Input("/globals show huge_string".to_owned()));
-        let [EngineAction::Notice(text)] = actions.as_slice() else {
-            panic!("expected one notice, got {actions:?}");
-        };
-        assert!(text.starts_with("huge_string = \"<truncated>\""));
-        assert!(text.contains("serialization budget reached"));
     }
 
     #[test]

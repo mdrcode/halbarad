@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbarad_engine::{EngineAction, TelnetEngine};
 use halbarad_script::ScriptedEngine;
@@ -6,19 +6,29 @@ use halbarad_shell::Notice;
 
 use super::connection::ConnectionSlot;
 use super::notice::usage_notice;
+use super::script_commands::{display_script_path, lifecycle_notice};
 
 pub(super) async fn load_config_scripts(
     engine: &mut ScriptedEngine<TelnetEngine>,
     connection: &mut ConnectionSlot,
     scripts: &[PathBuf],
+    script_root: Option<&Path>,
     notices: &mut Vec<Notice>,
     runtime_actions: &mut Vec<EngineAction>,
 ) {
     for script in scripts {
         match engine.load_script_split(script) {
             Ok(loaded) => {
-                apply_config_load_actions(loaded.actions, connection, notices, runtime_actions)
-                    .await;
+                if !loaded.loaded {
+                    continue;
+                }
+                let mut actions = loaded.actions;
+                actions.push(lifecycle_notice(
+                    "Loaded",
+                    &display_script_path(script, script_root),
+                    loaded.banner.as_deref(),
+                ));
+                apply_config_load_actions(actions, connection, notices, runtime_actions).await;
                 runtime_actions.extend(loaded.callback_actions);
             }
             Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
@@ -90,6 +100,7 @@ mod tests {
             &mut engine,
             &mut connection,
             &[path],
+            None,
             &mut notices,
             &mut Vec::new(),
         )
@@ -119,6 +130,7 @@ mod tests {
             &mut engine,
             &mut connection,
             &[path],
+            None,
             &mut notices,
             &mut runtime_actions,
         )
@@ -150,6 +162,7 @@ mod tests {
             &mut engine,
             &mut connection,
             &[path],
+            None,
             &mut notices,
             &mut Vec::new(),
         )

@@ -896,7 +896,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "globset",
- "halbarad-command",
  "halbarad-engine",
  "halbarad-protocol",
  "halbarad-telnet",
@@ -937,6 +936,7 @@ dependencies = [
  "halbarad-shell",
  "halbarad-transcript",
  "halbarad-user-state",
+ "serde_json",
  "tempfile",
  "tokio",
  "tracing",
