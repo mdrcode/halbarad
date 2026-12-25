@@ -11,7 +11,7 @@ mod raw_input;
 mod shell;
 mod state;
 mod submit;
-mod terminal;
+mod terminal_shell;
 mod text;
 
 pub use actions::ShellAction;
@@ -22,4 +22,4 @@ pub use prompt_echo::PromptEchoPolicy;
 pub use shell::{Shell, ShellError};
 pub use submit::ShellInput;
 
-pub use terminal::TerminalShell;
+pub use terminal_shell::TerminalShell;

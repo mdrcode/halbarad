@@ -97,6 +97,6 @@ The natural seams if shell keeps growing:
 3. **Prompt/secret/session policy** — overlaps engine `PromptPolicy`; `B-105` may simplify or move parts of this.
 4. **Notifications** — could move to a supervisor-owned side-effect service if notification policy grows.
 5. **User-state orchestration** — completed for persistence: query/record/warning plumbing lives in supervisor `HistoryCoordinator`; shell keeps only layered history presentation and receives restore/clear updates.
-6. **Transcript commit scheduling** — keep in shell, but make it a cohesive internal commit helper/API (`ServerOutput`, `ServerPromptEcho`, `UserInput`, `ScriptOutput`, `ClientNotice`, `ClientBanner`) rather than leaving ordering scattered across `state.rs`, `submit.rs`, and `terminal.rs`.
+6. **Transcript commit scheduling** — keep in shell, but make it a cohesive internal commit helper/API (`ServerOutput`, `ServerPromptEcho`, `UserInput`, `ScriptOutput`, `ClientNotice`, `ClientBanner`) rather than leaving ordering scattered across `state.rs`, `submit.rs`, and `terminal_shell.rs`.
 
 So: overloaded boundary, but not an overloaded responsibility worth prematurely splitting. `B-109` is the right place to audit it later, and making the commit scheduler explicit and centralized inside shell is the useful cleanup for now.
