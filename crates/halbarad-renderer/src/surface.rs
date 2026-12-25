@@ -1,18 +1,18 @@
-/// Minimal terminal sink used by the renderer.
+/// Minimal output surface used by the renderer.
 ///
 /// The shell/supervisor owns terminal lifecycle (raw mode, input streams, and
 /// overlays); the renderer writes main-screen frames and queries size.
-pub trait Terminal {
+pub trait RenderSurface {
     type Error: std::error::Error + Send + Sync + 'static;
 
-    fn size(&mut self) -> Result<crate::terminal::Size, Self::Error>;
+    fn size(&mut self) -> Result<crate::size::Size, Self::Error>;
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error>;
     fn flush(&mut self) -> Result<(), Self::Error>;
 
     /// Set the terminal window title using OSC 0.
     ///
     /// Control characters are stripped so a title template cannot inject
-    /// terminal sequences. Terminals without title support may override this.
+    /// terminal sequences. Backends without title support may override this.
     fn set_title(&mut self, title: &str) -> Result<(), Self::Error> {
         let title = title
             .chars()

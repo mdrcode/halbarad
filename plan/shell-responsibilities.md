@@ -3,7 +3,7 @@
 The shell is the **interactive presentation adapter** between the supervisor/application state and the terminal. Its jobs fall into these groups:
 
 ### 1. Terminal lifecycle and rendering
-- Own the terminal session: enter/leave raw mode, bracketed paste, focus tracking, crossterm input stream, and the `CrosstermTerminal` output backend (`terminal_session`).
+- Own the terminal session: enter/leave raw mode, bracketed paste, focus tracking, crossterm input stream, and the `CrosstermSurface` output backend (`terminal_session`).
 - Own `Renderer`: main-screen history, live dock, cursor placement, synchronized output frames, title/OSC writes. Renderer is a crossterm-free drawing sink.
 - Handle terminal resize: mark resize pending; next render clears/rewraps/replays retained transcript lines + dock.
 - Render the dock: composer, status/`${app_status}`, help pane, busy indicator, shell-variable templates.

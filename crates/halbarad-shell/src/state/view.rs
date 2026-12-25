@@ -11,7 +11,7 @@ use halbarad_renderer::{
 use crate::chrome::{completion_line, reverse_search_leader};
 use crate::config::{ShellConfig, expand_template};
 use crate::output_line_buffer::OutputLineBuffer;
-use crate::terminal_session::CrosstermTerminal;
+use crate::terminal_session::CrosstermSurface;
 
 use super::input::InputState;
 
@@ -27,7 +27,7 @@ pub(super) enum AppStatus {
 }
 
 pub(crate) struct ViewState {
-    pub(crate) renderer: Renderer<CrosstermTerminal>,
+    pub(crate) renderer: Renderer<CrosstermSurface>,
     pub(crate) help: HelpPane,
     pub(crate) script_output: OutputLineBuffer,
     pub(super) status: AppStatus,
@@ -44,7 +44,7 @@ impl ViewState {
         config: &ShellConfig,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         Ok(Self {
-            renderer: Renderer::new(CrosstermTerminal::new(), config.resize_replay_lines)?,
+            renderer: Renderer::new(CrosstermSurface::new(), config.resize_replay_lines)?,
             help: HelpPane::new(config.help.clone()),
             script_output: OutputLineBuffer::new(),
             status: AppStatus::Connection,

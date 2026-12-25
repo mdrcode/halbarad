@@ -8,7 +8,7 @@ use crossterm::event::{
 };
 use crossterm::terminal;
 use futures_util::StreamExt;
-use halbarad_renderer::{Size, Terminal};
+use halbarad_renderer::{RenderSurface, Size};
 
 /// Terminal raw-mode, bracketed-paste, and focus-tracking guard.
 ///
@@ -57,23 +57,23 @@ impl TerminalSession {
 }
 
 /// Crossterm/stdout terminal backend used by the renderer's output sink.
-pub(crate) struct CrosstermTerminal {
+pub(crate) struct CrosstermSurface {
     out: Stdout,
 }
 
-impl CrosstermTerminal {
+impl CrosstermSurface {
     pub(crate) fn new() -> Self {
         Self { out: io::stdout() }
     }
 }
 
-impl Default for CrosstermTerminal {
+impl Default for CrosstermSurface {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Terminal for CrosstermTerminal {
+impl RenderSurface for CrosstermSurface {
     type Error = io::Error;
 
     fn size(&mut self) -> Result<Size, Self::Error> {

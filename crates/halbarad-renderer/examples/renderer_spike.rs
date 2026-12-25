@@ -1,19 +1,19 @@
 use std::io::{self, Stdout, Write};
 
-use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, Terminal};
+use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, RenderSurface, Renderer, Size};
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
 
-struct StdoutTerminal {
+struct StdoutSurface {
     out: Stdout,
 }
 
-impl StdoutTerminal {
+impl StdoutSurface {
     fn new() -> Self {
         Self { out: io::stdout() }
     }
 }
 
-impl Terminal for StdoutTerminal {
+impl RenderSurface for StdoutSurface {
     type Error = io::Error;
 
     fn size(&mut self) -> Result<Size, Self::Error> {
@@ -37,7 +37,7 @@ fn lines(values: impl IntoIterator<Item = String>) -> Vec<TranscriptLine> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut renderer = Renderer::new(StdoutTerminal::new(), DEFAULT_RESIZE_REPLAY_LINES)?;
+    let mut renderer = Renderer::new(StdoutSurface::new(), DEFAULT_RESIZE_REPLAY_LINES)?;
     let mut transcript = Transcript::default();
 
     let history = lines((0..18).map(|index| format!("history {index}")));

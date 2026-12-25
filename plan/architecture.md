@@ -218,7 +218,7 @@ a no-op.
   `InputLine`/`InputLineFragment` DTOs with compound splitting, grapheme-aware
   text operations, undo/redo, and ANSI SGR-aware width/wrapping. It does not
   depend on renderer, shell, engine, connection, or app.
-- `halbarad-renderer` owns the main-screen drawing primitives: `Terminal`
+- `halbarad-renderer` owns the main-screen drawing primitives: `RenderSurface`
   output trait, `Size`, `Renderer` (fixed bottom dock, history accounting,
   native scrollback, resize replay window and deferred replay),
   synchronized-output constants, `HelpPane`, and the dock rendering contract
@@ -232,7 +232,7 @@ a no-op.
   orchestration, `ShellInput`, `OutputLineBuffer`, typed line commit scheduling
   through a borrowed `&mut Transcript`, presentation actions (`ShellAction`,
   `Notice`), and the terminal session (`TerminalSession` raw mode/bracketed
-  paste/focus guard, crossterm input stream, and `CrosstermTerminal` output
+  paste/focus guard, crossterm input stream, and `CrosstermSurface` output
   backend). It does not depend on `halbarad-engine` or `halbarad-connection`;
   the supervisor translates engine actions into shell actions (B-083).
 - `halbarad-supervisor` owns composition and lifecycle, including the live

@@ -5,8 +5,8 @@ use std::io::Write;
 use halbarad_input::{LiveCursor, wrap_to_width};
 use halbarad_transcript::{LineId, Transcript, TranscriptLine};
 
-use crate::terminal::Size;
-use crate::traits::Terminal;
+use crate::size::Size;
+use crate::surface::RenderSurface;
 use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
 
 /// Default maximum number of newest logical transcript lines replayed on resize.
@@ -17,7 +17,7 @@ const CLEAR_SCREEN_AND_SCROLLBACK: &[u8] = b"\x1b[r\x1b[2J\x1b[H\x1b[3J";
 /// Errors from the renderer.
 #[derive(Debug)]
 pub enum RenderError<E> {
-    Terminal(E),
+    Surface(E),
     DockTooTall { rows: u16, terminal_rows: u16 },
     NoHistorySpace,
 }
@@ -25,7 +25,7 @@ pub enum RenderError<E> {
 impl<E: fmt::Display> fmt::Display for RenderError<E> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Terminal(error) => write!(formatter, "terminal error: {error}"),
+            Self::Surface(error) => write!(formatter, "surface error: {error}"),
             Self::DockTooTall {
                 rows,
                 terminal_rows,
@@ -41,7 +41,7 @@ impl<E: fmt::Display> fmt::Display for RenderError<E> {
 impl<E: StdError + 'static> StdError for RenderError<E> {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
-            Self::Terminal(error) => Some(error),
+            Self::Surface(error) => Some(error),
             _ => None,
         }
     }
@@ -49,7 +49,7 @@ impl<E: StdError + 'static> StdError for RenderError<E> {
 
 impl<E> From<E> for RenderError<E> {
     fn from(error: E) -> Self {
-        Self::Terminal(error)
+        Self::Surface(error)
     }
 }
 
@@ -64,8 +64,8 @@ impl<E> From<E> for RenderError<E> {
 /// invalidates the terminal's reflowed layout; the next render clears the
 /// screen and scrollback and replays the newest configured logical transcript
 /// lines from the borrowed transcript plus dock at the new geometry.
-pub struct Renderer<T: Terminal> {
-    terminal: T,
+pub struct Renderer<T: RenderSurface> {
+    surface: T,
     size: Size,
     history_end: u16,
     dock_rows: u16,
@@ -74,18 +74,18 @@ pub struct Renderer<T: Terminal> {
     rendered_through: Option<LineId>,
 }
 
-impl<T: Terminal> Renderer<T> {
+impl<T: RenderSurface> Renderer<T> {
     /// Create a renderer and clear the visible screen.
     ///
     /// `resize_replay_lines` is the maximum number of newest logical transcript
     /// lines replayed on a resize. Scrollback is not cleared. The app must call
     /// this only after deciding to take over the main screen.
-    pub fn new(mut terminal: T, resize_replay_lines: usize) -> Result<Self, RenderError<T::Error>> {
-        let size = terminal.size()?;
-        terminal.write_all(b"\x1b[r\x1b[2J\x1b[H")?;
-        terminal.flush()?;
+    pub fn new(mut surface: T, resize_replay_lines: usize) -> Result<Self, RenderError<T::Error>> {
+        let size = surface.size()?;
+        surface.write_all(b"\x1b[r\x1b[2J\x1b[H")?;
+        surface.flush()?;
         Ok(Self {
-            terminal,
+            surface,
             size,
             history_end: 0,
             dock_rows: 0,
@@ -116,14 +116,14 @@ impl<T: Terminal> Renderer<T> {
 
     /// Set the terminal window title.
     pub fn set_title(&mut self, title: &str) -> Result<(), RenderError<T::Error>> {
-        self.terminal.set_title(title)?;
+        self.surface.set_title(title)?;
         Ok(())
     }
 
     /// Write a complete OSC sequence and flush it immediately.
     pub fn write_osc(&mut self, sequence: &str) -> Result<(), RenderError<T::Error>> {
-        self.terminal.write_all(sequence.as_bytes())?;
-        self.terminal.flush()?;
+        self.surface.write_all(sequence.as_bytes())?;
+        self.surface.flush()?;
         Ok(())
     }
 
@@ -134,7 +134,7 @@ impl<T: Terminal> Renderer<T> {
     /// transcript lines wrapped at the new width, and redraws the dock at the
     /// new bottom in one synchronized frame.
     pub fn refresh_size(&mut self) -> Result<(), RenderError<T::Error>> {
-        let size = self.terminal.size()?;
+        let size = self.surface.size()?;
         if size != self.size {
             self.size = size;
             self.resize_pending = true;
@@ -243,7 +243,7 @@ impl<T: Terminal> Renderer<T> {
         }
 
         self.begin_frame()?;
-        self.terminal.write_all(CLEAR_SCREEN_AND_SCROLLBACK)?;
+        self.surface.write_all(CLEAR_SCREEN_AND_SCROLLBACK)?;
         self.history_end = 0;
         self.dock_rows = 0;
         self.append_history_rows(&rows, limit)?;
@@ -284,7 +284,7 @@ impl<T: Terminal> Renderer<T> {
 
             append_cursor(&mut buffer, self.history_end + 1, 1);
             append_rows(&mut buffer, chunk);
-            self.terminal.write_all(&buffer)?;
+            self.surface.write_all(&buffer)?;
             self.history_end += chunk_len as u16;
 
             offset += chunk_len;
@@ -306,13 +306,13 @@ impl<T: Terminal> Renderer<T> {
     }
 
     fn begin_frame(&mut self) -> Result<(), RenderError<T::Error>> {
-        self.terminal.write_all(BEGIN_SYNCHRONIZED_UPDATE)?;
+        self.surface.write_all(BEGIN_SYNCHRONIZED_UPDATE)?;
         Ok(())
     }
 
     fn end_frame(&mut self) -> Result<(), RenderError<T::Error>> {
-        self.terminal.write_all(END_SYNCHRONIZED_UPDATE)?;
-        self.terminal.flush()?;
+        self.surface.write_all(END_SYNCHRONIZED_UPDATE)?;
+        self.surface.flush()?;
         Ok(())
     }
 
@@ -324,7 +324,7 @@ impl<T: Terminal> Renderer<T> {
         let mut buffer = Vec::with_capacity(32);
         append_cursor(&mut buffer, self.size.rows - self.dock_rows + 1, 1);
         buffer.extend_from_slice(b"\x1b[0J");
-        self.terminal.write_all(&buffer)?;
+        self.surface.write_all(&buffer)?;
         Ok(())
     }
 
@@ -349,7 +349,7 @@ impl<T: Terminal> Renderer<T> {
             append_cursor(&mut buffer, start + row, col + 1);
         }
 
-        self.terminal.write_all(&buffer)?;
+        self.surface.write_all(&buffer)?;
         Ok(())
     }
 
@@ -361,7 +361,7 @@ impl<T: Terminal> Renderer<T> {
         let mut buffer = Vec::with_capacity(32 + rows as usize * 2);
         append_cursor(&mut buffer, self.size.rows, 1);
         append_scroll_lines(&mut buffer, rows);
-        self.terminal.write_all(&buffer)?;
+        self.surface.write_all(&buffer)?;
         Ok(())
     }
 }
@@ -401,13 +401,13 @@ mod tests {
     use super::*;
 
     #[derive(Debug)]
-    struct MockTerminal {
+    struct MockSurface {
         size: Size,
         writes: Vec<u8>,
         flushes: usize,
     }
 
-    impl MockTerminal {
+    impl MockSurface {
         fn new(cols: u16, rows: u16) -> Self {
             Self {
                 size: Size { cols, rows },
@@ -421,7 +421,7 @@ mod tests {
         }
     }
 
-    impl Terminal for MockTerminal {
+    impl RenderSurface for MockSurface {
         type Error = Infallible;
 
         fn size(&mut self) -> Result<Size, Self::Error> {
@@ -440,38 +440,34 @@ mod tests {
     }
 
     struct TestRenderer {
-        renderer: Renderer<MockTerminal>,
+        renderer: Renderer<MockSurface>,
         transcript: Transcript,
         last_live: Vec<String>,
         last_cursor: Option<LiveCursor>,
     }
 
     impl TestRenderer {
-        fn new(terminal: MockTerminal) -> Result<Self, RenderError<Infallible>> {
+        fn new(surface: MockSurface) -> Result<Self, RenderError<Infallible>> {
             Ok(Self {
-                renderer: Renderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES)?,
+                renderer: Renderer::new(surface, DEFAULT_RESIZE_REPLAY_LINES)?,
                 transcript: Transcript::default(),
                 last_live: Vec::new(),
                 last_cursor: None,
             })
         }
 
-        fn with_transcript_limits(terminal: MockTerminal, max_lines: usize) -> Self {
+        fn with_transcript_limits(surface: MockSurface, max_lines: usize) -> Self {
             Self {
-                renderer: Renderer::new(terminal, DEFAULT_RESIZE_REPLAY_LINES).unwrap(),
+                renderer: Renderer::new(surface, DEFAULT_RESIZE_REPLAY_LINES).unwrap(),
                 transcript: Transcript::new(max_lines).unwrap(),
                 last_live: Vec::new(),
                 last_cursor: None,
             }
         }
 
-        fn with_limits(
-            terminal: MockTerminal,
-            max_lines: usize,
-            resize_replay_lines: usize,
-        ) -> Self {
+        fn with_limits(surface: MockSurface, max_lines: usize, resize_replay_lines: usize) -> Self {
             Self {
-                renderer: Renderer::new(terminal, resize_replay_lines).unwrap(),
+                renderer: Renderer::new(surface, resize_replay_lines).unwrap(),
                 transcript: Transcript::new(max_lines).unwrap(),
                 last_live: Vec::new(),
                 last_cursor: None,
@@ -538,7 +534,7 @@ mod tests {
     }
 
     impl std::ops::Deref for TestRenderer {
-        type Target = Renderer<MockTerminal>;
+        type Target = Renderer<MockSurface>;
 
         fn deref(&self) -> &Self::Target {
             &self.renderer
@@ -565,76 +561,76 @@ mod tests {
 
     #[test]
     fn pins_dock_to_bottom_and_appends_above_it() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        assert_eq!(renderer.terminal.take(), "\x1b[r\x1b[2J\x1b[H");
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        assert_eq!(renderer.surface.take(), "\x1b[r\x1b[2J\x1b[H");
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
-        assert_eq!(renderer.terminal.take(), frame("\x1b[1;1Hone"));
+        assert_eq!(renderer.surface.take(), frame("\x1b[1;1Hone"));
 
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        assert_eq!(renderer.terminal.take(), frame("\x1b[10;1H\x1b[0Jdock"));
+        assert_eq!(renderer.surface.take(), frame("\x1b[10;1H\x1b[0Jdock"));
 
         renderer.push_history(vec!["two".to_owned()]).unwrap();
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[10;1H\x1b[0J\x1b[2;1Htwo\x1b[10;1H\x1b[0Jdock")
         );
     }
 
     #[test]
     fn sets_a_sanitized_window_title() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
 
         renderer.set_title("Halbarad \u{2694}\x07\x1b").unwrap();
-        assert_eq!(renderer.terminal.take(), "\x1b]0;Halbarad \u{2694}\x07");
+        assert_eq!(renderer.surface.take(), "\x1b]0;Halbarad \u{2694}\x07");
     }
 
     #[test]
     fn writes_and_flushes_osc_sequences() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        renderer.terminal.take();
-        renderer.terminal.flushes = 0;
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
+        renderer.surface.flushes = 0;
 
         renderer.write_osc("\x1b]9;hello\x1b\\").unwrap();
-        assert_eq!(renderer.terminal.take(), "\x1b]9;hello\x1b\\");
-        assert_eq!(renderer.terminal.flushes, 1);
+        assert_eq!(renderer.surface.take(), "\x1b]9;hello\x1b\\");
+        assert_eq!(renderer.surface.flushes, 1);
     }
 
     #[test]
     fn wraps_history_rows_before_counting_them() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(5, 8)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(5, 8)).unwrap();
+        renderer.surface.take();
 
         renderer.push_history(vec!["abcdef".to_owned()]).unwrap();
-        assert_eq!(renderer.terminal.take(), frame("\x1b[1;1Habcde\r\nf"));
+        assert_eq!(renderer.surface.take(), frame("\x1b[1;1Habcde\r\nf"));
     }
 
     #[test]
     fn growing_dock_scrolls_history_before_drawing_dock() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
 
         let history = (0..8).map(|index| format!("h{index}")).collect::<Vec<_>>();
         renderer.push_history(history).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
         renderer.render_live(vec!["one".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
         renderer
             .render_live(vec!["one".to_owned(), "two".to_owned(), "three".to_owned()])
             .unwrap();
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[10;1H\x1b[0J\x1b[10;1H\r\n\x1b[8;1H\x1b[0Jone\r\ntwo\r\nthree")
         );
     }
 
     #[test]
     fn places_cursor_inside_the_dock() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
 
         renderer
             .render_live_with_cursor(
@@ -643,79 +639,79 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[9;1H\x1b[0Jalpha\r\nbeta\x1b[9;2H")
         );
     }
 
     #[test]
     fn preserves_sgr_across_wrapped_history() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(5, 8)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(5, 8)).unwrap();
+        renderer.surface.take();
 
         renderer
             .push_history(vec!["\x1b[31mabcdef\x1b[0m".to_owned()])
             .unwrap();
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[1;1H\x1b[31mabcde\r\nf\x1b[0m")
         );
     }
 
     #[test]
     fn preserves_osc8_hyperlinks_in_history() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 8)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 8)).unwrap();
+        renderer.surface.take();
 
         let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
         renderer.push_history(vec![link.to_owned()]).unwrap();
-        assert_eq!(renderer.terminal.take(), frame(&format!("\x1b[1;1H{link}")));
+        assert_eq!(renderer.surface.take(), frame(&format!("\x1b[1;1H{link}")));
     }
 
     #[test]
     fn refresh_size_defers_output_until_replay() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(10, 6)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 6)).unwrap();
+        renderer.surface.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
         assert!(!renderer.resize_pending);
-        renderer.terminal.size = Size { cols: 20, rows: 10 };
+        renderer.surface.size = Size { cols: 20, rows: 10 };
         renderer.refresh_size().unwrap();
         assert!(renderer.resize_pending);
 
         assert_eq!(renderer.size(), Size { cols: 20, rows: 10 });
-        assert_eq!(renderer.terminal.take(), "");
+        assert_eq!(renderer.surface.take(), "");
 
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
         assert!(!renderer.resize_pending);
         assert_eq!(renderer.history_end, 1);
         assert_eq!(renderer.dock_rows, 1);
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Hone\x1b[10;1H\x1b[0Jdock")
         );
     }
 
     #[test]
     fn replay_rewraps_styled_transcript_and_preserves_logical_lines() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(10, 6)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 6)).unwrap();
+        renderer.surface.take();
 
         let styled = "\x1b[31mabcdef\x1b[0m";
         renderer.push_history(vec![styled.to_owned()]).unwrap();
         renderer.render_live(vec!["x".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
         let before_replay = renderer.transcript().lines().cloned().collect::<Vec<_>>();
 
-        renderer.terminal.size = Size { cols: 5, rows: 6 };
+        renderer.surface.size = Size { cols: 5, rows: 6 };
         renderer.refresh_size().unwrap();
         renderer.render_live(vec!["x".to_owned()]).unwrap();
 
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1H\x1b[31mabcde\r\nf\x1b[0m\x1b[6;1H\x1b[0Jx")
         );
         assert_eq!(
@@ -736,19 +732,19 @@ mod tests {
 
     #[test]
     fn replay_on_height_only_resize_rebuilds_layout() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
-        renderer.terminal.size = Size { cols: 20, rows: 6 };
+        renderer.surface.size = Size { cols: 20, rows: 6 };
         renderer.refresh_size().unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Hone\x1b[6;1H\x1b[0Jdock")
         );
         assert_eq!(renderer.history_end, 1);
@@ -757,20 +753,20 @@ mod tests {
 
     #[test]
     fn replay_preserves_osc8_hyperlinks() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 6)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 6)).unwrap();
+        renderer.surface.take();
 
         let link = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07";
         renderer.push_history(vec![link.to_owned()]).unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
-        renderer.terminal.size = Size { cols: 20, rows: 10 };
+        renderer.surface.size = Size { cols: 20, rows: 10 };
         renderer.refresh_size().unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame(&format!(
                 "\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1H{link}\x1b[10;1H\x1b[0Jdock"
             ))
@@ -779,20 +775,20 @@ mod tests {
 
     #[test]
     fn replay_retains_history_that_scrolled_into_native_scrollback() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(10, 4)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 4)).unwrap();
+        renderer.surface.take();
 
         let history = (0..10).map(|index| format!("h{index}")).collect::<Vec<_>>();
         renderer.push_history(history).unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
         assert_eq!(renderer.transcript().len(), 10);
 
-        renderer.terminal.size = Size { cols: 20, rows: 8 };
+        renderer.surface.size = Size { cols: 20, rows: 8 };
         renderer.refresh_size().unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
-        let output = renderer.terminal.take();
+        let output = renderer.surface.take();
         assert!(output.contains("\x1b[r\x1b[2J\x1b[H\x1b[3J"));
         for index in 0..10 {
             assert_eq!(output.matches(&format!("h{index}")).count(), 1);
@@ -803,15 +799,15 @@ mod tests {
 
     #[test]
     fn replay_places_cursor_inside_new_dock() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(10, 6)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 6)).unwrap();
+        renderer.surface.take();
 
         renderer
             .render_live_with_cursor(vec!["compose".to_owned()], LiveCursor { row: 0, col: 3 })
             .unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
-        renderer.terminal.size = Size { cols: 20, rows: 10 };
+        renderer.surface.size = Size { cols: 20, rows: 10 };
         renderer.refresh_size().unwrap();
         renderer
             .render_live_with_cursor(vec!["compose".to_owned()], LiveCursor { row: 0, col: 3 })
@@ -819,20 +815,20 @@ mod tests {
 
         assert_eq!(renderer.history_end, 0);
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[10;1H\x1b[0Jcompose\x1b[10;4H")
         );
     }
 
     #[test]
     fn pending_resize_rejects_a_dock_that_no_longer_fits() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(10, 4)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 4)).unwrap();
+        renderer.surface.take();
         renderer
             .render_live(vec!["one".to_owned(), "two".to_owned()])
             .unwrap();
 
-        renderer.terminal.size = Size { cols: 10, rows: 2 };
+        renderer.surface.size = Size { cols: 10, rows: 2 };
         renderer.refresh_size().unwrap();
         assert!(matches!(
             renderer.render_live(vec!["one".to_owned(), "two".to_owned()]),
@@ -845,30 +841,30 @@ mod tests {
 
     #[test]
     fn push_history_while_resize_pending_replays_existing_dock() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(10, 6)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 6)).unwrap();
+        renderer.surface.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer
             .render_live_with_cursor(vec!["dock".to_owned()], LiveCursor { row: 0, col: 2 })
             .unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
-        renderer.terminal.size = Size { cols: 20, rows: 10 };
+        renderer.surface.size = Size { cols: 20, rows: 10 };
         renderer.refresh_size().unwrap();
         renderer.push_history(vec!["two".to_owned()]).unwrap();
 
         assert_eq!(renderer.history_end, 2);
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Hone\r\ntwo\x1b[10;1H\x1b[0Jdock\x1b[10;3H")
         );
     }
 
     #[test]
     fn custom_transcript_limits_control_retention() {
-        let mut renderer = TestRenderer::with_transcript_limits(MockTerminal::new(20, 10), 3);
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::with_transcript_limits(MockSurface::new(20, 10), 3);
+        renderer.surface.take();
         renderer
             .push_history(
                 ["a", "b", "c", "d"]
@@ -890,8 +886,8 @@ mod tests {
 
     #[test]
     fn resize_replay_window_counts_logical_lines_before_wrapping() {
-        let mut renderer = TestRenderer::with_limits(MockTerminal::new(10, 8), 10, 2);
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::with_limits(MockSurface::new(10, 8), 10, 2);
+        renderer.surface.take();
         renderer
             .push_history(vec![
                 "old".to_owned(),
@@ -900,14 +896,14 @@ mod tests {
             ])
             .unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
-        renderer.terminal.size = Size { cols: 4, rows: 8 };
+        renderer.surface.size = Size { cols: 4, rows: 8 };
         renderer.refresh_size().unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Habcd\r\nefgh\r\ntail\x1b[8;1H\x1b[0Jdock")
         );
         assert_eq!(renderer.history_end, 3);
@@ -924,8 +920,8 @@ mod tests {
 
     #[test]
     fn set_limits_updates_retention_and_replay_window() {
-        let mut renderer = TestRenderer::with_limits(MockTerminal::new(10, 6), 10, 3);
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::with_limits(MockSurface::new(10, 6), 10, 3);
+        renderer.surface.take();
         renderer
             .push_history(
                 ["one", "two", "three", "four"]
@@ -935,7 +931,7 @@ mod tests {
             )
             .unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
         renderer.set_limits(2, 1);
         assert_eq!(renderer.resize_replay_lines(), 1);
@@ -948,12 +944,12 @@ mod tests {
             vec!["three", "four"]
         );
 
-        renderer.terminal.size = Size { cols: 20, rows: 8 };
+        renderer.surface.size = Size { cols: 20, rows: 8 };
         renderer.refresh_size().unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Hfour\x1b[8;1H\x1b[0Jdock")
         );
         assert_eq!(renderer.history_end, 1);
@@ -962,18 +958,18 @@ mod tests {
 
     #[test]
     fn zero_replay_window_redraws_only_the_dock_on_resize() {
-        let mut renderer = TestRenderer::with_limits(MockTerminal::new(10, 6), 10, 0);
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::with_limits(MockSurface::new(10, 6), 10, 0);
+        renderer.surface.take();
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
-        renderer.terminal.size = Size { cols: 20, rows: 8 };
+        renderer.surface.size = Size { cols: 20, rows: 8 };
         renderer.refresh_size().unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
 
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[8;1H\x1b[0Jdock")
         );
         assert_eq!(renderer.history_end, 0);
@@ -982,8 +978,8 @@ mod tests {
 
     #[test]
     fn normal_output_never_clears_scrollback_without_a_resize() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 6)).unwrap();
-        let startup = renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 6)).unwrap();
+        let startup = renderer.surface.take();
         assert_eq!(startup, "\x1b[r\x1b[2J\x1b[H");
         assert!(!startup.contains("\x1b[3J"));
 
@@ -998,7 +994,7 @@ mod tests {
             .unwrap();
         renderer.render_live(vec!["compose".to_owned()]).unwrap();
 
-        let output = renderer.terminal.take();
+        let output = renderer.surface.take();
         assert!(!output.contains("\x1b[3J"), "{output:?}");
         assert!(!output.contains("\x1b[2J"), "{output:?}");
         assert_eq!(renderer.transcript().len(), 3);
@@ -1006,17 +1002,17 @@ mod tests {
 
     #[test]
     fn unchanged_resize_is_a_noop_and_preserves_scrollback() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
         renderer.refresh_size().unwrap();
-        assert_eq!(renderer.terminal.take(), "");
+        assert_eq!(renderer.surface.take(), "");
 
         renderer.render_live(vec!["next".to_owned()]).unwrap();
-        let output = renderer.terminal.take();
+        let output = renderer.surface.take();
         assert_eq!(output, frame("\x1b[10;1H\x1b[0J\x1b[10;1H\x1b[0Jnext"));
         assert!(!output.contains("\x1b[3J"), "{output:?}");
         assert!(!output.contains("\x1b[2J"), "{output:?}");
@@ -1024,8 +1020,8 @@ mod tests {
 
     #[test]
     fn transcript_records_finished_lines_but_not_live_dock() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
 
         renderer.push_history(vec!["one".to_owned()]).unwrap();
         renderer.render_live(vec!["compose".to_owned()]).unwrap();
@@ -1053,22 +1049,22 @@ mod tests {
 
     #[test]
     fn commit_larger_than_retention_renders_retained_tail() {
-        let mut renderer = TestRenderer::with_transcript_limits(MockTerminal::new(20, 10), 2);
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::with_transcript_limits(MockSurface::new(20, 10), 2);
+        renderer.surface.take();
 
         renderer
             .push_history(vec!["one".to_owned(), "two".to_owned(), "three".to_owned()])
             .unwrap();
 
-        assert_eq!(renderer.terminal.take(), frame("\x1b[1;1Htwo\r\nthree"));
+        assert_eq!(renderer.surface.take(), frame("\x1b[1;1Htwo\r\nthree"));
         assert_eq!(renderer.transcript().len(), 2);
         assert_eq!(renderer.transcript().last_id().map(LineId::get), Some(3));
     }
 
     #[test]
     fn live_update_catches_up_retained_lines_committed_without_render() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
-        renderer.terminal.take();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
 
         renderer
             .transcript
@@ -1078,16 +1074,16 @@ mod tests {
 
         renderer.render_live(vec!["dock".to_owned()]).unwrap();
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[1;1Hmissed\x1b[10;1H\x1b[0Jdock")
         );
     }
 
     #[test]
     fn render_catches_up_missed_retained_lines() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
         renderer.push_history(vec!["one".to_owned()]).unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
         renderer
             .transcript
@@ -1095,12 +1091,12 @@ mod tests {
             .unwrap();
         renderer.push_history(vec!["three".to_owned()]).unwrap();
 
-        assert_eq!(renderer.terminal.take(), frame("\x1b[2;1Htwo\r\nthree"));
+        assert_eq!(renderer.surface.take(), frame("\x1b[2;1Htwo\r\nthree"));
     }
 
     #[test]
     fn rejects_dock_that_fills_the_screen() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 2)).unwrap();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 2)).unwrap();
         let error = renderer
             .render_live(vec!["one".to_owned(), "two".to_owned()])
             .unwrap_err();
@@ -1115,13 +1111,13 @@ mod tests {
 
     #[test]
     fn shrinking_dock_appends_blank_without_scrolling_history() {
-        let mut renderer = TestRenderer::new(MockTerminal::new(20, 10)).unwrap();
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
         let history = (0..8).map(|index| format!("h{index}")).collect::<Vec<_>>();
         renderer.push_history(history).unwrap();
         renderer
             .render_live(vec![String::new(), "rule".to_owned()])
             .unwrap();
-        renderer.terminal.take();
+        renderer.surface.take();
 
         renderer
             .push_history_with_live(vec![String::new()], vec!["rule".to_owned()], None)
@@ -1130,7 +1126,7 @@ mod tests {
         assert_eq!(renderer.history_end, 9);
         assert_eq!(renderer.dock_rows, 1);
         assert_eq!(
-            renderer.terminal.take(),
+            renderer.surface.take(),
             frame("\x1b[9;1H\x1b[0J\x1b[9;1H\x1b[10;1H\x1b[0Jrule")
         );
     }

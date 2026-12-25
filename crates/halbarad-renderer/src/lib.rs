@@ -9,8 +9,8 @@
 pub mod dock;
 pub mod help;
 pub mod renderer;
-pub mod terminal;
-pub mod traits;
+pub mod size;
+pub mod surface;
 
 pub use dock::{
     ContentRow, DEFAULT_DOCK_ORDER, DockContent, DockLayout, DockOrder, DockOrderError, DockSlot,
@@ -18,8 +18,8 @@ pub use dock::{
 };
 pub use help::HelpPane;
 pub use renderer::{DEFAULT_RESIZE_REPLAY_LINES, RenderError, Renderer};
-pub use terminal::Size;
-pub use traits::Terminal;
+pub use size::Size;
+pub use surface::RenderSurface;
 
 /// Begin an atomic synchronized-output frame (`CSI ?2026h`).
 pub const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";

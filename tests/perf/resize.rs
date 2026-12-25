@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use halbarad_input::wrap_to_width;
-use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, Terminal};
+use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, RenderSurface, Renderer, Size};
 use halbarad_transcript::{DEFAULT_TRANSCRIPT_MAX_LINES, LineKind, Transcript, TranscriptLine};
 use serial_test::serial;
 use stats_alloc::Region;
@@ -20,14 +20,14 @@ const DEFAULT_TRANSCRIPT_PUSH_LINES: usize = 100_000;
 const DEFAULT_LONG_LINE_BYTES: usize = 256 * 1024;
 const DEFAULT_LONG_LINE_COLS: u16 = 20;
 
-struct TerminalState {
+struct SurfaceState {
     size: Size,
     bytes: u64,
     write_calls: u64,
     flushes: u64,
 }
 
-impl TerminalState {
+impl SurfaceState {
     fn reset_counts(&mut self) {
         self.bytes = 0;
         self.write_calls = 0;
@@ -35,15 +35,15 @@ impl TerminalState {
     }
 }
 
-type SharedTerminalState = Rc<RefCell<TerminalState>>;
+type SharedSurfaceState = Rc<RefCell<SurfaceState>>;
 
-struct CountingTerminal {
-    state: SharedTerminalState,
+struct CountingSurface {
+    state: SharedSurfaceState,
 }
 
-impl CountingTerminal {
-    fn new(size: Size) -> (Self, SharedTerminalState) {
-        let state = Rc::new(RefCell::new(TerminalState {
+impl CountingSurface {
+    fn new(size: Size) -> (Self, SharedSurfaceState) {
+        let state = Rc::new(RefCell::new(SurfaceState {
             size,
             bytes: 0,
             write_calls: 0,
@@ -58,7 +58,7 @@ impl CountingTerminal {
     }
 }
 
-impl Terminal for CountingTerminal {
+impl RenderSurface for CountingSurface {
     type Error = Infallible;
 
     fn size(&mut self) -> Result<Size, Self::Error> {
@@ -180,9 +180,9 @@ fn percentile(samples: &[u64], quantile: f64) -> u64 {
 }
 
 fn replay_at_size(
-    renderer: &mut Renderer<CountingTerminal>,
+    renderer: &mut Renderer<CountingSurface>,
     transcript: &Transcript,
-    state: &SharedTerminalState,
+    state: &SharedSurfaceState,
     target: Size,
     samples: usize,
 ) -> (Vec<u64>, f64, f64, f64, f64, f64) {
@@ -256,7 +256,7 @@ fn measures_resize_replay() {
     let samples = env_positive_usize("HALBARAD_PERF_RESIZE_SAMPLES", DEFAULT_REPLAY_SAMPLES);
     for line_count in replay_line_counts() {
         for style in replay_styles() {
-            let (terminal, state) = CountingTerminal::new(Size {
+            let (terminal, state) = CountingSurface::new(Size {
                 cols: 100,
                 rows: 30,
             });
@@ -303,7 +303,7 @@ fn measures_resize_replay() {
 fn measures_resize_storm() {
     let events = env_positive_usize("HALBARAD_PERF_RESIZE_STORM_EVENTS", DEFAULT_STORM_EVENTS);
     let line_count = env_positive_usize("HALBARAD_PERF_RESIZE_STORM_LINES", DEFAULT_STORM_LINES);
-    let (terminal, state) = CountingTerminal::new(Size {
+    let (terminal, state) = CountingSurface::new(Size {
         cols: 100,
         rows: 30,
     });
@@ -489,7 +489,7 @@ fn measures_resize_long_line() {
     .max(2);
     let rows = 24;
     let initial_cols = if cols == 80 { 81 } else { 80 };
-    let (terminal, state) = CountingTerminal::new(Size {
+    let (terminal, state) = CountingSurface::new(Size {
         cols: initial_cols,
         rows,
     });
