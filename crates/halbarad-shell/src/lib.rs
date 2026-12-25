@@ -24,3 +24,4 @@ pub use shell::{Shell, ShellError};
 pub use submit::ShellInput;
 
 pub use terminal::TerminalShell;
+pub use terminal_session::{CrosstermSession, TerminalSession};

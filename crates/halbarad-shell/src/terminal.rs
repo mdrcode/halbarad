@@ -5,7 +5,7 @@ use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use halbarad_protocol::TerminalSize;
 use halbarad_transcript::{LineKind, Transcript};
 
-use crate::terminal_session::TerminalSession;
+use crate::terminal_session::{CrosstermSession, TerminalSession};
 use crate::{Shell, ShellError};
 
 use super::actions::ShellAction;
@@ -19,12 +19,12 @@ use super::state::input::InputOutcome;
 use super::submit::{ShellInput, submit};
 
 /// Terminal UI surface: shell state, renderer, and terminal input session.
-pub struct TerminalShell {
+pub struct TerminalShell<S: TerminalSession = CrosstermSession> {
     state: ShellState,
-    session: TerminalSession,
+    session: S,
 }
 
-impl Shell for TerminalShell {
+impl<S: TerminalSession> Shell for TerminalShell<S> {
     type InputEvent = Event;
 
     fn open(
@@ -33,7 +33,7 @@ impl Shell for TerminalShell {
         transcript: &mut Transcript,
     ) -> Result<Self, ShellError> {
         tracing::info!(endpoint = %endpoint, "shell starting");
-        let session = TerminalSession::enter()?;
+        let session = S::enter()?;
         let mut state = ShellState::new(endpoint, config)?;
         let banner = state.banner_text();
         state.push_text(&banner, LineKind::ClientBanner, transcript)?;

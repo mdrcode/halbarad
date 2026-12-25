@@ -231,9 +231,10 @@ a no-op.
   secret/character mode lifecycle, keymap, character-mode encoding, submission
   orchestration, `ShellInput`, `OutputLineBuffer`, typed line commit scheduling
   through a borrowed `&mut Transcript`, presentation actions (`ShellAction`,
-  `Notice`), and the terminal session (`TerminalSession` raw mode/bracketed
-  paste/focus guard, crossterm input stream, and `CrosstermSurface` output
-  backend). It does not depend on `halbarad-engine` or `halbarad-connection`;
+  `Notice`), and the terminal session (`TerminalSession` trait backed by
+  `CrosstermSession` raw mode/bracketed paste/focus guard and crossterm input
+  stream, plus the `CrosstermSurface` output backend). It does not depend on
+  `halbarad-engine` or `halbarad-connection`;
   the supervisor translates engine actions into shell actions (B-083).
 - `halbarad-supervisor` owns composition and lifecycle, including the live
   `Transcript`: `supervisor.rs` outer shell lifecycle, transcript ownership, and

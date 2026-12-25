@@ -1,5 +1,6 @@
 //! Shell-owned terminal session: raw mode, input stream, and crossterm output backend.
 
+use std::future::Future;
 use std::io::{self, Stdout, Write};
 
 use crossterm::event::{
@@ -9,6 +10,18 @@ use crossterm::event::{
 use crossterm::terminal;
 use futures_util::StreamExt;
 use halbarad_renderer::{RenderSurface, Size};
+
+/// Shell-owned terminal session: terminal mode lifecycle and input events.
+pub trait TerminalSession: Send {
+    /// Enter raw mode, bracketed paste, and focus tracking, returning the
+    /// owned session. Cleanup happens on drop.
+    fn enter() -> io::Result<Self>
+    where
+        Self: Sized;
+
+    /// Wait for the next terminal event.
+    fn next_event(&mut self) -> impl Future<Output = Option<io::Result<Event>>> + Send;
+}
 
 /// Terminal raw-mode, bracketed-paste, and focus-tracking guard.
 ///
@@ -37,13 +50,13 @@ impl Drop for TerminalGuard {
 }
 
 /// Owns the active terminal session's mode guard and input stream.
-pub(crate) struct TerminalSession {
+pub struct CrosstermSession {
     _guard: TerminalGuard,
     inputs: EventStream,
 }
 
-impl TerminalSession {
-    pub(crate) fn enter() -> io::Result<Self> {
+impl TerminalSession for CrosstermSession {
+    fn enter() -> io::Result<Self> {
         let guard = TerminalGuard::enter()?;
         Ok(Self {
             _guard: guard,
@@ -51,8 +64,8 @@ impl TerminalSession {
         })
     }
 
-    pub(crate) async fn next_event(&mut self) -> Option<io::Result<Event>> {
-        self.inputs.next().await
+    fn next_event(&mut self) -> impl Future<Output = Option<io::Result<Event>>> + Send {
+        self.inputs.next()
     }
 }
 
