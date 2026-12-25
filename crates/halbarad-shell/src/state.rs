@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use halbarad_input::{CompletionHint, InputSyntax};
-use halbarad_renderer::DockView;
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
+use halbarad_tui::DockView;
 
 use crate::actions::ShellAction;
 use crate::prompt_echo::PromptEchoPolicy;
@@ -557,8 +557,8 @@ impl ShellState {
 
     pub(super) fn input_action(
         &self,
-        code: crossterm::event::KeyCode,
-        modifiers: crossterm::event::KeyModifiers,
+        code: halbarad_tui::KeyCode,
+        modifiers: halbarad_tui::KeyModifiers,
         context: super::keymap::KeyContext,
     ) -> Option<InputAction> {
         self.config.keymap.input_action(code, modifiers, context)

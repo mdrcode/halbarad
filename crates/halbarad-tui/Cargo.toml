@@ -1,10 +1,12 @@
 [package]
-name = "halbarad-renderer"
+name = "halbarad-tui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
 
 [dependencies]
+crossterm = { workspace = true, features = ["events", "bracketed-paste", "event-stream"] }
+futures-util = "0.3"
 halbarad-input = { path = "../halbarad-input" }
 halbarad-transcript = { path = "../halbarad-transcript" }

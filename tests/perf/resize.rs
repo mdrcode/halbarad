@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use halbarad_input::wrap_to_width;
-use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, TerminalSurface};
 use halbarad_transcript::{DEFAULT_TRANSCRIPT_MAX_LINES, LineKind, Transcript, TranscriptLine};
+use halbarad_tui::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, TerminalSurface};
 use serial_test::serial;
 use stats_alloc::Region;
 

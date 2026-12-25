@@ -1,7 +1,7 @@
 use std::io::{self, Stdout, Write};
 
-use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, TerminalSurface};
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
+use halbarad_tui::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, TerminalSurface};
 
 struct StdoutSurface {
     out: Stdout,

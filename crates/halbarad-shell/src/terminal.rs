@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use halbarad_protocol::TerminalSize;
 use halbarad_transcript::{LineKind, Transcript};
+use halbarad_tui::{CrosstermSession, Event, KeyCode, KeyEventKind, KeyModifiers, TerminalSession};
 
-use crate::terminal_session::{CrosstermSession, TerminalSession};
 use crate::{Shell, ShellError};
 
 use super::actions::ShellAction;

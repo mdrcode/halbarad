@@ -1,4 +1,4 @@
-//! Shell-owned terminal session: raw mode, input stream, and crossterm output backend.
+//! Terminal session: raw mode, input stream, and crossterm output backend.
 
 use std::future::Future;
 use std::io::{self, Stdout, Write};
@@ -9,9 +9,10 @@ use crossterm::event::{
 };
 use crossterm::terminal;
 use futures_util::StreamExt;
-use halbarad_renderer::{Size, TerminalSurface};
 
-/// Shell-owned terminal session: terminal mode lifecycle and input events.
+use crate::{Size, TerminalSurface};
+
+/// Terminal session: terminal mode lifecycle and input events.
 pub trait TerminalSession: Send {
     /// Enter raw mode, bracketed paste, and focus tracking, returning the
     /// owned session. Cleanup happens on drop.
@@ -26,7 +27,8 @@ pub trait TerminalSession: Send {
 /// Terminal raw-mode, bracketed-paste, and focus-tracking guard.
 ///
 /// Entering enables raw mode, bracketed paste, and focus tracking; dropping
-/// restores them. The shell owns this lifecycle; the renderer only draws.
+/// restores them. The terminal backend owns this lifecycle; the renderer only
+/// draws.
 struct TerminalGuard;
 
 impl TerminalGuard {
@@ -70,12 +72,12 @@ impl TerminalSession for CrosstermSession {
 }
 
 /// Crossterm/stdout terminal backend used by the renderer's output sink.
-pub(crate) struct CrosstermSurface {
+pub struct CrosstermSurface {
     out: Stdout,
 }
 
 impl CrosstermSurface {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self { out: io::stdout() }
     }
 }

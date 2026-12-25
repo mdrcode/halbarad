@@ -6,12 +6,10 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-crossterm = { workspace = true, features = ["events", "bracketed-paste", "event-stream"] }
-futures-util = "0.3"
 halbarad-input = { path = "../halbarad-input" }
 halbarad-protocol = { path = "../halbarad-protocol" }
-halbarad-renderer = { path = "../halbarad-renderer" }
 halbarad-transcript = { path = "../halbarad-transcript" }
+halbarad-tui = { path = "../halbarad-tui" }
 toml.workspace = true
 tracing.workspace = true
 zeroize.workspace = true

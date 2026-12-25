@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyModifiers};
+use halbarad_tui::{KeyCode, KeyModifiers};
 
 /// Encode one terminal key for character-at-a-time protocols.
 pub fn character_input(code: KeyCode, modifiers: KeyModifiers) -> Option<Vec<u8>> {

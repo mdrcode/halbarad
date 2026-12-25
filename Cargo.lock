@@ -788,12 +788,12 @@ dependencies = [
  "halbarad-environment",
  "halbarad-input",
  "halbarad-protocol",
- "halbarad-renderer",
  "halbarad-script",
  "halbarad-shell",
  "halbarad-supervisor",
  "halbarad-telnet",
  "halbarad-transcript",
+ "halbarad-tui",
  "halbarad-user-state",
  "sea-orm",
  "serde_json",
@@ -883,14 +883,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "halbarad-renderer"
-version = "0.1.0"
-dependencies = [
- "halbarad-input",
- "halbarad-transcript",
-]
-
-[[package]]
 name = "halbarad-script"
 version = "0.1.0"
 dependencies = [
@@ -911,12 +903,10 @@ dependencies = [
 name = "halbarad-shell"
 version = "0.1.0"
 dependencies = [
- "crossterm",
- "futures-util",
  "halbarad-input",
  "halbarad-protocol",
- "halbarad-renderer",
  "halbarad-transcript",
+ "halbarad-tui",
  "toml",
  "tracing",
  "zeroize",
@@ -957,6 +947,16 @@ dependencies = [
 [[package]]
 name = "halbarad-transcript"
 version = "0.1.0"
+
+[[package]]
+name = "halbarad-tui"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "futures-util",
+ "halbarad-input",
+ "halbarad-transcript",
+]
 
 [[package]]
 name = "halbarad-user-state"
