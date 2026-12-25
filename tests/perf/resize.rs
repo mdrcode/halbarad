@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use halbarad_input::wrap_to_width;
-use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, RenderSurface, Renderer, Size};
+use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, TerminalSurface};
 use halbarad_transcript::{DEFAULT_TRANSCRIPT_MAX_LINES, LineKind, Transcript, TranscriptLine};
 use serial_test::serial;
 use stats_alloc::Region;
@@ -58,7 +58,7 @@ impl CountingSurface {
     }
 }
 
-impl RenderSurface for CountingSurface {
+impl TerminalSurface for CountingSurface {
     type Error = Infallible;
 
     fn size(&mut self) -> Result<Size, Self::Error> {

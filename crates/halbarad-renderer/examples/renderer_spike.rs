@@ -1,6 +1,6 @@
 use std::io::{self, Stdout, Write};
 
-use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, RenderSurface, Renderer, Size};
+use halbarad_renderer::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, TerminalSurface};
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
 
 struct StdoutSurface {
@@ -13,7 +13,7 @@ impl StdoutSurface {
     }
 }
 
-impl RenderSurface for StdoutSurface {
+impl TerminalSurface for StdoutSurface {
     type Error = io::Error;
 
     fn size(&mut self) -> Result<Size, Self::Error> {

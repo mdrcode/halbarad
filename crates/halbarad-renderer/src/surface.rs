@@ -2,7 +2,7 @@
 ///
 /// The shell/supervisor owns terminal lifecycle (raw mode, input streams, and
 /// overlays); the renderer writes main-screen frames and queries size.
-pub trait RenderSurface {
+pub trait TerminalSurface {
     type Error: std::error::Error + Send + Sync + 'static;
 
     fn size(&mut self) -> Result<crate::size::Size, Self::Error>;

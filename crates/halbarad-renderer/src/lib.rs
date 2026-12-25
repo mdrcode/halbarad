@@ -19,7 +19,7 @@ pub use dock::{
 pub use help::HelpPane;
 pub use renderer::{DEFAULT_RESIZE_REPLAY_LINES, RenderError, Renderer};
 pub use size::Size;
-pub use surface::RenderSurface;
+pub use surface::TerminalSurface;
 
 /// Begin an atomic synchronized-output frame (`CSI ?2026h`).
 pub const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";

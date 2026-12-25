@@ -9,7 +9,7 @@ use crossterm::event::{
 };
 use crossterm::terminal;
 use futures_util::StreamExt;
-use halbarad_renderer::{RenderSurface, Size};
+use halbarad_renderer::{Size, TerminalSurface};
 
 /// Shell-owned terminal session: terminal mode lifecycle and input events.
 pub trait TerminalSession: Send {
@@ -86,7 +86,7 @@ impl Default for CrosstermSurface {
     }
 }
 
-impl RenderSurface for CrosstermSurface {
+impl TerminalSurface for CrosstermSurface {
     type Error = io::Error;
 
     fn size(&mut self) -> Result<Size, Self::Error> {

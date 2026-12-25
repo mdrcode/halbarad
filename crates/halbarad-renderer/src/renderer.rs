@@ -6,7 +6,7 @@ use halbarad_input::{LiveCursor, wrap_to_width};
 use halbarad_transcript::{LineId, Transcript, TranscriptLine};
 
 use crate::size::Size;
-use crate::surface::RenderSurface;
+use crate::surface::TerminalSurface;
 use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
 
 /// Default maximum number of newest logical transcript lines replayed on resize.
@@ -64,7 +64,7 @@ impl<E> From<E> for RenderError<E> {
 /// invalidates the terminal's reflowed layout; the next render clears the
 /// screen and scrollback and replays the newest configured logical transcript
 /// lines from the borrowed transcript plus dock at the new geometry.
-pub struct Renderer<T: RenderSurface> {
+pub struct Renderer<T: TerminalSurface> {
     surface: T,
     size: Size,
     history_end: u16,
@@ -74,7 +74,7 @@ pub struct Renderer<T: RenderSurface> {
     rendered_through: Option<LineId>,
 }
 
-impl<T: RenderSurface> Renderer<T> {
+impl<T: TerminalSurface> Renderer<T> {
     /// Create a renderer and clear the visible screen.
     ///
     /// `resize_replay_lines` is the maximum number of newest logical transcript
@@ -421,7 +421,7 @@ mod tests {
         }
     }
 
-    impl RenderSurface for MockSurface {
+    impl TerminalSurface for MockSurface {
         type Error = Infallible;
 
         fn size(&mut self) -> Result<Size, Self::Error> {

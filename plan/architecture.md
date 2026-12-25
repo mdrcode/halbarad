@@ -218,7 +218,7 @@ a no-op.
   `InputLine`/`InputLineFragment` DTOs with compound splitting, grapheme-aware
   text operations, undo/redo, and ANSI SGR-aware width/wrapping. It does not
   depend on renderer, shell, engine, connection, or app.
-- `halbarad-renderer` owns the main-screen drawing primitives: `RenderSurface`
+- `halbarad-renderer` owns the main-screen drawing primitives: `TerminalSurface`
   output trait, `Size`, `Renderer` (fixed bottom dock, history accounting,
   native scrollback, resize replay window and deferred replay),
   synchronized-output constants, `HelpPane`, and the dock rendering contract
