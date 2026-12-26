@@ -82,7 +82,7 @@ mod tests {
     use sea_orm_migration::MigratorTrait;
 
     use super::*;
-    use crate::entities::sessions;
+    use crate::entities::{protocol_logical, sessions};
     use crate::migration::Migrator;
 
     async fn db() -> DatabaseConnection {
@@ -92,9 +92,13 @@ mod tests {
     }
 
     fn session(uuid: &str, ended_at: Option<i64>) -> sessions::ActiveModel {
+        session_at(uuid, now_micros(), ended_at)
+    }
+
+    fn session_at(uuid: &str, started_at: i64, ended_at: Option<i64>) -> sessions::ActiveModel {
         sessions::ActiveModel {
             uuid: Set(uuid.to_owned()),
-            started_at: Set(now_micros()),
+            started_at: Set(started_at),
             ended_at: Set(ended_at),
             end_reason: Set(ended_at.map(|_| "normal".to_owned())),
             endpoint: Set("test:4000".to_owned()),
@@ -128,5 +132,105 @@ mod tests {
             .find(|session| session.uuid == "closed")
             .unwrap();
         assert_eq!(closed.end_reason.as_deref(), Some("normal"));
+    }
+
+    #[tokio::test]
+    async fn retention_keeps_newest_when_max_sessions_is_one() {
+        let db = db().await;
+        let now = now_micros();
+        let mut ids = Vec::new();
+        for (index, uuid) in ["first", "second", "third"].into_iter().enumerate() {
+            let session = session_at(uuid, now + i64::try_from(index).unwrap() + 1, Some(now))
+                .insert(&db)
+                .await
+                .unwrap();
+            protocol_logical::ActiveModel {
+                session_id: Set(session.id),
+                seq: Set(1),
+                origin: Set("server".to_owned()),
+                recorded_at: Set(now),
+                kind: Set("application_data".to_owned()),
+                payload: Set(Some(vec![b'x'; 128])),
+                payload_bytes: Set(128),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+            ids.push(session.id);
+        }
+
+        prune(
+            &db,
+            &RetentionConfig {
+                max_sessions: 1,
+                max_age: std::time::Duration::from_secs(86_400),
+                prune_on_startup: false,
+            },
+        )
+        .await
+        .unwrap();
+        let sessions = sessions::Entity::find().all(&db).await.unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].uuid, "third");
+        let events = protocol_logical::Entity::find().all(&db).await.unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].session_id, ids[2]);
+    }
+
+    #[tokio::test]
+    async fn retention_removes_old_sessions_but_keeps_newest() {
+        let db = db().await;
+        let now = now_micros();
+        session_at("first", now + 1, Some(now))
+            .insert(&db)
+            .await
+            .unwrap();
+        session_at("second", now + 2, Some(now))
+            .insert(&db)
+            .await
+            .unwrap();
+
+        prune(
+            &db,
+            &RetentionConfig {
+                max_sessions: 100,
+                max_age: std::time::Duration::ZERO,
+                prune_on_startup: false,
+            },
+        )
+        .await
+        .unwrap();
+        let sessions = sessions::Entity::find().all(&db).await.unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].uuid, "second");
+    }
+
+    #[tokio::test]
+    async fn retention_keeps_max_sessions() {
+        let db = db().await;
+        let now = now_micros();
+        for (index, uuid) in ["first", "second", "third"].into_iter().enumerate() {
+            session_at(uuid, now + i64::try_from(index).unwrap() + 1, Some(now))
+                .insert(&db)
+                .await
+                .unwrap();
+        }
+
+        prune(
+            &db,
+            &RetentionConfig {
+                max_sessions: 2,
+                max_age: std::time::Duration::from_secs(86_400),
+                prune_on_startup: false,
+            },
+        )
+        .await
+        .unwrap();
+        let mut sessions = sessions::Entity::find().all(&db).await.unwrap();
+        sessions.sort_by_key(|session| session.id);
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].uuid, "second");
+        assert_eq!(sessions[1].uuid, "third");
     }
 }

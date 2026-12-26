@@ -952,17 +952,6 @@ mod tests {
     }
 
     #[test]
-    fn timer_limit_is_enforced() {
-        let mut host = ScriptHost::new(0).unwrap();
-        let result = host.load_source(
-            "timers.luau",
-            r#"for i = 1, 1025 do after(0, function() end) end"#,
-        );
-        assert!(result.is_err());
-        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
-    }
-
-    #[test]
     fn timer_callbacks_are_capped_per_tick() {
         let mut host = ScriptHost::new(0).unwrap();
         host.load_source(

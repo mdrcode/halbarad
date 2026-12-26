@@ -231,3 +231,94 @@ pub(super) fn json_to_lua(lua: &Lua, value: &JsonValue, depth: usize) -> mlua::R
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use mlua::{Lua, Table, Value};
+
+    use super::*;
+
+    #[test]
+    fn budget_tracks_value_and_string_limits() {
+        let mut budget = JsonBudget::new();
+        budget.values_remaining = 1;
+        assert!(budget.take_value());
+        assert!(!budget.take_value());
+        assert!(budget.truncated);
+
+        let mut budget = JsonBudget::new();
+        budget.string_bytes_remaining = 3;
+        assert_eq!(budget.take_string("abc"), Some("abc".to_owned()));
+        assert_eq!(budget.take_string("x"), None);
+        assert!(budget.truncated);
+        assert_eq!(budget.take_string(""), Some(String::new()));
+    }
+
+    #[test]
+    fn lua_value_to_json_truncates_over_budget_values() {
+        let lua = Lua::new();
+        let mut visiting = HashSet::new();
+        let mut budget = JsonBudget::new();
+        budget.values_remaining = 0;
+        assert_eq!(
+            lua_value_to_json(&Value::Boolean(true), &mut visiting, &mut budget, 0),
+            JsonValue::String("<truncated>".to_owned())
+        );
+        assert!(budget.truncated);
+
+        let mut budget = JsonBudget::new();
+        budget.string_bytes_remaining = 3;
+        let value = Value::String(lua.create_string("too long").unwrap());
+        assert_eq!(
+            lua_value_to_json(&value, &mut visiting, &mut budget, 0),
+            JsonValue::String("<truncated>".to_owned())
+        );
+        assert!(budget.truncated);
+    }
+
+    #[test]
+    fn lua_value_to_json_marks_cycles_and_key_collisions() {
+        let lua = Lua::new();
+        let table = lua.create_table().unwrap();
+        table.set("self", table.clone()).unwrap();
+        table.set("1", "string-key").unwrap();
+        table.set(1, "integer-key").unwrap();
+
+        let mut visiting = HashSet::new();
+        let mut budget = JsonBudget::new();
+        let json = lua_value_to_json(&Value::Table(table), &mut visiting, &mut budget, 0);
+        let object = json
+            .as_object()
+            .expect("mixed-key table serializes as an object");
+        assert_eq!(
+            object.get("self"),
+            Some(&JsonValue::String("<cycle>".to_owned()))
+        );
+        assert!(budget.key_collision);
+    }
+
+    #[test]
+    fn json_to_lua_converts_values_and_rejects_excessive_depth() {
+        let lua = Lua::new();
+        let converted = json_to_lua(
+            &lua,
+            &serde_json::json!({"name": "room", "tags": ["a", null]}),
+            0,
+        )
+        .unwrap();
+        let Value::Table(table) = converted else {
+            panic!("expected table");
+        };
+        assert_eq!(table.get::<String>("name").unwrap(), "room");
+        let tags: Table = table.get("tags").unwrap();
+        assert_eq!(tags.get::<String>(1).unwrap(), "a");
+        assert!(matches!(tags.get::<Value>(2).unwrap(), Value::Nil));
+
+        let mut deep = serde_json::json!(1);
+        for _ in 0..=GMCP_JSON_MAX_DEPTH {
+            deep = serde_json::Value::Array(vec![deep]);
+        }
+        let error = json_to_lua(&lua, &deep, 0).unwrap_err();
+        assert!(error.to_string().contains("depth limit"));
+    }
+}

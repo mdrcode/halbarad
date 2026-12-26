@@ -197,3 +197,65 @@ mod m20261209_000001_create_diagnostics_tables {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{ConnectionTrait, Statement};
+    use sea_orm_migration::MigratorTrait;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn migrations_apply_and_rollback() {
+        let directory = tempfile::tempdir().unwrap();
+        let url = crate::config::database_url_for_path(&directory.path().join("migrations.db"));
+        let db = sea_orm::Database::connect(url).await.unwrap();
+        Migrator::up(&db, None).await.unwrap();
+        Migrator::up(&db, None).await.unwrap();
+        let sessions = db
+            .query_one(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+            ))
+            .await
+            .unwrap();
+        assert!(sessions.is_some());
+        let columns = db
+            .query_all(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT name FROM pragma_table_info('protocol_logical')",
+            ))
+            .await
+            .unwrap();
+        let names: Vec<String> = columns
+            .iter()
+            .map(|row| row.try_get("", "name").unwrap())
+            .collect();
+        assert!(names.contains(&"meta".to_owned()));
+        assert!(names.contains(&"preview".to_owned()));
+        assert!(names.contains(&"gmcp_module".to_owned()));
+        assert!(names.contains(&"payload_bytes".to_owned()));
+        assert!(!names.contains(&"detail".to_owned()));
+        let session_columns = db
+            .query_all(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT name FROM pragma_table_info('sessions')",
+            ))
+            .await
+            .unwrap();
+        let session_names: Vec<String> = session_columns
+            .iter()
+            .map(|row| row.try_get("", "name").unwrap())
+            .collect();
+        assert!(!session_names.contains(&"journal".to_owned()));
+        Migrator::down(&db, None).await.unwrap();
+        let sessions = db
+            .query_one(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+            ))
+            .await
+            .unwrap();
+        assert!(sessions.is_none());
+    }
+}

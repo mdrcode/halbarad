@@ -359,95 +359,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retention_keeps_newest_when_max_sessions_is_one() {
-        let diagnostics = Diagnostics::open(config()).await.unwrap();
-        let mut ids = Vec::new();
-        for _ in 0..3 {
-            let id = start(&diagnostics);
-            diagnostics.record(
-                &id,
-                ProtocolObservation::ApplicationData {
-                    origin: Origin::Server,
-                    encoding: CharacterEncoding::Utf8,
-                    payload: vec![b'x'; 128].into(),
-                },
-            );
-            diagnostics.end_session(&id, SessionEndDetail::Closed);
-            ids.push(id);
-        }
-        diagnostics.flush().await;
-
-        let db = diagnostics.db().unwrap();
-        diagnostics
-            .prune_now(&RetentionConfig {
-                max_sessions: 1,
-                max_age: std::time::Duration::from_secs(86_400),
-                prune_on_startup: false,
-            })
-            .await
-            .unwrap();
-        let sessions = sessions::Entity::find().all(&db).await.unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].uuid, ids[2]);
-        let events = protocol_logical::Entity::find().all(&db).await.unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].session_id, sessions[0].id);
-        diagnostics.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn retention_removes_old_sessions_but_keeps_newest() {
-        let diagnostics = Diagnostics::open(config()).await.unwrap();
-        let first = start(&diagnostics);
-        diagnostics.end_session(&first, SessionEndDetail::Closed);
-        let second = start(&diagnostics);
-        diagnostics.end_session(&second, SessionEndDetail::Closed);
-        diagnostics.flush().await;
-
-        let db = diagnostics.db().unwrap();
-        diagnostics
-            .prune_now(&RetentionConfig {
-                max_sessions: 100,
-                max_age: std::time::Duration::ZERO,
-                prune_on_startup: false,
-            })
-            .await
-            .unwrap();
-        let sessions = sessions::Entity::find().all(&db).await.unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].uuid, second);
-        diagnostics.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn retention_keeps_max_sessions() {
-        let diagnostics = Diagnostics::open(config()).await.unwrap();
-        let mut ids = Vec::new();
-        for _ in 0..3 {
-            let id = start(&diagnostics);
-            diagnostics.end_session(&id, SessionEndDetail::Closed);
-            ids.push(id);
-        }
-        diagnostics.flush().await;
-
-        let db = diagnostics.db().unwrap();
-        diagnostics
-            .prune_now(&RetentionConfig {
-                max_sessions: 2,
-                max_age: std::time::Duration::from_secs(86_400),
-                prune_on_startup: false,
-            })
-            .await
-            .unwrap();
-        let mut sessions = sessions::Entity::find().all(&db).await.unwrap();
-        sessions.sort_by_key(|session| session.id);
-        assert_eq!(sessions.len(), 2);
-        assert_eq!(sessions[0].uuid, ids[1]);
-        assert_eq!(sessions[1].uuid, ids[2]);
-        diagnostics.shutdown().await;
-    }
-
-    #[tokio::test]
     async fn protocol_journal_tracks_journaling_enabled() {
         let disabled = Diagnostics::start(DiagnosticsConfig::disabled()).unwrap();
         assert!(disabled.protocol_journal().is_none());
@@ -482,10 +393,8 @@ mod file_tests {
     };
     use halbarad_telnet::CharacterEncoding;
     use sea_orm::{ConnectionTrait, EntityTrait, Statement};
-    use sea_orm_migration::MigratorTrait;
 
     use super::*;
-    use crate::migration::Migrator;
 
     #[tokio::test]
     async fn creates_file_database() {
@@ -577,60 +486,6 @@ mod file_tests {
         let meta: serde_json::Value = serde_json::from_str(event.meta.as_deref().unwrap()).unwrap();
         assert!(meta.get("text").is_none());
         diagnostics.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn migrations_apply_and_rollback() {
-        let directory = tempfile::tempdir().unwrap();
-        let url = crate::config::database_url_for_path(&directory.path().join("migrations.db"));
-        let db = sea_orm::Database::connect(url).await.unwrap();
-        Migrator::up(&db, None).await.unwrap();
-        Migrator::up(&db, None).await.unwrap();
-        let sessions = db
-            .query_one(Statement::from_string(
-                db.get_database_backend(),
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
-            ))
-            .await
-            .unwrap();
-        assert!(sessions.is_some());
-        let columns = db
-            .query_all(Statement::from_string(
-                db.get_database_backend(),
-                "SELECT name FROM pragma_table_info('protocol_logical')",
-            ))
-            .await
-            .unwrap();
-        let names: Vec<String> = columns
-            .iter()
-            .map(|row| row.try_get("", "name").unwrap())
-            .collect();
-        assert!(names.contains(&"meta".to_owned()));
-        assert!(names.contains(&"preview".to_owned()));
-        assert!(names.contains(&"gmcp_module".to_owned()));
-        assert!(names.contains(&"payload_bytes".to_owned()));
-        assert!(!names.contains(&"detail".to_owned()));
-        let session_columns = db
-            .query_all(Statement::from_string(
-                db.get_database_backend(),
-                "SELECT name FROM pragma_table_info('sessions')",
-            ))
-            .await
-            .unwrap();
-        let session_names: Vec<String> = session_columns
-            .iter()
-            .map(|row| row.try_get("", "name").unwrap())
-            .collect();
-        assert!(!session_names.contains(&"journal".to_owned()));
-        Migrator::down(&db, None).await.unwrap();
-        let sessions = db
-            .query_one(Statement::from_string(
-                db.get_database_backend(),
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
-            ))
-            .await
-            .unwrap();
-        assert!(sessions.is_none());
     }
 
     #[tokio::test]

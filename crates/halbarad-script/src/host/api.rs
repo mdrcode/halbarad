@@ -457,11 +457,22 @@ fn install_timer(
 mod tests {
     use halbarad_engine::CompletionHint;
 
-    use crate::ScriptAction;
     use crate::host::ScriptHost;
+    use crate::{ScriptAction, ScriptEvent};
 
     fn on_line(host: &mut ScriptHost, text: &str) -> Vec<ScriptAction> {
         host.on_line(text, false).0
+    }
+
+    #[test]
+    fn timer_limit_is_enforced() {
+        let mut host = ScriptHost::new(0).unwrap();
+        let result = host.load_source(
+            "timers.luau",
+            r#"for i = 1, 1025 do after(0, function() end) end"#,
+        );
+        assert!(result.is_err());
+        assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
     }
 
     #[test]

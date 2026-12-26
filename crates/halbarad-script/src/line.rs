@@ -266,4 +266,19 @@ mod tests {
         };
         assert_eq!(rendered, "one \x1b[1mtwo\x1b[0m");
     }
+
+    #[test]
+    fn prompt_lines_are_never_mutated() {
+        let line = StyledLine::parse_ansi("prompt> ", true);
+        let mutation = LineMutation {
+            gag: true,
+            rewrite: Some("replacement".to_owned()),
+            appends: vec![" suffix".to_owned()],
+            styles: vec![StyleSpan {
+                range: None,
+                sgr: "\x1b[1m".to_owned(),
+            }],
+        };
+        assert_eq!(mutation.apply(line), LineOutcome::Unchanged);
+    }
 }

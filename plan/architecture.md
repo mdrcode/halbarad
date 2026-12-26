@@ -211,8 +211,10 @@ a no-op.
 
 - `halbarad-transcript` owns the std-only logical transcript model:
   `TranscriptLine`, `LineKind`, `NoticeLevel`, `LineId`, `Timestamp`,
-  `Transcript`, `TranscriptSnapshot`, binding/rejection, retention limits, and
-  snapshot copies. It has no renderer/shell/terminal dependencies.
+  `Transcript`, `BindError`, `TranscriptLimitError`, and
+  `DEFAULT_TRANSCRIPT_MAX_LINES`. `Transcript` handles binding/rejection,
+  single/batch commit, retention limits with oldest-first eviction, line
+  iteration, and cloning. It has no renderer/shell/terminal dependencies.
 - `halbarad-text` owns pure text and ANSI primitives: display width and
   grapheme helpers, ANSI tokenization/stripping/SGR state, width and byte
   truncation, width wrapping, and logical line splitting. It has no workspace
@@ -235,58 +237,81 @@ a no-op.
   `TranscriptLine`s/`Transcript` for display and replay but owns no transcript
   storage or retention limits. Alternate-screen overlays are not implemented
   (B-010).
-- `halbarad-shell` owns `TerminalShell`, shell state, prompt tracking and echo,
-  secret/character mode lifecycle, keymap, character-mode encoding, submission
-  orchestration, `ShellInput`, `OutputLineBuffer`, typed line commit scheduling
-  through a borrowed `&mut Transcript`, and presentation actions (`ShellAction`,
-  `Notice`). It consumes `halbarad-tui` for terminal sessions, output surfaces,
-  and event/key types, and does not depend directly on crossterm,
-  `halbarad-engine`, or `halbarad-connection`; the supervisor translates engine
-  actions into shell actions (B-083).
+- `halbarad-shell` owns `Shell` and `TerminalShell`, shell state, prompt
+  tracking and echo, secret/character mode lifecycle, keymap, character-mode
+  encoding, submission orchestration, `ShellInput`, `OutputLineBuffer`,
+  notification policy/OSC encoding, typed line commit scheduling through a
+  borrowed `&mut Transcript`, and presentation actions (`ShellAction`,
+  `Notice`). Notices commit immediately as `ClientNotice` transcript lines in
+  action order, independent of script partial-output buffering. It consumes
+  `halbarad-protocol` for prompt/line/size types, `halbarad-input`,
+  `halbarad-transcript`, `halbarad-text`, and `halbarad-tui`; it does not
+  depend directly on crossterm, `halbarad-engine`, or `halbarad-connection`.
+  The supervisor translates engine actions into shell actions (B-083).
 - `halbarad-supervisor` owns composition and lifecycle, including the live
-  `Transcript`: `supervisor.rs` outer shell lifecycle, transcript ownership, and
-  `SupervisorConfig`; `event_loop.rs` inner input/tick/connection loop;
-  `actions.rs` engine-to-shell translation; `commands.rs` submission/command
-  dispatch; `connection.rs` transport switching; `scripts.rs`
-  script loading/lifecycle; `help.rs` help/completion metadata; and the
+  `Transcript`: `supervisor.rs` outer shell lifecycle, transcript ownership,
+  startup notices, config reload/reset, and `SupervisorConfig`; `event_loop.rs`
+  inner input/tick/connection loop; `session.rs` connection/endpoint/engine/
+  journal and VM-reset lifecycle; `history.rs` context-keyed history
+  load/record coordination; `actions.rs` engine-to-shell translation;
+  `commands.rs` submission/command dispatch; `script_commands.rs` `/scripts`
+  and `/globals` handling; `connection.rs` transport switching; `scripts.rs`
+  config script loading; `help.rs` help/completion metadata; and the
   notice/outcome/latency helpers. The event loop drives `EngineEvent::Tick`,
   shell-variable polling, and the transcript borrow passed to shell/renderer
   operations.
 - The binary app (`src/`) owns CLI bootstrap (`main.rs`), config document
   parsing (`src/config.rs`), diagnostics CLI/formatting (`src/diagnostics/`),
   and tracing/log initialization (`src/telemetry.rs`).
-- `halbarad-engine` owns `TelnetEngine`, readiness, ECHO/SGA, password/secret
-  policy, GMCP Core lifecycle/state (consuming telnet-parsed GMCP payloads),
-  MSDP/MSSP state, and local command policy. Gameplay semantics live in Lua
-  scripts (B-073).
+- `halbarad-engine` owns `TelnetEngine`, Telnet session policy: readiness,
+  ECHO/SGA, prompt/secret/character-mode policy, GMCP lifecycle (ready/disabled
+  state, `Core.KeepAlive`, `Char.Name` and `Core.Goodbye`), MSDP/MSSP parsing
+  and logging, and the engine-owned `/password` command. Gameplay semantics
+  live in Lua scripts (B-073).
 - `halbarad-command` owns the shared slash-command vocabulary (names, argument
-  shapes, descriptions, and App/Engine/Script ownership) used by dispatch,
-  help, usage, and completion.
-- `halbarad-telnet` owns the synchronous Telnet protocol core: IAC parsing,
-  option vocabulary/negotiation, NAWS/TTYPE, GMCP/MSDP/MSSP payload helpers and
-  parsing, MCCP2/3, CHARSET, prompt assembly (`ServerOutputBuffer`), and raw
-  subnegotiation.
+  shapes, descriptions, and App/Engine ownership) used by dispatch, help, usage,
+  and completion.
+- `halbarad-telnet` owns the synchronous Telnet protocol core: incremental
+  codec/IAC parsing, option vocabulary and stateful `TelnetSession`
+  negotiation, NAWS/TTYPE, GMCP registry/handshake and payload helpers,
+  MSDP/MSSP payload parsing, MCCP2/3, CHARSET, prompt assembly
+  (`ServerOutputBuffer`), and raw subnegotiation. It consumes `halbarad-text`
+  and has no socket or async dependency.
 - `halbarad-protocol` owns the transport-free synchronous session and protocol
   vocabulary: `ProtocolEvent` (`ServerPrompt`, `ServerLine`, `Ready`, `Echo`,
   `Gmcp`, `GmcpReady`, `GmcpDisabled`, `Charset`, `Compression`,
   `ProtocolError`, `Subnegotiation`), `TerminalSize`, and the protocol journal
   record/journal seam (`Origin`, exhaustive `ProtocolObservation`, `SessionStart`,
-  `SessionEndReason`, `SessionEndDetail`, `ProtocolJournal`).
-  It has no async/socket dependency and re-exports no sibling crates.
+  `SessionEndReason`, `SessionEndDetail`, `ProtocolJournal`). It consumes
+  `halbarad-telnet` for Telnet/encoding vocabulary and GMCP payload decoding,
+  has no async/socket dependency, and re-exports no sibling crates.
 - `halbarad-connection` owns only `TelnetConnection`, the async TCP/Telnet
-  adapter; it consumes `halbarad-telnet` and `halbarad-protocol`.
+  adapter: socket I/O, prompt/line assembly, MCCP3 framing, protocol-journal
+  recording, and the async transport API. It consumes `halbarad-telnet` and
+  `halbarad-protocol`.
 - `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, triggers, aliases,
-  timers, rule matching, and output-mutation APIs; the supervisor composes
-  `ScriptedEngine<TelnetEngine>`.
+  timers, GMCP callbacks and desired-module registry, connection and completion
+  Lua APIs, rule matching, and output-mutation APIs: `host.rs` owns VM/host
+  state, script loading, callback timeouts, actions, globals, and shell-variable
+  reads; `host/api.rs` installs the Lua API tables and rules/timers;
+  `host/gmcp.rs` owns GMCP baseline/desired specs, cache seeding, ready
+  transitions, and `Core.Supports.Set` emission; `host/json.rs` owns budgeted
+  Lua/JSON conversion. The supervisor composes `ScriptedEngine<TelnetEngine>`.
 - `halbarad-user-state` owns the user-state SQLite/SeaORM database, migrations,
-  `UserContext`/`ContextTracker`, durable input history, and persistent globals.
+  `UserStateService`/`UserStateHandle` async runtime, `UserContext`/
+  `ContextTracker`, and durable context-keyed (endpoint/character) input
+  history with fragments and expansions.
 - `halbarad-diagnostics` owns the protocol-event journal, queue/writer,
   migrations, retention, replay reads, and diagnostics config; the binary app
   owns the CLI/formatting/replay commands in `src/diagnostics/`.
 - `halbarad-environment` owns Halbarad environment-variable and
   `directories`-crate path resolution for diagnostics, home, and logs.
-- Normal no-endpoint startup is disconnected; `ConnectionSlot` wraps
-  `TelnetConnection` directly and there is no in-memory production transport.
+- Normal no-endpoint startup is disconnected. `SessionLifecycle` owns the
+  active endpoint, `ConnectionSlot`, engine, journal, and start clock;
+  `ConnectionSlot` holds `Option<Box<TelnetConnection>>` directly with no
+  in-memory production transport. Startup/config connection failures become
+  notices and leave the shell running and disconnected; `/disconnect` and
+  connection loss reset the shell session without ending the shell.
 - `ServerOutputBuffer` in `halbarad-telnet` owns prompt replacement, cursor/cell
   grid handling, grapheme width, and prompt generations; the shell applies
   `/prompt-echo inline|separate|off` and commits live prompts by generation.
@@ -300,13 +325,14 @@ a no-op.
 - Terminal-owned history reflow during resize remains terminal-specific; the
   dock redraws at the new bottom and scrolls history as needed.
 - Styling is ANSI SGR plus OSC 8 hyperlink pass-through; Markdown styling is
-  deferred (B-020). Clipboard copy remains terminal-native.
+  not planned (B-020, abandoned). Clipboard copy remains terminal-native.
 - Help is a generic scrolling line list; overlays/tabbed panels are deferred
   (B-010).
 - Telnet extension support covers GMCP/MSDP/MSSP, MCCP2/3, CHARSET, and raw
-  pass-through; MXP/MSP/ZMP/LINEMODE are not implemented (B-006). Several
-  options (`Binary`, `Status`, `TimingMark`, `EndOfRecord`, `Environment`) exist
-  only as protocol vocabulary entries without negotiation behavior.
+  pass-through; MXP/MSP/ZMP/LINEMODE are not implemented (B-006). The remaining
+  options (`Binary`, `Status`, `TimingMark`, `EndOfRecord`, `Environment`, plus
+  the unimplemented extension options above) exist only as protocol vocabulary
+  entries without negotiation behavior.
 - Secret input masks and zeroizes locally, but a server that ignores ECHO
   negotiation can still echo secrets.
 - Compatibility combines an automated termlens PTY baseline with native

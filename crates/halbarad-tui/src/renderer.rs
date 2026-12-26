@@ -863,29 +863,6 @@ mod tests {
     }
 
     #[test]
-    fn custom_transcript_limits_control_retention() {
-        let mut renderer = TestRenderer::with_transcript_limits(MockSurface::new(20, 10), 3);
-        renderer.surface.take();
-        renderer
-            .push_history(
-                ["a", "b", "c", "d"]
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
-            )
-            .unwrap();
-
-        assert_eq!(
-            renderer
-                .transcript()
-                .lines()
-                .map(TranscriptLine::text)
-                .collect::<Vec<_>>(),
-            vec!["b", "c", "d"]
-        );
-    }
-
-    #[test]
     fn resize_replay_window_counts_logical_lines_before_wrapping() {
         let mut renderer = TestRenderer::with_limits(MockSurface::new(10, 8), 10, 2);
         renderer.surface.take();

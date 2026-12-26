@@ -65,16 +65,4 @@ mod tests {
             "Core.Supports.Set [\"Core 1\",\"Group 1\"]"
         );
     }
-
-    #[test]
-    fn registry_adds_and_sets_modules() {
-        let mut registry = super::super::Registry::default();
-        registry.add("Room", 2);
-        assert!(registry.supports_set().contains("\"Room 2\""));
-        registry.set(["Core 1", "Comm.Channel 1"]);
-        assert_eq!(
-            registry.supports_set(),
-            "Core.Supports.Set [\"Core 1\",\"Comm.Channel 1\"]"
-        );
-    }
 }
