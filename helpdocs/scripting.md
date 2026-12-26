@@ -23,16 +23,15 @@ paths are absolute or relative to the client process's working directory.
 | `/scripts` | List loaded scripts and their registration counts |
 | `/scripts load <path>` | Load a new script; error if that path is already loaded |
 | `/scripts reload <path>` | Replace a loaded script; a failed reload leaves the old script active |
-| `/scripts reset` | Clear the script VM without disconnecting |
-| `/scripts rebuild` | Rebuild the VM and reload the currently loaded set in order |
+| `/reset` | Clear the script VM without disconnecting |
 | `/globals list` | List script-defined globals on one line |
 | `/globals show <name>` | Pretty-print a global as JSON, truncated to fit a screen |
 | `/globals export <name> <path>` | Write a global's full JSON value to a file |
 | `/globals clear <name>` | Remove a script-defined global |
 
-There is no per-script unload. `/scripts rebuild` rebuilds the currently
-loaded set (including ad-hoc scripts); `/scripts reset` clears the whole VM;
-`/config <path>` installs a fresh VM from the config's `scripts` list.
+There is no per-script unload. `/reset` clears the whole VM without
+disconnecting; `/config <path>` installs a fresh VM from the config's `scripts`
+list.
 
 `/config <path>` loads the config's `scripts` list into a fresh VM. While
 disconnected it installs a fresh engine and connects if the config has an
@@ -41,7 +40,25 @@ keeps the current connection, and ignores the configured endpoint with a notice.
 Bare `/config` only reports the loaded config path. Scripts loaded with `/scripts
 load` are not part of `config.scripts`.
 
-Scripts do not have a package manager, module system, or `require`.
+## Packages
+
+Installed scripts can also be managed as packages:
+
+| Command | Effect |
+|---|---|
+| `/packages` | List installed packages and their load state |
+| `/packages info <alias>` | Show source, commit, entry script, and local path/state |
+| `/packages add <https-git-url> [as <alias>]` | Fetch, validate, register, and load a Git package |
+| `/packages add-local <path> [as <alias>]` | Register and load a local checkout |
+| `/packages remove <alias>` | Remove a package when the VM is clean (`/reset` first) |
+| `/packages check [alias]` | Check for remote updates without changing state |
+| `/packages update [alias\|--all]` | Update packages and reload loaded entries with rollback on failure |
+| `/packages load <alias>` | Load an installed package entry |
+| `/packages reload <alias>` | Reload a loaded package entry |
+
+Package-managed entries can be reloaded only through `/packages reload <alias>`;
+their lifecycle is tied to the package rather than raw `/scripts` paths. Scripts
+do not have a module system or `require`.
 
 ## A first script
 
@@ -200,10 +217,10 @@ accepts.
 
 `completions.replace_hints({})` clears the session's hints. The latest call
 replaces the whole snapshot; an identical replacement preserves active Tab and
-carousel state. Hints are cleared on session reset/disconnect, but `/scripts
-reset`, `/scripts reload`, `/scripts rebuild`, and `/config` do not currently
-clear an existing snapshot; call `completions.replace_hints({})` when you need
-an explicit reset. Malformed table shapes raise a script error; entries containing
+carousel state. Hints are cleared on session reset/disconnect, but `/reset`,
+`/scripts reload`, `/packages reload`, and `/config` do not currently clear an
+existing snapshot; call `completions.replace_hints({})` when you need an
+explicit reset. Malformed table shapes raise a script error; entries containing
 whitespace are ignored with a warning, and entries containing the configured
 compound delimiter are ignored by the shell with a warning. Hints are session
 memory only: submitting a line that uses a hint still learns that token through
@@ -266,8 +283,8 @@ server/transport loss, after GMCP state and the active character context have
 been reset, so callbacks observe
 `connection.is_connected() == false` and `gmcp.is_ready() == false`. Failed
 connect attempts and `/quit` do not fire `on_disconnect`. Hooks belong to the
-script generation and are removed on reload or VM replacement. `/scripts reset`
-clears the VM while preserving the current connection; `/disconnect` keeps the VM and
+script generation and are removed on reload or VM replacement. `/reset` clears
+the VM while preserving the current connection; `/disconnect` keeps the VM and
 scripts while closing the transport; `/config <path>` replaces the VM and its
 hooks, keeping the current connection when connected.
 
@@ -283,9 +300,9 @@ to one script execution and reset when the script is reloaded.
 - A script reload re-executes the file from scratch. Rebuild visible outputs
   from durable globals or cached GMCP data during load; do not rely on the next
   server event to restore them.
-- `/scripts rebuild`, `/scripts reset`, and `/config <path>` start a fresh VM
-  with no script globals. `/connect` and `/disconnect` keep the current VM and
-  scripts; use `/scripts reset` or `/config` to clear or replace profile state.
+- `/reset` and `/config <path>` start a fresh VM with no script globals.
+  `/connect` and `/disconnect` keep the current VM and scripts; use `/reset` or
+  `/config` to clear or replace profile state.
 - String, number, and boolean globals can be read by shell templates as
   `${name}` variables.
 

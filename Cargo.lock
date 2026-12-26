@@ -934,7 +934,6 @@ dependencies = [
  "anyhow",
  "halbarad-connection",
  "halbarad-engine",
- "halbarad-environment",
  "halbarad-input",
  "halbarad-package",
  "halbarad-protocol",

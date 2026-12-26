@@ -171,7 +171,7 @@ logical line may wrap into multiple terminal rows, so replay can emit more than
 supervisor-side query/snapshot access and future consumers but are not written
 back into terminal scrollback after a resize. This intentionally drops terminal
 scrollback that predates Halbarad; the transcript survives `/connect`,
-`/disconnect`, `/scripts reset`, and `/config` for the lifetime of the app.
+`/disconnect`, `/reset`, and `/config` for the lifetime of the app.
 
 `/config` applies both limits in place to the live app: shrinking
 `transcript_lines` evicts oldest retained transcript lines immediately, while

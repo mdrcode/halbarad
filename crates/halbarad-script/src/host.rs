@@ -397,8 +397,13 @@ impl ScriptHost {
         old_path: impl AsRef<Path>,
         new_path: impl AsRef<Path>,
     ) -> anyhow::Result<Option<String>> {
-        let old = fs::canonicalize(old_path.as_ref())
-            .with_context(|| format!("resolve script path {}", old_path.as_ref().display()))?;
+        let old = old_path.as_ref();
+        let old = if self.loaded.contains_key(old) {
+            old.to_path_buf()
+        } else {
+            fs::canonicalize(old)
+                .with_context(|| format!("resolve script path {}", old.display()))?
+        };
         let new = fs::canonicalize(new_path.as_ref())
             .with_context(|| format!("resolve script path {}", new_path.as_ref().display()))?;
         self.reload_from(&old, &new)
@@ -1725,6 +1730,36 @@ mod tests {
         assert!(host.on_event(&gmcp("M", "{}")).is_empty());
         assert!(on_gmcp_ready(&mut host).is_empty());
         assert!(host.on_event(&ScriptEvent::GmcpDisabled).is_empty());
+    }
+
+    #[test]
+    fn replace_allows_deleted_old_entry_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_path = dir.path().join("main.luau");
+        std::fs::write(
+            &old_path,
+            r#"trigger_literal("hello", function() print("old") end)"#,
+        )
+        .unwrap();
+        let old_path = fs::canonicalize(&old_path).unwrap();
+
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load(&old_path).unwrap();
+
+        let new_path = dir.path().join("entry.luau");
+        std::fs::write(
+            &new_path,
+            r#"trigger_literal("hello", function() print("new") end)"#,
+        )
+        .unwrap();
+        std::fs::remove_file(&old_path).unwrap();
+
+        host.replace(&old_path, &new_path).unwrap();
+        assert_eq!(host.scripts().len(), 1);
+        assert_eq!(
+            on_line(&mut host, "hello"),
+            [ScriptAction::Print("new".to_owned())]
+        );
     }
 
     #[test]

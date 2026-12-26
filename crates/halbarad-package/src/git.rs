@@ -102,15 +102,24 @@ impl SystemGit {
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let mut detail = stderr.trim().to_owned();
-        if detail.len() > MAX_ERROR_STDERR {
-            detail.truncate(MAX_ERROR_STDERR);
-            detail.push_str("...");
-        }
+        truncate_detail(&mut detail);
         if detail.is_empty() {
             detail = format!("git exited with {}", output.status);
         }
         Err(err(format!("{operation} failed: {detail}")))
     }
+}
+
+fn truncate_detail(detail: &mut String) {
+    if detail.len() <= MAX_ERROR_STDERR {
+        return;
+    }
+    let mut end = MAX_ERROR_STDERR;
+    while !detail.is_char_boundary(end) {
+        end -= 1;
+    }
+    detail.truncate(end);
+    detail.push_str("...");
 }
 
 impl GitBackend for SystemGit {
@@ -292,5 +301,25 @@ impl GitBackend for SystemGit {
                 .await?;
             Ok(output.stdout)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncates_error_detail_at_char_boundary() {
+        let source = format!("a{}", "é".repeat(MAX_ERROR_STDERR));
+        let mut detail = source.clone();
+        truncate_detail(&mut detail);
+        assert_eq!(detail, format!("{}...", &source[..MAX_ERROR_STDERR - 1]));
+    }
+
+    #[test]
+    fn keeps_short_error_detail_unchanged() {
+        let mut detail = "short error".to_owned();
+        truncate_detail(&mut detail);
+        assert_eq!(detail, "short error");
     }
 }
