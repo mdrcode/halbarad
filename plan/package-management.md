@@ -175,7 +175,7 @@ Accepted direction as of 2026-12-26:
    understand branches, tags, or commits for normal use. Explicit tag/branch/commit
    selectors, semver constraints, and abbreviated revisions are deferred.
 4. **Never update or forward automatically.** Update checks only observe and
-   notify (old → new commit, source, concise user-visible changes). They never
+   notify (old → new commit). They never
    mutate config, lockfile, store materialization, or loaded scripts. Only an
    explicit user `update` resolves refs and switches commits. There is no
    auto-update policy. v1 has manual `/packages check` only; automatic
@@ -444,11 +444,11 @@ Takeaways shared by mature package managers and Fish plugin managers:
   straight.el, and pesde. Branch/tag selectors are mutable; lockfiles are truth.
 - Low friction matters: a tiny human-editable package list, one-line add/remove
   operations, explicit update, and concise per-package results.
-- Check and apply must be separate. Check is read-only, cheap, async, cached,
-  and offline-tolerant. Apply is explicit, atomic, reviewable, and reversible.
-- Updates should parallelize independent fetches, skip unchanged commits, keep
-  the old commit active on per-package failure, continue other packages, and
-  report exact source/reason for failures.
+- Check and apply must be separate. Check is read-only, cheap, async, and
+  offline-tolerant. Apply is explicit, atomic, reviewable, and reversible.
+- Updates should skip unchanged commits, keep the old commit active on
+  per-package failure, continue other packages, and report failures per package
+  with the underlying error. Parallel independent fetches are deferred.
 - Ownership and collisions still matter even without copying files into user
   config: package IDs, namespaces, script globals, completions, and capabilities
   can collide. Track ownership; display aliases are not identity.
@@ -681,9 +681,8 @@ Design rules for references:
 
 - Complete HTTPS URL is required. Do not expand `owner/repo`,
   `github:owner/repo`, or registry names into implicit hosts/URLs.
-- Normalize trailing `/` and `.git` for cache identity, preserve the original
-  displayed source, and reject credential-bearing URLs rather than stripping
-  credentials.
+- Normalize trailing `/` and `.git` for cache identity and display, and reject
+  credential-bearing URLs rather than stripping credentials.
 - Input syntax rejects SSH, `file://`, plain `http://`, `git://`, remote
   helpers, query/fragment selectors, and credential-bearing URLs in v1. User
   Git URL rewrites/transport policy are delegated to system Git; Halbarad always
@@ -756,16 +755,16 @@ Separate three operations:
   object cache, materialize it in the content store, validate
   manifest/entrypoints, update the lockfile atomically, then reload affected
   packages. Re-resolve at apply time and report the actual old → new commit.
-  Skip unchanged commits, process independent packages in parallel, continue
-  past per-package failures, and leave the previous locked commit active on
-  failure. Report one concise line per package with old → new commit and
-  entrypoint/capability changes.
+  Skip unchanged commits, process independent packages sequentially in v1
+  (parallel updates are deferred), continue past per-package failures, and
+  leave the previous locked commit active on failure. Report one concise line
+  per package with old → new commit.
 - **Restore/install:** materialize exactly what the lockfile says; never
   silently advance a branch.
 
 An explicit check runs asynchronously off the shell critical path when invoked
-and reports concise results (`2 package updates available`, or per-package old
-→ new commit); it never mutates state or auto-applies. There is no automatic
+and reports concise per-package results (old → new commit or up-to-date); it
+never mutates state or auto-applies. There is no automatic
 startup/periodic check, no auto-update/auto-forward policy, and no persistent
 check cache in v1. Automatic checks/notices and caching can be added later
 without changing the lock model.
@@ -811,7 +810,7 @@ shared commits and couple cleanup/provenance to global aliases.
 - Published packages never load from a mutable Git worktree. Only explicitly
   registered local packages load directly from their worktree; they are
   revalidated and reloaded explicitly (or via opt-in watch later).
-- All Git operations are async, bounded, cancellable, and logged; startup must
+- All Git operations are logged, async, bounded, and cancellable; startup must
   render the shell immediately from the installation-global locked state.
 
 ### Package manifest and loading
@@ -1004,7 +1003,9 @@ Rules:
 - Use normal Git commands for Git behavior (`ls-remote --symref`, fetch,
   `ls-tree`, `cat-file`); parse only the minimum output needed. Do not duplicate
   Git ref/protocol logic.
-- Use per-source locking around shared bare-mirror mutations.
+- V1 runs package operations serially in a single supervisor instance;
+  per-source locking and multi-process safety around shared bare-mirror
+  mutations are deferred (`plan/backlog.md` B-116).
 - Materialize raw tree entries/blobs into a temp directory under the same parent,
   validate safely, then rename into the commit store. Never run a live
   working-tree checkout or `git archive` (repository attributes/filters/export

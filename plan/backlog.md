@@ -1,7 +1,7 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-26
 
 This is the consolidated work list. Design documents remain authoritative for
 architecture and rationale; this file owns priority, status, and dependencies.
@@ -22,6 +22,9 @@ Rows are clustered by status: `open` and `deferred` rows sort by priority then I
 | B-109 | Shell: revisit recorded shell responsibilities and boundaries | open | P2 | — | Revisit [shell responsibilities](shell-responsibilities.md) and [architecture iteration 4](archive/architecture-iter4.md) smell #2 as ownership moves (supervisor-owned Transcript, renderer-independent replay) and shell behavior evolves. Audit each listed responsibility and explicit non-goal against current code and architecture; identify jobs that should move out of shell (transcript commit scheduling vs storage, prompt/secret policy, notifications, help/vars, history presentation), jobs missing from the list, and boundary violations. Persistence/user-state orchestration moved to supervisor `HistoryCoordinator` in B-112; the remaining audit covers `ShellState` size, the `Shell` method surface, and remaining shell-owned policy. Related open items: B-105 (prompt/secret policy audit), B-111 (truncation dependency layering). Update `plan/shell-responsibilities.md` and related architecture/transcript docs when boundaries change; do not expand shell into engine/protocol/transcript ownership. |
 | B-111 | Shell/transcript: revisit line-truncation dependency layering | open | P2 | — | Shell transcript-line truncation reuses `halbarad-input`'s ANSI/OSC/grapheme tokenizer (`truncate_to_bytes`) for long-line sanity truncation. Accepted for now; revisit if `halbarad-transcript` should own text normalization or if the terminal text utilities should move to a lower shared crate. |
 | B-113 | Config: revisit the unknown-key ignoring policy | open | P2 | — | `ConfigDocument` documents that unknown sections and keys are ignored, and `ShellConfig::from_value` similarly ignores unknown shell keys; removed options such as `[shell.dock] blank_before` therefore silently have no effect. Decide whether to keep silent ignoring for compatibility, emit warning notices, or reject unknown keys with path-specific errors. Cover root config, `[shell]` nested tables, startup vs `/config` behavior, and docs/tests. |
+| B-114 | Packages: decide startup ownership conflict behavior | open | P2 | B-058 | Audit PKG-09: startup `load_package_scripts` silently skips a package when its entry canonical path is already loaded by a config script or another package, leaving `loaded_packages` ownership inconsistent with `/packages` and `/scripts` reporting. Decide between a visible conflict warning (recommended, keeps clean-VM ownership rules) and adopting the already-loaded entry; no code change until policy is debated. |
+| B-115 | general help docs and failure guidances around packages and git | open | P2 | B-058 | Audit PKG-06: improve general help documentation and user-facing failure guidance for packages and Git, including actionable authentication/fetch guidance (Halbarad stores no Git credentials; clone locally and use `/packages add-local`) while preserving bounded raw Git diagnostics. Also track package update UX: parallelize independent updates to reduce update latency (audit PKG-11). |
+| B-116 | multi-process / concurrency safety around package management | open | P2 | B-058 | Audit PKG-11 robustness: define and enforce per-source locking around shared bare-mirror mutations and registry concurrency behavior across multiple Halbarad processes or background package jobs; current single-instance supervisor is serial. |
 
 ## Deferred
 
