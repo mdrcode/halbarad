@@ -1,7 +1,7 @@
 //! Single source for the in-app help pane and command completion names.
 
 use halbarad_command::{COMMANDS, CommandSpec};
-use halbarad_shell::ShellConfig;
+use halbarad_shell::{ShellConfig, keybinding_help_lines};
 
 /// Populate the shell help pane and completion candidates.
 pub(super) fn apply(shell: &mut ShellConfig) {
@@ -10,40 +10,10 @@ pub(super) fn apply(shell: &mut ShellConfig) {
 }
 
 fn help_lines() -> Vec<String> {
-    let mut lines = [
-        "\x1b[1mKey bindings\x1b[0m",
-        "Enter           submit; blank line",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect::<Vec<_>>();
+    let mut lines = vec!["\x1b[1mKey bindings\x1b[0m".to_owned()];
+    lines.extend(keybinding_help_lines());
+    lines.push("\x1b[1mCommands\x1b[0m".to_owned());
     lines.extend(COMMANDS.iter().map(command_help_line));
-    lines.extend(
-        [
-            "Shift/Alt-Enter newline; Ctrl-J newline",
-            "Shift-arrows    extend selection",
-            "Shift-Home/End  extend selection",
-            "Left/Right      move cursor",
-            "Ctrl/Alt-Left/Right  move by word",
-            "Alt-B/F          move by word",
-            "Home/End Ctrl-A/E line start/end",
-            "Backspace/Delete delete before/at cursor",
-            "Ctrl-W Alt-Backspace delete word left",
-            "Ctrl-U/K        delete to start/end",
-            "Alt-D Ctrl-Delete delete word right",
-            "Ctrl-Z/Y        undo/redo",
-            "Up/Down Ctrl-P/N input history",
-            "Ctrl-R          reverse history search",
-            "Tab             empty/history: history; else complete",
-            "Shift-Tab       cycle completions backward",
-            "PageUp/PageDown scroll this pane",
-            "F1              close help",
-            "Ctrl-C          quit",
-            "Paste           bracketed paste",
-        ]
-        .into_iter()
-        .map(str::to_owned),
-    );
     lines
 }
 
@@ -71,13 +41,44 @@ mod tests {
             "/reset",
             "/scripts",
             "/prompt-echo",
-            "F1",
+            "F1              toggle help",
+            "Esc             cancel search",
+            "Ctrl-R          reverse search",
+            "Ctrl-Backspace",
+            "Alt-Delete",
         ] {
             assert!(
                 shell.help.iter().any(|line| line.contains(expected)),
                 "missing help entry: {expected}"
             );
         }
+    }
+
+    #[test]
+    fn help_places_commands_after_key_bindings() {
+        let mut shell = ShellConfig::default();
+        apply(&mut shell);
+        let key_heading = shell
+            .help
+            .iter()
+            .position(|line| line == "\x1b[1mKey bindings\x1b[0m")
+            .expect("missing key bindings heading");
+        let commands_heading = shell
+            .help
+            .iter()
+            .position(|line| line == "\x1b[1mCommands\x1b[0m")
+            .expect("missing commands heading");
+        assert!(key_heading < commands_heading);
+        assert!(
+            shell.help[..commands_heading]
+                .iter()
+                .any(|line| line.contains("F1") && line.contains("toggle help"))
+        );
+        assert!(
+            shell.help[commands_heading..]
+                .iter()
+                .any(|line| line.contains("/config"))
+        );
     }
 
     #[test]

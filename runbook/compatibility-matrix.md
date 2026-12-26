@@ -74,8 +74,9 @@ tmux, termless, and native GUI procedures are in
 [`headless-harness.md`](headless-harness.md); Ghostty uses tier 2c. Record
 each run by changing the row status and appending a dated note below.
 
-`stream`-based terminal checks use the explicit test fixture
-(`HALBARAD_TEST_IN_MEMORY=1`); default no-endpoint startup is disconnected.
+`stream`-based terminal checks use the local TCP fixture
+(`python3 runbook/local_fixture.py 4000`) and pass `127.0.0.1:4000` as the
+positional endpoint; default no-endpoint startup is disconnected.
 
 ## Result log
 

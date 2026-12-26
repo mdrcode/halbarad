@@ -238,13 +238,14 @@ with latency tracing enabled, populate a transcript, perform resizes, and read
 the resulting `shell_frame_render` trace frames:
 
 ```sh
+# In another shell: python3 runbook/local_fixture.py 4000
 HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-resize-perf \
 RUST_LOG=halbarad::latency=trace \
-  ./target/release/halbarad <endpoint>
+  ./target/release/halbarad 127.0.0.1:4000
 
-# In the terminal: populate the transcript with long lines, for example
-# `stream 10000` against a test fixture returning 10,000 lines of ~84 columns,
-# wait for output to settle, then alternate:
+# In the terminal: populate the transcript, for example with `stream 10000`
+# against the local TCP fixture (10,000 short lines), or with long lines from a
+# real MUD/fixture to exercise wrapping; wait for output to settle, then alternate:
 #   80×24 -> 120×40 -> 80×24 -> 120×40 ...
 # with ~400 ms between resizes, and quit.
 ```
@@ -342,10 +343,10 @@ fire for non-submit frames.
 Record manually with:
 
 ```sh
+# In another shell: python3 runbook/local_fixture.py 4000
 HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-latency \
 RUST_LOG=halbarad::latency=trace \
-HALBARAD_TEST_IN_MEMORY=1 \
-./target/debug/halbarad
+./target/debug/halbarad 127.0.0.1:4000
 ```
 
 Play normally, then quit. The log is

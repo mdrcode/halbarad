@@ -66,10 +66,9 @@ the shell starts.
 - `helpdocs/configuration.md` documents config/startup behavior but not the
   top-level usage/help contract.
 - `runbook/diagnostics-cli.md` documents diagnostics commands/output but does
-  not currently mention `-h`/`--help` and is stale on list output fields.
-- `plan/backlog.md` contains stale `HALBARAD_TEST_IN_MEMORY=1` guidance (B-089);
-  unrelated to argument parsing, but a reminder that runbooks can drift from
-  the binary.
+  not currently mention `-h`/`--help`.
+- Runbooks use `runbook/local_fixture.py` with an explicit endpoint for manual
+  fixture checks.
 
 ## Problems to solve
 

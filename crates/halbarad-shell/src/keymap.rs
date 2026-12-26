@@ -297,6 +297,128 @@ fn default_bindings() -> Vec<KeyBinding> {
     ]
 }
 
+struct KeyHelpEntry {
+    line: &'static str,
+    // Checked by the unit test that keeps help rows aligned with defaults.
+    #[allow(dead_code)]
+    actions: &'static [InputAction],
+}
+
+const KEY_HELP: &[KeyHelpEntry] = &[
+    KeyHelpEntry {
+        line: "Enter           submit; blank line",
+        actions: &[InputAction::Submit],
+    },
+    KeyHelpEntry {
+        line: "Shift/Alt-Enter newline; Ctrl-J newline",
+        actions: &[InputAction::InsertNewline],
+    },
+    KeyHelpEntry {
+        line: "Esc             cancel search/completion/selection or clear input",
+        actions: &[InputAction::Escape],
+    },
+    KeyHelpEntry {
+        line: "Shift-arrows    extend selection",
+        actions: &[
+            InputAction::MoveLeftSelecting,
+            InputAction::MoveRightSelecting,
+            InputAction::MoveUpSelecting,
+            InputAction::MoveDownSelecting,
+            InputAction::MoveWordLeftSelecting,
+            InputAction::MoveWordRightSelecting,
+        ],
+    },
+    KeyHelpEntry {
+        line: "Shift-Home/End  extend selection",
+        actions: &[
+            InputAction::MoveHomeSelecting,
+            InputAction::MoveEndSelecting,
+        ],
+    },
+    KeyHelpEntry {
+        line: "Left/Right      move cursor",
+        actions: &[InputAction::MoveLeft, InputAction::MoveRight],
+    },
+    KeyHelpEntry {
+        line: "Ctrl/Alt-Left/Right  move by word",
+        actions: &[InputAction::MoveWordLeft, InputAction::MoveWordRight],
+    },
+    KeyHelpEntry {
+        line: "Alt-B/F          move by word",
+        actions: &[InputAction::MoveWordLeft, InputAction::MoveWordRight],
+    },
+    KeyHelpEntry {
+        line: "Home/End Ctrl-A/E line start/end",
+        actions: &[InputAction::MoveHome, InputAction::MoveEnd],
+    },
+    KeyHelpEntry {
+        line: "Backspace/Delete delete before/at cursor",
+        actions: &[InputAction::Backspace, InputAction::Delete],
+    },
+    KeyHelpEntry {
+        line: "Ctrl-W Ctrl-Backspace Alt-Backspace delete word left",
+        actions: &[InputAction::DeleteWordLeft],
+    },
+    KeyHelpEntry {
+        line: "Ctrl-U/K        delete to start/end",
+        actions: &[InputAction::DeleteToStart, InputAction::DeleteToEnd],
+    },
+    KeyHelpEntry {
+        line: "Alt-D Ctrl-Delete Alt-Delete delete word right",
+        actions: &[InputAction::DeleteWordRight],
+    },
+    KeyHelpEntry {
+        line: "Ctrl-Z/Y        undo/redo",
+        actions: &[InputAction::Undo, InputAction::Redo],
+    },
+    KeyHelpEntry {
+        line: "Up/Down Ctrl-P/N input history",
+        actions: &[
+            InputAction::MoveUp,
+            InputAction::MoveDown,
+            InputAction::HistoryPrevious,
+            InputAction::HistoryNext,
+        ],
+    },
+    KeyHelpEntry {
+        line: "Ctrl-R          reverse search; repeat for older, Enter accepts, Esc cancels",
+        actions: &[InputAction::HistorySearch],
+    },
+    KeyHelpEntry {
+        line: "Tab             empty/history: history; else complete",
+        actions: &[InputAction::Tab],
+    },
+    KeyHelpEntry {
+        line: "Shift-Tab       cycle completions backward",
+        actions: &[InputAction::TabPrevious],
+    },
+    KeyHelpEntry {
+        line: "PageUp/PageDown scroll this pane",
+        actions: &[InputAction::HelpPageUp, InputAction::HelpPageDown],
+    },
+    KeyHelpEntry {
+        line: "F1              toggle help",
+        actions: &[InputAction::ToggleHelp],
+    },
+    KeyHelpEntry {
+        line: "Ctrl-C          quit",
+        actions: &[InputAction::Quit],
+    },
+    KeyHelpEntry {
+        line: "Paste           bracketed paste",
+        actions: &[],
+    },
+    KeyHelpEntry {
+        line: "Secret input: history and Tab completion are disabled",
+        actions: &[],
+    },
+];
+
+/// User-visible default keybinding help rows.
+pub fn keybinding_help_lines() -> Vec<String> {
+    KEY_HELP.iter().map(|entry| entry.line.to_owned()).collect()
+}
+
 fn parse_key(spec: &str) -> Option<(KeyCode, KeyModifiers)> {
     let spec = spec.trim().to_ascii_lowercase();
     let mut parts: Vec<&str> = spec.split('+').collect();
@@ -533,5 +655,23 @@ mod tests {
             keymap.input_action(KeyCode::BackTab, KeyModifiers::SHIFT, context()),
             Some(InputAction::HistoryPrevious)
         );
+    }
+
+    #[test]
+    fn key_help_documents_every_default_action() {
+        let documented: Vec<InputAction> = KEY_HELP
+            .iter()
+            .flat_map(|entry| entry.actions.iter().copied())
+            .collect();
+        for binding in default_bindings() {
+            if matches!(binding.action, InputAction::InsertChar(_)) {
+                continue;
+            }
+            assert!(
+                documented.contains(&binding.action),
+                "undocumented key action: {:?}",
+                binding.action
+            );
+        }
     }
 }

@@ -114,7 +114,8 @@ ordered `content1` through `content4` rows and the `input` row. Each content row
 has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
 `base_style` is an ANSI SGR prefix applied to the whole row; individual slots
 carry their own ANSI and must cancel the base style when they need to.
-`[shell]` accepts `compound_delimiter` (one character, default `;`),
+`[shell]` accepts `banner` (startup transcript text template),
+`compound_delimiter` (one character, default `;`),
 `completion_ghost` (enable automatic inline ghost preview, default `true`),
 `completion_ghost_first_word_chars` (grapheme threshold for a fragment's
 first word, default `2`), `completion_ghost_nth_word_chars` (grapheme
@@ -178,9 +179,9 @@ when = "background" # never | background | always
 `never` disables notifications; `always` ignores focus. Focus is assumed until
 the terminal reports otherwise, so `background` delivers only after a focus-loss
 report; terminals that never report focus will not deliver background
-notifications. Use `always` for those terminals. Policy skips are silent; a
-terminal write failure is fatal to the shell. `notify` is runtime-only: calls
-made while a script is loading are ignored.
+notifications. Use `always` for those terminals. Policy skips are silent;
+terminal write failures are logged and do not stop the shell. `notify` is
+runtime-only: calls made while a script is loading are ignored.
 
 `room_chars.luau` registers `Room.Info`, `Room.Chars`, and `Group`, maintains
 their state, and publishes:

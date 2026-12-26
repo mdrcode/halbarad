@@ -24,9 +24,10 @@ halbarad diagnostics list --limit 50
 halbarad diagnostics list --json
 ```
 
-The table shows session UUID, endpoint, UTC start time, event count, and end
-reason. `--json` emits a JSON array with `uuid`, `endpoint`, `started_at`,
-`ended_at`, `end_reason`, and `event_count`.
+The table shows session UUID, endpoint, UTC start time, event count, payload
+bytes, and end reason. `--json` emits a JSON array with `uuid`, `endpoint`,
+`started_at`, `ended_at`, `end_reason`, `end_detail`, `event_count`, and
+`payload_bytes`.
 
 ## Show a session
 

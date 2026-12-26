@@ -55,19 +55,24 @@ both pre-replay and replayed history. Assert visible-screen behavior with
 tmux provides a real PTY and a multiplexer screen model without a GUI. Use it
 for dock placement, history/scrollback, and resize/WINCH smoke checks.
 
-Prerequisites: `tmux`, built binary (`cargo build`).
+Prerequisites: `tmux`, `python3`, built binary (`cargo build`).
 
 Default no-endpoint startup is disconnected. The `stream` checks below use
-the explicit in-memory test fixture via `HALBARAD_TEST_IN_MEMORY=1`; do not
-rely on a synthetic endpoint in normal runs.
+the local TCP fixture (`runbook/local_fixture.py`) and pass its endpoint as the
+positional argument; do not rely on a synthetic endpoint in normal runs.
 
 Run from the repository root:
 
 ```sh
+python3 runbook/local_fixture.py 4000 &
+FIXTURE_PID=$!
+trap 'kill "$FIXTURE_PID" 2>/dev/null || true' EXIT
+sleep 0.2
+
 SOCK=halbarad-harness
 tmux -L "$SOCK" kill-server 2>/dev/null || true
 tmux -L "$SOCK" new-session -d -s halbarad -x 100 -y 30 \
-  "cd '$PWD' && HALBARAD_TEST_IN_MEMORY=1 ./target/debug/halbarad"
+  "cd '$PWD' && ./target/debug/halbarad 127.0.0.1:4000"
 
 # Let the first frame settle.
 sleep 1
@@ -88,6 +93,8 @@ tmux -L "$SOCK" capture-pane -p -J -t halbarad -S -
 
 tmux -L "$SOCK" send-keys -t halbarad '/quit' Enter
 tmux -L "$SOCK" kill-server
+kill "$FIXTURE_PID" 2>/dev/null || true
+trap - EXIT
 ```
 
 Check:
@@ -109,6 +116,9 @@ remote-control socket.
 
 ```sh
 cargo build
+python3 runbook/local_fixture.py 4000 &
+FIXTURE_PID=$!
+sleep 0.2
 SOCK="/tmp/kitty-halbarad-$$.sock"
 LOG="/tmp/kitty-halbarad-$$.log"
 
@@ -117,7 +127,7 @@ kitty --config NONE --start-as=hidden \
   --listen-on="unix:$SOCK" \
   -o allow_remote_control=yes -o input_delay=0 \
   --detach --detached-log="$LOG" \
-  env HALBARAD_TEST_IN_MEMORY=1 ./target/debug/halbarad
+  env ./target/debug/halbarad 127.0.0.1:4000
 
 kitten @ --to "unix:$SOCK" ls
 kitten @ --to "unix:$SOCK" get-text --match id:1
@@ -127,6 +137,7 @@ kitten @ --to "unix:$SOCK" get-text --match id:1
 kitten @ --to "unix:$SOCK" action quit
 
 rm -f "$SOCK" "$LOG"
+kill "$FIXTURE_PID" 2>/dev/null || true
 ```
 
 Use a unique socket and instance group; never attach this to the user's running
@@ -137,16 +148,16 @@ kitty. This is optional/manual and not part of `cargo test`.
 Ghostty 1.4 exposes a scripting API. Launch a disposable window with a surface
 configuration, then capture the screen or scrollback:
 
-`stream 2` below requires the explicit in-memory test fixture; set
-`HALBARAD_TEST_IN_MEMORY=1` in the launched environment when updating this
-procedure.
+`stream 2` below requires the local TCP fixture; start
+`python3 runbook/local_fixture.py 4000 &` before running this procedure and
+pass `127.0.0.1:4000` as the command argument.
 
 ```sh
 osascript <<'APPLESCRIPT'
 tell application "Ghostty"
   activate
   set cfg to new surface configuration
-  set command of cfg to "/absolute/path/to/halbarad"
+  set command of cfg to "/absolute/path/to/halbarad 127.0.0.1:4000"
   set initial working directory of cfg to "/absolute/path/to/repo"
   set wait after command of cfg to true
   set w to new window with configuration cfg
@@ -211,6 +222,9 @@ Record results in `compatibility-matrix.md` before release.
 Run before releases or after renderer/terminal changes. These are intentionally
 manual because GUI automation is brittle and often needs accessibility
 permissions.
+
+Use the local TCP fixture (`python3 runbook/local_fixture.py 4000`) with
+`127.0.0.1:4000` as the endpoint for the `stream` checks below.
 
 Checklist for iTerm2, Terminal.app, one Linux terminal, and one Windows
 Terminal/ConPTY path:
