@@ -1,5 +1,4 @@
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use halbarad_text::{ansi, char_width, display_width, grapheme_count};
 
 /// Line assembly with common MUD prompt replacement semantics.
 ///
@@ -273,13 +272,13 @@ impl ServerOutputBuffer {
         if let Some(index) = self.previous_primary_index() {
             let mut candidate = self.cells[index].text.clone();
             candidate.push(ch);
-            if candidate.graphemes(true).count() == 1 {
+            if grapheme_count(&candidate) == 1 {
                 self.replace_primary(index, candidate);
                 return;
             }
         }
 
-        let width = ch.width().unwrap_or(0);
+        let width = char_width(ch);
         if width == 0 {
             return;
         }
@@ -328,7 +327,7 @@ impl ServerOutputBuffer {
 
     fn replace_primary(&mut self, index: usize, text: String) {
         let old_width = self.cells[index].width.max(1) as usize;
-        let new_width = text.width().max(1);
+        let new_width = display_width(&text).max(1);
         let style = self.cells[index].style.clone();
         let cursor_at_end = self.cursor == index + old_width;
 
@@ -443,16 +442,8 @@ impl ServerOutputBuffer {
 
     fn apply_sgr(&mut self) {
         let params = self.csi_string();
-        if params.is_empty() || params == "0" || params == "00" {
-            self.style.clear();
-            return;
-        }
         let sequence = format!("\x1b[{params}m");
-        if params.starts_with("0;") {
-            self.style.clone_from(&sequence);
-        } else {
-            self.style.push_str(&sequence);
-        }
+        ansi::apply_sgr(&mut self.style, &sequence);
     }
 
     fn erase_in_line(&mut self, mode: usize) {

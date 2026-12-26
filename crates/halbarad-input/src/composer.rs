@@ -5,7 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroize;
 
 use crate::LiveCursor;
-use crate::text::{display_width, truncate_to_width, wrap_to_width};
+use halbarad_text::{display_width, truncate_to_width, wrap_to_width};
 
 const UNDO_LIMIT: usize = 100;
 const REVERSE_ON: &str = "\x1b[7m";

@@ -792,6 +792,7 @@ dependencies = [
  "halbarad-shell",
  "halbarad-supervisor",
  "halbarad-telnet",
+ "halbarad-text",
  "halbarad-transcript",
  "halbarad-tui",
  "halbarad-user-state",
@@ -835,6 +836,7 @@ dependencies = [
  "halbarad-environment",
  "halbarad-protocol",
  "halbarad-telnet",
+ "halbarad-text",
  "sea-orm",
  "sea-orm-migration",
  "serde_json",
@@ -842,7 +844,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
- "vte",
 ]
 
 [[package]]
@@ -867,9 +868,9 @@ dependencies = [
 name = "halbarad-input"
 version = "0.1.0"
 dependencies = [
+ "halbarad-text",
  "tracing",
  "unicode-segmentation",
- "unicode-width",
  "zeroize",
 ]
 
@@ -891,12 +892,12 @@ dependencies = [
  "halbarad-engine",
  "halbarad-protocol",
  "halbarad-telnet",
+ "halbarad-text",
  "mlua",
  "regex",
  "serde_json",
  "tempfile",
  "tracing",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -905,6 +906,7 @@ version = "0.1.0"
 dependencies = [
  "halbarad-input",
  "halbarad-protocol",
+ "halbarad-text",
  "halbarad-transcript",
  "halbarad-tui",
  "toml",
@@ -938,8 +940,15 @@ name = "halbarad-telnet"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "halbarad-text",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "halbarad-text"
+version = "0.1.0"
+dependencies = [
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -955,6 +964,7 @@ dependencies = [
  "crossterm",
  "futures-util",
  "halbarad-input",
+ "halbarad-text",
  "halbarad-transcript",
 ]
 

@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use halbarad_protocol::{ProtocolObservation, SessionEndDetail, SessionStart};
 use halbarad_telnet::TelnetOption;
+use halbarad_text::ansi;
 use sea_orm::{
     ActiveModelTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, Set,
     TransactionTrait,
 };
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot, watch};
-use vte::{Params, Perform};
 
 use crate::entities::{protocol_logical, sessions};
 use crate::util::now_micros;
@@ -366,7 +366,7 @@ fn observation_columns(observation: ProtocolObservation) -> EventColumns {
             encoding, payload, ..
         } => {
             let decoded = encoding.decode(&payload);
-            let (preview, ansi) = strip_ansi(&String::from_utf8_lossy(&decoded));
+            let (preview, ansi) = ansi::strip(&String::from_utf8_lossy(&decoded));
             EventColumns {
                 payload_bytes: payload_bytes(&payload),
                 payload: Some(payload),
@@ -471,60 +471,6 @@ fn observation_columns(observation: ProtocolObservation) -> EventColumns {
     }
 }
 
-struct AnsiStripper {
-    text: String,
-    ansi: bool,
-}
-
-impl Perform for AnsiStripper {
-    fn print(&mut self, c: char) {
-        self.text.push(c);
-    }
-
-    fn execute(&mut self, byte: u8) {
-        match byte {
-            b'\n' | b'\r' | b'\t' => self.text.push(byte as char),
-            _ => self.ansi = true,
-        }
-    }
-
-    fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: char) {
-        self.ansi = true;
-    }
-
-    fn put(&mut self, _byte: u8) {}
-
-    fn unhook(&mut self) {}
-
-    fn osc_dispatch(&mut self, _params: &[&[u8]], _bell_terminated: bool) {
-        self.ansi = true;
-    }
-
-    fn csi_dispatch(
-        &mut self,
-        _params: &Params,
-        _intermediates: &[u8],
-        _ignore: bool,
-        _action: char,
-    ) {
-        self.ansi = true;
-    }
-
-    fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _byte: u8) {
-        self.ansi = true;
-    }
-}
-
-fn strip_ansi(input: &str) -> (String, bool) {
-    let mut parser = vte::Parser::new();
-    let mut stripper = AnsiStripper {
-        text: String::with_capacity(input.len()),
-        ansi: false,
-    };
-    parser.advance(&mut stripper, input.as_bytes());
-    (stripper.text, stripper.ansi)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -559,14 +505,6 @@ mod tests {
             },
             recorded_at_micros: 0,
         }
-    }
-
-    #[test]
-    fn strips_csi_osc_and_dcs() {
-        let (text, ansi) =
-            strip_ansi("a\x1b[31mb\x1b[0m\x1b]0;title\x07c\x1bP1;2|payload\x1b\\d\n");
-        assert_eq!(text, "abcd\n");
-        assert!(ansi);
     }
 
     #[test]

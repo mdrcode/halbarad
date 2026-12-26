@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use unicode_segmentation::UnicodeSegmentation;
+use halbarad_text::{ansi, graphemes};
 
 /// Last-line-of-defense limit for lines composed for display after mutation.
 const MAX_MUTATED_LINE_GRAPHEMES: usize = 4096;
@@ -46,42 +46,21 @@ impl StyledLine {
     fn parse_with_style(text: &str, initial_style: &str, is_prompt: bool) -> Self {
         let mut cells = Vec::new();
         let mut style = initial_style.to_owned();
-        let bytes = text.as_bytes();
         let mut index = 0;
 
-        while index < bytes.len() {
-            if bytes[index] == 0x1b {
-                if let Some((kind, end)) = escape_at(text, index) {
-                    if let EscapeKind::Sgr(sequence) = kind {
-                        apply_sgr(&mut style, sequence);
+        while index < text.len() {
+            let (token, end) = ansi::next_token(text, index);
+            match token {
+                ansi::Token::Text(run) => {
+                    for grapheme in graphemes(run) {
+                        cells.push(StyledCell {
+                            text: grapheme.to_owned(),
+                            style: style.clone(),
+                        });
                     }
-                    index = end;
-                    continue;
                 }
-                index += 1;
-                continue;
-            }
-
-            let start = index;
-            let mut end = index;
-            for (offset, ch) in text[index..].char_indices() {
-                if ch == '\x1b' || ch.is_control() {
-                    end = index + offset;
-                    break;
-                }
-                end = index + offset + ch.len_utf8();
-            }
-
-            if end == start {
-                index += text[start..].chars().next().map_or(1, char::len_utf8);
-                continue;
-            }
-
-            for grapheme in text[start..end].graphemes(true) {
-                cells.push(StyledCell {
-                    text: grapheme.to_owned(),
-                    style: style.clone(),
-                });
+                ansi::Token::Sgr(sequence) => ansi::apply_sgr(&mut style, sequence),
+                ansi::Token::Osc8(_) | ansi::Token::Control => {}
             }
             index = end;
         }
@@ -188,71 +167,6 @@ impl LineMutation {
             line.append(suffix);
         }
         LineOutcome::Replace(line.to_ansi())
-    }
-}
-
-enum EscapeKind<'a> {
-    Sgr(&'a str),
-    Other,
-}
-
-fn escape_at(text: &str, index: usize) -> Option<(EscapeKind<'_>, usize)> {
-    let bytes = text.as_bytes();
-    if bytes.get(index) != Some(&0x1b) {
-        return None;
-    }
-    match bytes.get(index + 1)? {
-        b'[' => {
-            let mut end = index + 2;
-            while end < bytes.len() && (0x20..=0x3f).contains(&bytes[end]) {
-                end += 1;
-            }
-            if end < bytes.len() && (0x40..=0x7e).contains(&bytes[end]) {
-                let sequence_end = end + 1;
-                if bytes[end] == b'm' {
-                    Some((EscapeKind::Sgr(&text[index..sequence_end]), sequence_end))
-                } else {
-                    Some((EscapeKind::Other, sequence_end))
-                }
-            } else {
-                Some((EscapeKind::Other, bytes.len()))
-            }
-        }
-        b']' => {
-            let mut end = index + 2;
-            while end < bytes.len() {
-                if bytes[end] == 0x07 {
-                    end += 1;
-                    break;
-                }
-                if bytes[end] == 0x1b && bytes.get(end + 1) == Some(&b'\\') {
-                    end += 2;
-                    break;
-                }
-                end += 1;
-            }
-            Some((EscapeKind::Other, end))
-        }
-        _ => Some((EscapeKind::Other, (index + 2).min(bytes.len()))),
-    }
-}
-
-fn apply_sgr(style: &mut String, sequence: &str) {
-    let params = sequence
-        .strip_prefix("\x1b[")
-        .and_then(|sequence| sequence.strip_suffix('m'))
-        .unwrap_or("");
-
-    if params.is_empty() || params == "0" || params == "00" {
-        style.clear();
-        return;
-    }
-
-    if params.starts_with("0;") {
-        style.clear();
-        style.push_str(sequence);
-    } else {
-        style.push_str(sequence);
     }
 }
 

@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 halbarad-input = { path = "../halbarad-input" }
 halbarad-protocol = { path = "../halbarad-protocol" }
+halbarad-text = { path = "../halbarad-text" }
 halbarad-transcript = { path = "../halbarad-transcript" }
 halbarad-tui = { path = "../halbarad-tui" }
 toml.workspace = true

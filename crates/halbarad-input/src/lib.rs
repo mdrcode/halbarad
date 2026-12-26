@@ -7,7 +7,6 @@ mod line;
 mod model;
 mod search;
 mod syntax;
-mod text;
 
 pub use completion::{
     Completer, Completion, CompletionCandidate, CompletionConfig, CompletionHint,
@@ -18,7 +17,6 @@ pub use history::InputHistory;
 pub use line::{InputLine, InputLineFragment};
 pub use model::{CompletionPreviewConfig, InputModel};
 pub use syntax::InputSyntax;
-pub use text::{display_width, truncate_to_bytes, truncate_to_width, wrap_to_width};
 
 /// Cursor position relative to a rendered live region.
 ///

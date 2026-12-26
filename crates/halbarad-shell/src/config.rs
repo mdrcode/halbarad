@@ -1,6 +1,7 @@
 //! Shell prompt, status, banner, and layout configuration.
 
-use halbarad_input::{CompletionPreviewConfig, display_width};
+use halbarad_input::CompletionPreviewConfig;
+use halbarad_text::display_width;
 use halbarad_transcript::DEFAULT_TRANSCRIPT_MAX_LINES;
 use halbarad_tui::{ContentRow, DEFAULT_RESIZE_REPLAY_LINES, DockLayout, DockOrder, DockSlot};
 

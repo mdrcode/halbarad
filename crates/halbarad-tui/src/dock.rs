@@ -1,6 +1,7 @@
 //! Live dock composition: stream tail, content rows, composer, and help.
 
-use halbarad_input::{ComposerView, LiveCursor, display_width, wrap_to_width};
+use halbarad_input::{ComposerView, LiveCursor};
+use halbarad_text::{display_width, wrap_to_width};
 
 use crate::help::HelpPane;
 

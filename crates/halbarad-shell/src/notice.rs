@@ -1,3 +1,4 @@
+use halbarad_text::split_lines;
 use halbarad_transcript::{LineKind, NoticeLevel, TranscriptLine};
 
 use crate::text::transcript_line;
@@ -39,7 +40,7 @@ impl Notice {
             NoticeLevel::Warning => Some(WARNING_STYLE),
             NoticeLevel::Error => Some(ERROR_STYLE),
         };
-        crate::text::split_lines(&self.text)
+        split_lines(&self.text)
             .into_iter()
             .map(|line| match style {
                 Some(style) => format!("{style}{line}{RESET_STYLE}"),

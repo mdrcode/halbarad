@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+halbarad-text = { path = "../halbarad-text" }
 tracing.workspace = true
-unicode-width.workspace = true
 unicode-segmentation.workspace = true
 zeroize.workspace = true

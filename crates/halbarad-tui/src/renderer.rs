@@ -2,7 +2,8 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::io::Write;
 
-use halbarad_input::{LiveCursor, wrap_to_width};
+use halbarad_input::LiveCursor;
+use halbarad_text::wrap_to_width;
 use halbarad_transcript::{LineId, Transcript, TranscriptLine};
 
 use crate::size::Size;

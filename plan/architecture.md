@@ -1,11 +1,11 @@
 # Architecture
 
 **Status:** design accepted; main-screen shell boundaries implemented
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-25
 **Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-shell`,
 `crates/halbarad-engine`, `crates/halbarad-script`,
 `crates/halbarad-tui`, `crates/halbarad-transcript`,
-`crates/halbarad-input`, `crates/halbarad-telnet`,
+`crates/halbarad-input`, `crates/halbarad-text`, `crates/halbarad-telnet`,
 `crates/halbarad-protocol`, `crates/halbarad-connection`,
 `crates/halbarad-user-state`,
 `crates/halbarad-diagnostics`, `crates/halbarad-command`,
@@ -213,11 +213,17 @@ a no-op.
   `TranscriptLine`, `LineKind`, `NoticeLevel`, `LineId`, `Timestamp`,
   `Transcript`, `TranscriptSnapshot`, binding/rejection, retention limits, and
   snapshot copies. It has no renderer/shell/terminal dependencies.
+- `halbarad-text` owns pure text and ANSI primitives: display width and
+  grapheme helpers, ANSI tokenization/stripping/SGR state, width and byte
+  truncation, width wrapping, and logical line splitting. It has no workspace
+  dependencies and is shared by input, TUI, shell, telnet, script, and
+  diagnostics.
 - `halbarad-input` owns editable input state: `InputModel` (composer, history,
   completion, recall provenance, and input interaction policy), submitted
-  `InputLine`/`InputLineFragment` DTOs with compound splitting, grapheme-aware
-  text operations, undo/redo, and ANSI SGR-aware width/wrapping. It does not
-  depend on renderer, shell, engine, connection, or app.
+  `InputLine`/`InputLineFragment` DTOs with compound splitting, editing
+  operations, and undo/redo. It uses `halbarad-text` for display width,
+  wrapping, and ANSI-aware text measurement and does not depend on renderer,
+  shell, engine, connection, or app.
 - `halbarad-tui` owns the terminal UI substrate: the main-screen drawing
   primitives (`TerminalSurface` output trait, `Size`, `Renderer`, fixed bottom
   dock, history accounting, native scrollback, resize replay window and deferred

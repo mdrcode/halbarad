@@ -11,11 +11,11 @@ globset = "0.4"
 halbarad-engine = { path = "../halbarad-engine" }
 halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-telnet = { path = "../halbarad-telnet" }
+halbarad-text = { path = "../halbarad-text" }
 mlua = { version = "0.12", features = ["luau", "macros", "error-send"] }
 regex = "1"
 serde_json.workspace = true
 tracing.workspace = true
-unicode-segmentation.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,7 +1,33 @@
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-const RESET_STYLE: &str = "\x1b[0m";
+use crate::ansi::{self, RESET_STYLE, Token};
+
+/// Display width of one character in terminal cells.
+pub fn char_width(ch: char) -> usize {
+    ch.width().unwrap_or(0)
+}
+
+/// Number of grapheme clusters in `text`.
+pub fn grapheme_count(text: &str) -> usize {
+    graphemes(text).count()
+}
+
+/// Iterate over the grapheme clusters in `text`.
+pub fn graphemes(text: &str) -> impl Iterator<Item = &str> + '_ {
+    text.graphemes(true)
+}
+
+/// Split text into logical lines.
+///
+/// `\n` separates lines, and a trailing `\n` terminates the final line rather
+/// than creating an extra blank line. Trailing `\r` characters are stripped
+/// from each line. Empty text yields no lines.
+pub fn split_lines(text: &str) -> Vec<&str> {
+    text.split_terminator('\n')
+        .map(|line| line.trim_end_matches('\r'))
+        .collect()
+}
 
 /// Display width of a string in terminal cells.
 ///
@@ -12,7 +38,7 @@ pub fn display_width(text: &str) -> usize {
     let mut width = 0;
 
     while index < text.len() {
-        let (token, end) = next_token(text, index);
+        let (token, end) = ansi::next_token(text, index);
         if let Token::Text(run) = token {
             width += run.width();
         }
@@ -32,7 +58,7 @@ pub fn truncate_to_width(text: &str, max: usize) -> &str {
     let mut index = 0;
 
     while index < text.len() {
-        let (token, end) = next_token(text, index);
+        let (token, end) = ansi::next_token(text, index);
         if let Token::Text(run) = token {
             for (offset, grapheme) in run.grapheme_indices(true) {
                 let grapheme_width = grapheme.width();
@@ -60,7 +86,7 @@ pub fn truncate_to_bytes(text: &str, max_bytes: usize) -> &str {
 
     let mut index = 0;
     while index < text.len() {
-        let (token, end) = next_token(text, index);
+        let (token, end) = ansi::next_token(text, index);
         if end > max_bytes {
             if let Token::Text(run) = token {
                 let mut last = index;
@@ -98,7 +124,7 @@ pub fn wrap_to_width(text: &str, max: usize) -> Vec<String> {
     let mut index = 0;
 
     while index < text.len() {
-        let (token, end) = next_token(text, index);
+        let (token, end) = ansi::next_token(text, index);
         match token {
             Token::Text(run) => {
                 for grapheme in run.graphemes(true) {
@@ -137,94 +163,6 @@ pub fn wrap_to_width(text: &str, max: usize) -> Vec<String> {
     }
 
     rows
-}
-
-enum Token<'a> {
-    Text(&'a str),
-    Sgr(&'a str),
-    Osc8(&'a str),
-    Control,
-}
-
-fn next_token(text: &str, index: usize) -> (Token<'_>, usize) {
-    let bytes = text.as_bytes();
-    if bytes[index] != 0x1b {
-        let mut end = index;
-        for (offset, ch) in text[index..].char_indices() {
-            if ch == '\x1b' || ch.is_control() {
-                end = index + offset;
-                break;
-            }
-            end = index + offset + ch.len_utf8();
-        }
-        if end == index {
-            let ch = text[index..]
-                .chars()
-                .next()
-                .expect("valid character boundary");
-            (Token::Control, index + ch.len_utf8())
-        } else {
-            (Token::Text(&text[index..end]), end)
-        }
-    } else if index + 1 >= bytes.len() {
-        (Token::Control, bytes.len())
-    } else {
-        match bytes[index + 1] {
-            b'[' => csi_token(text, index),
-            b']' => {
-                let mut end = index + 2;
-                let mut terminated = false;
-                while end < bytes.len() {
-                    if bytes[end] == 0x07 {
-                        end += 1;
-                        terminated = true;
-                        break;
-                    }
-                    if bytes[end] == 0x1b && end + 1 < bytes.len() && bytes[end + 1] == b'\\' {
-                        end += 2;
-                        terminated = true;
-                        break;
-                    }
-                    end += 1;
-                }
-                if terminated
-                    && bytes.get(index + 2) == Some(&b'8')
-                    && bytes.get(index + 3) == Some(&b';')
-                {
-                    (Token::Osc8(&text[index..end]), end)
-                } else {
-                    (Token::Control, end)
-                }
-            }
-            _ => {
-                let next = text[index + 1..]
-                    .chars()
-                    .next()
-                    .expect("valid character boundary");
-                (Token::Control, index + 1 + next.len_utf8())
-            }
-        }
-    }
-}
-
-fn csi_token(text: &str, index: usize) -> (Token<'_>, usize) {
-    let bytes = text.as_bytes();
-    let mut end = index + 2;
-
-    while end < bytes.len() && (0x20..=0x3f).contains(&bytes[end]) {
-        end += 1;
-    }
-
-    if end < bytes.len() && (0x40..=0x7e).contains(&bytes[end]) {
-        let sequence_end = end + 1;
-        if bytes[end] == b'm' {
-            (Token::Sgr(&text[index..sequence_end]), sequence_end)
-        } else {
-            (Token::Control, sequence_end)
-        }
-    } else {
-        (Token::Control, bytes.len())
-    }
 }
 
 #[cfg(test)]
@@ -348,5 +286,19 @@ mod tests {
             wrap_to_width(&format!("{link} more"), 5),
             vec![format!("{link} "), "more".to_owned()]
         );
+    }
+
+    #[test]
+    fn splits_text_payloads_into_complete_lines() {
+        assert!(split_lines("").is_empty());
+        assert_eq!(split_lines("alpha"), ["alpha"]);
+        assert_eq!(split_lines("alpha\n"), ["alpha"]);
+        assert_eq!(split_lines("alpha\r\n"), ["alpha"]);
+        assert_eq!(split_lines("alpha\nbeta"), ["alpha", "beta"]);
+        assert_eq!(split_lines("alpha\r\nbeta\r\n"), ["alpha", "beta"]);
+        assert_eq!(split_lines("alpha\n\n"), ["alpha", ""]);
+        assert_eq!(split_lines("alpha\r"), ["alpha"]);
+        assert_eq!(split_lines("\n"), [""]);
+        assert_eq!(split_lines("\n\n"), ["", ""]);
     }
 }

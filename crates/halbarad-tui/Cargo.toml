@@ -9,4 +9,5 @@ publish = false
 crossterm = { workspace = true, features = ["events", "bracketed-paste", "event-stream"] }
 futures-util = "0.3"
 halbarad-input = { path = "../halbarad-input" }
+halbarad-text = { path = "../halbarad-text" }
 halbarad-transcript = { path = "../halbarad-transcript" }

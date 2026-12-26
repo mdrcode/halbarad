@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use halbarad_input::{CompletionHint, InputSyntax};
+use halbarad_text::split_lines;
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
 use halbarad_tui::DockView;
 
 use crate::actions::ShellAction;
 use crate::prompt_echo::PromptEchoPolicy;
-use crate::text::{split_lines, transcript_line};
+use crate::text::transcript_line;
 
 use super::config::ShellConfig;
 use super::keymap::InputAction;
