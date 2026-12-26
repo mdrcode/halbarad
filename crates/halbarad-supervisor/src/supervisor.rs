@@ -159,7 +159,7 @@ impl Supervisor {
         match self.session.connect(new_endpoint).await {
             Ok(actions) => {
                 self.pending_actions.extend(actions);
-                self.context.set_endpoint(new_endpoint);
+                self.context.reset(Some(new_endpoint));
                 Ok(())
             }
             Err(error) => Err(Notice::error(format!("connect failed: {error}"))),
@@ -284,7 +284,7 @@ impl Supervisor {
         match self.session.connect(&configured_endpoint).await {
             Ok(actions) => {
                 self.pending_actions.extend(actions);
-                self.context.set_endpoint(&configured_endpoint);
+                self.context.reset(Some(&configured_endpoint));
                 ui.reset_session(&configured_endpoint, &mut self.transcript)
                     .map_err(boxed_error)?;
                 history.sync(ui, self.context.current());
@@ -372,7 +372,7 @@ impl Supervisor {
                                     .push(Notice::error(format!("disconnect failed: {error}")));
                             }
                             self.pending_actions.extend(outcome.actions);
-                            self.context.disconnect();
+                            self.context.reset(None);
                             ui.reset_session(self.session.endpoint(), &mut self.transcript)
                                 .map_err(boxed_error)?;
                             history.sync(&mut ui, self.context.current());
@@ -388,7 +388,7 @@ impl Supervisor {
                             );
                         }
                         self.pending_actions.extend(outcome.actions);
-                        self.context.disconnect();
+                        self.context.reset(None);
                         ui.reset_session(self.session.endpoint(), &mut self.transcript)
                             .map_err(boxed_error)?;
                         history.sync(&mut ui, self.context.current());
@@ -842,7 +842,7 @@ mod tests {
             .disconnect(SessionEndDetail::Closed)
             .await;
         outcome.close_result.unwrap();
-        supervisor.context.disconnect();
+        supervisor.context.reset(None);
 
         supervisor.connect_endpoint(&second_endpoint).await.unwrap();
         assert_eq!(supervisor.session.started_at(), old_epoch);

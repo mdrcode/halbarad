@@ -37,9 +37,17 @@ impl ContextTracker {
         true
     }
 
-    /// Switch to a new endpoint, clearing any previous character identity.
-    pub fn set_endpoint(&mut self, endpoint: &str) {
-        self.current = UserContext::endpoint_only(endpoint);
+    /// Reset the tracked connection scope. `Some(endpoint)` starts a fresh
+    /// endpoint-only context, clearing any previous character; `None` clears
+    /// both endpoint and character for a disconnected shell.
+    pub fn reset(&mut self, endpoint: Option<&str>) -> bool {
+        let next = match endpoint {
+            Some(endpoint) => UserContext::endpoint_only(endpoint),
+            None => UserContext::Disconnected,
+        };
+        let changed = self.current != next;
+        self.current = next;
+        changed
     }
 
     /// Keep the current endpoint but forget the character identity.
@@ -49,16 +57,6 @@ impl ContextTracker {
             return false;
         };
         character.take().is_some()
-    }
-
-    /// Clear the active endpoint and character for a disconnected shell.
-    /// Returns whether a context was previously active.
-    pub fn disconnect(&mut self) -> bool {
-        if self.current.is_disconnected() {
-            return false;
-        }
-        self.current = UserContext::Disconnected;
-        true
     }
 }
 
@@ -86,11 +84,18 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_changes_and_disconnects_clear_character() {
+    fn reset_clears_character_for_endpoint_changes_and_disconnects() {
         let mut tracker = ContextTracker::new("mume.org:4242");
         tracker.observe_character("Helfric");
 
-        tracker.set_endpoint("other.example:4000");
+        assert!(tracker.reset(Some("mume.org:4242")));
+        assert_eq!(
+            tracker.current(),
+            &UserContext::endpoint_only("mume.org:4242")
+        );
+
+        tracker.observe_character("Helfric");
+        assert!(tracker.reset(Some("other.example:4000")));
         assert_eq!(
             tracker.current(),
             &UserContext::endpoint_only("other.example:4000")
@@ -111,14 +116,14 @@ mod tests {
         assert_eq!(tracker.current(), &UserContext::Disconnected);
         assert!(!tracker.observe_character("Helfric"));
         assert!(!tracker.clear_character());
-        assert!(!tracker.disconnect());
 
-        tracker.set_endpoint("mume.org:4242");
+        assert!(tracker.reset(Some("mume.org:4242")));
         assert_eq!(
             tracker.current(),
             &UserContext::endpoint_only("mume.org:4242")
         );
-        assert!(tracker.disconnect());
+        assert!(tracker.reset(None));
         assert_eq!(tracker.current(), &UserContext::Disconnected);
+        assert!(!tracker.reset(None));
     }
 }
