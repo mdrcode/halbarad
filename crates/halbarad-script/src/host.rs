@@ -388,18 +388,54 @@ impl ScriptHost {
         let path = path.as_ref();
         let canonical = fs::canonicalize(path)
             .with_context(|| format!("resolve script path {}", path.display()))?;
+        self.reload_from(&canonical, &canonical)
+    }
+
+    /// Replace a loaded script path with a new source path, preserving load position.
+    pub(crate) fn replace(
+        &mut self,
+        old_path: impl AsRef<Path>,
+        new_path: impl AsRef<Path>,
+    ) -> anyhow::Result<Option<String>> {
+        let old = fs::canonicalize(old_path.as_ref())
+            .with_context(|| format!("resolve script path {}", old_path.as_ref().display()))?;
+        let new = fs::canonicalize(new_path.as_ref())
+            .with_context(|| format!("resolve script path {}", new_path.as_ref().display()))?;
+        self.reload_from(&old, &new)
+    }
+
+    fn reload_from(
+        &mut self,
+        old_canonical: &Path,
+        new_canonical: &Path,
+    ) -> anyhow::Result<Option<String>> {
         let old = self
             .loaded
-            .get(&canonical)
+            .get(old_canonical)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", canonical.display()))?;
-        let source = fs::read_to_string(&canonical)
-            .with_context(|| format!("read script {}", canonical.display()))?;
+            .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", old_canonical.display()))?;
+        if old_canonical != new_canonical && self.loaded.contains_key(new_canonical) {
+            anyhow::bail!("script already loaded: {}", new_canonical.display());
+        }
+        let source = fs::read_to_string(new_canonical)
+            .with_context(|| format!("read script {}", new_canonical.display()))?;
         let script_generation = self.allocate_generation();
-        let banner = self.load_source_inner(&canonical, &source, script_generation)?;
+        let banner = self.load_source_inner(new_canonical, &source, script_generation)?;
         self.remove_script(old.script_generation);
+        if old_canonical != new_canonical {
+            self.loaded.remove(old_canonical);
+            if let Some(position) = self
+                .load_order
+                .iter()
+                .position(|path| path == old_canonical)
+            {
+                self.load_order[position] = new_canonical.to_path_buf();
+            } else {
+                self.load_order.push(new_canonical.to_path_buf());
+            }
+        }
         self.loaded.insert(
-            canonical.clone(),
+            new_canonical.to_path_buf(),
             ScriptRecord {
                 script_generation,
                 banner: banner.clone(),

@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
@@ -42,7 +43,7 @@ pub(super) fn handle_submit<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     session: &mut SessionLifecycle,
-    script_root: Option<&Path>,
+    loaded_packages: &BTreeMap<String, PathBuf>,
     input_line: InputLine,
     outbound: &mut Outbound,
     transcript: &mut Transcript,
@@ -94,7 +95,7 @@ pub(super) fn handle_submit<S: Shell>(
                     continue;
                 }
                 Command::Globals | Command::Scripts => {
-                    let actions = script_commands::handle(session, command, args, script_root);
+                    let actions = script_commands::handle(session, command, args, loaded_packages);
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,
@@ -104,6 +105,19 @@ pub(super) fn handle_submit<S: Shell>(
                         outbound,
                         transcript,
                     )?;
+                    continue;
+                }
+                Command::Packages => {
+                    return Ok((
+                        Some(ShellOutcome::Packages(args.to_owned())),
+                        submitted_line,
+                    ));
+                }
+                Command::Reset => {
+                    if args.is_empty() {
+                        return Ok((Some(ShellOutcome::Reset), submitted_line));
+                    }
+                    apply_notice(ui, usage_notice(Command::Reset), transcript)?;
                     continue;
                 }
                 Command::Password => unreachable!("parse_for filters app commands"),

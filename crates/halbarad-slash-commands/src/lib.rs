@@ -12,9 +12,11 @@ pub enum Command {
     Connect,
     Disconnect,
     Globals,
+    Packages,
     Password,
     PromptEcho,
     Quit,
+    Reset,
     Scripts,
 }
 
@@ -81,8 +83,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         command: Command::Scripts,
         owner: CommandOwner::App,
         name: "/scripts",
-        args: "[load <path>|reload <path>|reset|rebuild]",
+        args: "[load <path>|reload <path>]",
         description: "list or manage loaded scripts",
+    },
+    CommandSpec {
+        command: Command::Packages,
+        owner: CommandOwner::App,
+        name: "/packages",
+        args: "[info <alias>|add <url> [as <alias>]|add-local <path> [as <alias>]|remove <alias>|check [alias]|update [alias|--all]|load <alias>|reload <alias>]",
+        description: "list or manage installed packages",
+    },
+    CommandSpec {
+        command: Command::Reset,
+        owner: CommandOwner::App,
+        name: "/reset",
+        args: "",
+        description: "clear the script VM without disconnecting",
     },
 ];
 
@@ -151,6 +167,14 @@ mod tests {
             Some((Command::Scripts, "load scripts/foo bar.luau"))
         );
         assert_eq!(
+            Command::parse_for(CommandOwner::App, "/packages add https://example.test/a/b"),
+            Some((Command::Packages, "add https://example.test/a/b"))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/reset"),
+            Some((Command::Reset, ""))
+        );
+        assert_eq!(
             Command::parse_for(CommandOwner::App, "/globals show mume_state"),
             Some((Command::Globals, "show mume_state"))
         );
@@ -199,7 +223,12 @@ mod tests {
         );
         assert_eq!(
             Command::Scripts.usage(),
-            "/scripts [load <path>|reload <path>|reset|rebuild]"
+            "/scripts [load <path>|reload <path>]"
         );
+        assert_eq!(
+            Command::Packages.usage(),
+            "/packages [info <alias>|add <url> [as <alias>]|add-local <path> [as <alias>]|remove <alias>|check [alias]|update [alias|--all]|load <alias>|reload <alias>]"
+        );
+        assert_eq!(Command::Reset.usage(), "/reset");
     }
 }

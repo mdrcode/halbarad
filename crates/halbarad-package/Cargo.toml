@@ -1,0 +1,18 @@
+[package]
+name = "halbarad-package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+halbarad-environment = { path = "../halbarad-environment" }
+sha2 = "0.10"
+toml.workspace = true
+tokio = { version = "1", features = ["process", "fs", "rt", "macros", "sync", "time"] }
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

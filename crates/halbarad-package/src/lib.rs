@@ -1,0 +1,23 @@
+//! Package registry, manifest validation, Git fetching, and immutable store
+//! materialization.
+
+mod error;
+mod git;
+mod manager;
+mod manifest;
+mod path;
+mod registry;
+mod source;
+
+pub use error::{BoxError, ContextExt, Result};
+pub use git::{GitBackend, SystemGit, TreeEntry};
+pub use manager::{
+    PackageKind, PackageManager, PackagePaths, ResolvedPackage, UpdateCheck, UpdateOutcome,
+};
+pub use manifest::{MANIFEST_FILE, PackageManifest, parse_manifest, read_manifest};
+pub use path::validate_relative_path;
+pub use registry::{GitEntry, LocalEntry, Registry};
+pub use source::{
+    derive_alias_from_local, derive_alias_from_source, is_full_commit, normalize_https_source,
+    source_id, validate_alias, validate_commit,
+};

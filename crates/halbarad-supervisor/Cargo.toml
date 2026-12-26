@@ -9,10 +9,12 @@ publish = false
 anyhow = "1"
 halbarad-slash-commands = { path = "../halbarad-slash-commands" }
 halbarad-connection = { path = "../halbarad-connection" }
-halbarad-engine = { path = "../halbarad-engine" }
-halbarad-input = { path = "../halbarad-input" }
-halbarad-protocol = { path = "../halbarad-protocol" }
-halbarad-script = { path = "../halbarad-script" }
+ halbarad-engine = { path = "../halbarad-engine" }
+ halbarad-environment = { path = "../halbarad-environment" }
+ halbarad-input = { path = "../halbarad-input" }
+ halbarad-package = { path = "../halbarad-package" }
+ halbarad-protocol = { path = "../halbarad-protocol" }
+ halbarad-script = { path = "../halbarad-script" }
 halbarad-shell = { path = "../halbarad-shell" }
 halbarad-transcript = { path = "../halbarad-transcript" }
 halbarad-user-state = { path = "../halbarad-user-state" }

@@ -871,6 +871,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbarad-package"
+version = "0.1.0"
+dependencies = [
+ "halbarad-environment",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "halbarad-protocol"
 version = "0.1.0"
 dependencies = [
@@ -921,7 +934,9 @@ dependencies = [
  "anyhow",
  "halbarad-connection",
  "halbarad-engine",
+ "halbarad-environment",
  "halbarad-input",
+ "halbarad-package",
  "halbarad-protocol",
  "halbarad-script",
  "halbarad-shell",
@@ -2871,6 +2886,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

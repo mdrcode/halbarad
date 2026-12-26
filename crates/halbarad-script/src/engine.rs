@@ -58,6 +58,18 @@ impl<E> ScriptedEngine<E> {
         }
     }
 
+    /// Replace a loaded script path with a new source path, preserving load position.
+    pub fn replace_script(
+        &mut self,
+        old_path: impl AsRef<Path>,
+        new_path: impl AsRef<Path>,
+    ) -> Result<ScriptLoadOutcome, String> {
+        match self.host.replace(old_path, new_path) {
+            Ok(banner) => Ok(self.finish_script_load(banner.as_deref(), false)),
+            Err(error) => Err(format!("{error:#}")),
+        }
+    }
+
     fn load_script_inner(
         &mut self,
         path: &Path,

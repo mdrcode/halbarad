@@ -2216,7 +2216,7 @@ fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<(
 }
 
 #[test]
-fn scripts_reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
+fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
     let active = common::echo_endpoint().to_string();
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("marker.luau");
@@ -2236,7 +2236,7 @@ fn scripts_reset_clears_scripts_without_disconnecting() -> termlens::Result<()> 
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("before reset"))?;
 
-    terminal.send_str("/scripts reset")?;
+    terminal.send_str("/reset")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Reset: script VM cleared"))?;
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {active}")))?;

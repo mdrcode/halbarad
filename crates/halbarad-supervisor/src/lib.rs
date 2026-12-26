@@ -9,6 +9,7 @@ mod history;
 mod latency;
 mod notice;
 mod outcome;
+mod package_commands;
 mod script_commands;
 mod scripts;
 mod session;

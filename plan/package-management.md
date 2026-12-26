@@ -848,8 +848,9 @@ explicit operation rather than silent mirror swapping.
 
 Halbarad scripts currently have one shared VM and no module/import system. v1
 packages are self-contained, single-entry packages loaded in order. Transitive
-dependencies, multi-entry packages, namespaced modules, and per-package
-isolation are deferred without changing the lock/store contract.
+dependencies, per-package isolation, and namespaced module semantics are
+deferred; multi-file packages and module loading are the first fast-follow
+candidates beyond v1 and do not change the lock/store contract.
 
 ### Packages, scripts, and VM lifecycle
 
@@ -903,12 +904,11 @@ Commands and VM lifecycle:
   session state, while leaving package registry entries intact.
 - After `/reset`, `/config` reloads config scripts and installed package entries,
   or `/packages load <alias>` attaches one installed package.
-- Deferred beyond v1: transitive dependencies/dependency graph, multi-entry
-  packages, modules/`require`, per-package VM or namespace isolation,
-  install/update/uninstall hooks, automatic update checks/notices and persistent
-  check cache, local file watching, local overrides of published packages, and
-  explicit restore commands (locked state restores automatically on startup
-  load).
+- Deferred beyond v1: transitive dependencies/dependency graph, per-package
+  VM or namespace isolation, install/update/uninstall hooks, automatic update
+  checks/notices and persistent check cache, local file watching, local
+  overrides of published packages, and explicit restore commands (locked state
+  restores automatically on startup load).
 
 ### Trust and capabilities
 
@@ -1058,7 +1058,7 @@ Rules:
 | `/packages remove <alias>` | Succeeds only on a clean VM; otherwise directs user to `/reset`; then removes its registry entry |
 | `/packages check [alias]` | Read-only remote update check; never mutates state or reloads |
 | `/packages update [alias\|--all]` | Re-resolve/fetch/validate/update; reload loaded package entries with last-good failure behavior |
-| `/packages load <alias>` | Attach an installed, not-currently-loaded package entry to the VM |
+| `/packages load <alias>` | Attach an installed, not-currently-loaded package entry to the VM; refuses if any manifest-listed script is already loaded outside the package (use `/reset`) |
 | `/packages reload <alias>` | Revalidate and atomically replace that package's loaded entry script unit; failure preserves previous registrations |
 
 Package entry = one script unit. Updates/reloads preserve load position and do
@@ -1154,10 +1154,19 @@ Potential delight features after the core works:
    index/catalog would require an explicit revisit; neither is in the v1
    resolution path.
 
-Deferred beyond v1: transitive dependencies and dependency graph, module
-loader/namespaced imports/multi-entry packages, per-package VM/isolation,
-lifecycle hooks, automatic update checks/notices and persistent check cache,
-local overrides, explicit restore commands, and subdirectory/monorepo packages.
+## Fast follow (beyond v1)
+
+First candidates after the v1 core lands:
+
+- **Multi-file packages:** manifest script list and/or module loader
+  (`require`-style sibling resolution), deterministic load order, package
+  ownership of multiple script units, atomic package reload/update across
+  files, and clear failure-rollback semantics.
+
+Deferred beyond v1: transitive dependencies and dependency graph, per-package
+VM/isolation, lifecycle hooks, automatic update checks/notices and persistent
+check cache, local overrides, explicit restore commands, and
+subdirectory/monorepo packages.
 
 No central registry service or client-resolved index is in scope. Full Git
 sources plus a local lockfile and a safe store are enough for a compelling

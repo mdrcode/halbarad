@@ -1,5 +1,6 @@
+use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -32,7 +33,7 @@ pub(super) async fn run<S: Shell>(
     session: &mut SessionLifecycle,
     context: &mut ContextTracker,
     history: &mut HistoryCoordinator,
-    script_root: Option<&Path>,
+    loaded_packages: &BTreeMap<String, PathBuf>,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {
@@ -196,7 +197,7 @@ pub(super) async fn run<S: Shell>(
                             ui,
                             context,
                             session,
-                            script_root,
+                            loaded_packages,
                             input_line,
                             &mut outbound,
                             transcript,

@@ -1,5 +1,6 @@
+use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use halbarad_engine::{EngineAction, TelnetEngine};
 use halbarad_script::ScriptedEngine;
@@ -13,18 +14,35 @@ pub(super) fn handle(
     session: &mut SessionLifecycle,
     command: Command,
     args: &str,
-    script_root: Option<&Path>,
+    loaded_packages: &BTreeMap<String, PathBuf>,
 ) -> Vec<EngineAction> {
     match command {
         Command::Globals => globals_command(session.engine_mut(), args),
-        Command::Scripts => scripts_command(session, args, script_root),
+        Command::Scripts => scripts_command(session, args, loaded_packages),
         _ => unreachable!("script command handler only receives /scripts and /globals"),
     }
 }
 
-fn load_command(engine: &mut ScriptedEngine<TelnetEngine>, path: &str) -> Vec<EngineAction> {
+fn package_for_path(path: &str, loaded_packages: &BTreeMap<String, PathBuf>) -> Option<String> {
+    let canonical = std::fs::canonicalize(path).ok()?;
+    loaded_packages
+        .iter()
+        .find(|(_, entry)| **entry == canonical)
+        .map(|(alias, _)| alias.clone())
+}
+
+fn load_command(
+    engine: &mut ScriptedEngine<TelnetEngine>,
+    path: &str,
+    loaded_packages: &BTreeMap<String, PathBuf>,
+) -> Vec<EngineAction> {
     if path.is_empty() {
         return vec![EngineAction::Usage(Command::Scripts)];
+    }
+    if let Some(alias) = package_for_path(path, loaded_packages) {
+        return vec![EngineAction::Warning(format!(
+            "package-managed script; use /packages reload {alias}"
+        ))];
     }
     match engine.load_script_strict(path) {
         Ok(outcome) => {
@@ -39,9 +57,18 @@ fn load_command(engine: &mut ScriptedEngine<TelnetEngine>, path: &str) -> Vec<En
     }
 }
 
-fn reload_command(engine: &mut ScriptedEngine<TelnetEngine>, path: &str) -> Vec<EngineAction> {
+fn reload_command(
+    engine: &mut ScriptedEngine<TelnetEngine>,
+    path: &str,
+    loaded_packages: &BTreeMap<String, PathBuf>,
+) -> Vec<EngineAction> {
     if path.is_empty() {
         return vec![EngineAction::Usage(Command::Scripts)];
+    }
+    if let Some(alias) = package_for_path(path, loaded_packages) {
+        return vec![EngineAction::Warning(format!(
+            "package-managed script; use /packages reload {alias}"
+        ))];
     }
     match engine.reload_script(path) {
         Ok(outcome) => {
@@ -60,7 +87,7 @@ fn reload_command(engine: &mut ScriptedEngine<TelnetEngine>, path: &str) -> Vec<
     }
 }
 
-fn reset_scripts(session: &mut SessionLifecycle) -> Vec<EngineAction> {
+pub(super) fn reset_scripts(session: &mut SessionLifecycle) -> Vec<EngineAction> {
     let reset = match session.begin_vm_reset() {
         Ok(reset) => reset,
         Err(error) => {
@@ -71,42 +98,6 @@ fn reset_scripts(session: &mut SessionLifecycle) -> Vec<EngineAction> {
     let mut actions = session.finish_vm_reset(reset, Vec::new());
     actions.push(EngineAction::Notice("Reset: script VM cleared".to_owned()));
     actions
-}
-
-fn rebuild_scripts(
-    session: &mut SessionLifecycle,
-    script_root: Option<&Path>,
-) -> Vec<EngineAction> {
-    let paths = session.engine().loaded_script_paths_in_order();
-    let reset = match session.begin_vm_reset() {
-        Ok(reset) => reset,
-        Err(error) => {
-            tracing::error!(%error, "script VM reset failed");
-            return vec![EngineAction::Error(format!("reset failed: {error:#}"))];
-        }
-    };
-    let mut actions = Vec::new();
-    if paths.is_empty() {
-        actions.push(EngineAction::Notice("no scripts loaded".to_owned()));
-    }
-    for path in paths {
-        let result = session.engine_mut().load_script_strict(&path);
-        match result {
-            Ok(outcome) => {
-                actions.extend(outcome.actions);
-                actions.push(lifecycle_notice(
-                    "Reloaded",
-                    &display_script_path(&path, script_root),
-                    outcome.banner.as_deref(),
-                ));
-            }
-            Err(error) => {
-                tracing::error!(path = %path.display(), %error, "script reload failed");
-                actions.push(EngineAction::Error(format!("reload failed: {error}")));
-            }
-        }
-    }
-    session.finish_vm_reset(reset, actions)
 }
 
 fn globals_command(engine: &mut ScriptedEngine<TelnetEngine>, args: &str) -> Vec<EngineAction> {
@@ -288,24 +279,25 @@ fn globals_export(
 fn scripts_command(
     session: &mut SessionLifecycle,
     args: &str,
-    script_root: Option<&Path>,
+    loaded_packages: &BTreeMap<String, PathBuf>,
 ) -> Vec<EngineAction> {
     if args.is_empty() {
-        return list_scripts(session.engine());
+        return list_scripts(session.engine(), loaded_packages);
     }
     let (subcommand, rest) = args
         .split_once(' ')
         .map_or((args, ""), |(subcommand, rest)| (subcommand, rest.trim()));
     match subcommand {
-        "load" => load_command(session.engine_mut(), rest),
-        "reload" => reload_command(session.engine_mut(), rest),
-        "reset" if rest.is_empty() => reset_scripts(session),
-        "rebuild" if rest.is_empty() => rebuild_scripts(session, script_root),
+        "load" => load_command(session.engine_mut(), rest, loaded_packages),
+        "reload" => reload_command(session.engine_mut(), rest, loaded_packages),
         _ => vec![EngineAction::Usage(Command::Scripts)],
     }
 }
 
-fn list_scripts(engine: &ScriptedEngine<TelnetEngine>) -> Vec<EngineAction> {
+fn list_scripts(
+    engine: &ScriptedEngine<TelnetEngine>,
+    loaded_packages: &BTreeMap<String, PathBuf>,
+) -> Vec<EngineAction> {
     let scripts = engine.scripts();
     if scripts.is_empty() {
         return vec![EngineAction::Notice("no scripts loaded".to_owned())];
@@ -313,14 +305,17 @@ fn list_scripts(engine: &ScriptedEngine<TelnetEngine>) -> Vec<EngineAction> {
     scripts
         .into_iter()
         .map(|script| {
+            let package = loaded_packages
+                .iter()
+                .find(|(_, entry)| **entry == script.path)
+                .map(|(alias, _)| alias.as_str());
+            let label = match package {
+                Some(alias) => format!("{} package={alias}", script.path.display()),
+                None => script.path.display().to_string(),
+            };
             EngineAction::Notice(format!(
-                "{}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
-                script.path.display(),
-                script.triggers,
-                script.aliases,
-                script.timers,
-                script.gmcp,
-                script.gmcp_ready,
+                "{label}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
+                script.triggers, script.aliases, script.timers, script.gmcp, script.gmcp_ready,
             ))
         })
         .collect()
@@ -374,7 +369,7 @@ mod tests {
 
     fn run(engine: &mut SessionLifecycle, line: &str) -> Vec<EngineAction> {
         let (command, args) = Command::parse_for(CommandOwner::App, line).expect("known command");
-        handle(engine, command, args, None)
+        handle(engine, command, args, &BTreeMap::new())
     }
 
     fn script_file(dir: &TempDir, name: &str, source: &str) -> PathBuf {
@@ -388,16 +383,6 @@ mod tests {
             text: text.to_owned(),
             generation: 1,
         }))
-    }
-
-    fn gmcp_ready() -> EngineEvent {
-        EngineEvent::Connection(ProtocolEvent::GmcpReady {
-            advertised_specs: vec![
-                "Core 1".to_owned(),
-                "Char 1".to_owned(),
-                "Room 1".to_owned(),
-            ],
-        })
     }
 
     #[test]
@@ -587,142 +572,6 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_emits_single_supports_set_after_ready_callbacks() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = script_file(
-            &dir,
-            "gmcp.luau",
-            r#"gmcp.on_ready(function() gmcp.register("Group") end)"#,
-        );
-
-        let mut engine =
-            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
-        engine.engine_mut().load_script(&path).unwrap();
-        engine.engine_mut().apply(gmcp_ready());
-
-        let actions = run(&mut engine, "/scripts rebuild");
-        let supports = actions
-            .iter()
-            .filter_map(|action| match action {
-                EngineAction::SendGmcp(text) if text.starts_with("Core.Supports.Set") => {
-                    Some(text.as_str())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            supports,
-            ["Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"]
-        );
-    }
-
-    #[test]
-    fn rebuild_preserves_script_clock_and_empty_notice() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = script_file(
-            &dir,
-            "timer.luau",
-            r#"after(5000, function() print("timer") end)"#,
-        );
-
-        let mut engine =
-            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
-        assert_eq!(
-            run(&mut engine, "/scripts rebuild"),
-            [
-                EngineAction::ClearCharacter,
-                EngineAction::Notice("no scripts loaded".to_owned())
-            ]
-        );
-        engine.engine_mut().apply(EngineEvent::Tick(300_000));
-        engine.engine_mut().load_script(&path).unwrap();
-        run(&mut engine, "/scripts rebuild");
-
-        assert!(
-            engine
-                .engine_mut()
-                .apply(EngineEvent::Tick(300_025))
-                .is_empty()
-        );
-        let actions = engine.engine_mut().apply(EngineEvent::Tick(305_000));
-        assert!(actions.contains(&EngineAction::ScriptOutput("timer".to_owned())));
-    }
-
-    #[test]
-    fn rebuild_clears_stale_character_before_scripts_republish() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = script_file(&dir, "context.luau", r#"context.set_character("Helfric")"#);
-
-        let mut engine =
-            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
-        run(&mut engine, &format!("/scripts load {}", path.display()));
-        let actions = run(&mut engine, "/scripts rebuild");
-        let clear = actions
-            .iter()
-            .position(|action| matches!(action, EngineAction::ClearCharacter))
-            .expect("rebuild must clear stale character identity");
-        let set = actions
-            .iter()
-            .position(
-                |action| matches!(action, EngineAction::SetCharacter(name) if name == "Helfric"),
-            )
-            .expect("fresh script must republish character identity");
-        assert!(clear < set);
-    }
-
-    #[test]
-    fn scripts_rebuild_rebuilds_current_set_in_order_and_syncs_gmcp() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = script_file(
-            &dir,
-            "first.luau",
-            r#"
-                shared = "old"
-                gmcp.register("Group")
-                trigger_literal("x", function() print(shared .. ":a") end)
-            "#,
-        );
-        let second = script_file(
-            &dir,
-            "second.luau",
-            r#"
-                trigger_literal("y", function() print((shared or "nil") .. ":b") end)
-            "#,
-        );
-
-        let mut engine =
-            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
-        run(&mut engine, &format!("/scripts load {}", first.display()));
-        run(&mut engine, &format!("/scripts load {}", second.display()));
-        engine.engine_mut().apply(gmcp_ready());
-
-        let first_source = std::fs::read_to_string(&first)
-            .unwrap()
-            .replace("old", "new");
-        std::fs::write(&first, first_source).unwrap();
-        let actions = run(&mut engine, "/scripts rebuild");
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("Reloaded:") && text.contains("first.luau")
-        )));
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("Reloaded:") && text.contains("second.luau")
-        )));
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::SendGmcp(text)
-                if text
-                    == "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"
-        )));
-
-        let actions = engine.engine_mut().apply(server_line("x"));
-        assert!(actions.contains(&EngineAction::ScriptOutput("new:a".to_owned())));
-        let actions = engine.engine_mut().apply(server_line("y"));
-        assert!(actions.contains(&EngineAction::ScriptOutput("new:b".to_owned())));
-    }
-
-    #[test]
     fn scripts_reset_clears_vm_and_character_context() {
         let dir = tempfile::tempdir().unwrap();
         let path = script_file(&dir, "marker.luau", r#"marker = "kept""#);
@@ -731,9 +580,13 @@ mod tests {
             SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         run(&mut engine, &format!("/scripts load {}", path.display()));
         assert_eq!(engine.engine().scripts().len(), 1);
-
         assert_eq!(
             run(&mut engine, "/scripts reset"),
+            [EngineAction::Usage(Command::Scripts)]
+        );
+
+        assert_eq!(
+            reset_scripts(&mut engine),
             [
                 EngineAction::ClearCharacter,
                 EngineAction::Notice("Reset: script VM cleared".to_owned())

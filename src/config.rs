@@ -105,6 +105,10 @@ pub fn make_supervisor_config(document: &ConfigDocument) -> SupervisorConfig {
         gmcp_modules: document.gmcp_modules.clone(),
         config_path: document.source_path.clone(),
         endpoint: document.endpoint.clone(),
+        package_home: halbarad_environment::HalbaradEnvironment::from_env()
+            .directories
+            .home_dir()
+            .map(Path::to_path_buf),
     }
 }
 

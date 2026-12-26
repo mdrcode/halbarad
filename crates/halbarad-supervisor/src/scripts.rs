@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use halbarad_engine::EngineAction;
+use halbarad_package::PackageManager;
 use halbarad_shell::Notice;
 
 use super::connection::ConnectionSlot;
@@ -38,6 +40,51 @@ pub(super) async fn load_config_scripts(
                 runtime_actions.extend(loaded.callback_actions);
             }
             Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
+        }
+    }
+}
+
+pub(super) async fn load_package_scripts(
+    packages: Option<&PackageManager>,
+    session: &mut SessionLifecycle,
+    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    notices: &mut Vec<Notice>,
+    runtime_actions: &mut Vec<EngineAction>,
+) {
+    let Some(packages) = packages else {
+        return;
+    };
+    for (alias, result) in packages.resolve_all() {
+        let package = match result {
+            Ok(package) => package,
+            Err(error) => {
+                notices.push(Notice::error(format!("package {alias} failed: {error}")));
+                continue;
+            }
+        };
+        let result = session.engine_mut().load_script_split(&package.entry);
+        match result {
+            Ok(loaded) => {
+                if !loaded.loaded {
+                    continue;
+                }
+                loaded_packages.insert(alias.clone(), package.entry.clone());
+                let mut actions = loaded.actions;
+                actions.push(lifecycle_notice(
+                    "Loaded",
+                    &format!("{alias} ({})", package.entry.display()),
+                    loaded.banner.as_deref(),
+                ));
+                apply_config_load_actions(
+                    actions,
+                    session.connection_mut(),
+                    notices,
+                    runtime_actions,
+                )
+                .await;
+                runtime_actions.extend(loaded.callback_actions);
+            }
+            Err(error) => notices.push(Notice::error(format!("package {alias} failed: {error}"))),
         }
     }
 }
