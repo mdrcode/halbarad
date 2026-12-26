@@ -8,7 +8,7 @@
 ## Verdict
 
 The core layering around `halbarad-transcript`, `halbarad-input`,
-`halbarad-command`, and `halbarad-environment` is clean and acyclic. The
+`halbarad-slash-commands`, and `halbarad-environment` is clean and acyclic. The
 transcript ownership boundary is especially good: supervisor owns `Transcript`,
 shell schedules commits, renderer only borrows it.
 
@@ -49,7 +49,7 @@ shell responsibility audit tracked under **B-109**.
 ## What holds up
 
 - `halbarad-transcript` is a true leaf crate with zero dependencies.
-- `halbarad-command` and `halbarad-environment` are isolated leaves.
+- `halbarad-slash-commands` and `halbarad-environment` are isolated leaves.
 - Dependency graph is acyclic; no shell↔engine or renderer↔supervisor cycles.
 - Renderer no longer owns transcript state or retention.
 - Engine-to-shell decoupling via `EngineAction` → `ShellAction` works, even
@@ -118,7 +118,7 @@ supervisor `script_commands.rs`.
 
 `/scripts` and `/globals` are now app-owned commands dispatched by supervisor
 before script aliases/engine input. `halbarad-script` no longer depends on
-`halbarad-command`, and `CommandOwner::Script` is removed. Startup config
+`halbarad-slash-commands`, and `CommandOwner::Script` is removed. Startup config
 script loading still uses the typed load outcome and emits its lifecycle notice
 at the supervisor boundary.
 

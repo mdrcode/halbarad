@@ -1,9 +1,9 @@
 use std::io::Write;
 use std::path::Path;
 
-use halbarad_command::Command;
 use halbarad_engine::{EngineAction, TelnetEngine};
 use halbarad_script::ScriptedEngine;
+use halbarad_slash_commands::Command;
 
 use super::session::SessionLifecycle;
 
@@ -366,9 +366,9 @@ fn split_whitespace_token(args: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halbarad_command::CommandOwner;
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
+    use halbarad_slash_commands::CommandOwner;
     use std::path::PathBuf;
     use tempfile::TempDir;
 

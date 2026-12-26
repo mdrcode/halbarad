@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use halbarad_command::{Command, CommandOwner};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
 use halbarad_shell::{PromptEchoPolicy, Shell};
+use halbarad_slash_commands::{Command, CommandOwner};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,

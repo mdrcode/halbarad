@@ -8,7 +8,7 @@
 `crates/halbarad-input`, `crates/halbarad-text`, `crates/halbarad-telnet`,
 `crates/halbarad-protocol`, `crates/halbarad-connection`,
 `crates/halbarad-user-state`,
-`crates/halbarad-diagnostics`, `crates/halbarad-command`,
+`crates/halbarad-diagnostics`, `crates/halbarad-slash-commands`,
 `crates/halbarad-environment`, root `src/`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/archive/the-spine.md`, `plan/archive/session-lifecycle.md`,
@@ -269,7 +269,7 @@ a no-op.
   and the engine-owned `/password` command. Character identity is script-owned
   through `EngineAction::SetCharacter`/`ClearCharacter`, not inferred from GMCP
   or other server payloads. Gameplay semantics live in Lua scripts (B-073).
-- `halbarad-command` owns the shared slash-command vocabulary (names, argument
+- `halbarad-slash-commands` owns the shared slash-command vocabulary (names, argument
   shapes, descriptions, and App/Engine ownership) used by dispatch, help, usage,
   and completion.
 - `halbarad-telnet` owns the synchronous Telnet protocol core: incremental

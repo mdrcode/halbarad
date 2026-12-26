@@ -1,5 +1,5 @@
 [package]
-name = "halbarad-command"
+name = "halbarad-slash-commands"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

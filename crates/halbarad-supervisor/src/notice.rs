@@ -1,5 +1,5 @@
-use halbarad_command::Command;
 use halbarad_shell::{Notice, Shell, ShellAction};
+use halbarad_slash_commands::Command;
 use halbarad_transcript::Transcript;
 
 use super::boxed_error;

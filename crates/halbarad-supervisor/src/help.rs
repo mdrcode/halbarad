@@ -1,7 +1,7 @@
 //! Single source for the in-app help pane and command completion names.
 
-use halbarad_command::{COMMANDS, CommandSpec};
 use halbarad_shell::{ShellConfig, keybinding_help_lines};
+use halbarad_slash_commands::{COMMANDS, CommandSpec};
 
 /// Populate the shell help pane and completion candidates.
 pub(super) fn apply(shell: &mut ShellConfig) {

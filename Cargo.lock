@@ -810,10 +810,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "halbarad-command"
-version = "0.1.0"
-
-[[package]]
 name = "halbarad-connection"
 version = "0.1.0"
 dependencies = [
@@ -850,8 +846,8 @@ dependencies = [
 name = "halbarad-engine"
 version = "0.1.0"
 dependencies = [
- "halbarad-command",
  "halbarad-protocol",
+ "halbarad-slash-commands",
  "halbarad-telnet",
  "serde_json",
  "tracing",
@@ -915,17 +911,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbarad-slash-commands"
+version = "0.1.0"
+
+[[package]]
 name = "halbarad-supervisor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "halbarad-command",
  "halbarad-connection",
  "halbarad-engine",
  "halbarad-input",
  "halbarad-protocol",
  "halbarad-script",
  "halbarad-shell",
+ "halbarad-slash-commands",
  "halbarad-transcript",
  "halbarad-user-state",
  "serde_json",

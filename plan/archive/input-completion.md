@@ -284,7 +284,7 @@ The repository already owns the terms this design must not overload:
   not yet a submitted line, the current fragment can be empty or partially
   typed; completion and submission must still use the same compound-delimiter
   boundaries from `InputSyntax`.
-- **command** — reserved for `halbarad-command` slash/local commands. Words
+- **command** — reserved for `halbarad-slash-commands` slash/local commands. Words
   such as `k`, `open`, and `tell` in a fragment are server-submitted words, not
   `Command` variants. Use **first word of a fragment** rather than "command
   position" unless the feature is specifically slash-command completion.

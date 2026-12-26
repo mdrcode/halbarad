@@ -1,5 +1,5 @@
-use halbarad_command::{Command, CommandOwner};
 use halbarad_protocol::ProtocolEvent;
+use halbarad_slash_commands::{Command, CommandOwner};
 
 use super::gmcp_session::GmcpSession;
 use super::prompt_policy::PromptPolicy;
