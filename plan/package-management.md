@@ -677,13 +677,6 @@ https://github.com/acme/mume-tools.git
 https://github.com/acme/mume-tools
 ```
 
-Structured config stores the same URL:
-
-```toml
-[packages.mume-tools]
-git = "https://github.com/acme/mume-tools.git"
-```
-
 Design rules for references:
 
 - Complete HTTPS URL is required. Do not expand `owner/repo`,
@@ -728,9 +721,9 @@ local development checkouts:
   section. They are never copied into the immutable store, never
   committed/pushed automatically, never commit-locked, and never resolved on
   another machine.
-- `/packages` and `/packages info` visibly mark `local`, show the local path and
-  dirty/HEAD state when available, and never silently substitute a published
-  package for the local checkout (or vice versa).
+- `/packages` and `/packages info` visibly mark `local`, show the local path,
+  and never silently substitute a published package for the local checkout (or
+  vice versa).
 - A missing local path or invalid manifest fails visibly with a clear diagnosis.
 - Explicit reload is the baseline workflow: validate the new manifest/code and
   atomically replace the package entry script unit; a syntax/load failure reports
@@ -779,17 +772,15 @@ without changing the lock model.
 
 ### Storage and materialization
 
-Chosen app-home layout (details to be finalized); `<data>` is app home
-(`HalbaradDirectories::home_dir()`):
+App-home layout; `<data>` is app home (`HalbaradDirectories::home_dir()`):
 
 ```text
 <data>/packages.toml                     # installation-global package registry (git + local)
 <data>/packages/git/<source-id>.git/     # bare mirror/object cache per repo
 <data>/packages/store/<commit>/          # immutable materialized package tree
 ```
-Names/details are provisional. The lockfile is installation-global
-machine-local state with separate Git and local sections; local checkout paths
-appear only in local entries.
+The lockfile is installation-global machine-local state with separate Git and
+local sections; local checkout paths appear only in local entries.
 
 Keep this shared split: `git/` avoids refetching repository objects across
 aliases and supports offline materialization, while commit-keyed `store/`
@@ -825,20 +816,17 @@ shared commits and couple cleanup/provenance to global aliases.
 
 ### Package manifest and loading
 
-Each package repository carries a root `halbarad-package.toml` manifest,
-conceptually:
+Each package repository carries a root `halbarad-package.toml` manifest:
 
 ```toml
 schema = 1
 entry = "main.luau"        # required; single entry in v1
-[permissions]
-# future capability declarations; default-deny once external capabilities
-# (os, filesystem, etc.) exist; final vocabulary with B-058
 ```
 
-v1 manifests have no `name` or `version` field. Semantic/labeled packaging
-versions are out of scope; identity is source + locked commit (or canonical
-local path).
+v1 manifests have no `name`, `version`, or permissions fields. Future
+capability declarations will be a schema addition once external capabilities
+exist. Semantic/labeled packaging versions are out of scope; identity is
+source + locked commit (or canonical local path).
 
 Aliases are unique within the installation-global package namespace; two
 sources claiming the same alias are a conflict requiring an explicit alias,
@@ -904,11 +892,6 @@ Commands and VM lifecycle:
   session state, while leaving package registry entries intact.
 - After `/reset`, `/config` reloads config scripts and installed package entries,
   or `/packages load <alias>` attaches one installed package.
-- Deferred beyond v1: transitive dependencies/dependency graph, per-package
-  VM or namespace isolation, install/update/uninstall hooks, automatic update
-  checks/notices and persistent check cache, local file watching, local
-  overrides of published packages, and explicit restore commands (locked state
-  restores automatically on startup load).
 
 ### Trust and capabilities
 
@@ -938,8 +921,7 @@ package trust/signatures. Minimum package-manager rules at that point:
   untrusted content cannot introduce `ext::`/remote-helper protocols. The
   user's installed Git config/hooks are user policy, not repository input.
   Validate symlinks/paths so packages cannot escape their materialized tree.
-- Prefer sanitized transport clones (`--no-local` where local sources are
-  explicitly allowed); never copy an untrusted `.git` directory into the store.
+- Never copy an untrusted `.git` directory into the store.
 - Lockfile records resolved full source so transitive dependencies cannot be
   silently substituted by a same-named package from another source. Package
   display aliases are not identity.
@@ -1051,7 +1033,7 @@ Rules:
 
 | Command | Effect |
 |---|---|
-| `/packages` | List installed packages, aliases, sources, local status, load state, update availability |
+| `/packages` | List installed packages, aliases, sources, local status, and load state |
 | `/packages info <alias>` | Show source, commit, entry script, local path/state, and declared capabilities when supported |
 | `/packages add <https-git-url> [as <alias>]` | Fetch/validate/lock, register, and load entry script |
 | `/packages add-local <path> [as <alias>]` | Register a local checkout and load it; never fetched or locked |
@@ -1117,11 +1099,7 @@ Potential delight features after the core works:
 - Fisher-style human output: one line per package (`installed`, `updated`,
   `removed`, `unchanged`, `failed`) with commit and user-visible changes;
   failures last with exact source/reason.
-- Verified host-archive fast path for public GitHub/GitLab/Codeberg repos as a
-  fetch optimization, while canonical identity remains the Git commit SHA and
-  full-source URL.
-- Update preview: old/new commit summary, changed files, permission changes,
-  dependency changes, and rollback if the load fails.
+- Update preview with old/new commit summary and changed-file summary.
 - Lockfile diff view for reproducing a working setup on another machine.
 - Opt-in file watching for local packages with debounce, explicit reload
   behavior, and clear dirty-worktree status.

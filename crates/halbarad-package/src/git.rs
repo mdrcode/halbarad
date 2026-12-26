@@ -145,7 +145,6 @@ impl GitBackend for SystemGit {
 
     fn ls_remote_default_commit<'a>(&'a self, source: &'a str) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
-            self.check_version().await?;
             let output = self
                 .run_checked(
                     vec![
@@ -189,7 +188,6 @@ impl GitBackend for SystemGit {
         commit: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.check_version().await?;
             validate_commit(commit)?;
             if let Some(parent) = mirror.parent() {
                 halbarad_environment::create_private_dir_all(parent)

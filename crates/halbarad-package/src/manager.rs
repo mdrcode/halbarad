@@ -2,8 +2,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use crate::error::{ContextExt, Result, err};
 use crate::git::{GitBackend, TreeEntry};
@@ -98,7 +98,6 @@ pub struct PackageManager {
     paths: PackagePaths,
     registry: Registry,
     git: Arc<dyn GitBackend>,
-    source_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl PackageManager {
@@ -109,7 +108,6 @@ impl PackageManager {
             paths,
             registry,
             git,
-            source_locks: Mutex::new(HashMap::new()),
         })
     }
 
@@ -181,17 +179,6 @@ impl PackageManager {
             .collect()
     }
 
-    fn source_lock(&self, source: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self
-            .source_locks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        locks
-            .entry(source.to_owned())
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-            .clone()
-    }
-
     pub async fn add_git(
         &mut self,
         input_source: &str,
@@ -210,8 +197,6 @@ impl PackageManager {
                 "name conflicts; supply a distinct alias with as <alias>: {alias}"
             )));
         }
-        let lock = self.source_lock(&source);
-        let _guard = lock.lock().await;
         self.git.check_version().await?;
         let commit = self.git.ls_remote_default_commit(&source).await?;
         validate_commit(&commit)?;
@@ -235,7 +220,7 @@ impl PackageManager {
         let expanded = expand_tilde(input_path);
         let canonical = expanded
             .canonicalize()
-            .context(|| format!("resolve local package path {}", env_display(&expanded)))?;
+            .context(|| format!("resolve local package path {}", expanded.display()))?;
         if !canonical.is_dir() {
             return Err(err(format!(
                 "local package path is not a directory: {}",
@@ -254,10 +239,9 @@ impl PackageManager {
                 "name conflicts; supply a distinct alias with as <alias>: {alias}"
             )));
         }
-        let path_string = canonical
+        canonical
             .to_str()
             .ok_or_else(|| err("local package path must be valid UTF-8"))?;
-        let _ = path_string;
         read_manifest(&canonical).map_err(|error| err(format!("package `{alias}`: {error}")))?;
         let mut registry = self.registry.clone();
         registry
@@ -309,8 +293,6 @@ impl PackageManager {
             }
             return Err(err(format!("package not found: {alias}")));
         };
-        let lock = self.source_lock(&entry.source);
-        let _guard = lock.lock().await;
         self.git.check_version().await?;
         let remote = self.git.ls_remote_default_commit(&entry.source).await?;
         validate_commit(&remote)?;
@@ -539,8 +521,4 @@ fn expand_tilde(path: &Path) -> PathBuf {
         }
     }
     path.to_path_buf()
-}
-
-fn env_display(path: &Path) -> String {
-    path.display().to_string()
 }
