@@ -3,7 +3,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::{ContextExt, Result, err};
 use crate::source::{is_full_commit, validate_commit};
@@ -65,6 +65,14 @@ impl SystemGit {
         cwd: Option<&Path>,
         operation: &str,
     ) -> Result<std::process::Output> {
+        let started = Instant::now();
+        tracing::debug!(
+            operation = operation,
+            args = ?args,
+            cwd = ?cwd,
+            timeout_ms = self.timeout.as_millis() as u64,
+            "starting git command"
+        );
         let mut command = tokio::process::Command::new("git");
         command.args(&args);
         if let Some(cwd) = cwd {
@@ -76,17 +84,64 @@ impl SystemGit {
             .stderr(Stdio::piped())
             .env("GIT_TERMINAL_PROMPT", "0")
             .kill_on_drop(true);
-        let child = command.spawn().map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                err("system Git executable was not found; install Git 2.30+ and ensure it is on PATH")
-            } else {
-                err(format!("spawn git for {operation}: {error}"))
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let message = if error.kind() == std::io::ErrorKind::NotFound {
+                    "system Git executable was not found; install Git 2.30+ and ensure it is on PATH"
+                        .to_owned()
+                } else {
+                    format!("spawn git for {operation}: {error}")
+                };
+                tracing::warn!(
+                    operation = operation,
+                    args = ?args,
+                    cwd = ?cwd,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    error = %message,
+                    "failed to spawn git command"
+                );
+                return Err(err(message));
             }
-        })?;
-        let output = tokio::time::timeout(self.timeout, child.wait_with_output())
-            .await
-            .map_err(|_| err(format!("{operation} timed out after {:?}", self.timeout)))?
-            .map_err(|error| err(format!("wait for git {operation}: {error}")))?;
+        };
+        let output = match tokio::time::timeout(self.timeout, child.wait_with_output()).await {
+            Ok(Ok(output)) => output,
+            Ok(Err(error)) => {
+                let message = format!("wait for git {operation}: {error}");
+                tracing::warn!(
+                    operation = operation,
+                    args = ?args,
+                    cwd = ?cwd,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    error = %error,
+                    "failed to wait for git command"
+                );
+                return Err(err(message));
+            }
+            Err(_) => {
+                tracing::warn!(
+                    operation = operation,
+                    args = ?args,
+                    cwd = ?cwd,
+                    timeout_ms = self.timeout.as_millis() as u64,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "git command timed out"
+                );
+                return Err(err(format!(
+                    "{operation} timed out after {:?}",
+                    self.timeout
+                )));
+            }
+        };
+        tracing::debug!(
+            operation = operation,
+            success = output.status.success(),
+            status = ?output.status,
+            stdout_bytes = output.stdout.len(),
+            stderr_bytes = output.stderr.len(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "git command finished"
+        );
         Ok(output)
     }
 
@@ -106,6 +161,13 @@ impl SystemGit {
         if detail.is_empty() {
             detail = format!("git exited with {}", output.status);
         }
+        tracing::warn!(
+            operation = operation,
+            status = ?output.status,
+            stderr_bytes = output.stderr.len(),
+            detail = %detail,
+            "git command failed"
+        );
         Err(err(format!("{operation} failed: {detail}")))
     }
 }
@@ -125,10 +187,12 @@ fn truncate_detail(detail: &mut String) {
 impl GitBackend for SystemGit {
     fn check_version<'a>(&'a self) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            tracing::debug!("checking system git version");
             let output = self
                 .run_raw(vec![OsString::from("--version")], None, "git --version")
                 .await?;
             if !output.status.success() {
+                tracing::warn!(status = ?output.status, "git --version failed");
                 return Err(err("git --version failed"));
             }
             let text = String::from_utf8_lossy(&output.stdout);
@@ -141,19 +205,34 @@ impl GitBackend for SystemGit {
             let major = parts.next().and_then(|part| part.parse::<u32>().ok());
             let minor = parts.next().and_then(|part| part.parse::<u32>().ok());
             match (major, minor) {
-                (Some(major), Some(minor)) if major > 2 || (major == 2 && minor >= 30) => Ok(()),
-                (Some(_), Some(_)) => Err(err(format!(
-                    "Git 2.30+ is required (found {version}); upgrade Git or adjust PATH"
-                ))),
-                _ => Err(err(format!(
-                    "could not determine Git version from `{text}`; Git 2.30+ is required"
-                ))),
+                (Some(major), Some(minor)) if major > 2 || (major == 2 && minor >= 30) => {
+                    tracing::debug!(version = version, "system git version accepted");
+                    Ok(())
+                }
+                (Some(_), Some(_)) => {
+                    tracing::warn!(version = version, "system git version is too old");
+                    Err(err(format!(
+                        "Git 2.30+ is required (found {version}); upgrade Git or adjust PATH"
+                    )))
+                }
+                _ => {
+                    tracing::warn!(
+                        version = version,
+                        raw = %text.trim(),
+                        "could not determine system git version"
+                    );
+                    Err(err(format!(
+                        "could not determine Git version from `{text}`; Git 2.30+ is required"
+                    )))
+                }
             }
         })
     }
 
     fn ls_remote_default_commit<'a>(&'a self, source: &'a str) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
+            let started = Instant::now();
+            tracing::debug!(source = source, "resolving remote default branch commit");
             let output = self
                 .run_checked(
                     vec![
@@ -167,6 +246,11 @@ impl GitBackend for SystemGit {
                 )
                 .await?;
             let text = String::from_utf8(output.stdout).map_err(|error| {
+                tracing::warn!(
+                    source = source,
+                    error = %error,
+                    "git ls-remote returned non-UTF-8 output"
+                );
                 err(format!("git ls-remote returned non-UTF-8 output: {error}"))
             })?;
             for line in text.lines() {
@@ -180,13 +264,35 @@ impl GitBackend for SystemGit {
                     continue;
                 };
                 if is_full_commit(candidate) {
-                    validate_commit(candidate)?;
-                    return Ok(candidate.to_owned());
+                    if let Err(error) = validate_commit(candidate) {
+                        tracing::warn!(
+                            source = source,
+                            commit = candidate,
+                            error = %error,
+                            "git ls-remote returned an invalid commit"
+                        );
+                        return Err(error);
+                    }
+                    let commit = candidate.to_owned();
+                    tracing::debug!(
+                        source = source,
+                        commit = %commit,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "resolved remote default branch commit"
+                    );
+                    return Ok(commit);
                 }
             }
-            Err(err(format!(
+            let error = err(format!(
                 "remote did not advertise a default-branch HEAD commit for {source}"
-            )))
+            ));
+            tracing::warn!(
+                source = source,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                error = %error,
+                "remote default branch commit not found"
+            );
+            Err(error)
         })
     }
 
@@ -197,14 +303,46 @@ impl GitBackend for SystemGit {
         commit: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            validate_commit(commit)?;
+            let started = Instant::now();
+            tracing::debug!(
+                source = source,
+                mirror = %mirror.display(),
+                commit = commit,
+                "fetching package commit"
+            );
+            if let Err(error) = validate_commit(commit) {
+                tracing::warn!(
+                    source = source,
+                    commit = commit,
+                    error = %error,
+                    "invalid package commit for fetch"
+                );
+                return Err(error);
+            }
             if let Some(parent) = mirror.parent() {
                 halbarad_environment::create_private_dir_all(parent)
-                    .context(|| format!("create Git mirror directory {}", parent.display()))?;
+                    .context(|| format!("create Git mirror directory {}", parent.display()))
+                    .map_err(|error| {
+                        tracing::warn!(
+                            mirror = %mirror.display(),
+                            error = %error,
+                            "failed to create Git mirror parent directory"
+                        );
+                        error
+                    })?;
             }
             if !mirror.join("HEAD").exists() {
+                tracing::debug!(mirror = %mirror.display(), "initializing bare git mirror");
                 halbarad_environment::create_private_dir_all(mirror)
-                    .context(|| format!("create Git mirror directory {}", mirror.display()))?;
+                    .context(|| format!("create Git mirror directory {}", mirror.display()))
+                    .map_err(|error| {
+                        tracing::warn!(
+                            mirror = %mirror.display(),
+                            error = %error,
+                            "failed to create Git mirror directory"
+                        );
+                        error
+                    })?;
                 self.run_checked(
                     vec![
                         OsString::from("init"),
@@ -228,6 +366,13 @@ impl GitBackend for SystemGit {
                 "git fetch",
             )
             .await?;
+            tracing::debug!(
+                source = source,
+                mirror = %mirror.display(),
+                commit = commit,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "fetched package commit"
+            );
             Ok(())
         })
     }
@@ -238,7 +383,21 @@ impl GitBackend for SystemGit {
         commit: &'a str,
     ) -> BoxFuture<'a, Result<Vec<TreeEntry>>> {
         Box::pin(async move {
-            validate_commit(commit)?;
+            let started = Instant::now();
+            tracing::debug!(
+                mirror = %mirror.display(),
+                commit = commit,
+                "listing package tree"
+            );
+            if let Err(error) = validate_commit(commit) {
+                tracing::warn!(
+                    mirror = %mirror.display(),
+                    commit = commit,
+                    error = %error,
+                    "invalid package commit for tree listing"
+                );
+                return Err(error);
+            }
             let output = self
                 .run_checked(
                     vec![
@@ -252,42 +411,70 @@ impl GitBackend for SystemGit {
                     "git ls-tree",
                 )
                 .await?;
-            let mut entries = Vec::new();
-            for record in output.stdout.split(|byte| *byte == 0) {
-                if record.is_empty() {
-                    continue;
+            let parsed = (|| -> Result<Vec<TreeEntry>> {
+                let mut entries = Vec::new();
+                for record in output.stdout.split(|byte| *byte == 0) {
+                    if record.is_empty() {
+                        continue;
+                    }
+                    let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
+                        return Err(err("git ls-tree returned a malformed entry"));
+                    };
+                    let metadata = std::str::from_utf8(&record[..tab]).map_err(|error| {
+                        err(format!("git ls-tree metadata is not UTF-8: {error}"))
+                    })?;
+                    let path = std::str::from_utf8(&record[tab + 1..])
+                        .map_err(|error| err(format!("package path is not UTF-8: {error}")))?
+                        .to_owned();
+                    let mut fields = metadata.split_whitespace();
+                    let (Some(mode), Some(kind), Some(oid), None) =
+                        (fields.next(), fields.next(), fields.next(), fields.next())
+                    else {
+                        return Err(err("git ls-tree returned malformed metadata"));
+                    };
+                    if kind != "blob" {
+                        return Err(err(format!(
+                            "unsupported non-file package entry `{path}` ({kind})"
+                        )));
+                    }
+                    entries.push(TreeEntry {
+                        path,
+                        mode: mode.to_owned(),
+                        oid: oid.to_owned(),
+                    });
                 }
-                let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
-                    return Err(err("git ls-tree returned a malformed entry"));
-                };
-                let metadata = std::str::from_utf8(&record[..tab])
-                    .map_err(|error| err(format!("git ls-tree metadata is not UTF-8: {error}")))?;
-                let path = std::str::from_utf8(&record[tab + 1..])
-                    .map_err(|error| err(format!("package path is not UTF-8: {error}")))?
-                    .to_owned();
-                let mut fields = metadata.split_whitespace();
-                let (Some(mode), Some(kind), Some(oid), None) =
-                    (fields.next(), fields.next(), fields.next(), fields.next())
-                else {
-                    return Err(err("git ls-tree returned malformed metadata"));
-                };
-                if kind != "blob" {
-                    return Err(err(format!(
-                        "unsupported non-file package entry `{path}` ({kind})"
-                    )));
+                Ok(entries)
+            })();
+            match parsed {
+                Ok(entries) => {
+                    tracing::debug!(
+                        mirror = %mirror.display(),
+                        commit = commit,
+                        entries = entries.len(),
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "listed package tree"
+                    );
+                    Ok(entries)
                 }
-                entries.push(TreeEntry {
-                    path,
-                    mode: mode.to_owned(),
-                    oid: oid.to_owned(),
-                });
+                Err(error) => {
+                    tracing::warn!(
+                        mirror = %mirror.display(),
+                        commit = commit,
+                        stdout_bytes = output.stdout.len(),
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        error = %error,
+                        "failed to parse git ls-tree output"
+                    );
+                    Err(error)
+                }
             }
-            Ok(entries)
         })
     }
 
     fn read_blob<'a>(&'a self, mirror: &'a Path, oid: &'a str) -> BoxFuture<'a, Result<Vec<u8>>> {
         Box::pin(async move {
+            let started = Instant::now();
+            tracing::debug!(mirror = %mirror.display(), oid = oid, "reading git blob");
             let output = self
                 .run_checked(
                     vec![
@@ -299,6 +486,13 @@ impl GitBackend for SystemGit {
                     "git cat-file",
                 )
                 .await?;
+            tracing::debug!(
+                mirror = %mirror.display(),
+                oid = oid,
+                bytes = output.stdout.len(),
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "read git blob"
+            );
             Ok(output.stdout)
         })
     }
