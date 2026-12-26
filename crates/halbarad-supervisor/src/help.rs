@@ -38,7 +38,6 @@ mod tests {
             "/connect",
             "/disconnect",
             "/globals",
-            "/reset",
             "/scripts",
             "/prompt-echo",
             "F1              toggle help",

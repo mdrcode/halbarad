@@ -1,6 +1,6 @@
 # Sample scripts
 
-`mume/mume.toml` auto-loads all nine sample scripts with the MUME profile:
+`mume/mume.toml` auto-loads all ten sample scripts with the MUME profile:
 
 ```text
 cargo run -- --config mume/mume.toml
@@ -9,6 +9,7 @@ cargo run -- --config mume/mume.toml
 Load them manually from the repo root:
 
 ```text
+/scripts load mume/scripts/context.luau
 /scripts load mume/scripts/target.luau
 /scripts load mume/scripts/room_chars.luau
 /scripts load mume/scripts/shell_vars.luau
@@ -25,12 +26,13 @@ Most files are standalone; load any subset. `shell_vars.luau` requires
 `exits.luau` to be loaded first. `comms.luau` relies on `shell_vars.luau`
 enabling the advertised channels in the MUME profile. `/scripts load` rejects an
 already-loaded path; use `/scripts reload <path>` to reload it, `/scripts
-reload-all` to rebuild the loaded set in order, or `/reset` to clear the VM.
+rebuild` to rebuild the loaded set in order, or `/scripts reset` to clear the VM.
 `/scripts load` paths are relative to the client process working directory;
 config script paths are resolved relative to the config file.
 
 | Script | What it does | Try |
 | --- | --- | --- |
+| `context.luau` | Sets/clears the durable character context from MUME GMCP and logout signals. | Requires `Char.Name` GMCP |
 | `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `bs` backstabs; `t0` clears; `xx` examines; `sh` shoots |
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
@@ -183,6 +185,15 @@ notifications. Use `always` for those terminals. Policy skips are silent;
 terminal write failures are logged and do not stop the shell. `notify` is
 runtime-only: calls made while a script is loading are ignored.
 
+`context.luau` publishes the active character for durable input-history scoping
+through `context.set_character`/`context.clear_character`. It sets identity
+from `Char.Name` (republishing its durable script state on a single-script
+reload), and clears it on `Core.Goodbye` or an empty `Char.Name`. The engine
+does not infer characters from GMCP. Profile scripts should call
+`context.clear_character()` when they see an explicit logout/account-screen
+signal the MUD actually provides, rather than guessing prompt text or treating a
+transport disconnect as a character logout.
+
 `room_chars.luau` registers `Room.Info`, `Room.Chars`, and `Group`, maintains
 their state, and publishes:
 
@@ -206,9 +217,10 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Config-loaded scripts cannot `send` at load time; the action is ignored with a
   notice. Send from a trigger, timer, or other runtime callback.
-- `mume/mume.toml` auto-loads all nine sample scripts; `/config mume/mume.toml`
+- `mume/mume.toml` auto-loads all ten sample scripts; `/config mume/mume.toml`
   installs a fresh VM and loads them from the config, preserving a live
-  connection when already connected.
+  connection when already connected. A fresh VM clears the active character
+  context until a script republishes it.
 
 ## Tests
 

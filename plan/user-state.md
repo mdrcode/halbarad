@@ -6,8 +6,8 @@ single-connection service with ordered reads/writes, bounded queue, fail-open
 warnings, async startup and history loading, managed-storage permission
 hardening, and context-scoped recall implemented; repeat parsing, history
 retention, and the deferred items below remain future work
-**Last updated:** 2026-12-23
-**Related:** `plan/backlog.md` B-048, B-086,
+**Last updated:** 2026-12-26
+**Related:** `plan/backlog.md` B-048, B-086, B-103,
 `helpdocs/files-and-directories.md`
 **Crate:** `crates/halbarad-user-state`
 **Environment:** `crates/halbarad-environment` (`HalbaradDirectories`,
@@ -56,20 +56,27 @@ and never collides with an endpoint context. Contexts are constructed through
 - **Strict context recall:** retrieve history using whatever context is known.
   Use `(endpoint, character)` when character identity is known, otherwise use
   the endpoint-only context (`character = ""`).
-- **Endpoint-only history is first-class:** on servers/clients without GMCP,
-  history continues to work under the endpoint-only context rather than being
-  denied or dropped.
+- **Endpoint-only history is first-class:** on servers/clients without a
+  profile identity signal, history continues to work under the endpoint-only
+  context rather than being denied or dropped.
 - **No fallback or mixing between scopes:** endpoint-only rows are not
   automatically included in character history, and character rows are not
   included in endpoint-only history.
 - **No silent migration between contexts:** if character identity arrives
   after endpoint-only input, previously stored endpoint-only rows stay
   endpoint-only.
-- **Character identity lifecycle:** `Char.Name` is parsed by the engine and
-  reaches the app as a typed character-identity action. A non-empty name sets
-  the active character; an empty or missing name clears it while keeping the
-  endpoint context. Malformed GMCP JSON is logged and ignored rather than
-  clearing the active identity.
+- **Character identity lifecycle:** per-MUD profile scripts own character
+  identity through `context.set_character(name)` and
+  `context.clear_character()`. The engine/telnet layer does not parse
+  `Char.Name`; script actions become `EngineAction::SetCharacter(String)` and
+  `EngineAction::ClearCharacter`. Names are trimmed and blank/multiline values
+  are rejected. A non-empty name sets the active character; clearing keeps the
+  endpoint context. Scripts must clear on logout, account/character-selection
+  screens without disconnect, and server goodbye signals. Disconnect,
+  connection loss, endpoint change, and script VM reset also clear the active
+  character; fresh VM scripts may republish identity if they have authoritative
+  state, otherwise it stays endpoint-only. The installed MUME profile uses
+  `mume/scripts/context.luau` for this lifecycle.
 - **Disconnected history:** no endpoint means `UserContext::Disconnected`. Input
   submitted while disconnected, including `/config` and `/connect`, is
   persisted and recalled under that empty scope. Connecting or disconnecting
@@ -89,6 +96,29 @@ and never collides with an endpoint context. Contexts are constructed through
 - Endpoint strings are preserved verbatim as stored by `UserContext`;
   character names are trimmed and case-preserved. No endpoint or character
   case folding in v1.
+
+### Luau exposure
+
+Current Luau exposure is intentionally narrow and one-way:
+
+- `context.set_character(name)` validates/trims the name and emits
+  `ScriptAction::SetCharacter` → `EngineAction::SetCharacter`.
+- `context.clear_character()` emits `ScriptAction::ClearCharacter` →
+  `EngineAction::ClearCharacter`.
+- The supervisor remains the only owner of `ContextTracker`; script actions are
+  applied in engine-action order, and existing history-sync machinery reloads
+  the shell's history scope on change.
+- The script host does not mirror `UserContext` (`endpoint`/`character`) or own
+  user-state storage. Reload/VM-reset clearing happens in the supervisor, not in
+  the Lua host.
+
+Broader User Context / User State exposure to Luau is deferred until a concrete
+consumer exists. Read-only context getters (`context.endpoint()`,
+`context.character()`) would require pushing the supervisor's context snapshot
+into the script host on connect/disconnect/context changes, and querying or
+mutating durable user state would need an async/capability/privacy design
+rather than exposing SQLite operations directly. Keep mutations action-based so
+the supervisor stays the single context authority.
 
 ## Input submissions, fragments, and expansions
 
@@ -465,6 +495,9 @@ Integration points:
   training or diagnostics (not part of user input).
 - Persistent history search, ranking, and cross-context recall.
 - Profiles/multiple identities beyond `(endpoint, character)`.
+- Broader Luau exposure of User Context/User State: read-only context getters,
+  capability-gated history queries, and context-scoped persistent script state.
+  Current scope is `context.set_character`/`clear_character` only.
 - Export/backup format and user-facing reset commands.
 - History retention and database maintenance (B-086): context-size or age
   pruning, VACUUM/auto_vacuum, WAL/sidecar rotation, backups, and reset/export

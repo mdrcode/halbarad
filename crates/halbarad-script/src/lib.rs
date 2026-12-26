@@ -35,4 +35,6 @@ pub(crate) enum ScriptAction {
     Notify { title: Option<String>, body: String },
     Error(String),
     ReplaceHints(Vec<halbarad_engine::CompletionHint>),
+    SetCharacter(String),
+    ClearCharacter,
 }

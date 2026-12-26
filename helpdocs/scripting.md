@@ -23,16 +23,16 @@ paths are absolute or relative to the client process's working directory.
 | `/scripts` | List loaded scripts and their registration counts |
 | `/scripts load <path>` | Load a new script; error if that path is already loaded |
 | `/scripts reload <path>` | Replace a loaded script; a failed reload leaves the old script active |
-| `/scripts reload-all` | Rebuild the VM and reload the currently loaded set in order |
-| `/reset` | Clear the script VM without disconnecting |
+| `/scripts reset` | Clear the script VM without disconnecting |
+| `/scripts rebuild` | Rebuild the VM and reload the currently loaded set in order |
 | `/globals list` | List script-defined globals on one line |
 | `/globals show <name>` | Pretty-print a global as JSON, truncated to fit a screen |
 | `/globals export <name> <path>` | Write a global's full JSON value to a file |
 | `/globals clear <name>` | Remove a script-defined global |
 
-There is no per-script unload. `/scripts reload-all` rebuilds the currently
-loaded set (including ad-hoc scripts); `/reset` clears the whole VM; `/config
-<path>` installs a fresh VM from the config's `scripts` list.
+There is no per-script unload. `/scripts rebuild` rebuilds the currently
+loaded set (including ad-hoc scripts); `/scripts reset` clears the whole VM;
+`/config <path>` installs a fresh VM from the config's `scripts` list.
 
 `/config <path>` loads the config's `scripts` list into a fresh VM. While
 disconnected it installs a fresh engine and connects if the config has an
@@ -135,6 +135,8 @@ A style table with no attributes raises a script error.
 | `notify(message)` / `notify(title, message)` | Send a desktop notification at runtime |
 | `script_banner(text)` | Set the one-line summary shown in load/reload notices |
 | `completions.replace_hints(hints)` | Replace the session-scoped completion hints |
+| `context.set_character(name)` | Set the active character for durable user context |
+| `context.clear_character()` | Clear the active character, keeping the endpoint scope |
 
 `print` replaces Luau's built-in `print` and accepts a single string. It writes
 raw output: newlines are only inserted where `text` contains `\n`, and partial
@@ -145,6 +147,37 @@ empty string prints nothing; use `print("\n")` for a blank line.
 wins; an empty string clears the banner; multiline values raise a script error.
 
 `notify` is runtime-only: calls made while a script is loading are ignored.
+
+### User context
+
+Per-MUD profile scripts own the active character identity used for durable
+input-history scoping:
+
+```lua
+gmcp.receive("Char.Name", function(data)
+    if type(data) == "table" and type(data.name) == "string" then
+        context.set_character(data.name)
+    end
+end)
+
+gmcp.receive("Core.Goodbye", function()
+    context.clear_character()
+end)
+```
+
+`context.set_character(name)` trims the name and rejects blank or multiline
+values. `context.clear_character()` switches back to the endpoint-only scope
+while keeping the connection. Both actions are applied by the supervisor in
+order with other engine actions; context changes clear and reload shell
+history for the new scope.
+
+Identity lifecycle belongs to scripts, not the engine: the client does not
+infer characters from GMCP. Clear the character when logging out, returning to
+an account/character-selection screen without disconnecting, or when the server
+reports a character goodbye, using only signals the MUD actually provides.
+Disconnect, connection loss, endpoint changes, and script VM resets also clear
+the active character; scripts loaded into a fresh VM should republish identity
+from authoritative state or leave it cleared.
 
 ### Completion hints
 
@@ -167,10 +200,10 @@ accepts.
 
 `completions.replace_hints({})` clears the session's hints. The latest call
 replaces the whole snapshot; an identical replacement preserves active Tab and
-carousel state. Hints are cleared on session reset/disconnect, but `/reset`,
-`/scripts reload`, `/scripts reload-all`, and `/config` do not currently clear
-an existing snapshot; call `completions.replace_hints({})` when you need an
-explicit reset. Malformed table shapes raise a script error; entries containing
+carousel state. Hints are cleared on session reset/disconnect, but `/scripts
+reset`, `/scripts reload`, `/scripts rebuild`, and `/config` do not currently
+clear an existing snapshot; call `completions.replace_hints({})` when you need
+an explicit reset. Malformed table shapes raise a script error; entries containing
 whitespace are ignored with a warning, and entries containing the configured
 compound delimiter are ignored by the shell with a warning. Hints are session
 memory only: submitting a line that uses a hint still learns that token through
@@ -229,11 +262,12 @@ connection.on_disconnect(function() print("disconnected\n") end)
 `connection.on_connect` fires once after a successful connect, before GMCP is
 necessarily ready; if registered while already connected, it runs immediately.
 `connection.on_disconnect` fires once after manual `/disconnect` or remote
-server/transport loss, after GMCP state has been reset, so callbacks observe
+server/transport loss, after GMCP state and the active character context have
+been reset, so callbacks observe
 `connection.is_connected() == false` and `gmcp.is_ready() == false`. Failed
 connect attempts and `/quit` do not fire `on_disconnect`. Hooks belong to the
-script generation and are removed on reload or VM replacement. `/reset` clears
-the VM while preserving the current connection; `/disconnect` keeps the VM and
+script generation and are removed on reload or VM replacement. `/scripts reset`
+clears the VM while preserving the current connection; `/disconnect` keeps the VM and
 scripts while closing the transport; `/config <path>` replaces the VM and its
 hooks, keeping the current connection when connected.
 
@@ -249,9 +283,9 @@ to one script execution and reset when the script is reloaded.
 - A script reload re-executes the file from scratch. Rebuild visible outputs
   from durable globals or cached GMCP data during load; do not rely on the next
   server event to restore them.
-- `/scripts reload-all`, `/reset`, and `/config <path>` start a fresh VM with no
-  script globals. `/connect` and `/disconnect` keep the current VM and scripts;
-  use `/reset` or `/config` to clear or replace profile state.
+- `/scripts rebuild`, `/scripts reset`, and `/config <path>` start a fresh VM
+  with no script globals. `/connect` and `/disconnect` keep the current VM and
+  scripts; use `/scripts reset` or `/config` to clear or replace profile state.
 - String, number, and boolean globals can be read by shell templates as
   `${name}` variables.
 
@@ -301,8 +335,8 @@ placeholders such as `"<function>"`, `"<userdata>"`, `"<thread>"`, `"<buffer>"`,
  not store secrets in script globals if you share screenshots or exports.
 
 Scripts must not overwrite standard Lua globals or host API globals (`print`,
-`gmcp`, `connection`, `completions`, and similar); doing so is unsupported and
-undefined behavior.
+`gmcp`, `connection`, `completions`, `context`, and similar); doing so is
+unsupported and undefined behavior.
 
 ## Runtime limits and errors
 

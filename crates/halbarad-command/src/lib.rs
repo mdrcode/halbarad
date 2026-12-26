@@ -15,7 +15,6 @@ pub enum Command {
     Password,
     PromptEcho,
     Quit,
-    Reset,
     Scripts,
 }
 
@@ -72,13 +71,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         description: "close the current connection",
     },
     CommandSpec {
-        command: Command::Reset,
-        owner: CommandOwner::App,
-        name: "/reset",
-        args: "",
-        description: "reset the script VM",
-    },
-    CommandSpec {
         command: Command::Globals,
         owner: CommandOwner::App,
         name: "/globals",
@@ -89,7 +81,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         command: Command::Scripts,
         owner: CommandOwner::App,
         name: "/scripts",
-        args: "[load <path>|reload <path>|reload-all]",
+        args: "[load <path>|reload <path>|reset|rebuild]",
         description: "list or manage loaded scripts",
     },
 ];
@@ -171,10 +163,6 @@ mod tests {
             Some((Command::Globals, "clear state"))
         );
         assert_eq!(
-            Command::parse_for(CommandOwner::App, "/reset"),
-            Some((Command::Reset, ""))
-        );
-        assert_eq!(
             Command::parse_for(CommandOwner::App, "/configuration shell.toml"),
             None
         );
@@ -205,14 +193,13 @@ mod tests {
         assert_eq!(Command::Config.usage(), "/config [path]");
         assert_eq!(Command::Connect.usage(), "/connect <endpoint>");
         assert_eq!(Command::Disconnect.usage(), "/disconnect");
-        assert_eq!(Command::Reset.usage(), "/reset");
         assert_eq!(
             Command::Globals.usage(),
             "/globals list|show <name>|export <name> <path>|clear <name>"
         );
         assert_eq!(
             Command::Scripts.usage(),
-            "/scripts [load <path>|reload <path>|reload-all]"
+            "/scripts [load <path>|reload <path>|reset|rebuild]"
         );
     }
 }

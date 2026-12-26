@@ -60,7 +60,20 @@ fn reload_command(engine: &mut ScriptedEngine<TelnetEngine>, path: &str) -> Vec<
     }
 }
 
-fn reload_all_scripts(
+fn reset_scripts(session: &mut SessionLifecycle) -> Vec<EngineAction> {
+    let reset = match session.begin_vm_reset() {
+        Ok(reset) => reset,
+        Err(error) => {
+            tracing::error!(%error, "script VM reset failed");
+            return vec![EngineAction::Error(format!("reset failed: {error:#}"))];
+        }
+    };
+    let mut actions = session.finish_vm_reset(reset, Vec::new());
+    actions.push(EngineAction::Notice("Reset: script VM cleared".to_owned()));
+    actions
+}
+
+fn rebuild_scripts(
     session: &mut SessionLifecycle,
     script_root: Option<&Path>,
 ) -> Vec<EngineAction> {
@@ -93,8 +106,7 @@ fn reload_all_scripts(
             }
         }
     }
-    actions.extend(session.finish_vm_reset(reset));
-    actions
+    session.finish_vm_reset(reset, actions)
 }
 
 fn globals_command(engine: &mut ScriptedEngine<TelnetEngine>, args: &str) -> Vec<EngineAction> {
@@ -287,7 +299,8 @@ fn scripts_command(
     match subcommand {
         "load" => load_command(session.engine_mut(), rest),
         "reload" => reload_command(session.engine_mut(), rest),
-        "reload-all" if rest.is_empty() => reload_all_scripts(session, script_root),
+        "reset" if rest.is_empty() => reset_scripts(session),
+        "rebuild" if rest.is_empty() => rebuild_scripts(session, script_root),
         _ => vec![EngineAction::Usage(Command::Scripts)],
     }
 }
@@ -549,7 +562,7 @@ mod tests {
             [EngineAction::Usage(Command::Scripts)]
         );
         assert_eq!(
-            run(&mut engine, "/scripts reload-all extra"),
+            run(&mut engine, "/scripts rebuild extra"),
             [EngineAction::Usage(Command::Scripts)]
         );
         assert_eq!(
@@ -574,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn reload_all_emits_single_supports_set_after_ready_callbacks() {
+    fn rebuild_emits_single_supports_set_after_ready_callbacks() {
         let dir = tempfile::tempdir().unwrap();
         let path = script_file(
             &dir,
@@ -587,7 +600,7 @@ mod tests {
         engine.engine_mut().load_script(&path).unwrap();
         engine.engine_mut().apply(gmcp_ready());
 
-        let actions = run(&mut engine, "/scripts reload-all");
+        let actions = run(&mut engine, "/scripts rebuild");
         let supports = actions
             .iter()
             .filter_map(|action| match action {
@@ -604,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn reload_all_preserves_script_clock_and_empty_notice() {
+    fn rebuild_preserves_script_clock_and_empty_notice() {
         let dir = tempfile::tempdir().unwrap();
         let path = script_file(
             &dir,
@@ -615,12 +628,15 @@ mod tests {
         let mut engine =
             SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
         assert_eq!(
-            run(&mut engine, "/scripts reload-all"),
-            [EngineAction::Notice("no scripts loaded".to_owned())]
+            run(&mut engine, "/scripts rebuild"),
+            [
+                EngineAction::ClearCharacter,
+                EngineAction::Notice("no scripts loaded".to_owned())
+            ]
         );
         engine.engine_mut().apply(EngineEvent::Tick(300_000));
         engine.engine_mut().load_script(&path).unwrap();
-        run(&mut engine, "/scripts reload-all");
+        run(&mut engine, "/scripts rebuild");
 
         assert!(
             engine
@@ -633,7 +649,29 @@ mod tests {
     }
 
     #[test]
-    fn scripts_reload_all_rebuilds_current_set_in_order_and_syncs_gmcp() {
+    fn rebuild_clears_stale_character_before_scripts_republish() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = script_file(&dir, "context.luau", r#"context.set_character("Helfric")"#);
+
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
+        run(&mut engine, &format!("/scripts load {}", path.display()));
+        let actions = run(&mut engine, "/scripts rebuild");
+        let clear = actions
+            .iter()
+            .position(|action| matches!(action, EngineAction::ClearCharacter))
+            .expect("rebuild must clear stale character identity");
+        let set = actions
+            .iter()
+            .position(
+                |action| matches!(action, EngineAction::SetCharacter(name) if name == "Helfric"),
+            )
+            .expect("fresh script must republish character identity");
+        assert!(clear < set);
+    }
+
+    #[test]
+    fn scripts_rebuild_rebuilds_current_set_in_order_and_syncs_gmcp() {
         let dir = tempfile::tempdir().unwrap();
         let first = script_file(
             &dir,
@@ -662,7 +700,7 @@ mod tests {
             .unwrap()
             .replace("old", "new");
         std::fs::write(&first, first_source).unwrap();
-        let actions = run(&mut engine, "/scripts reload-all");
+        let actions = run(&mut engine, "/scripts rebuild");
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Reloaded:") && text.contains("first.luau")
@@ -682,6 +720,30 @@ mod tests {
         assert!(actions.contains(&EngineAction::ScriptOutput("new:a".to_owned())));
         let actions = engine.engine_mut().apply(server_line("y"));
         assert!(actions.contains(&EngineAction::ScriptOutput("new:b".to_owned())));
+    }
+
+    #[test]
+    fn scripts_reset_clears_vm_and_character_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = script_file(&dir, "marker.luau", r#"marker = "kept""#);
+
+        let mut engine =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
+        run(&mut engine, &format!("/scripts load {}", path.display()));
+        assert_eq!(engine.engine().scripts().len(), 1);
+
+        assert_eq!(
+            run(&mut engine, "/scripts reset"),
+            [
+                EngineAction::ClearCharacter,
+                EngineAction::Notice("Reset: script VM cleared".to_owned())
+            ]
+        );
+        assert!(engine.engine().scripts().is_empty());
+        assert_eq!(
+            run(&mut engine, "/scripts load"),
+            [EngineAction::Usage(Command::Scripts)]
+        );
     }
 
     fn load_globals(engine: &mut SessionLifecycle, source: &str) {

@@ -329,23 +329,23 @@ mod tests {
     }
 
     #[test]
-    fn gmcp_char_name_maps_to_character_identity_action() {
+    fn gmcp_char_name_is_not_interpreted_by_the_engine() {
         let mut engine = TelnetEngine::new();
-        let actions = engine.apply_connection(gmcp(r#"Char.Name {"name":"Helfric"}"#));
-        assert_eq!(
-            actions,
-            [EngineAction::GmcpCharName(Some("Helfric".to_owned()))]
+        assert!(
+            engine
+                .apply_connection(gmcp(r#"Char.Name {"name":"Helfric"}"#))
+                .is_empty()
         );
-    }
-
-    #[test]
-    fn gmcp_char_name_clear_and_malformed_payloads() {
-        let mut engine = TelnetEngine::new();
-        let actions = engine.apply_connection(gmcp(r#"Char.Name {"name":""}"#));
-        assert_eq!(actions, [EngineAction::GmcpCharName(None)]);
-
-        let actions = engine.apply_connection(gmcp("Char.Name {not json"));
-        assert!(actions.is_empty());
+        assert!(
+            engine
+                .apply_connection(gmcp(r#"Char.Name {"name":""}"#))
+                .is_empty()
+        );
+        assert!(
+            engine
+                .apply_connection(gmcp("Char.Name {not json"))
+                .is_empty()
+        );
     }
 
     #[test]

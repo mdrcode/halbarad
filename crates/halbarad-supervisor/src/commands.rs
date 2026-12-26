@@ -86,13 +86,6 @@ pub(super) fn handle_submit<S: Shell>(
                     }
                     continue;
                 }
-                Command::Reset => {
-                    if args.is_empty() {
-                        return Ok((Some(ShellOutcome::Reset), submitted_line));
-                    }
-                    apply_notice(ui, usage_notice(Command::Reset), transcript)?;
-                    continue;
-                }
                 Command::Quit => {
                     if args.is_empty() {
                         return Ok((Some(ShellOutcome::Quit), submitted_line));

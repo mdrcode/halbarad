@@ -61,6 +61,33 @@ fn silent_harness() -> termlens::Result<Terminal> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
 
+fn write_context_script(dir: &Path) -> PathBuf {
+    std::fs::write(
+        dir.join("context.luau"),
+        r#"
+            gmcp.receive("Char.Name", function(data, raw)
+                if raw == "" then
+                    context.clear_character()
+                    return
+                end
+                if type(data) ~= "table" then
+                    return
+                end
+                local name = data.name or data.fullname
+                if type(name) == "string" and name:match("%S") then
+                    context.set_character(name)
+                else
+                    context.clear_character()
+                end
+            end)
+        "#,
+    )
+    .unwrap();
+    let config = dir.join("context.toml");
+    std::fs::write(&config, "scripts = [\"context.luau\"]\n").unwrap();
+    config
+}
+
 fn wait_for_recalled_composer(terminal: &mut Terminal, expected: &str) -> termlens::Result<()> {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
@@ -2189,7 +2216,7 @@ fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<(
 }
 
 #[test]
-fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
+fn scripts_reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
     let active = common::echo_endpoint().to_string();
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("marker.luau");
@@ -2209,7 +2236,7 @@ fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("before reset"))?;
 
-    terminal.send_str("/reset")?;
+    terminal.send_str("/scripts reset")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Reset: script VM cleared"))?;
     terminal.wait_until(|screen| screen.contains(&format!("Connection: {active}")))?;
@@ -2696,7 +2723,7 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
 }
 
 #[test]
-fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()> {
+fn history_reloads_when_character_context_changes() -> termlens::Result<()> {
     use std::io::{ErrorKind, Read, Write};
     use std::sync::mpsc;
     use std::thread;
@@ -2705,6 +2732,8 @@ fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()>
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap().to_string();
     let home = tempfile::tempdir().unwrap();
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = write_context_script(config_dir.path());
     block_on(async {
         let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
             .await
@@ -2759,7 +2788,7 @@ fn history_reloads_when_gmcp_character_context_changes() -> termlens::Result<()>
     });
 
     let mut terminal = builder_with_home(home.path())
-        .args([endpoint.as_str()])
+        .args(["--config", config.to_str().unwrap(), endpoint.as_str()])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("context switched"))?;
@@ -2788,6 +2817,8 @@ fn context_switch_history_load_is_async_and_preserves_local_input() -> termlens:
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap().to_string();
     let home = tempfile::tempdir().unwrap();
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = write_context_script(config_dir.path());
     let db_path = home.path().join("halbarad.db");
     block_on(async {
         let store = UserState::open(UserStateConfig::from_path(&db_path))
@@ -2846,7 +2877,7 @@ fn context_switch_history_load_is_async_and_preserves_local_input() -> termlens:
     });
 
     let mut terminal = builder_with_home(home.path())
-        .args([endpoint.as_str()])
+        .args(["--config", config.to_str().unwrap(), endpoint.as_str()])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
 

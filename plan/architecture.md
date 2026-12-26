@@ -1,7 +1,7 @@
 # Architecture
 
 **Status:** design accepted; main-screen shell boundaries implemented
-**Last updated:** 2026-12-25
+**Last updated:** 2026-12-26
 **Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-shell`,
 `crates/halbarad-engine`, `crates/halbarad-script`,
 `crates/halbarad-tui`, `crates/halbarad-transcript`,
@@ -171,7 +171,7 @@ logical line may wrap into multiple terminal rows, so replay can emit more than
 supervisor-side query/snapshot access and future consumers but are not written
 back into terminal scrollback after a resize. This intentionally drops terminal
 scrollback that predates Halbarad; the transcript survives `/connect`,
-`/disconnect`, `/reset`, and `/config` for the lifetime of the app.
+`/disconnect`, `/scripts reset`, and `/config` for the lifetime of the app.
 
 `/config` applies both limits in place to the live app: shrinking
 `transcript_lines` evicts oldest retained transcript lines immediately, while
@@ -265,9 +265,10 @@ a no-op.
   and tracing/log initialization (`src/telemetry.rs`).
 - `halbarad-engine` owns `TelnetEngine`, Telnet session policy: readiness,
   ECHO/SGA, prompt/secret/character-mode policy, GMCP lifecycle (ready/disabled
-  state, `Core.KeepAlive`, `Char.Name` and `Core.Goodbye`), MSDP/MSSP parsing
-  and logging, and the engine-owned `/password` command. Gameplay semantics
-  live in Lua scripts (B-073).
+  state, `Core.KeepAlive` and `Core.Goodbye`), MSDP/MSSP parsing and logging,
+  and the engine-owned `/password` command. Character identity is script-owned
+  through `EngineAction::SetCharacter`/`ClearCharacter`, not inferred from GMCP
+  or other server payloads. Gameplay semantics live in Lua scripts (B-073).
 - `halbarad-command` owns the shared slash-command vocabulary (names, argument
   shapes, descriptions, and App/Engine ownership) used by dispatch, help, usage,
   and completion.
@@ -290,17 +291,21 @@ a no-op.
   recording, and the async transport API. It consumes `halbarad-telnet` and
   `halbarad-protocol`.
 - `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, triggers, aliases,
-  timers, GMCP callbacks and desired-module registry, connection and completion
-  Lua APIs, rule matching, and output-mutation APIs: `host.rs` owns VM/host
-  state, script loading, callback timeouts, actions, globals, and shell-variable
-  reads; `host/api.rs` installs the Lua API tables and rules/timers;
+  timers, GMCP callbacks and desired-module registry, connection, user-context,
+  and completion Lua APIs, rule matching, and output-mutation APIs: `host.rs`
+  owns VM/host state, script loading, callback timeouts, actions, globals, and
+  shell-variable reads; `host/api.rs` installs the Lua API tables and
+  rules/timers, including `context.set_character`/`clear_character`;
   `host/gmcp.rs` owns GMCP baseline/desired specs, cache seeding, ready
   transitions, and `Core.Supports.Set` emission; `host/json.rs` owns budgeted
   Lua/JSON conversion. The supervisor composes `ScriptedEngine<TelnetEngine>`.
 - `halbarad-user-state` owns the user-state SQLite/SeaORM database, migrations,
   `UserStateService`/`UserStateHandle` async runtime, `UserContext`/
   `ContextTracker`, and durable context-keyed (endpoint/character) input
-  history with fragments and expansions.
+  history with fragments and expansions. Script-originated character updates
+  arrive as `EngineAction::SetCharacter`/`ClearCharacter` and are applied only
+  by the supervisor; disconnect, connection loss, endpoint changes, and VM
+  resets clear the active character.
 - `halbarad-diagnostics` owns the protocol-event journal, queue/writer,
   migrations, retention, replay reads, and diagnostics config; the binary app
   owns the CLI/formatting/replay commands in `src/diagnostics/`.

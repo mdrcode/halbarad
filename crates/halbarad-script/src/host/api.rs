@@ -157,6 +157,42 @@ pub(super) fn install_connection_api(
     Ok(())
 }
 
+pub(super) fn install_context_api(
+    lua: &Lua,
+    context: CallbackContext,
+    api: &Table,
+) -> anyhow::Result<()> {
+    {
+        let state = context.state.clone();
+        api.set(
+            "set_character",
+            lua.create_function(move |_, name: String| {
+                let name = name.trim();
+                if name.is_empty() || name.chars().any(char::is_control) {
+                    return Err(mlua::Error::RuntimeError(
+                        "character name must be a non-empty single line".to_owned(),
+                    ));
+                }
+                state
+                    .borrow_mut()
+                    .push_action(ScriptAction::SetCharacter(name.to_owned()));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = context.state.clone();
+        api.set(
+            "clear_character",
+            lua.create_function(move |_, _: Value| {
+                state.borrow_mut().push_action(ScriptAction::ClearCharacter);
+                Ok(())
+            })?,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn install_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Result<()> {
     let globals = lua.globals();
     let state = context.state.clone();
@@ -473,6 +509,41 @@ mod tests {
         );
         assert!(result.is_err());
         assert!(host.on_event(&ScriptEvent::Tick(0)).is_empty());
+    }
+
+    #[test]
+    fn context_api_emits_character_actions() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load_source(
+            "context.luau",
+            r#"
+                trigger_literal("set", function() context.set_character(" Helfric ") end)
+                trigger_literal("clear", function() context.clear_character() end)
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.on_line("set", false).0,
+            [ScriptAction::SetCharacter("Helfric".to_owned())]
+        );
+        assert_eq!(
+            host.on_line("clear", false).0,
+            [ScriptAction::ClearCharacter]
+        );
+    }
+
+    #[test]
+    fn context_set_character_rejects_blank_and_multiline_names() {
+        let mut host = ScriptHost::new(0).unwrap();
+        assert!(
+            host.load_source("blank.luau", r#"context.set_character("  ")"#)
+                .is_err()
+        );
+        assert!(
+            host.load_source("multiline.luau", "context.set_character(\"a\\nb\")")
+                .is_err()
+        );
     }
 
     #[test]

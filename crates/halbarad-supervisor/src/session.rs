@@ -21,6 +21,7 @@ pub(super) struct SessionLifecycle {
 /// two-step reset (reset VM, load scripts/baseline, then activate).
 pub(super) struct VmReset {
     gmcp_was_ready: bool,
+    initial_actions: Vec<EngineAction>,
 }
 
 pub(super) struct DisconnectOutcome {
@@ -155,18 +156,30 @@ impl SessionLifecycle {
     /// GMCP ready. Call `finish_vm_reset` after applying baseline/scripts.
     pub(super) fn begin_vm_reset(&mut self) -> anyhow::Result<VmReset> {
         let gmcp_was_ready = self.engine.reset_vm()?;
-        Ok(VmReset { gmcp_was_ready })
+        Ok(VmReset {
+            gmcp_was_ready,
+            initial_actions: vec![EngineAction::ClearCharacter],
+        })
     }
 
-    /// Finish a two-step VM reset: reactivate connected GMCP if it was ready
-    /// before the reset, then sync effective modules to the connection.
-    pub(super) fn finish_vm_reset(&mut self, reset: VmReset) -> Vec<EngineAction> {
-        let mut actions = Vec::new();
-        if reset.gmcp_was_ready {
-            actions.extend(self.engine.activate_connected_gmcp());
+    /// Finish a two-step VM reset: emit reset actions before script-load
+    /// actions, reactivate connected GMCP if it was ready before the reset,
+    /// then sync effective modules to the connection.
+    pub(super) fn finish_vm_reset(
+        &mut self,
+        reset: VmReset,
+        script_actions: Vec<EngineAction>,
+    ) -> Vec<EngineAction> {
+        let VmReset {
+            gmcp_was_ready,
+            mut initial_actions,
+        } = reset;
+        initial_actions.extend(script_actions);
+        if gmcp_was_ready {
+            initial_actions.extend(self.engine.activate_connected_gmcp());
         }
         self.sync_gmcp_modules();
-        actions
+        initial_actions
     }
 
     pub(super) fn sync_gmcp_modules(&mut self) {

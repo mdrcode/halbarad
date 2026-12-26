@@ -59,11 +59,6 @@ impl GmcpSession {
     ) -> Vec<EngineAction> {
         tracing::trace!(module = %module, "gmcp message");
         let mut actions = Vec::new();
-        if module.eq_ignore_ascii_case(gmcp::char::NAME)
-            && let Some(name) = gmcp::char::decode(raw, json)
-        {
-            actions.push(EngineAction::GmcpCharName(name));
-        }
         if module.eq_ignore_ascii_case(gmcp::core::GOODBYE) {
             let reason = gmcp::core::goodbye_reason(raw, json)
                 .unwrap_or_else(|| raw.trim_matches('"').to_owned());

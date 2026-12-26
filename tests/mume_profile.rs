@@ -81,6 +81,7 @@ fn mume_profile_parses_with_modules_and_relative_scripts() {
     assert_eq!(
         document.scripts,
         [
+            root.join("mume/scripts/context.luau"),
             root.join("mume/scripts/target.luau"),
             root.join("mume/scripts/room_chars.luau"),
             root.join("mume/scripts/shell_vars.luau"),
@@ -140,6 +141,39 @@ fn mume_profile_scripts_register_gmcp_modules_at_load_time() {
             "missing {expected} in effective modules: {modules:?}"
         );
     }
+}
+
+#[test]
+fn mume_context_script_sets_reloads_and_clears_character_identity() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("context.luau")).unwrap();
+    engine.apply(gmcp_ready());
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    let actions = engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+    assert!(actions.contains(&EngineAction::SetCharacter("Helfric".to_owned())));
+
+    let outcome = engine.reload_script(script_path("context.luau")).unwrap();
+    assert!(
+        outcome
+            .actions
+            .contains(&EngineAction::SetCharacter("Helfric".to_owned()))
+    );
+
+    let actions = engine.apply(gmcp("Char.Name {\"name\":\"\"}"));
+    assert!(actions.contains(&EngineAction::ClearCharacter));
+
+    let outcome = engine.reload_script(script_path("context.luau")).unwrap();
+    assert!(outcome.actions.contains(&EngineAction::ClearCharacter));
+
+    engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+    let actions = engine.apply(gmcp("Core.Goodbye"));
+    assert!(actions.contains(&EngineAction::ClearCharacter));
+
+    engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+    let actions = engine.apply(gmcp("Char.Name {not json"));
+    assert!(!actions.contains(&EngineAction::ClearCharacter));
 }
 
 #[test]

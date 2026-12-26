@@ -81,6 +81,12 @@ pub(super) async fn apply_config_load_actions(
             EngineAction::ReplaceHints(hints) => {
                 runtime_actions.push(EngineAction::ReplaceHints(hints));
             }
+            EngineAction::SetCharacter(name) => {
+                runtime_actions.push(EngineAction::SetCharacter(name));
+            }
+            EngineAction::ClearCharacter => {
+                runtime_actions.push(EngineAction::ClearCharacter);
+            }
             // Startup notifications are intentionally dropped; `notify` is runtime-only.
             EngineAction::Notify { .. } => {}
             _ => {}

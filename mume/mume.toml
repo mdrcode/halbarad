@@ -3,7 +3,7 @@
 endpoint = "localhost:4242"
 
 # Script paths are relative to this file and load automatically.
-scripts = ["scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau", "scripts/exits.luau", "scripts/completion_hints.luau", "scripts/combat.luau", "scripts/herbs.luau", "scripts/xp_per_kill.luau", "scripts/comms.luau"]
+scripts = ["scripts/context.luau", "scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau", "scripts/exits.luau", "scripts/completion_hints.luau", "scripts/combat.luau", "scripts/herbs.luau", "scripts/xp_per_kill.luau", "scripts/comms.luau"]
 
 # Generic GMCP baseline. MUME-specific modules are declared by the profile scripts.
 [gmcp]

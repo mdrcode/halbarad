@@ -310,6 +310,11 @@ impl ScriptHost {
         lua.globals()
             .set("connection", &connection)
             .context("install connection table")?;
+        let user_context = lua.create_table().context("create context table")?;
+        lua.globals()
+            .set("context", &user_context)
+            .context("install context table")?;
+        api::install_context_api(&lua, callback_context.clone(), &user_context)?;
         api::install_api(&lua, callback_context.clone(), &gmcp)?;
         api::install_connection_api(&lua, callback_context, &connection)?;
         let baseline_globals = snapshot_global_names(&lua);

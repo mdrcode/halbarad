@@ -234,15 +234,16 @@ impl Supervisor {
                 .set_gmcp_baseline(self.config.gmcp_modules.as_deref());
             self.pending_notices
                 .push(Notice::info(format!("Reloaded: {}", path.display())));
+            let mut script_actions = Vec::new();
             load_config_scripts(
                 &mut self.session,
                 &self.config.scripts,
                 self.config.script_root.as_deref(),
                 &mut self.pending_notices,
-                &mut self.pending_actions,
+                &mut script_actions,
             )
             .await;
-            let actions = self.session.finish_vm_reset(reset);
+            let actions = self.session.finish_vm_reset(reset, script_actions);
             self.pending_actions.extend(actions);
             self.repoll_shell_vars(ui);
             return Ok(());
@@ -296,23 +297,6 @@ impl Supervisor {
         Ok(())
     }
 
-    async fn handle_reset<S: Shell>(&mut self, ui: &mut S) -> anyhow::Result<()> {
-        let reset = match self.session.begin_vm_reset() {
-            Ok(reset) => reset,
-            Err(error) => {
-                self.pending_notices
-                    .push(Notice::error(format!("reset failed: {error:#}")));
-                return Ok(());
-            }
-        };
-        let actions = self.session.finish_vm_reset(reset);
-        self.pending_actions.extend(actions);
-        self.repoll_shell_vars(ui);
-        self.pending_notices
-            .push(Notice::info("Reset: script VM cleared"));
-        Ok(())
-    }
-
     async fn run_loop<S: Shell>(&mut self) -> anyhow::Result<()> {
         let mut history = HistoryCoordinator::new(self.user_state.handle());
         let mut ui = match S::open(
@@ -359,9 +343,6 @@ impl Supervisor {
                     }
                     ShellOutcome::LoadConfig(path) => {
                         self.handle_load_config(&mut ui, path, &mut history).await?;
-                    }
-                    ShellOutcome::Reset => {
-                        self.handle_reset(&mut ui).await?;
                     }
                     ShellOutcome::Connect(new_endpoint) => {
                         let new_endpoint = normalize_endpoint(&new_endpoint);
@@ -1173,6 +1154,7 @@ mod tests {
         assert_eq!(
             supervisor.pending_actions,
             [
+                EngineAction::ClearCharacter,
                 EngineAction::SubmitInput("connect-send".to_owned()),
                 EngineAction::Notify {
                     title: None,

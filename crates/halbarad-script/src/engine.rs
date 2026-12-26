@@ -317,6 +317,8 @@ fn map_action(action: ScriptAction) -> EngineAction {
         ScriptAction::Notify { title, body } => EngineAction::Notify { title, body },
         ScriptAction::Error(text) => EngineAction::Error(text),
         ScriptAction::ReplaceHints(hints) => EngineAction::ReplaceHints(hints),
+        ScriptAction::SetCharacter(name) => EngineAction::SetCharacter(name),
+        ScriptAction::ClearCharacter => EngineAction::ClearCharacter,
     }
 }
 
@@ -372,6 +374,26 @@ mod tests {
                 commands: Vec::new(),
             },
         ])));
+    }
+
+    #[test]
+    fn script_context_actions_map_to_engine_actions() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "context.luau",
+                r#"
+                    trigger_literal("set", function() context.set_character("Helfric") end)
+                    trigger_literal("clear", function() context.clear_character() end)
+                "#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(server_event("set"));
+        assert!(actions.contains(&EngineAction::SetCharacter("Helfric".to_owned())));
+        let actions = engine.apply(server_event("clear"));
+        assert!(actions.contains(&EngineAction::ClearCharacter));
     }
 
     #[test]

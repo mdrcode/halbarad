@@ -38,11 +38,11 @@ pub(super) fn apply_engine_action<S: Shell>(
         EngineAction::CharacterMode(enabled) => {
             present(ui, ShellAction::CharacterMode(enabled), transcript)?
         }
-        EngineAction::GmcpCharName(name) => {
-            let _ = match name {
-                Some(name) => context.observe_character(&name),
-                None => context.clear_character(),
-            };
+        EngineAction::SetCharacter(name) => {
+            let _ = context.observe_character(&name);
+        }
+        EngineAction::ClearCharacter => {
+            let _ = context.clear_character();
         }
         EngineAction::Notify { title, body } => {
             present(ui, ShellAction::Notify { title, body }, transcript)?
