@@ -6,7 +6,8 @@ mod commands;
 mod state;
 
 pub use commands::{
-    add_script_changes, conflict_reason, execute, first_loaded_conflict, package_loaded_scripts,
+    PackagePreparation, add_script_changes, apply, conflict_reason, execute, first_loaded_conflict,
+    package_loaded_scripts, prepare,
 };
 pub use state::{
     LoadedScript, PackageLoadState, PackageRuntimeState, package_identity, script_identity,

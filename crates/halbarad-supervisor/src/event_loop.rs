@@ -2,11 +2,12 @@ use std::io;
 use std::time::Duration;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
-use halbarad_package::runtime::PackageRuntimeState;
+use halbarad_package::runtime::{PackagePreparation, PackageRuntimeState};
 use halbarad_protocol::ProtocolEvent;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, SubmittedLine, UserContext};
+use tokio::task::JoinError;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -15,6 +16,7 @@ use super::boxed_error;
 use super::commands::{discard_unflushed_expansions, handle_submit};
 use super::connection::ConnectionSlot;
 use super::history::HistoryCoordinator;
+use super::job::SupervisorJob;
 use super::latency::LatencyProbe;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
@@ -24,6 +26,7 @@ enum Wake<Input> {
     History(Option<Vec<String>>),
     Tick,
     Connection(Option<ProtocolEvent>),
+    Package(Result<PackagePreparation, JoinError>),
     Input(Option<io::Result<Input>>),
 }
 
@@ -34,6 +37,7 @@ pub(super) async fn run<S: Shell>(
     history: &mut HistoryCoordinator,
     loaded_packages: &PackageRuntimeState,
     pending_actions: &mut Vec<EngineAction>,
+    package_job: &mut SupervisorJob<PackagePreparation>,
     transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {
     let mut probe = LatencyProbe::default();
@@ -87,6 +91,7 @@ pub(super) async fn run<S: Shell>(
             event = ui.next_input() => Wake::Input(event),
             _ = ticker.tick() => Wake::Tick,
             event = session.connection_mut().next_event() => Wake::Connection(event),
+            result = package_job.join() => Wake::Package(result),
         };
 
         match wake {
@@ -116,6 +121,14 @@ pub(super) async fn run<S: Shell>(
             }
             Wake::Connection(None) => {
                 outcome = ShellOutcome::ConnectionLost;
+                running = false;
+            }
+            Wake::Package(Ok(prepared)) => {
+                outcome = ShellOutcome::PackageResult(prepared);
+                running = false;
+            }
+            Wake::Package(Err(error)) => {
+                outcome = ShellOutcome::PackageFailure(error.to_string());
                 running = false;
             }
             Wake::Tick => {

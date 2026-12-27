@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use crate::{PackageKind, PackageManager, ResolvedPackage};
+use crate::manager::{PreparedAddGit, PreparedAddLocal, PreparedUpdate};
+use crate::{PackageKind, PackageManager, ResolvedPackage, UpdateOutcome};
 use halbarad_engine::{EngineAction, TelnetEngine};
 use halbarad_script::{ScriptChange, ScriptChangeOutcome, ScriptedEngine};
 use halbarad_slash_commands::{PackageCommand, UpdateTarget};
@@ -10,33 +11,135 @@ use super::state::{
     LoadedScript, PackageLoadState, PackageRuntimeState, package_identity, script_identity,
 };
 
+pub struct PackagePreparation {
+    kind: PreparationKind,
+}
+
+enum PreparationKind {
+    Actions(Vec<EngineAction>),
+    List,
+    Info(String),
+    AddGit(PreparedAddGit),
+    AddLocal(PreparedAddLocal),
+    Remove(String),
+    Update(Vec<PreparedUpdateItem>),
+    Load(String),
+    Reload(String),
+}
+
+enum PreparedUpdateItem {
+    Action(EngineAction),
+    Prepared(PreparedUpdate),
+}
+
+impl PackagePreparation {
+    fn new(kind: PreparationKind) -> Self {
+        Self { kind }
+    }
+
+    fn actions(actions: Vec<EngineAction>) -> Self {
+        Self::new(PreparationKind::Actions(actions))
+    }
+}
+
 pub async fn execute(
     command: PackageCommand,
     manager: &mut Option<PackageManager>,
     session: &mut ScriptedEngine<TelnetEngine>,
     loaded_packages: &mut PackageRuntimeState,
 ) -> Vec<EngineAction> {
-    let Some(manager) = manager.as_mut() else {
-        return match command {
-            PackageCommand::List => list(None, loaded_packages),
-            PackageCommand::Info(alias) => info(None, loaded_packages, &alias),
-            _ => vec![package_storage_unavailable()],
-        };
-    };
+    let snapshot = manager.clone();
+    let prepared = prepare(command, snapshot).await;
+    apply(prepared, manager, session, loaded_packages)
+}
+
+pub async fn prepare(
+    command: PackageCommand,
+    manager: Option<PackageManager>,
+) -> PackagePreparation {
     match command {
-        PackageCommand::List => list(Some(manager), loaded_packages),
-        PackageCommand::Info(alias) => info(Some(manager), loaded_packages, &alias),
-        PackageCommand::Add { source, alias } => {
-            add_git(manager, session, loaded_packages, &source, alias.as_deref()).await
+        PackageCommand::List => PackagePreparation::new(PreparationKind::List),
+        PackageCommand::Info(alias) => PackagePreparation::new(PreparationKind::Info(alias)),
+        PackageCommand::Remove(alias) => PackagePreparation::new(PreparationKind::Remove(alias)),
+        PackageCommand::Load(alias) => PackagePreparation::new(PreparationKind::Load(alias)),
+        PackageCommand::Reload(alias) => PackagePreparation::new(PreparationKind::Reload(alias)),
+        command => {
+            let Some(mut manager) = manager else {
+                return PackagePreparation::actions(vec![package_storage_unavailable()]);
+            };
+            let kind = match command {
+                PackageCommand::Add { source, alias } => {
+                    match manager.prepare_add_git(&source, alias.as_deref()).await {
+                        Ok(prepared) => PreparationKind::AddGit(prepared),
+                        Err(error) => {
+                            return PackagePreparation::actions(vec![EngineAction::Error(
+                                format!("add failed: {error}"),
+                            )]);
+                        }
+                    }
+                }
+                PackageCommand::AddLocal { path, alias } => {
+                    match manager.prepare_add_local(&path, alias.as_deref()) {
+                        Ok(prepared) => PreparationKind::AddLocal(prepared),
+                        Err(error) => {
+                            return PackagePreparation::actions(vec![EngineAction::Error(
+                                format!("add-local failed: {error}"),
+                            )]);
+                        }
+                    }
+                }
+                PackageCommand::Check(alias) => {
+                    return PackagePreparation::actions(check(&manager, alias.as_deref()).await);
+                }
+                PackageCommand::Update(target) => {
+                    return prepare_update_command(&mut manager, target).await;
+                }
+                PackageCommand::List
+                | PackageCommand::Info(_)
+                | PackageCommand::Remove(_)
+                | PackageCommand::Load(_)
+                | PackageCommand::Reload(_) => unreachable!("handled before prepare"),
+            };
+            PackagePreparation::new(kind)
         }
-        PackageCommand::AddLocal { path, alias } => {
-            add_local(manager, session, loaded_packages, &path, alias.as_deref())
+    }
+}
+
+pub fn apply(
+    prepared: PackagePreparation,
+    manager: &mut Option<PackageManager>,
+    session: &mut ScriptedEngine<TelnetEngine>,
+    loaded_packages: &mut PackageRuntimeState,
+) -> Vec<EngineAction> {
+    let PackagePreparation { kind } = prepared;
+    match kind {
+        PreparationKind::Actions(actions) => actions,
+        PreparationKind::List => list(manager.as_ref(), loaded_packages),
+        PreparationKind::Info(alias) => info(manager.as_ref(), loaded_packages, &alias),
+        kind => {
+            let Some(manager) = manager.as_mut() else {
+                return vec![package_storage_unavailable()];
+            };
+            match kind {
+                PreparationKind::AddGit(prepared) => match manager.commit_add_git(prepared) {
+                    Ok(package) => finish_add(manager, session, loaded_packages, package),
+                    Err(error) => vec![EngineAction::Error(format!("add failed: {error}"))],
+                },
+                PreparationKind::AddLocal(prepared) => match manager.commit_add_local(prepared) {
+                    Ok(package) => finish_add(manager, session, loaded_packages, package),
+                    Err(error) => vec![EngineAction::Error(format!("add-local failed: {error}"))],
+                },
+                PreparationKind::Remove(alias) => remove(manager, session, loaded_packages, &alias),
+                PreparationKind::Update(items) => {
+                    apply_update_items(manager, session, loaded_packages, items)
+                }
+                PreparationKind::Load(alias) => load(manager, session, loaded_packages, &alias),
+                PreparationKind::Reload(alias) => reload(manager, session, loaded_packages, &alias),
+                PreparationKind::Actions(_) | PreparationKind::List | PreparationKind::Info(_) => {
+                    unreachable!("handled before manager unwrap")
+                }
+            }
         }
-        PackageCommand::Remove(alias) => remove(manager, session, loaded_packages, &alias),
-        PackageCommand::Check(alias) => check(manager, alias.as_deref()).await,
-        PackageCommand::Update(target) => update(manager, session, loaded_packages, target).await,
-        PackageCommand::Load(alias) => load(manager, session, loaded_packages, &alias),
-        PackageCommand::Reload(alias) => reload(manager, session, loaded_packages, &alias),
     }
 }
 
@@ -227,32 +330,6 @@ fn info(
     };
     lines.push(format!("state: {state}"));
     vec![EngineAction::Notice(lines.join("\n"))]
-}
-
-async fn add_git(
-    manager: &mut PackageManager,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
-    source: &str,
-    alias: Option<&str>,
-) -> Vec<EngineAction> {
-    match manager.add_git(source, alias).await {
-        Ok(package) => finish_add(manager, session, loaded_packages, package),
-        Err(error) => vec![EngineAction::Error(format!("add failed: {error}"))],
-    }
-}
-
-fn add_local(
-    manager: &mut PackageManager,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
-    path: &std::path::Path,
-    alias: Option<&str>,
-) -> Vec<EngineAction> {
-    match manager.add_local(path, alias) {
-        Ok(package) => finish_add(manager, session, loaded_packages, package),
-        Err(error) => vec![EngineAction::Error(format!("add-local failed: {error}"))],
-    }
 }
 
 fn finish_add(
@@ -456,101 +533,136 @@ async fn check(manager: &PackageManager, alias: Option<&str>) -> Vec<EngineActio
     actions
 }
 
-async fn update(
+async fn prepare_update_command(
     manager: &mut PackageManager,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
     target: UpdateTarget,
-) -> Vec<EngineAction> {
+) -> PackagePreparation {
     let target = match target {
         UpdateTarget::Alias(alias) => Some(alias),
         UpdateTarget::All => None,
     };
     let targets = match selected_package_aliases(manager, target) {
         Ok(targets) => targets,
-        Err(action) => return vec![action],
+        Err(action) => return PackagePreparation::actions(vec![action]),
     };
     if targets.is_empty() {
-        return vec![EngineAction::Notice("no packages to update".to_owned())];
+        return PackagePreparation::actions(vec![EngineAction::Notice(
+            "no packages to update".to_owned(),
+        )]);
     }
-    let mut actions = Vec::new();
+    let mut items = Vec::new();
     for alias in targets {
         if manager.is_local(&alias) {
-            actions.push(EngineAction::Warning(format!(
+            items.push(PreparedUpdateItem::Action(EngineAction::Warning(format!(
                 "local packages do not update from a remote: {alias}"
-            )));
+            ))));
             continue;
         }
-        let old_scripts = loaded_packages.loaded(&alias).map(<[LoadedScript]>::to_vec);
-        let update_outcome = match manager.update(&alias).await {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                actions.push(EngineAction::Error(format!(
-                    "update failed for {alias}: {error}"
-                )));
-                continue;
+        match manager.prepare_update(&alias).await {
+            Ok(prepared) => items.push(PreparedUpdateItem::Prepared(prepared)),
+            Err(error) => items.push(PreparedUpdateItem::Action(EngineAction::Error(format!(
+                "update failed for {alias}: {error}"
+            )))),
+        }
+    }
+    PackagePreparation::new(PreparationKind::Update(items))
+}
+
+fn apply_update_items(
+    manager: &mut PackageManager,
+    session: &mut ScriptedEngine<TelnetEngine>,
+    loaded_packages: &mut PackageRuntimeState,
+    items: Vec<PreparedUpdateItem>,
+) -> Vec<EngineAction> {
+    let mut actions = Vec::new();
+    for item in items {
+        match item {
+            PreparedUpdateItem::Action(action) => actions.push(action),
+            PreparedUpdateItem::Prepared(prepared) => {
+                let alias = prepared.outcome.alias.clone();
+                match manager.commit_update(prepared) {
+                    Ok(outcome) => apply_update_outcome(
+                        manager,
+                        session,
+                        loaded_packages,
+                        outcome,
+                        &mut actions,
+                    ),
+                    Err(error) => actions.push(EngineAction::Error(format!(
+                        "update failed for {alias}: {error}"
+                    ))),
+                }
             }
-        };
-        let transition = format!(
-            "{} ({} -> {})",
-            alias,
-            short_commit(&update_outcome.old_commit),
-            short_commit(&update_outcome.new_commit)
-        );
-        if !update_outcome.changed {
-            actions.push(EngineAction::Notice(format!(
-                "Up to date: {alias} ({})",
-                short_commit(&update_outcome.new_commit)
-            )));
-            continue;
         }
-        let Some(old_scripts) = old_scripts else {
-            actions.push(EngineAction::Notice(format!("Updated: {transition}")));
-            continue;
-        };
-        let old_paths = old_scripts
-            .iter()
-            .map(|script| script.path.clone())
-            .collect::<Vec<_>>();
-        if let Some(conflict) = first_loaded_conflict(session, &update_outcome.package, &old_paths)
+    }
+    actions
+}
+
+fn apply_update_outcome(
+    manager: &mut PackageManager,
+    session: &mut ScriptedEngine<TelnetEngine>,
+    loaded_packages: &mut PackageRuntimeState,
+    update_outcome: UpdateOutcome,
+    actions: &mut Vec<EngineAction>,
+) {
+    let alias = update_outcome.alias.clone();
+    let transition = format!(
+        "{} ({} -> {})",
+        alias,
+        short_commit(&update_outcome.old_commit),
+        short_commit(&update_outcome.new_commit)
+    );
+    if !update_outcome.changed {
+        actions.push(EngineAction::Notice(format!(
+            "Up to date: {alias} ({})",
+            short_commit(&update_outcome.new_commit)
+        )));
+        return;
+    }
+    let old_scripts = loaded_packages.loaded(&alias).map(<[LoadedScript]>::to_vec);
+    let Some(old_scripts) = old_scripts else {
+        actions.push(EngineAction::Notice(format!("Updated: {transition}")));
+        return;
+    };
+    let old_paths = old_scripts
+        .iter()
+        .map(|script| script.path.clone())
+        .collect::<Vec<_>>();
+    if let Some(conflict) = first_loaded_conflict(session, &update_outcome.package, &old_paths) {
+        let mut message = format!(
+            "update failed for {alias}: {}",
+            conflict_message(&alias, &conflict, loaded_packages)
+        );
+        if let Err(rollback_error) = manager.rollback_git_update(&alias, &update_outcome.old_commit)
         {
-            let mut message = format!(
-                "update failed for {alias}: {}",
-                conflict_message(&alias, &conflict, loaded_packages)
-            );
+            message.push_str(&format!("; rollback failed: {rollback_error}"));
+        }
+        actions.push(EngineAction::Error(message));
+        return;
+    }
+    let changes = build_script_changes(&old_scripts, &update_outcome.package);
+    match apply_package_changes(
+        &alias,
+        "Updated",
+        &update_outcome.package,
+        changes,
+        session,
+        loaded_packages,
+    ) {
+        Ok(mut applied) => {
+            actions.append(&mut applied);
+            actions.push(EngineAction::Notice(format!("Commit: {transition}")));
+        }
+        Err(error) => {
+            let mut message = format!("update failed for {alias}: {error}");
             if let Err(rollback_error) =
                 manager.rollback_git_update(&alias, &update_outcome.old_commit)
             {
                 message.push_str(&format!("; rollback failed: {rollback_error}"));
             }
             actions.push(EngineAction::Error(message));
-            continue;
-        }
-        let changes = build_script_changes(&old_scripts, &update_outcome.package);
-        match apply_package_changes(
-            &alias,
-            "Updated",
-            &update_outcome.package,
-            changes,
-            session,
-            loaded_packages,
-        ) {
-            Ok(mut applied) => {
-                actions.append(&mut applied);
-                actions.push(EngineAction::Notice(format!("Commit: {transition}")));
-            }
-            Err(error) => {
-                let mut message = format!("update failed for {alias}: {error}");
-                if let Err(rollback_error) =
-                    manager.rollback_git_update(&alias, &update_outcome.old_commit)
-                {
-                    message.push_str(&format!("; rollback failed: {rollback_error}"));
-                }
-                actions.push(EngineAction::Error(message));
-            }
         }
     }
-    actions
 }
 
 fn short_commit(commit: &str) -> &str {
@@ -564,7 +676,7 @@ mod tests {
     use std::pin::Pin;
     use std::sync::{Arc, Mutex};
 
-    use crate::{GitBackend, SystemGit};
+    use crate::{GitBackend, Registry, SystemGit};
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
     use halbarad_script::ScriptedEngine;
@@ -916,6 +1028,104 @@ mod tests {
         ));
         assert!(manager.as_ref().unwrap().aliases().is_empty());
         assert!(!loaded.is_loaded("broken"));
+        assert!(session.engine().scripts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn prepare_add_does_not_register_until_apply() {
+        let home = tempfile::tempdir().unwrap();
+        let git = Arc::new(FakeGit::new(COMMIT_A, "print('a')"));
+        let mut manager = Some(PackageManager::open(home.path().to_path_buf(), git).unwrap());
+        let mut session = session();
+        let mut loaded = PackageRuntimeState::default();
+
+        let prepared = prepare(
+            PackageCommand::Add {
+                source: "https://example.test/acme/tools".to_owned(),
+                alias: Some("tools".to_owned()),
+            },
+            manager.clone(),
+        )
+        .await;
+        assert!(manager.as_ref().unwrap().aliases().is_empty());
+        assert!(
+            Registry::load(&home.path().join("packages.toml"))
+                .unwrap()
+                .git
+                .is_empty()
+        );
+
+        let actions = apply(prepared, &mut manager, &mut session, &mut loaded);
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: tools (")
+        )));
+        assert!(loaded.is_loaded("tools"));
+        assert_eq!(
+            Registry::load(&home.path().join("packages.toml"))
+                .unwrap()
+                .git
+                .get("tools")
+                .map(|entry| entry.commit.as_str()),
+            Some(COMMIT_A)
+        );
+    }
+
+    #[tokio::test]
+    async fn prepared_update_applies_against_current_loaded_state() {
+        let home = tempfile::tempdir().unwrap();
+        let git = Arc::new(FakeGit::new(COMMIT_A, "print('old')"));
+        let mut manager =
+            Some(PackageManager::open(home.path().to_path_buf(), git.clone()).unwrap());
+        let mut session = session();
+        let mut loaded = PackageRuntimeState::default();
+
+        execute(
+            PackageCommand::Add {
+                source: "https://example.test/acme/tools".to_owned(),
+                alias: Some("tools".to_owned()),
+            },
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(loaded.is_loaded("tools"));
+
+        git.set(COMMIT_B, "print('new')");
+        let prepared = prepare(
+            PackageCommand::Update(UpdateTarget::Alias("tools".to_owned())),
+            manager.clone(),
+        )
+        .await;
+        assert_eq!(
+            manager.as_ref().unwrap().registry().git["tools"].commit,
+            COMMIT_A
+        );
+        assert_eq!(
+            Registry::load(&home.path().join("packages.toml"))
+                .unwrap()
+                .git["tools"]
+                .commit,
+            COMMIT_A
+        );
+
+        session = self::session();
+        loaded.clear_all();
+        let actions = apply(prepared, &mut manager, &mut session, &mut loaded);
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Updated: tools (")
+        )));
+        assert!(!actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Commit: ")
+        )));
+        assert_eq!(
+            manager.as_ref().unwrap().registry().git["tools"].commit,
+            COMMIT_B
+        );
+        assert!(!loaded.is_loaded("tools"));
         assert!(session.engine().scripts().is_empty());
     }
 

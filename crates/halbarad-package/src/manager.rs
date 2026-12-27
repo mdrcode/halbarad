@@ -99,6 +99,23 @@ struct PackageLock {
     _file: fs::File,
 }
 
+pub(crate) struct PreparedAddGit {
+    pub(crate) alias: String,
+    pub(crate) source: String,
+    pub(crate) commit: String,
+    pub(crate) package: ResolvedPackage,
+}
+
+pub(crate) struct PreparedAddLocal {
+    pub(crate) alias: String,
+    pub(crate) path: PathBuf,
+}
+
+pub(crate) struct PreparedUpdate {
+    pub(crate) outcome: UpdateOutcome,
+}
+
+#[derive(Clone)]
 pub struct PackageManager {
     paths: PackagePaths,
     registry: Registry,
@@ -231,6 +248,15 @@ impl PackageManager {
         input_source: &str,
         alias: Option<&str>,
     ) -> Result<ResolvedPackage> {
+        let prepared = self.prepare_add_git(input_source, alias).await?;
+        self.commit_add_git(prepared)
+    }
+
+    pub(crate) async fn prepare_add_git(
+        &mut self,
+        input_source: &str,
+        alias: Option<&str>,
+    ) -> Result<PreparedAddGit> {
         let source = normalize_https_source(input_source)?;
         let alias = match alias {
             Some(alias) => {
@@ -249,18 +275,57 @@ impl PackageManager {
         let commit = self.git.ls_remote_default_commit(&source).await?;
         validate_commit(&commit)?;
         let store = self.paths.store_entry(&commit);
-        self.ensure_store_entry(&alias, &source, &commit, &store)
+        let (manifest, scripts) = self
+            .ensure_store_entry(&alias, &source, &commit, &store)
             .await?;
+        let package = ResolvedPackage {
+            alias: alias.clone(),
+            kind: PackageKind::Git {
+                source: source.clone(),
+                commit: commit.clone(),
+            },
+            root: store,
+            scripts,
+            manifest,
+        };
+        Ok(PreparedAddGit {
+            alias,
+            source,
+            commit,
+            package,
+        })
+    }
+
+    pub(crate) fn commit_add_git(&mut self, prepared: PreparedAddGit) -> Result<ResolvedPackage> {
+        let PreparedAddGit {
+            alias,
+            source,
+            commit,
+            package,
+        } = prepared;
+        let _lock = self.begin_mutation()?;
+        if self.registry.contains_alias(&alias) {
+            return Err(err(format!(
+                "name conflicts; supply a distinct alias with as <alias>: {alias}"
+            )));
+        }
         let mut registry = self.registry.clone();
-        registry
-            .git
-            .insert(alias.clone(), GitEntry { source, commit });
+        registry.git.insert(alias, GitEntry { source, commit });
         registry.save_atomic(&self.paths.registry_path())?;
         self.registry = registry;
-        self.resolve(&alias)
+        Ok(package)
     }
 
     pub fn add_local(&mut self, input_path: &Path, alias: Option<&str>) -> Result<ResolvedPackage> {
+        let prepared = self.prepare_add_local(input_path, alias)?;
+        self.commit_add_local(prepared)
+    }
+
+    pub(crate) fn prepare_add_local(
+        &self,
+        input_path: &Path,
+        alias: Option<&str>,
+    ) -> Result<PreparedAddLocal> {
         let expanded = expand_tilde(input_path);
         let canonical = expanded
             .canonicalize()
@@ -282,19 +347,35 @@ impl PackageManager {
             .to_str()
             .ok_or_else(|| err("local package path must be valid UTF-8"))?;
         read_manifest(&canonical).map_err(|error| err(format!("package `{alias}`: {error}")))?;
+        Ok(PreparedAddLocal {
+            alias,
+            path: canonical,
+        })
+    }
+
+    pub(crate) fn commit_add_local(
+        &mut self,
+        prepared: PreparedAddLocal,
+    ) -> Result<ResolvedPackage> {
         let _lock = self.begin_mutation()?;
-        if self.registry.contains_alias(&alias) {
+        if self.registry.contains_alias(&prepared.alias) {
             return Err(err(format!(
-                "name conflicts; supply a distinct alias with as <alias>: {alias}"
+                "name conflicts; supply a distinct alias with as <alias>: {}",
+                prepared.alias
             )));
         }
+        read_manifest(&prepared.path)
+            .map_err(|error| err(format!("package `{}`: {error}", prepared.alias)))?;
         let mut registry = self.registry.clone();
-        registry
-            .local
-            .insert(alias.clone(), LocalEntry { path: canonical });
+        registry.local.insert(
+            prepared.alias.clone(),
+            LocalEntry {
+                path: prepared.path,
+            },
+        );
         registry.save_atomic(&self.paths.registry_path())?;
         self.registry = registry;
-        self.resolve(&alias)
+        self.resolve(&prepared.alias)
     }
 
     pub fn remove(&mut self, alias: &str) -> Result<()> {
@@ -331,6 +412,11 @@ impl PackageManager {
     }
 
     pub async fn update(&mut self, alias: &str) -> Result<UpdateOutcome> {
+        let prepared = self.prepare_update(alias).await?;
+        self.commit_update(prepared)
+    }
+
+    pub(crate) async fn prepare_update(&mut self, alias: &str) -> Result<PreparedUpdate> {
         let _lock = self.begin_mutation()?;
         let Some(entry) = self.registry.git.get(alias).cloned() else {
             if self.registry.local.contains_key(alias) {
@@ -345,31 +431,71 @@ impl PackageManager {
         let remote = self.git.ls_remote_default_commit(&entry.source).await?;
         validate_commit(&remote)?;
         if remote == entry.commit {
-            return Ok(UpdateOutcome {
-                alias: alias.to_owned(),
-                old_commit: entry.commit.clone(),
-                new_commit: remote,
-                changed: false,
-                package: current,
+            return Ok(PreparedUpdate {
+                outcome: UpdateOutcome {
+                    alias: alias.to_owned(),
+                    old_commit: entry.commit,
+                    new_commit: remote,
+                    changed: false,
+                    package: current,
+                },
             });
         }
         let store = self.paths.store_entry(&remote);
-        self.ensure_store_entry(alias, &entry.source, &remote, &store)
+        let (manifest, scripts) = self
+            .ensure_store_entry(alias, &entry.source, &remote, &store)
             .await?;
-        let mut registry = self.registry.clone();
-        let Some(target) = registry.git.get_mut(alias) else {
-            return Err(err(format!("package not found: {alias}")));
-        };
-        target.commit = remote.clone();
-        registry.save_atomic(&self.paths.registry_path())?;
-        self.registry = registry;
-        Ok(UpdateOutcome {
+        let package = ResolvedPackage {
             alias: alias.to_owned(),
-            old_commit: entry.commit,
-            new_commit: remote,
-            changed: true,
-            package: self.resolve(alias)?,
+            kind: PackageKind::Git {
+                source: entry.source,
+                commit: remote.clone(),
+            },
+            root: store,
+            scripts,
+            manifest,
+        };
+        Ok(PreparedUpdate {
+            outcome: UpdateOutcome {
+                alias: alias.to_owned(),
+                old_commit: entry.commit,
+                new_commit: remote,
+                changed: true,
+                package,
+            },
         })
+    }
+
+    pub(crate) fn commit_update(&mut self, prepared: PreparedUpdate) -> Result<UpdateOutcome> {
+        let _lock = self.begin_mutation()?;
+        let outcome = prepared.outcome;
+        let Some(entry) = self.registry.git.get(&outcome.alias) else {
+            if self.registry.local.contains_key(&outcome.alias) {
+                return Err(err(format!(
+                    "local packages do not update from a remote: {}",
+                    outcome.alias
+                )));
+            }
+            return Err(err(format!("package not found: {}", outcome.alias)));
+        };
+        if entry.commit != outcome.old_commit {
+            return Err(err(format!(
+                "packages registry {} changed while updating `{}`; restart Halbarad and retry",
+                self.paths.registry_path().display(),
+                outcome.alias
+            )));
+        }
+        if outcome.changed {
+            let mut registry = self.registry.clone();
+            registry
+                .git
+                .get_mut(&outcome.alias)
+                .expect("checked git entry")
+                .commit = outcome.new_commit.clone();
+            registry.save_atomic(&self.paths.registry_path())?;
+            self.registry = registry;
+        }
+        Ok(outcome)
     }
 
     pub fn rollback_git_update(&mut self, alias: &str, old_commit: &str) -> Result<()> {
@@ -400,18 +526,14 @@ impl PackageManager {
         source: &str,
         commit: &str,
         store: &Path,
-    ) -> Result<()> {
+    ) -> Result<(PackageManifest, Vec<PackageScript>)> {
         if store.exists() {
-            return read_manifest(store)
-                .map(|_| ())
-                .map_err(|error| invalid_store_error(alias, store, &error));
+            return read_manifest(store).map_err(|error| invalid_store_error(alias, store, &error));
         }
         let mirror = self.paths.mirror_dir(source);
         self.git.fetch_commit(source, &mirror, commit).await?;
         self.materialize_commit(&mirror, commit, store).await?;
-        read_manifest(store)
-            .map(|_| ())
-            .map_err(|error| invalid_store_error(alias, store, &error))
+        read_manifest(store).map_err(|error| invalid_store_error(alias, store, &error))
     }
 
     async fn materialize_commit(&self, mirror: &Path, commit: &str, target: &Path) -> Result<()> {

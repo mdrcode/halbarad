@@ -3,7 +3,7 @@
 **Status:** v1 multi-script package support implemented (manifest schema 1); runtime states and B-114 conflict policy landed
 **Branch:** `feat/package-management`  
 **Crate:** `halbarad-package` (Git backend as a `git` submodule)  
-**Related:** `plan/backlog.md` B-058, `plan/user-state.md`,
+**Related:** `plan/backlog.md` B-058, B-119, `plan/user-state.md`,
 `plan/architecture.md`, `helpdocs/scripting.md`,
 `plan/archive/scripting-design-v1.md`,
 `plan/archive/scripting-ecosystem-compat.md`
@@ -777,7 +777,15 @@ Separate three operations:
 
 An explicit check runs asynchronously off the shell critical path when invoked
 and reports concise per-package results (old → new commit or up-to-date); it
-never mutates state or auto-applies. There is no automatic
+never mutates state or auto-applies.
+
+All `/packages` commands enter the supervisor through one uniform package-job
+path. Preparation (local validation or Git/network work) runs off the event
+loop; registry commits and VM/script application run on the event loop against
+the current loaded state. One package job is in flight per supervisor; any
+further `/packages` command fails immediately while busy. `/quit` or supervisor
+shutdown aborts the job, dropping Git child processes and releasing the package
+lock. There is no automatic
 startup/periodic check, no auto-update/auto-forward policy, and no persistent
 check cache in v1. Automatic checks/notices and caching can be added later
 without changing the lock model.
@@ -962,8 +970,8 @@ installation/loading does not ask for permission approval yet. Explicit
 and materialized trees are still untrusted input for parsing, path, and
 repository-safety checks.
 
-When capability-bearing APIs are introduced, B-058 already identifies the
-capability model: `fs.read`, `fs.write`, `net`, `process`, `clipboard`,
+When capability-bearing APIs are introduced, B-119 tracks the package trust and
+privilege model; the capability model is: `fs.read`, `fs.write`, `net`, `process`, `clipboard`,
 `secrets`, `gmcp.send`, default-deny outside the package/profile directory, and
 package trust/signatures. Minimum package-manager rules at that point:
 
@@ -1193,7 +1201,7 @@ Potential delight features after the core works:
    (`ls-remote`), explicit update/rollback, offline restore, lockfile diffs and
    exact lockfile tests.
 4. **Capabilities and security hardening:** introduce capability-bearing APIs
-   and permission declarations/runtime enforcement from B-058, input
+   and permission declarations/runtime enforcement from B-119, input
    validation and Git checkout materialization tests, manifest/entry path
    containment tests, and optional signed-package policy delegated to Git's
    configured `verify-commit`/`verify-tag`.

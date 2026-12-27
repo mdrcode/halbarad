@@ -2,12 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
-use halbarad_package::runtime::{self as package_commands, PackageRuntimeState};
+use halbarad_package::runtime::PackageRuntimeState;
 use halbarad_package::{PackageManager, SystemGit};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
-use halbarad_slash_commands::{Command, PackageCommand};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, UserStateService};
 
@@ -18,6 +17,7 @@ use super::help;
 use super::history::HistoryCoordinator;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
+use super::packages::{PackageJobs, apply_prepared};
 use super::script_commands;
 use super::scripts::{load_config_scripts, load_package_scripts};
 use super::session::SessionLifecycle;
@@ -345,25 +345,6 @@ impl Supervisor {
         Ok(())
     }
 
-    async fn handle_packages_command(&mut self, args: &str) {
-        let command = match PackageCommand::parse(args) {
-            Ok(command) => command,
-            Err(()) => {
-                self.pending_actions
-                    .push(EngineAction::Usage(Command::Packages));
-                return;
-            }
-        };
-        let actions = package_commands::execute(
-            command,
-            &mut self.packages,
-            self.session.engine_mut(),
-            &mut self.loaded_packages,
-        )
-        .await;
-        self.pending_actions.extend(actions);
-    }
-
     async fn run_loop<S: Shell>(&mut self) -> anyhow::Result<()> {
         let mut history = HistoryCoordinator::new(self.user_state.handle());
         let mut ui = match S::open(
@@ -386,6 +367,7 @@ impl Supervisor {
         };
 
         let lifecycle_result: anyhow::Result<()> = async {
+            let mut package_jobs = PackageJobs::new();
             history.sync(&mut ui, self.context.current());
             self.repoll_shell_vars(&mut ui);
             loop {
@@ -400,6 +382,7 @@ impl Supervisor {
                     &mut history,
                     &self.loaded_packages,
                     &mut self.pending_actions,
+                    package_jobs.job_mut(),
                     &mut self.transcript,
                 )
                 .await?;
@@ -464,7 +447,24 @@ impl Supervisor {
                             .push(Notice::warning("connection lost"));
                     }
                     ShellOutcome::Packages(args) => {
-                        self.handle_packages_command(&args).await;
+                        let actions = package_jobs.submit(&args, self.packages.clone());
+                        self.pending_actions.extend(actions);
+                    }
+                    ShellOutcome::PackageResult(prepared) => {
+                        package_jobs.complete();
+                        let actions = apply_prepared(
+                            prepared,
+                            &mut self.packages,
+                            self.session.engine_mut(),
+                            &mut self.loaded_packages,
+                        );
+                        self.pending_actions.extend(actions);
+                    }
+                    ShellOutcome::PackageFailure(reason) => {
+                        package_jobs.complete();
+                        self.pending_actions.push(EngineAction::Error(format!(
+                            "package operation failed: {reason}"
+                        )));
                     }
                     ShellOutcome::Reset => {
                         let actions = script_commands::reset_scripts(&mut self.session);
@@ -525,13 +525,16 @@ mod tests {
 
     use halbarad_engine::EngineEvent;
     use halbarad_input::{InputLine, InputLineFragment};
+    use halbarad_package::runtime as package_commands;
     use halbarad_package::runtime::PackageLoadState;
     use halbarad_protocol::{ProtocolEvent, TerminalSize};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
+    use halbarad_slash_commands::PackageCommand;
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 
     use super::*;
     use crate::connection::ConnectionSlot;
+    use crate::job::SupervisorJob;
 
     #[derive(Default)]
     struct Recorder {
@@ -1436,6 +1439,7 @@ mod tests {
             ]
         );
 
+        let mut package_job = SupervisorJob::new();
         let outcome = event_loop::run(
             &mut shell,
             &mut supervisor.session,
@@ -1443,6 +1447,7 @@ mod tests {
             &mut history,
             &supervisor.loaded_packages,
             &mut supervisor.pending_actions,
+            &mut package_job,
             &mut supervisor.transcript,
         )
         .await
