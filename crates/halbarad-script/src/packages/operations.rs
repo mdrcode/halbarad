@@ -11,8 +11,8 @@ use super::lifecycle_notice;
 use super::state::{
     LoadedScript, PackageLoadState, PackageLoadStates, package_identity, script_identity,
 };
-use crate::engine::{ScriptChange, ScriptChangeOutcome};
 use crate::host::ScriptHost;
+use crate::outcome::{ScriptChange, ScriptChangeOutcome};
 
 const ADD_LOCAL_HINT: &str = "If unable to add, you can try cloning the repo externally and referencing it via /packages add-local <path>";
 

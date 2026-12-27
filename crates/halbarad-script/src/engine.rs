@@ -1,75 +1,25 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::ScriptEvent;
 use crate::host::default_gmcp_baseline_specs;
 use crate::host::{GlobalSnapshot, ScriptHost, ScriptSummary};
 use crate::line::{LineOutcome, StyledLine};
-use crate::packages::operations::{self, PackagePreparation};
+use crate::outcome::{ScriptChange, ScriptChangeOutcome, ScriptLoadOutcome, map_action};
+use crate::packages::operations;
 use crate::packages::{
-    PackageLoadState, PackageLoadStates, PackageOperation, lifecycle_notice, script_identity,
+    PackageJob, PackageJobResult, PackageLoadState, PackageLoadStates, PackageOperation,
+    script_identity,
 };
-use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_package::{GitBackend, PackageManager};
 use halbarad_protocol::ProtocolEvent;
-use tokio::task::JoinHandle;
+
+mod config_load;
+
+pub use self::config_load::{ConfigLoadEffect, ConfigLoadOutcome};
 
 const BUSY_ERROR: &str = "another package operation is in progress; wait for it to finish";
-
-/// Result of loading or reloading a script.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct ScriptLoadOutcome {
-    /// Whether the script was actually loaded.
-    pub loaded: bool,
-    /// Actions emitted directly while executing the script.
-    pub actions: Vec<EngineAction>,
-    /// Actions emitted by callbacks invoked immediately during load, such as
-    /// `connection.on_connect` while already connected.
-    pub callback_actions: Vec<EngineAction>,
-    /// Single-line banner declared by the script, if any.
-    pub banner: Option<String>,
-}
-
-/// One script-set change applied atomically with its sibling changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptChange {
-    pub old_path: Option<PathBuf>,
-    pub new_path: Option<PathBuf>,
-}
-
-/// Outcome for one new or changed script in a batch.
-#[derive(Debug, PartialEq, Eq)]
-pub struct AppliedScript {
-    pub path: PathBuf,
-    pub outcome: ScriptLoadOutcome,
-}
-
-/// Outcome of a transactional script-set change.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct ScriptChangeOutcome {
-    /// New/changed scripts in change order.
-    pub scripts: Vec<AppliedScript>,
-    /// Actions emitted after the batch commits, such as GMCP supports updates.
-    pub trailing_actions: Vec<EngineAction>,
-}
-
-/// One action produced while loading config/package scripts.
-pub enum ConfigLoadEffect {
-    Config(EngineAction),
-    Runtime(EngineAction),
-}
-
-#[derive(Default)]
-pub struct ConfigLoadOutcome {
-    pub leading_actions: Vec<EngineAction>,
-    pub effects: Vec<ConfigLoadEffect>,
-    pub trailing_actions: Vec<EngineAction>,
-}
-
-pub struct PackageJobResult {
-    generation: u64,
-    result: std::result::Result<PackagePreparation, String>,
-}
 
 /// Engine decorator that owns the script VM/host and package state.
 pub struct ScriptedEngine<E> {
@@ -77,9 +27,7 @@ pub struct ScriptedEngine<E> {
     host: ScriptHost,
     package_manager: Option<PackageManager>,
     package_states: PackageLoadStates,
-    package_job: Option<JoinHandle<PackagePreparation>>,
-    package_generation: u64,
-    package_job_generation: Option<u64>,
+    package_job: PackageJob,
 }
 
 impl<E> ScriptedEngine<E> {
@@ -159,9 +107,7 @@ impl<E> ScriptedEngine<E> {
             host: ScriptHost::new(0)?,
             package_manager: None,
             package_states: PackageLoadStates::default(),
-            package_job: None,
-            package_generation: 0,
-            package_job_generation: None,
+            package_job: PackageJob::new(),
         })
     }
 
@@ -201,18 +147,21 @@ impl<E> ScriptedEngine<E> {
             .map(|(alias, _)| alias)
     }
 
+    pub(crate) fn invalidate_package_job(&mut self) {
+        self.package_job.invalidate();
+    }
+
     /// Execute synchronous package operations inline and start one background
     /// job for network/validation operations. Returns immediate actions.
     pub fn execute_package_operation(&mut self, operation: PackageOperation) -> Vec<EngineAction> {
-        if self.package_job.is_some() {
+        if self.package_job.is_busy() {
             return vec![EngineAction::Error(BUSY_ERROR.to_owned())];
         }
         if operation.is_background() {
             let Some(manager) = self.package_manager.clone() else {
                 return vec![operations::storage_unavailable_action()];
             };
-            self.package_job = Some(tokio::spawn(operations::prepare(operation, Some(manager))));
-            self.package_job_generation = Some(self.package_generation);
+            self.package_job.start(operation, manager);
             Vec::new()
         } else {
             operations::execute_sync(
@@ -226,25 +175,16 @@ impl<E> ScriptedEngine<E> {
 
     /// Wait for the active background package operation. Stays pending while idle.
     pub async fn wait_package_job(&mut self) -> PackageJobResult {
-        let result = match self.package_job.as_mut() {
-            Some(handle) => handle.await.map_err(|error| error.to_string()),
-            None => std::future::pending().await,
-        };
-        self.package_job = None;
-        let generation = self
-            .package_job_generation
-            .take()
-            .unwrap_or(self.package_generation);
-        PackageJobResult { generation, result }
+        self.package_job.wait().await
     }
 
     pub fn finish_package_job(&mut self, result: PackageJobResult) -> Vec<EngineAction> {
-        if result.generation != self.package_generation {
+        let Some(result) = self.package_job.accept(result) else {
             return vec![EngineAction::Warning(
                 "package operation cancelled: script VM changed".to_owned(),
             )];
-        }
-        match result.result {
+        };
+        match result {
             Ok(prepared) => operations::apply(
                 prepared,
                 &mut self.package_manager,
@@ -259,7 +199,7 @@ impl<E> ScriptedEngine<E> {
 
     #[cfg(test)]
     pub(crate) fn package_is_busy(&self) -> bool {
-        self.package_job.is_some()
+        self.package_job.is_busy()
     }
 
     #[cfg(test)]
@@ -275,56 +215,6 @@ impl<E> ScriptedEngine<E> {
     #[cfg(test)]
     pub(crate) fn package_states(&self) -> &PackageLoadStates {
         &self.package_states
-    }
-
-    /// Load config scripts and then packages for startup.
-    pub fn load_startup(
-        &mut self,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
-    ) -> ConfigLoadOutcome {
-        self.load_config_and_packages(config_scripts, script_root)
-    }
-
-    /// Reset the VM and load config scripts + packages while keeping the
-    /// current connection's engine hooks available.
-    pub fn reload_config_connected(
-        &mut self,
-        gmcp_modules: Option<&[String]>,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
-    ) -> anyhow::Result<ConfigLoadOutcome> {
-        let gmcp_was_ready = self.reset_vm()?;
-        self.set_gmcp_baseline(gmcp_modules);
-        let mut outcome = self.load_config_and_packages(config_scripts, script_root);
-        outcome
-            .leading_actions
-            .insert(0, EngineAction::ClearCharacter);
-        if gmcp_was_ready {
-            outcome
-                .trailing_actions
-                .extend(self.activate_connected_gmcp());
-        }
-        Ok(outcome)
-    }
-
-    /// Replace the disconnected VM and load config scripts + packages.
-    pub fn reload_config_disconnected(
-        &mut self,
-        gmcp_modules: Option<&[String]>,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
-    ) -> anyhow::Result<ConfigLoadOutcome>
-    where
-        E: Engine,
-    {
-        let now_ms = self.host.now_ms();
-        self.host = ScriptHost::new(now_ms)?;
-        self.invalidate_package_job();
-        self.set_gmcp_baseline(gmcp_modules);
-        self.engine.reset_connection();
-        self.package_states.clear_all();
-        Ok(self.load_config_and_packages(config_scripts, script_root))
     }
 
     /// Loaded scripts, sorted by canonical path.
@@ -511,65 +401,6 @@ fn apply_server_line_mutation(actions: &mut Vec<EngineAction>, mutated: LineOutc
 }
 
 impl<E> ScriptedEngine<E> {
-    fn invalidate_package_job(&mut self) {
-        self.package_generation = self.package_generation.wrapping_add(1);
-        self.package_job_generation = None;
-        if let Some(handle) = self.package_job.take() {
-            handle.abort();
-        }
-    }
-
-    fn load_config_and_packages(
-        &mut self,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
-    ) -> ConfigLoadOutcome {
-        let mut outcome = ConfigLoadOutcome::default();
-        for script in config_scripts {
-            match self.load_script(script) {
-                Ok(loaded) => {
-                    let ScriptLoadOutcome {
-                        loaded: did_load,
-                        actions,
-                        callback_actions,
-                        banner,
-                    } = loaded;
-                    if !did_load {
-                        continue;
-                    }
-                    let identity = display_script_path(script, script_root);
-                    for action in actions {
-                        outcome.effects.push(ConfigLoadEffect::Config(action));
-                    }
-                    outcome
-                        .effects
-                        .push(ConfigLoadEffect::Config(lifecycle_notice(
-                            "Loaded",
-                            &identity,
-                            banner.as_deref(),
-                        )));
-                    for action in callback_actions {
-                        outcome.effects.push(ConfigLoadEffect::Runtime(action));
-                    }
-                }
-                Err(error) => outcome
-                    .effects
-                    .push(ConfigLoadEffect::Config(EngineAction::Error(format!(
-                        "script failed: {error}"
-                    )))),
-            }
-        }
-        let package_actions = operations::load_all(
-            self.package_manager.as_ref(),
-            &mut self.package_states,
-            &mut self.host,
-        );
-        for action in package_actions {
-            outcome.effects.push(ConfigLoadEffect::Config(action));
-        }
-        outcome
-    }
-
     fn take_script_actions(&mut self) -> Vec<EngineAction> {
         self.host
             .take_actions()
@@ -584,41 +415,6 @@ impl<E> ScriptedEngine<E> {
             .into_iter()
             .map(map_action)
             .collect()
-    }
-}
-
-fn display_script_path(path: &Path, script_root: Option<&Path>) -> String {
-    if let Some(root) = script_root
-        && let Ok(relative) = path.strip_prefix(root)
-    {
-        return relative.display().to_string();
-    }
-    std::env::current_dir()
-        .ok()
-        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
-        .unwrap_or_else(|| path.to_path_buf())
-        .display()
-        .to_string()
-}
-
-impl<E> Drop for ScriptedEngine<E> {
-    fn drop(&mut self) {
-        if let Some(handle) = self.package_job.take() {
-            handle.abort();
-        }
-    }
-}
-
-pub(crate) fn map_action(action: ScriptAction) -> EngineAction {
-    match action {
-        ScriptAction::Print(text) => EngineAction::ScriptOutput(text),
-        ScriptAction::SendInput(text) => EngineAction::SubmitInput(text),
-        ScriptAction::SendGmcp(text) => EngineAction::SendGmcp(text),
-        ScriptAction::Notify { title, body } => EngineAction::Notify { title, body },
-        ScriptAction::Error(text) => EngineAction::Error(text),
-        ScriptAction::ReplaceHints(hints) => EngineAction::ReplaceHints(hints),
-        ScriptAction::SetCharacter(name) => EngineAction::SetCharacter(name),
-        ScriptAction::ClearCharacter => EngineAction::ClearCharacter,
     }
 }
 

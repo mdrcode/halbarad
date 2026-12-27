@@ -4,11 +4,14 @@ use std::path::PathBuf;
 
 use halbarad_engine::EngineAction;
 
+mod job;
 pub(crate) mod operations;
 mod state;
 
+pub use job::PackageJobResult;
 pub use state::{LoadedScript, PackageLoadState};
 
+pub(crate) use job::PackageJob;
 pub(crate) use state::{PackageLoadStates, script_identity};
 
 /// A package operation expressed without slash-command syntax.

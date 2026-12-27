@@ -25,14 +25,16 @@ flowchart TB
   Engine --> Host[ScriptHost / Luau VM]
   Engine --> Manager[Option&lt;PackageManager&gt; / Git / registry / store]
   Engine --> State[PackageLoadStates]
-  Engine --> Job[background job + generation]
+  Engine --> Job[PackageJob / handle + generation]
 ```
 
-`halbarad-script` owns `ScriptedEngine`, `ScriptHost`, and the package helper
-modules (`packages/mod.rs`, `operations.rs`, `state.rs`). `ScriptedEngine`
-directly owns `Option<PackageManager>`, `PackageLoadStates`, the single
-background `JoinHandle`, and job generation; there is no separate package
-runtime object in the supervisor or script crate.
+`halbarad-script` owns `ScriptedEngine`, `ScriptHost`, shared outcome types
+(`outcome.rs`), and the script/package helper modules (`engine/config_load.rs`,
+`host/changes.rs`, `packages/{mod,job,operations,state}.rs`). `ScriptedEngine`
+owns `Option<PackageManager>` and `PackageLoadStates`; `packages/job.rs` owns
+the single background package job, generation, cancellation, and stale-result
+rejection. There is no separate package runtime object in the supervisor or
+script crate.
 
 `halbarad-package` is storage/domain only:
 

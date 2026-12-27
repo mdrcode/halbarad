@@ -309,12 +309,15 @@ a no-op.
   transitions, and package-job generation handling. `host.rs` owns VM/host
   state, script loading, callback timeouts, actions, globals, and shell-variable
   reads; `host/api.rs` installs the Lua API tables and rules/timers, including
-  `context.set_character`/`clear_character`; `host/gmcp.rs` owns GMCP
-  baseline/desired specs, cache seeding, ready transitions, and
-  `Core.Supports.Set` emission; `host/json.rs` owns budgeted Lua/JSON
-  conversion; `packages/` holds package request/state helpers, while
-  `ScriptedEngine` directly owns the package manager, runtime load state, and
-  background job. The supervisor composes `ScriptedEngine<TelnetEngine>`.
+  `context.set_character`/`clear_character`; `host/changes.rs` owns transactional
+  script-set batches; `host/gmcp.rs` owns GMCP baseline/desired specs, cache
+  seeding, ready transitions, and `Core.Supports.Set` emission; `host/json.rs`
+  owns budgeted Lua/JSON conversion; `engine/config_load.rs` owns config/package
+  load transitions; `outcome.rs` owns shared script outcomes and action mapping;
+  `packages/job.rs` owns the background package job and stale-result handling,
+  while `packages/operations.rs` and `packages/state.rs` hold execution and load
+  state helpers and `ScriptedEngine` owns the package manager and runtime load
+  state. The supervisor composes `ScriptedEngine<TelnetEngine>`.
 - `halbarad-user-state` owns the user-state SQLite/SeaORM database, migrations,
   `UserStateService`/`UserStateHandle` async runtime, `UserContext`/
   `ContextTracker`, and durable context-keyed (endpoint/character) input
