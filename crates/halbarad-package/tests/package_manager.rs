@@ -535,12 +535,14 @@ async fn system_git_backend_fetches_and_checks_out_a_local_repository() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
+    let git_config = dir.path().join("gitconfig");
+    std::fs::write(&git_config, "").unwrap();
     let run = |args: &[&str]| {
         let output = std::process::Command::new("git")
             .current_dir(&repo)
             .args(args)
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", &git_config)
             .output()
             .unwrap();
         assert!(
@@ -576,10 +578,12 @@ async fn system_git_backend_fetches_and_checks_out_a_local_repository() {
     let commit = run(&["rev-parse", "HEAD"]).trim().to_owned();
     let source = repo.to_string_lossy().to_string();
 
-    let git = SystemGit::with_timeout(Duration::from_secs(10));
-    if git.check_version().await.is_err() {
-        return;
-    }
+    let git = SystemGit::with_timeout(Duration::from_secs(10))
+        .with_env("GIT_CONFIG_NOSYSTEM", "1")
+        .with_env("GIT_CONFIG_GLOBAL", git_config.into_os_string());
+    git.check_version()
+        .await
+        .expect("system Git 2.30+ is required for package backend tests");
     assert_eq!(git.ls_remote_default_commit(&source).await.unwrap(), commit);
     let mirror = dir.path().join("mirror.git");
     git.fetch_commit(&source, &mirror, &commit).await.unwrap();

@@ -37,12 +37,14 @@ pub trait GitBackend: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct SystemGit {
     timeout: Duration,
+    env: Vec<(OsString, OsString)>,
 }
 
 impl Default for SystemGit {
     fn default() -> Self {
         Self {
             timeout: DEFAULT_TIMEOUT,
+            env: Vec::new(),
         }
     }
 }
@@ -53,7 +55,15 @@ impl SystemGit {
     }
 
     pub fn with_timeout(timeout: Duration) -> Self {
-        Self { timeout }
+        Self {
+            timeout,
+            env: Vec::new(),
+        }
+    }
+
+    pub fn with_env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
     }
 
     async fn run_raw(
@@ -80,6 +90,7 @@ impl SystemGit {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env("GIT_TERMINAL_PROMPT", "0")
+            .envs(self.env.iter().map(|(key, value)| (key, value)))
             .kill_on_drop(true);
         let mut child = match command.spawn() {
             Ok(child) => child,
