@@ -135,7 +135,8 @@ end)
 ```
 
 Registrations belong to the script that created them. Reloading or unloading a
-script removes its old registrations.
+script removes its old registrations. A reloaded script's new registrations
+append at the end of registration order, after scripts loaded or reloaded later.
 
 ### Changing output lines
 

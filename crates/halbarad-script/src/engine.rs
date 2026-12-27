@@ -210,7 +210,7 @@ impl<E> ScriptedEngine<E> {
         self.host.scripts()
     }
 
-    /// Loaded canonical paths in original load order.
+    /// Loaded canonical paths in current registration order.
     pub fn loaded_script_paths_in_order(&self) -> Vec<PathBuf> {
         self.host.loaded_paths_in_order()
     }

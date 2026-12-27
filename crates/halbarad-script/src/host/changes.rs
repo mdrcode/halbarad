@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -38,6 +38,10 @@ impl ScriptHost {
     /// the old loaded set remains intact. Registrations and load order are
     /// transactional; Lua globals remain shared-VM state and are not rolled
     /// back, matching single-script reload semantics.
+    ///
+    /// Replacements re-register at the end of temporal registration order:
+    /// untouched scripts keep their relative order and newly loaded paths
+    /// append in change order.
     pub(crate) fn apply_script_changes(
         &mut self,
         changes: &[ScriptChange],
@@ -113,33 +117,14 @@ impl ScriptHost {
             return Err(error);
         }
 
-        let replacements = resolved_changes
+        let mut new_order = self
+            .load_order
             .iter()
-            .filter_map(|(old, new)| old.as_ref().map(|old| (old.clone(), new.clone())))
-            .collect::<HashMap<_, _>>();
-        let mut mapped_old = HashSet::new();
-        let mut new_order = Vec::with_capacity(self.load_order.len() + prepared.len());
-        for path in &self.load_order {
-            if let Some(new) = replacements.get(path) {
-                mapped_old.insert(path.clone());
-                if let Some(new) = new {
-                    new_order.push(new.clone());
-                }
-            } else {
-                new_order.push(path.clone());
-            }
-        }
-        for (old, new) in &resolved_changes {
-            if let (Some(old), Some(new)) = (old, new)
-                && !mapped_old.contains(old)
-            {
-                new_order.push(new.clone());
-            }
-        }
-        for (old, new) in &resolved_changes {
-            if old.is_none()
-                && let Some(new) = new
-            {
+            .filter(|path| !old_paths.contains(*path))
+            .cloned()
+            .collect::<Vec<_>>();
+        for (_, new) in &resolved_changes {
+            if let Some(new) = new {
                 new_order.push(new.clone());
             }
         }
@@ -185,6 +170,61 @@ mod tests {
 
     fn on_line(host: &mut ScriptHost, text: &str) -> Vec<ScriptAction> {
         host.on_line(text, false).0
+    }
+
+    #[test]
+    fn script_change_replacement_re_registers_at_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.luau");
+        let b = dir.path().join("b.luau");
+        std::fs::write(
+            &a,
+            r#"trigger_literal("go", function() print("old-a") end)"#,
+        )
+        .unwrap();
+        std::fs::write(&b, r#"trigger_literal("go", function() print("b") end)"#).unwrap();
+        let a = a.canonicalize().unwrap();
+        let b = b.canonicalize().unwrap();
+
+        let mut host = ScriptHost::new(0).unwrap();
+        host.apply_script_changes(&[
+            ScriptChange {
+                old_path: None,
+                new_path: Some(a.clone()),
+            },
+            ScriptChange {
+                old_path: None,
+                new_path: Some(b.clone()),
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            on_line(&mut host, "go"),
+            [
+                ScriptAction::Print("old-a".to_owned()),
+                ScriptAction::Print("b".to_owned()),
+            ]
+        );
+
+        std::fs::write(
+            &a,
+            r#"trigger_literal("go", function() print("new-a") end)"#,
+        )
+        .unwrap();
+        host.apply_script_changes(&[ScriptChange {
+            old_path: Some(a.clone()),
+            new_path: Some(a.clone()),
+        }])
+        .unwrap();
+
+        assert_eq!(host.loaded_paths_in_order(), [b, a]);
+        assert_eq!(
+            on_line(&mut host, "go"),
+            [
+                ScriptAction::Print("b".to_owned()),
+                ScriptAction::Print("new-a".to_owned()),
+            ]
+        );
     }
 
     #[test]

@@ -929,7 +929,8 @@ Loading and ownership:
   script is `<path>`; a package-owned script is `<alias> (<path>)`. A package's
   script unit is paired across reload/update by its manifest-relative path, so
   update/reload may change the resolved canonical source path while preserving
-  unit identity, load position, and alias.
+  unit identity and alias; replaced units re-register at the end of temporal
+  registration order.
 - Each unit has generation-owned registrations (triggers, aliases, timers,
   GMCP/connection callbacks). Reload loads the new source and swaps registrations
   atomically; failure preserves previous registrations. Multi-script package
@@ -939,7 +940,8 @@ Loading and ownership:
 - Shared VM means globals/tables are not isolated between config scripts and
   packages; reload/unload cannot erase globals, and failed loads can leave
   globals defined before the error. Packages should be self-contained; aliases
-  resolve in registration/load order. Per-package environments/VMs are deferred.
+  resolve in registration order, with reloaded/replaced units moving to the end.
+  Per-package environments/VMs are deferred.
 - Capability ownership attaches to the package script generation so host API
   calls from package callbacks can check that package's approved capabilities.
   Config scripts remain user-local trusted scripts.
@@ -962,11 +964,10 @@ Commands and VM lifecycle:
   package script path redirects raw load/reload to `/packages`; raw reload of a
   package script redirects to `/packages reload <alias>`.
 - `/packages` owns package lifecycle including `load` and `reload`. Package
-  reload/update swaps only that package's script units, preserving existing
-  units' load positions and appending newly added scripts in manifest order;
-  other script units are untouched. `/packages remove` succeeds only when the VM
-  is clean (no loaded script units); otherwise it tells the user to run
-  `/reset` first.
+  reload/update swaps only that package's script units, re-registering them at
+  the end of temporal registration order in manifest order; other script units
+  are untouched. `/packages remove` succeeds only when the VM is clean (no
+  loaded script units); otherwise it tells the user to run `/reset` first.
 - `/reset` is top-level: replace the VM with an empty one without disconnecting,
   clearing all scripts/globals/callbacks/timers/GMCP desires and script-owned
   session state, while leaving package registry entries intact.
@@ -1133,9 +1134,10 @@ Rules:
 | `/packages load <alias>` | Attach an installed, not-currently-loaded package's scripts to the VM; refuses if any manifest script is already loaded outside the package (use `/reset`) |
 | `/packages reload <alias>` | Revalidate and atomically replace that package's loaded script set; failure preserves previous registrations and state |
 
-Package scripts = one ordered set of script units. Updates/reloads preserve
-existing units' load positions and do not rebuild other scripts; newly added
-manifest scripts append in manifest order. Removed in v1: `/packages restore`,
+Package scripts = one ordered set of script units. Updates/reloads re-register
+the package's script units at the end of temporal registration order in
+manifest order and do not rebuild other scripts; newly added manifest scripts
+also register in manifest order. Removed in v1: `/packages restore`,
 `/packages dev`, and `/packages dev off` (local checkouts use `add-local`).
 
 ### `/scripts`
@@ -1273,10 +1275,11 @@ the audit fixes; these are the remaining gaps:
   `/packages check` with mixed local/Git/errors, `/reset` clearing package
   ownership before `/packages load`, and package-path protection across
   `/scripts load`/listing.
-- **PKG-T06 — Direct script replacement tests:** preserving load order with
-  multiple scripts, rejecting replacement onto an already-loaded path, and
-  preserving old registrations on failure. The deleted-old-script-path case is
-  covered; update rollback is covered indirectly through supervisor tests.
+- **PKG-T06 — Direct script replacement tests:** temporal registration order
+  after replacing an earlier script with later scripts present, rejecting
+  replacement onto an already-loaded path, and preserving old registrations on
+  failure. The deleted-old-script-path case is covered; update rollback is
+  covered indirectly through supervisor tests.
 
 ## Open questions
 

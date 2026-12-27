@@ -385,6 +385,9 @@ impl ScriptHost {
     }
 
     /// Reload a loaded script, keeping the old generation on failure.
+    ///
+    /// Successful reload re-registers the script at the end of temporal
+    /// registration order, matching its newly appended callbacks.
     pub(crate) fn reload(&mut self, path: impl AsRef<Path>) -> anyhow::Result<Option<String>> {
         let path = path.as_ref();
         let canonical = fs::canonicalize(path)
@@ -399,6 +402,8 @@ impl ScriptHost {
         let script_generation = self.allocate_generation();
         let banner = self.load_source_inner(&canonical, &source, script_generation)?;
         self.remove_script(old.script_generation);
+        self.load_order.retain(|loaded| loaded != &canonical);
+        self.load_order.push(canonical.clone());
         self.loaded.insert(
             canonical,
             ScriptRecord {
@@ -410,7 +415,7 @@ impl ScriptHost {
         Ok(banner)
     }
 
-    /// Loaded canonical paths in original load order.
+    /// Loaded canonical paths in current registration order.
     pub(crate) fn loaded_paths_in_order(&self) -> Vec<PathBuf> {
         self.load_order.clone()
     }
@@ -1690,6 +1695,41 @@ mod tests {
         assert!(host.on_event(&gmcp("M", "{}")).is_empty());
         assert!(on_gmcp_ready(&mut host).is_empty());
         assert!(host.on_event(&ScriptEvent::GmcpDisabled).is_empty());
+    }
+
+    #[test]
+    fn reload_reregisters_at_end_of_temporal_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.luau");
+        let b = dir.path().join("b.luau");
+        std::fs::write(
+            &a,
+            r#"trigger_literal("go", function() print("old-a") end)"#,
+        )
+        .unwrap();
+        std::fs::write(&b, r#"trigger_literal("go", function() print("b") end)"#).unwrap();
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load(&a).unwrap();
+        host.load(&b).unwrap();
+
+        std::fs::write(
+            &a,
+            r#"trigger_literal("go", function() print("new-a") end)"#,
+        )
+        .unwrap();
+        host.reload(&a).unwrap();
+
+        assert_eq!(
+            host.loaded_paths_in_order(),
+            [b.canonicalize().unwrap(), a.canonicalize().unwrap()]
+        );
+        assert_eq!(
+            on_line(&mut host, "go"),
+            [
+                ScriptAction::Print("b".to_owned()),
+                ScriptAction::Print("new-a".to_owned()),
+            ]
+        );
     }
 
     #[test]
