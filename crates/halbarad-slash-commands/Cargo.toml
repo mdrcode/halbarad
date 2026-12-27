@@ -4,3 +4,15 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
+
+[dependencies]
+halbarad-engine = { path = "../halbarad-engine" }
+halbarad-package = { path = "../halbarad-package" }
+halbarad-script = { path = "../halbarad-script" }
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+halbarad-protocol = { path = "../halbarad-protocol" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros"] }

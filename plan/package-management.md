@@ -779,13 +779,15 @@ An explicit check runs asynchronously off the shell critical path when invoked
 and reports concise per-package results (old → new commit or up-to-date); it
 never mutates state or auto-applies.
 
-All `/packages` commands enter the supervisor through one uniform package-job
-path. Preparation (local validation or Git/network work) runs off the event
-loop; registry commits and VM/script application run on the event loop against
-the current loaded state. One package job is in flight per supervisor; any
-further `/packages` command fails immediately while busy. `/quit` or supervisor
-shutdown aborts the job, dropping Git child processes and releasing the package
-lock. There is no automatic
+`/packages` is parsed in `halbarad-slash-commands` and dispatched to the
+package subsystem's `PackageRuntime`. Synchronous requests (list, info, load,
+reload, remove) execute inline; preparation for validation/Git/network work
+(add, add-local, check, update) runs as the runtime's single background
+operation. Registry commits and VM/script application run on the event loop
+against the current loaded state when that operation completes. One package
+job is in flight per runtime; any further `/packages` command fails immediately
+while busy. `/quit` or supervisor shutdown drops the runtime and aborts the
+job, dropping Git child processes and releasing the package lock. There is no automatic
 startup/periodic check, no auto-update/auto-forward policy, and no persistent
 check cache in v1. Automatic checks/notices and caching can be added later
 without changing the lock model.

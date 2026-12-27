@@ -2,8 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
-use halbarad_package::runtime::PackageRuntimeState;
-use halbarad_package::{PackageManager, SystemGit};
+use halbarad_package::{PackageRuntime, SystemGit};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
@@ -17,9 +16,7 @@ use super::help;
 use super::history::HistoryCoordinator;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
-use super::packages::{PackageJobs, apply_prepared};
-use super::script_commands;
-use super::scripts::{load_config_scripts, load_package_scripts};
+use super::scripts::{apply_config_load_actions, load_config_scripts};
 use super::session::SessionLifecycle;
 
 #[derive(Default)]
@@ -47,8 +44,7 @@ pub struct Supervisor {
     pending_actions: Vec<EngineAction>,
     transcript: Transcript,
     user_state: UserStateService,
-    packages: Option<PackageManager>,
-    loaded_packages: PackageRuntimeState,
+    packages: PackageRuntime,
 }
 
 pub struct SupervisorBuilder {
@@ -108,21 +104,20 @@ impl SupervisorBuilder {
             &mut pending_actions,
         )
         .await;
-        let packages = match config.package_home.clone() {
-            Some(home) => match PackageManager::open(home, Arc::new(SystemGit::new())) {
-                Ok(manager) => Some(manager),
+        let mut packages = match config.package_home.clone() {
+            Some(home) => match PackageRuntime::open(home, Arc::new(SystemGit::new())) {
+                Ok(runtime) => runtime,
                 Err(error) => {
                     pending_notices.push(Notice::error(format!("packages failed: {error}")));
-                    None
+                    PackageRuntime::disabled()
                 }
             },
-            None => None,
+            None => PackageRuntime::disabled(),
         };
-        let mut loaded_packages = PackageRuntimeState::default();
-        load_package_scripts(
-            packages.as_ref(),
-            &mut session,
-            &mut loaded_packages,
+        let package_actions = packages.load_all(session.engine_mut());
+        apply_config_load_actions(
+            package_actions,
+            session.connection_mut(),
             &mut pending_notices,
             &mut pending_actions,
         )
@@ -151,7 +146,6 @@ impl SupervisorBuilder {
             transcript,
             user_state: UserStateService::spawn(),
             packages,
-            loaded_packages,
         })
     }
 }
@@ -264,7 +258,7 @@ impl Supervisor {
                 .set_gmcp_baseline(self.config.gmcp_modules.as_deref());
             self.pending_notices
                 .push(Notice::info(format!("Reloaded: {}", path.display())));
-            self.loaded_packages.clear_all();
+            self.packages.clear_loaded();
             let mut script_actions = Vec::new();
             load_config_scripts(
                 &mut self.session,
@@ -274,10 +268,10 @@ impl Supervisor {
                 &mut script_actions,
             )
             .await;
-            load_package_scripts(
-                self.packages.as_ref(),
-                &mut self.session,
-                &mut self.loaded_packages,
+            let package_actions = self.packages.load_all(self.session.engine_mut());
+            apply_config_load_actions(
+                package_actions,
+                self.session.connection_mut(),
                 &mut self.pending_notices,
                 &mut script_actions,
             )
@@ -306,7 +300,7 @@ impl Supervisor {
             .map_err(boxed_error)?;
         self.pending_notices
             .push(Notice::info(format!("Reloaded: {}", path.display())));
-        self.loaded_packages.clear_all();
+        self.packages.clear_loaded();
         load_config_scripts(
             &mut self.session,
             &self.config.scripts,
@@ -315,10 +309,10 @@ impl Supervisor {
             &mut self.pending_actions,
         )
         .await;
-        load_package_scripts(
-            self.packages.as_ref(),
-            &mut self.session,
-            &mut self.loaded_packages,
+        let package_actions = self.packages.load_all(self.session.engine_mut());
+        apply_config_load_actions(
+            package_actions,
+            self.session.connection_mut(),
             &mut self.pending_notices,
             &mut self.pending_actions,
         )
@@ -367,7 +361,6 @@ impl Supervisor {
         };
 
         let lifecycle_result: anyhow::Result<()> = async {
-            let mut package_jobs = PackageJobs::new();
             history.sync(&mut ui, self.context.current());
             self.repoll_shell_vars(&mut ui);
             loop {
@@ -380,9 +373,8 @@ impl Supervisor {
                     &mut self.session,
                     &mut self.context,
                     &mut history,
-                    &self.loaded_packages,
+                    &mut self.packages,
                     &mut self.pending_actions,
-                    package_jobs.job_mut(),
                     &mut self.transcript,
                 )
                 .await?;
@@ -446,36 +438,18 @@ impl Supervisor {
                         self.pending_notices
                             .push(Notice::warning("connection lost"));
                     }
-                    ShellOutcome::Packages(args) => {
-                        let actions = package_jobs.submit(&args, self.packages.clone());
-                        self.pending_actions.extend(actions);
-                    }
-                    ShellOutcome::PackageResult(prepared) => {
-                        package_jobs.complete();
-                        let actions = apply_prepared(
-                            prepared,
-                            &mut self.packages,
-                            self.session.engine_mut(),
-                            &mut self.loaded_packages,
-                        );
-                        self.pending_actions.extend(actions);
-                    }
-                    ShellOutcome::PackageFailure(reason) => {
-                        package_jobs.complete();
-                        self.pending_actions.push(EngineAction::Error(format!(
-                            "package operation failed: {reason}"
-                        )));
-                    }
-                    ShellOutcome::Reset => {
-                        match script_commands::reset_scripts(&mut self.session) {
-                            Ok(actions) => {
-                                self.loaded_packages.clear_all();
-                                self.pending_actions.extend(actions);
-                                self.repoll_shell_vars(&mut ui);
-                            }
-                            Err(action) => self.pending_actions.push(action),
+                    ShellOutcome::Reset => match self.session.reset_script_vm() {
+                        Ok(actions) => {
+                            self.packages.clear_loaded();
+                            self.pending_actions.extend(actions);
+                            self.repoll_shell_vars(&mut ui);
                         }
-                    }
+                        Err(error) => {
+                            tracing::error!(%error, "script VM reset failed");
+                            self.pending_actions
+                                .push(EngineAction::Error(format!("reset failed: {error:#}")));
+                        }
+                    },
                 }
             }
         }
@@ -529,16 +503,13 @@ mod tests {
 
     use halbarad_engine::EngineEvent;
     use halbarad_input::{InputLine, InputLineFragment};
-    use halbarad_package::runtime as package_commands;
-    use halbarad_package::runtime::PackageLoadState;
+    use halbarad_package::{PackageLoadState, PackageManager, PackageRequest, PackageRuntime};
     use halbarad_protocol::{ProtocolEvent, TerminalSize};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
-    use halbarad_slash_commands::PackageCommand;
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 
     use super::*;
     use crate::connection::ConnectionSlot;
-    use crate::job::SupervisorJob;
 
     #[derive(Default)]
     struct Recorder {
@@ -700,8 +671,8 @@ mod tests {
             ..SupervisorConfig::default()
         };
         let supervisor = Supervisor::builder(config).build().await.unwrap();
-        assert!(supervisor.packages.is_some());
-        assert!(supervisor.loaded_packages.is_loaded("dev-tools"));
+        assert!(supervisor.packages.is_configured());
+        assert!(supervisor.packages.is_loaded("dev-tools"));
         assert_eq!(supervisor.session.engine().scripts().len(), 1);
         assert_eq!(
             supervisor
@@ -724,7 +695,7 @@ mod tests {
             ..SupervisorConfig::default()
         };
         let supervisor = Supervisor::builder(config).build().await.unwrap();
-        assert!(supervisor.packages.is_none());
+        assert!(!supervisor.packages.is_configured());
         assert!(!supervisor.pending_notices.is_empty());
         assert!(supervisor.session.engine().scripts().is_empty());
     }
@@ -771,42 +742,32 @@ mod tests {
                 && notice.text.contains("/reset then /packages load dev-tools")
         }));
         assert!(matches!(
-            supervisor.loaded_packages.state("dev-tools"),
+            supervisor.packages.state("dev-tools"),
             PackageLoadState::Failed(reason) if reason.contains("script already loaded:")
         ));
-        let actions = package_commands::execute(
-            PackageCommand::List,
-            &mut supervisor.packages,
-            supervisor.session.engine_mut(),
-            &mut supervisor.loaded_packages,
-        )
-        .await;
+        let actions = supervisor
+            .packages
+            .execute(PackageRequest::List, supervisor.session.engine_mut());
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.contains("(load failed)")
         )));
-        let actions = package_commands::execute(
-            PackageCommand::Info("dev-tools".to_owned()),
-            &mut supervisor.packages,
+        let actions = supervisor.packages.execute(
+            PackageRequest::Info("dev-tools".to_owned()),
             supervisor.session.engine_mut(),
-            &mut supervisor.loaded_packages,
-        )
-        .await;
+        );
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text)
                 if text.contains("state: load failed: script already loaded:")
         )));
 
-        script_commands::reset_scripts(&mut supervisor.session).unwrap();
-        supervisor.loaded_packages.clear_all();
-        let actions = package_commands::execute(
-            PackageCommand::Load("dev-tools".to_owned()),
-            &mut supervisor.packages,
+        supervisor.session.reset_script_vm().unwrap();
+        supervisor.packages.clear_loaded();
+        let actions = supervisor.packages.execute(
+            PackageRequest::Load("dev-tools".to_owned()),
             supervisor.session.engine_mut(),
-            &mut supervisor.loaded_packages,
-        )
-        .await;
+        );
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev-tools (")
@@ -835,7 +796,7 @@ mod tests {
             ..SupervisorConfig::default()
         };
         let supervisor = Supervisor::builder(config).build().await.unwrap();
-        assert!(supervisor.loaded_packages.is_loaded("alpha"));
+        assert!(supervisor.packages.is_loaded("alpha"));
         assert_eq!(supervisor.session.engine().scripts().len(), 1);
         let expected = format!("alpha ({})", main.display());
         assert!(supervisor.pending_notices.iter().any(|notice| {
@@ -845,7 +806,7 @@ mod tests {
                 && notice.text.contains(&expected)
         }));
         assert!(matches!(
-            supervisor.loaded_packages.state("beta"),
+            supervisor.packages.state("beta"),
             PackageLoadState::Failed(reason) if reason.contains(&expected)
         ));
     }
@@ -1054,8 +1015,7 @@ mod tests {
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
-            packages: None,
-            loaded_packages: PackageRuntimeState::default(),
+            packages: PackageRuntime::disabled(),
         };
 
         assert!(supervisor.connect_endpoint(&unreachable).await.is_err());
@@ -1179,8 +1139,7 @@ mod tests {
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
-            packages: None,
-            loaded_packages: PackageRuntimeState::default(),
+            packages: PackageRuntime::disabled(),
         };
 
         supervisor.connect_endpoint(&endpoint).await.unwrap();
@@ -1256,8 +1215,7 @@ mod tests {
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
-            packages: None,
-            loaded_packages: PackageRuntimeState::default(),
+            packages: PackageRuntime::disabled(),
         };
         supervisor.connect_endpoint(&endpoint).await.unwrap();
         let _ = tokio::time::timeout(
@@ -1383,8 +1341,7 @@ mod tests {
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
-            packages: None,
-            loaded_packages: PackageRuntimeState::default(),
+            packages: PackageRuntime::disabled(),
         };
         let mut shell = RecordingShell {
             recorder: Arc::new(Recorder::default()),
@@ -1443,15 +1400,13 @@ mod tests {
             ]
         );
 
-        let mut package_job = SupervisorJob::new();
         let outcome = event_loop::run(
             &mut shell,
             &mut supervisor.session,
             &mut supervisor.context,
             &mut history,
-            &supervisor.loaded_packages,
+            &mut supervisor.packages,
             &mut supervisor.pending_actions,
-            &mut package_job,
             &mut supervisor.transcript,
         )
         .await
@@ -1500,8 +1455,7 @@ mod tests {
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
-            packages: None,
-            loaded_packages: PackageRuntimeState::default(),
+            packages: PackageRuntime::disabled(),
         };
 
         supervisor.connect_endpoint(&endpoint).await.unwrap();

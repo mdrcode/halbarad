@@ -303,7 +303,7 @@ async fn add_git_materializes_registers_and_checks_updates() {
 }
 
 #[tokio::test]
-async fn missing_store_guides_remove_and_reinstall() {
+async fn missing_store_fails_resolution_and_remove_allows_reinstall() {
     let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
     let home = tempfile::tempdir().unwrap();
     let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
@@ -317,12 +317,12 @@ async fn missing_store_guides_remove_and_reinstall() {
 
     let resolve_error = manager.resolve(alias).unwrap_err().to_string();
     assert!(resolve_error.contains("package files missing"));
-    assert!(resolve_error.contains(&format!("/packages remove {alias}")));
-    assert!(resolve_error.contains("reinstall"));
-    assert!(!resolve_error.contains("/packages update"));
+    assert!(resolve_error.contains(&package.root.display().to_string()));
+    assert!(!resolve_error.contains("/packages remove"));
 
     let update_error = manager.update(alias).await.unwrap_err().to_string();
-    assert!(update_error.contains(&format!("/packages remove {alias}")));
+    assert!(update_error.contains("package files missing"));
+    assert!(!update_error.contains("/packages remove"));
     assert!(manager.has_alias(alias));
 
     manager.remove(alias).unwrap();
@@ -353,9 +353,11 @@ async fn update_does_not_repair_corrupt_store_and_remove_allows_reinstall() {
 
     let resolve_error = manager.resolve(alias).unwrap_err().to_string();
     assert!(resolve_error.contains("store is invalid"));
-    assert!(resolve_error.contains(&format!("/packages remove {alias}")));
+    assert!(resolve_error.contains(&package.root.display().to_string()));
+    assert!(!resolve_error.contains("/packages remove"));
     let update_error = manager.update(alias).await.unwrap_err().to_string();
-    assert!(update_error.contains(&format!("/packages remove {alias}")));
+    assert!(update_error.contains("store is invalid"));
+    assert!(!update_error.contains("/packages remove"));
     assert_eq!(manager.registry().git.get(alias).unwrap().commit, COMMIT_A);
 
     manager.remove(alias).unwrap();

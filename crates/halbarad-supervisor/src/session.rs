@@ -182,8 +182,43 @@ impl SessionLifecycle {
         initial_actions
     }
 
+    /// Replace the VM, clear character context, and reactivate connected GMCP.
+    pub(super) fn reset_script_vm(&mut self) -> anyhow::Result<Vec<EngineAction>> {
+        let reset = self.begin_vm_reset()?;
+        let mut actions = self.finish_vm_reset(reset, Vec::new());
+        actions.push(EngineAction::Notice("Reset: script VM cleared".to_owned()));
+        Ok(actions)
+    }
+
     pub(super) fn sync_gmcp_modules(&mut self) {
         let modules = self.engine.gmcp_modules();
         self.connection.set_gmcp_modules(modules);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use halbarad_engine::{EngineAction, TelnetEngine};
+    use halbarad_script::ScriptedEngine;
+
+    use super::*;
+
+    #[test]
+    fn reset_script_vm_clears_scripts_and_emits_character_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("marker.luau");
+        std::fs::write(&path, r#"marker = "kept""#).unwrap();
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine.load_script(&path).unwrap();
+        let mut session = SessionLifecycle::new(engine, None);
+
+        assert_eq!(
+            session.reset_script_vm().unwrap(),
+            [
+                EngineAction::ClearCharacter,
+                EngineAction::Notice("Reset: script VM cleared".to_owned()),
+            ]
+        );
+        assert!(session.engine().scripts().is_empty());
     }
 }

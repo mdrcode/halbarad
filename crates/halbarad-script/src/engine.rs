@@ -53,15 +53,7 @@ pub struct ScriptedEngine<E> {
 impl<E> ScriptedEngine<E> {
     /// Load a config-provided script if it is not already loaded.
     pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<ScriptLoadOutcome, String> {
-        self.load_script_inner(path.as_ref(), false, false)
-    }
-
-    /// Load a script and separate immediate callback actions from load actions.
-    pub fn load_script_split(
-        &mut self,
-        path: impl AsRef<Path>,
-    ) -> Result<ScriptLoadOutcome, String> {
-        self.load_script_inner(path.as_ref(), true, false)
+        self.load_script_inner(path.as_ref(), false)
     }
 
     /// Load a script file, erroring if its canonical path is already loaded.
@@ -69,14 +61,17 @@ impl<E> ScriptedEngine<E> {
         &mut self,
         path: impl AsRef<Path>,
     ) -> Result<ScriptLoadOutcome, String> {
-        self.load_script_inner(path.as_ref(), false, true)
+        self.load_script_inner(path.as_ref(), true)
     }
 
     /// Reload a loaded script.
     pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<ScriptLoadOutcome, String> {
         let path = path.as_ref();
-        match self.host.reload(path) {
-            Ok(banner) => Ok(self.finish_script_load(banner.as_deref(), false)),
+        let capture = self.host.capture_callback_actions();
+        let result = self.host.reload(path);
+        drop(capture);
+        match result {
+            Ok(banner) => Ok(self.finish_script_load(banner.as_deref())),
             Err(error) => Err(format!("{error:#}")),
         }
     }
@@ -86,20 +81,18 @@ impl<E> ScriptedEngine<E> {
     pub fn apply_script_changes(
         &mut self,
         changes: &[ScriptChange],
-        capture_callback_actions: bool,
     ) -> Result<ScriptChangeOutcome, String> {
         self.host
-            .apply_script_changes(changes, capture_callback_actions)
+            .apply_script_changes(changes)
             .map_err(|error| format!("{error:#}"))
     }
 
     fn load_script_inner(
         &mut self,
         path: &Path,
-        capture_callback_actions: bool,
         strict: bool,
     ) -> Result<ScriptLoadOutcome, String> {
-        let capture = capture_callback_actions.then(|| self.host.capture_callback_actions());
+        let capture = self.host.capture_callback_actions();
         let result = if strict {
             self.host.load(path).map(Some)
         } else {
@@ -111,25 +104,15 @@ impl<E> ScriptedEngine<E> {
         };
         drop(capture);
         match result {
-            Ok(Some(banner)) => {
-                Ok(self.finish_script_load(banner.as_deref(), capture_callback_actions))
-            }
+            Ok(Some(banner)) => Ok(self.finish_script_load(banner.as_deref())),
             Ok(None) => Ok(ScriptLoadOutcome::default()),
             Err(error) => Err(format!("{error:#}")),
         }
     }
 
-    fn finish_script_load(
-        &mut self,
-        banner: Option<&str>,
-        capture_callback_actions: bool,
-    ) -> ScriptLoadOutcome {
+    fn finish_script_load(&mut self, banner: Option<&str>) -> ScriptLoadOutcome {
         let actions = self.take_script_actions();
-        let callback_actions = if capture_callback_actions {
-            self.take_callback_actions()
-        } else {
-            Vec::new()
-        };
+        let callback_actions = self.take_callback_actions();
         ScriptLoadOutcome {
             loaded: true,
             actions,
@@ -800,7 +783,7 @@ mod tests {
         let outcome = engine.load_script(&path).unwrap();
         assert!(
             outcome
-                .actions
+                .callback_actions
                 .contains(&EngineAction::ScriptOutput("late connect".to_owned()))
         );
         let actions = engine.connection_disconnected();

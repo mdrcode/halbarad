@@ -195,9 +195,8 @@ impl PackageManager {
             let root = self.paths.store_entry(&entry.commit);
             if !root.is_dir() {
                 return Err(err(format!(
-                    "package files missing for `{alias}` at {}; {}",
-                    root.display(),
-                    store_recovery_guidance(alias)
+                    "package files missing for `{alias}` at {}",
+                    root.display()
                 )));
             }
             let (manifest, scripts) =
@@ -322,7 +321,7 @@ impl PackageManager {
         input_path: &Path,
         alias: Option<&str>,
     ) -> Result<PreparedAddLocal> {
-        let expanded = expand_tilde(input_path);
+        let expanded = halbarad_environment::expand_tilde(input_path);
         let canonical = expanded
             .canonicalize()
             .context(|| format!("resolve local package path {}", expanded.display()))?;
@@ -580,26 +579,9 @@ impl PackageManager {
     }
 }
 
-fn store_recovery_guidance(alias: &str) -> String {
-    format!(
-        "run `/reset` if scripts are loaded, `/packages remove {alias}`, then reinstall the package"
-    )
-}
-
 fn invalid_store_error(alias: &str, root: &Path, error: impl std::fmt::Display) -> BoxError {
     err(format!(
-        "package `{alias}` store is invalid: {error}; delete the invalid store entry {} (run `/reset` if scripts are loaded, `/packages remove {alias}` if installed), then reinstall the package",
+        "package `{alias}` store is invalid: {error} (store entry {})",
         root.display()
     ))
-}
-
-fn expand_tilde(path: &Path) -> PathBuf {
-    if let Ok(rest) = path.strip_prefix("~") {
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            let mut expanded = PathBuf::from(home);
-            expanded.push(rest);
-            return expanded;
-        }
-    }
-    path.to_path_buf()
 }

@@ -430,7 +430,6 @@ impl ScriptHost {
     pub(crate) fn apply_script_changes(
         &mut self,
         changes: &[ScriptChange],
-        capture_callback_actions: bool,
     ) -> anyhow::Result<ScriptChangeOutcome> {
         let mut resolved_changes = Vec::with_capacity(changes.len());
         let mut seen_old = HashSet::new();
@@ -478,16 +477,12 @@ impl ScriptHost {
                 let source = fs::read_to_string(path)
                     .with_context(|| format!("read script {}", path.display()))?;
                 let script_generation = self.allocate_generation();
-                let capture = capture_callback_actions.then(|| self.capture_callback_actions());
+                let capture = self.capture_callback_actions();
                 let loaded = self.load_source_inner(path, &source, script_generation);
                 drop(capture);
                 let banner = loaded?;
                 let actions = self.take_actions();
-                let callback_actions = if capture_callback_actions {
-                    self.take_callback_actions()
-                } else {
-                    Vec::new()
-                };
+                let callback_actions = self.take_callback_actions();
                 prepared.push(PreparedScript {
                     path: path.clone(),
                     script_generation,
@@ -2176,19 +2171,16 @@ mod tests {
         let b = b.canonicalize().unwrap();
 
         let mut host = ScriptHost::new(0).unwrap();
-        host.apply_script_changes(
-            &[
-                ScriptChange {
-                    old_path: None,
-                    new_path: Some(a.clone()),
-                },
-                ScriptChange {
-                    old_path: None,
-                    new_path: Some(b.clone()),
-                },
-            ],
-            false,
-        )
+        host.apply_script_changes(&[
+            ScriptChange {
+                old_path: None,
+                new_path: Some(a.clone()),
+            },
+            ScriptChange {
+                old_path: None,
+                new_path: Some(b.clone()),
+            },
+        ])
         .unwrap();
         assert_eq!(host.loaded_paths_in_order(), [a.clone(), b.clone()]);
         assert_eq!(
@@ -2206,19 +2198,16 @@ mod tests {
         .unwrap();
         std::fs::write(&b, "function (").unwrap();
         let error = host
-            .apply_script_changes(
-                &[
-                    ScriptChange {
-                        old_path: Some(a.clone()),
-                        new_path: Some(a.clone()),
-                    },
-                    ScriptChange {
-                        old_path: Some(b.clone()),
-                        new_path: Some(b.clone()),
-                    },
-                ],
-                false,
-            )
+            .apply_script_changes(&[
+                ScriptChange {
+                    old_path: Some(a.clone()),
+                    new_path: Some(a.clone()),
+                },
+                ScriptChange {
+                    old_path: Some(b.clone()),
+                    new_path: Some(b.clone()),
+                },
+            ])
             .unwrap_err()
             .to_string();
         assert!(error.contains("load script"));
@@ -2242,23 +2231,20 @@ mod tests {
         )
         .unwrap();
         let c = c.canonicalize().unwrap();
-        host.apply_script_changes(
-            &[
-                ScriptChange {
-                    old_path: Some(b.clone()),
-                    new_path: Some(b.clone()),
-                },
-                ScriptChange {
-                    old_path: Some(a.clone()),
-                    new_path: None,
-                },
-                ScriptChange {
-                    old_path: None,
-                    new_path: Some(c.clone()),
-                },
-            ],
-            false,
-        )
+        host.apply_script_changes(&[
+            ScriptChange {
+                old_path: Some(b.clone()),
+                new_path: Some(b.clone()),
+            },
+            ScriptChange {
+                old_path: Some(a.clone()),
+                new_path: None,
+            },
+            ScriptChange {
+                old_path: None,
+                new_path: Some(c.clone()),
+            },
+        ])
         .unwrap();
         assert_eq!(host.loaded_paths_in_order(), [b.clone(), c.clone()]);
         assert_eq!(

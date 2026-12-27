@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_package::runtime::PackageRuntimeState;
+use halbarad_package::PackageRuntime;
 use halbarad_shell::{PromptEchoPolicy, Shell};
-use halbarad_slash_commands::{Command, CommandOwner};
+use halbarad_slash_commands::{Command, CommandOwner, handle_packages, handle_script_command};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
@@ -13,7 +13,6 @@ use halbarad_user_state::{
 use super::actions::{Outbound, apply_engine_action};
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
-use super::script_commands;
 use super::session::SessionLifecycle;
 
 fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
@@ -43,7 +42,7 @@ pub(super) fn handle_submit<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     session: &mut SessionLifecycle,
-    loaded_packages: &PackageRuntimeState,
+    packages: &mut PackageRuntime,
     input_line: InputLine,
     outbound: &mut Outbound,
     transcript: &mut Transcript,
@@ -95,7 +94,8 @@ pub(super) fn handle_submit<S: Shell>(
                     continue;
                 }
                 Command::Globals | Command::Scripts => {
-                    let actions = script_commands::handle(session, command, args, loaded_packages);
+                    let actions =
+                        handle_script_command(session.engine_mut(), packages, command, args);
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,
@@ -108,10 +108,17 @@ pub(super) fn handle_submit<S: Shell>(
                     continue;
                 }
                 Command::Packages => {
-                    return Ok((
-                        Some(ShellOutcome::Packages(args.to_owned())),
-                        submitted_line,
-                    ));
+                    let actions = handle_packages(args, packages, session.engine_mut());
+                    apply_submitted_actions(
+                        actions,
+                        &mut submitted_line,
+                        index,
+                        ui,
+                        context,
+                        outbound,
+                        transcript,
+                    )?;
+                    continue;
                 }
                 Command::Reset => {
                     if args.is_empty() {

@@ -1,7 +1,5 @@
 use std::path::PathBuf;
 
-use halbarad_package::runtime::PackagePreparation;
-
 pub(super) enum ShellOutcome {
     Quit,
     ShowConfig,
@@ -9,8 +7,5 @@ pub(super) enum ShellOutcome {
     Connect(String),
     Disconnect,
     ConnectionLost,
-    Packages(String),
-    PackageResult(PackagePreparation),
-    PackageFailure(String),
     Reset,
 }

@@ -6,7 +6,7 @@ use halbarad_shell::{Notice, Shell, ShellAction};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::ContextTracker;
 
-use super::notice::{apply_notice, usage_notice};
+use super::notice::apply_notice;
 
 #[derive(Default)]
 pub(super) struct Outbound {
@@ -50,7 +50,6 @@ pub(super) fn apply_engine_action<S: Shell>(
         EngineAction::Notice(text) => apply_notice(ui, Notice::info(text), transcript)?,
         EngineAction::Warning(text) => apply_notice(ui, Notice::warning(text), transcript)?,
         EngineAction::Error(text) => apply_notice(ui, Notice::error(text), transcript)?,
-        EngineAction::Usage(command) => apply_notice(ui, usage_notice(command), transcript)?,
         EngineAction::ReplaceHints(hints) => {
             let hints = hints.into_iter().map(input_completion_hint).collect();
             present(ui, ShellAction::ReplaceHints(hints), transcript)?;

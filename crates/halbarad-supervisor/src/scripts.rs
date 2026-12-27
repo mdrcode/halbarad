@@ -1,18 +1,26 @@
 use std::path::{Path, PathBuf};
 
 use halbarad_engine::EngineAction;
-use halbarad_package::PackageManager;
-use halbarad_package::runtime::{
-    PackageRuntimeState, add_script_changes, conflict_reason, first_loaded_conflict,
-    lifecycle_notice, package_identity, package_loaded_scripts,
-};
+use halbarad_package::runtime::lifecycle_notice;
 use halbarad_script::ScriptLoadOutcome;
 use halbarad_shell::Notice;
 
 use super::connection::ConnectionSlot;
-use super::notice::usage_notice;
-use super::script_commands::display_script_path;
 use super::session::SessionLifecycle;
+
+pub(super) fn display_script_path(path: &Path, script_root: Option<&Path>) -> String {
+    if let Some(root) = script_root
+        && let Ok(relative) = path.strip_prefix(root)
+    {
+        return relative.display().to_string();
+    }
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
+        .unwrap_or_else(|| path.to_path_buf())
+        .display()
+        .to_string()
+}
 
 pub(super) async fn load_config_scripts(
     session: &mut SessionLifecycle,
@@ -22,7 +30,7 @@ pub(super) async fn load_config_scripts(
     runtime_actions: &mut Vec<EngineAction>,
 ) {
     for script in scripts {
-        let result = session.engine_mut().load_script_split(script);
+        let result = session.engine_mut().load_script(script);
         match result {
             Ok(loaded) => {
                 let ScriptLoadOutcome {
@@ -47,77 +55,6 @@ pub(super) async fn load_config_scripts(
                 .await;
             }
             Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
-        }
-    }
-}
-
-pub(super) async fn load_package_scripts(
-    packages: Option<&PackageManager>,
-    session: &mut SessionLifecycle,
-    loaded_packages: &mut PackageRuntimeState,
-    notices: &mut Vec<Notice>,
-    runtime_actions: &mut Vec<EngineAction>,
-) {
-    let Some(packages) = packages else {
-        return;
-    };
-    for (alias, result) in packages.resolve_all() {
-        let package = match result {
-            Ok(package) => package,
-            Err(error) => {
-                let reason = error.to_string();
-                notices.push(Notice::error(format!("package {alias} failed: {reason}")));
-                loaded_packages.mark_failed(alias, reason);
-                continue;
-            }
-        };
-        if let Some(path) = first_loaded_conflict(session.engine(), &package, &[]) {
-            let reason = conflict_reason(&path, loaded_packages);
-            notices.push(Notice::warning(format!(
-                "package {alias} not loaded: {reason}; run /reset then /packages load {alias}"
-            )));
-            loaded_packages.mark_failed(alias, reason);
-            continue;
-        }
-        match session
-            .engine_mut()
-            .apply_script_changes(&add_script_changes(&package), true)
-        {
-            Ok(outcome) => {
-                for applied in outcome.scripts {
-                    let identity = package_identity(&alias, &applied.path);
-                    let ScriptLoadOutcome {
-                        actions,
-                        callback_actions,
-                        banner,
-                        ..
-                    } = applied.outcome;
-                    emit_script_load_actions(
-                        actions,
-                        callback_actions,
-                        &identity,
-                        banner.as_deref(),
-                        session.connection_mut(),
-                        notices,
-                        runtime_actions,
-                    )
-                    .await;
-                }
-                if !outcome.trailing_actions.is_empty() {
-                    apply_config_load_actions(
-                        outcome.trailing_actions,
-                        session.connection_mut(),
-                        notices,
-                        runtime_actions,
-                    )
-                    .await;
-                }
-                loaded_packages.mark_loaded(alias, package_loaded_scripts(&package));
-            }
-            Err(error) => {
-                notices.push(Notice::error(format!("package {alias} failed: {error}")));
-                loaded_packages.mark_failed(alias, error);
-            }
         }
     }
 }
@@ -165,7 +102,6 @@ pub(super) async fn apply_config_load_actions(
             EngineAction::Notice(text) => notices.push(Notice::info(text)),
             EngineAction::Warning(text) => notices.push(Notice::warning(text)),
             EngineAction::Error(text) => notices.push(Notice::error(text)),
-            EngineAction::Usage(command) => notices.push(usage_notice(command)),
             EngineAction::SubmitInput(text) => {
                 tracing::warn!(%text, "config script send ignored during load");
                 notices.push(Notice::warning(format!(

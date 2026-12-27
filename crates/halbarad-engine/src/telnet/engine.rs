@@ -1,11 +1,9 @@
-use halbarad_protocol::ProtocolEvent;
-use halbarad_slash_commands::{Command, CommandOwner};
-
 use super::gmcp_session::GmcpSession;
 use super::prompt_policy::PromptPolicy;
 use crate::Engine;
 use crate::actions::EngineAction;
 use crate::events::EngineEvent;
+use halbarad_protocol::ProtocolEvent;
 
 /// Stateful Telnet session engine.
 ///
@@ -119,9 +117,8 @@ impl TelnetEngine {
     }
 
     fn apply_input(&mut self, line: &str) -> Vec<EngineAction> {
-        if let Some((Command::Password, args)) = Command::parse_for(CommandOwner::Engine, line)
-            && args.is_empty()
-        {
+        let (name, args) = line.split_once(' ').unwrap_or((line, ""));
+        if name == "/password" && args.trim().is_empty() {
             return self.policy.password_input();
         }
         let mut actions = self.policy.submit();

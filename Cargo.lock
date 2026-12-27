@@ -847,7 +847,6 @@ name = "halbarad-engine"
 version = "0.1.0"
 dependencies = [
  "halbarad-protocol",
- "halbarad-slash-commands",
  "halbarad-telnet",
  "serde_json",
  "tracing",
@@ -878,7 +877,6 @@ dependencies = [
  "halbarad-environment",
  "halbarad-protocol",
  "halbarad-script",
- "halbarad-slash-commands",
  "sha2",
  "tempfile",
  "tokio",
@@ -930,6 +928,16 @@ dependencies = [
 [[package]]
 name = "halbarad-slash-commands"
 version = "0.1.0"
+dependencies = [
+ "halbarad-engine",
+ "halbarad-package",
+ "halbarad-protocol",
+ "halbarad-script",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "halbarad-supervisor"

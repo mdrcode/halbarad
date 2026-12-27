@@ -2,12 +2,11 @@ use std::io;
 use std::time::Duration;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
-use halbarad_package::runtime::{PackagePreparation, PackageRuntimeState};
+use halbarad_package::{PackageOperationResult, PackageRuntime};
 use halbarad_protocol::ProtocolEvent;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, SubmittedLine, UserContext};
-use tokio::task::JoinError;
 use tokio::time::{MissedTickBehavior, interval};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -16,7 +15,6 @@ use super::boxed_error;
 use super::commands::{discard_unflushed_expansions, handle_submit};
 use super::connection::ConnectionSlot;
 use super::history::HistoryCoordinator;
-use super::job::SupervisorJob;
 use super::latency::LatencyProbe;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
@@ -26,7 +24,7 @@ enum Wake<Input> {
     History(Option<Vec<String>>),
     Tick,
     Connection(Option<ProtocolEvent>),
-    Package(Result<PackagePreparation, JoinError>),
+    Package(PackageOperationResult),
     Input(Option<io::Result<Input>>),
 }
 
@@ -35,9 +33,8 @@ pub(super) async fn run<S: Shell>(
     session: &mut SessionLifecycle,
     context: &mut ContextTracker,
     history: &mut HistoryCoordinator,
-    loaded_packages: &PackageRuntimeState,
+    packages: &mut PackageRuntime,
     pending_actions: &mut Vec<EngineAction>,
-    package_job: &mut SupervisorJob<PackagePreparation>,
     transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {
     let mut probe = LatencyProbe::default();
@@ -91,7 +88,7 @@ pub(super) async fn run<S: Shell>(
             event = ui.next_input() => Wake::Input(event),
             _ = ticker.tick() => Wake::Tick,
             event = session.connection_mut().next_event() => Wake::Connection(event),
-            result = package_job.join() => Wake::Package(result),
+            result = packages.wait_operation() => Wake::Package(result),
         };
 
         match wake {
@@ -123,13 +120,13 @@ pub(super) async fn run<S: Shell>(
                 outcome = ShellOutcome::ConnectionLost;
                 running = false;
             }
-            Wake::Package(Ok(prepared)) => {
-                outcome = ShellOutcome::PackageResult(prepared);
-                running = false;
-            }
-            Wake::Package(Err(error)) => {
-                outcome = ShellOutcome::PackageFailure(error.to_string());
-                running = false;
+            Wake::Package(result) => {
+                let actions = packages.finish_operation(result, session.engine_mut());
+                apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;
+                if history.sync(ui, context.current()) {
+                    dirty = true;
+                }
+                let _ = connection_try!(flush_outbound(&mut outbound, session).await);
             }
             Wake::Tick => {
                 let elapsed_ms = session.elapsed_ms();
@@ -209,7 +206,7 @@ pub(super) async fn run<S: Shell>(
                             ui,
                             context,
                             session,
-                            loaded_packages,
+                            packages,
                             input_line,
                             &mut outbound,
                             transcript,
@@ -305,4 +302,174 @@ async fn flush_gmcp(outbound: &mut Outbound, connection: &mut ConnectionSlot) ->
         connection.send_gmcp(&message).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use halbarad_engine::TelnetEngine;
+    use halbarad_input::{InputLine, InputLineFragment};
+    use halbarad_package::{PackageRuntime, SystemGit};
+    use halbarad_protocol::TerminalSize;
+    use halbarad_script::ScriptedEngine;
+    use halbarad_shell::{PromptEchoPolicy, ShellConfig};
+    use halbarad_user_state::UserStateService;
+    use tokio::sync::Notify;
+
+    use super::*;
+    use crate::history::HistoryCoordinator;
+    use crate::outcome::ShellOutcome;
+    use crate::session::SessionLifecycle;
+
+    struct WaitForPackageShell {
+        inputs: VecDeque<String>,
+        loaded: Arc<Notify>,
+    }
+
+    impl Shell for WaitForPackageShell {
+        type InputEvent = String;
+
+        fn open(
+            _endpoint: &str,
+            _config: ShellConfig,
+            _transcript: &mut Transcript,
+        ) -> Result<Self, halbarad_shell::ShellError> {
+            unreachable!("tests drive event_loop directly")
+        }
+
+        fn apply_config(&mut self, _config: ShellConfig) -> Result<(), halbarad_shell::ShellError> {
+            Ok(())
+        }
+
+        fn reset_session(
+            &mut self,
+            _endpoint: &str,
+            _transcript: &mut Transcript,
+        ) -> Result<(), halbarad_shell::ShellError> {
+            Ok(())
+        }
+
+        fn clear_history(&mut self) {}
+
+        fn restore_history(&mut self, _entries: Vec<String>) {}
+
+        async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
+            if let Some(input) = self.inputs.pop_front() {
+                return Some(Ok(input));
+            }
+            self.loaded.notified().await;
+            Some(Ok("/quit".to_owned()))
+        }
+
+        fn apply_action(
+            &mut self,
+            action: ShellAction,
+            _transcript: &mut Transcript,
+        ) -> Result<(), halbarad_shell::ShellError> {
+            if let ShellAction::Notice(notice) = action
+                && notice.text.starts_with("Loaded: dev (")
+            {
+                self.loaded.notify_one();
+            }
+            Ok(())
+        }
+
+        fn render(
+            &mut self,
+            _transcript: &mut Transcript,
+        ) -> Result<(usize, TerminalSize), halbarad_shell::ShellError> {
+            Ok((0, TerminalSize { cols: 80, rows: 24 }))
+        }
+
+        fn handle_input(
+            &mut self,
+            event: Self::InputEvent,
+            _transcript: &mut Transcript,
+        ) -> Result<ShellInput, halbarad_shell::ShellError> {
+            Ok(ShellInput::Line(InputLine {
+                raw_input: event.clone(),
+                recalled_history: false,
+                repeat_count: 1,
+                fragments: vec![InputLineFragment {
+                    fragment: event,
+                    repeat_count: 1,
+                }],
+            }))
+        }
+
+        fn finish(
+            &mut self,
+            _transcript: &mut Transcript,
+        ) -> Result<(), halbarad_shell::ShellError> {
+            Ok(())
+        }
+
+        fn set_prompt_echo(&mut self, _policy: PromptEchoPolicy) {}
+
+        fn shell_var_names(&self) -> &[String] {
+            &[]
+        }
+
+        fn set_shell_vars(&mut self, _values: std::collections::BTreeMap<String, String>) -> bool {
+            false
+        }
+
+        fn tick_busy(&mut self) -> bool {
+            false
+        }
+
+        fn finish_submit(&mut self, _input_submitted: bool) {}
+    }
+
+    #[tokio::test]
+    async fn package_completion_wakes_event_loop_and_updates_runtime() {
+        let home = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 1\nscripts = [\"main.luau\"]\n",
+        )
+        .unwrap();
+        std::fs::write(package.path().join("main.luau"), "marker = 1").unwrap();
+        let mut runtime =
+            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
+        let mut session =
+            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
+        let service = UserStateService::spawn();
+        let mut history = HistoryCoordinator::new(service.handle());
+        let mut context = ContextTracker::disconnected();
+        let mut actions = Vec::new();
+        let mut transcript = Transcript::default();
+        let loaded = Arc::new(Notify::new());
+        let mut shell = WaitForPackageShell {
+            inputs: VecDeque::from([format!(
+                "/packages add-local {} as dev",
+                package.path().display()
+            )]),
+            loaded: Arc::clone(&loaded),
+        };
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            run(
+                &mut shell,
+                &mut session,
+                &mut context,
+                &mut history,
+                &mut runtime,
+                &mut actions,
+                &mut transcript,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(matches!(outcome, ShellOutcome::Quit));
+        assert!(runtime.is_loaded("dev"));
+        assert_eq!(session.engine().scripts().len(), 1);
+        service.shutdown().await;
+    }
 }

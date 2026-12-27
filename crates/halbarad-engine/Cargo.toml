@@ -6,7 +6,6 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-halbarad-slash-commands = { path = "../halbarad-slash-commands" }
 halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-telnet = { path = "../halbarad-telnet" }
 serde_json.workspace = true

@@ -1,5 +1,4 @@
 use halbarad_protocol::{ServerLine, ServerPrompt};
-use halbarad_slash_commands::Command;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionHint {
@@ -48,8 +47,6 @@ pub enum EngineAction {
     Warning(String),
     /// Nonfatal error notice.
     Error(String),
-    /// Invalid command usage; the app formats the warning.
-    Usage(Command),
     /// Replace the session-scoped completion hints supplied by scripts.
     ReplaceHints(Vec<CompletionHint>),
 }
