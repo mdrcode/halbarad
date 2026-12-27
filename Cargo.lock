@@ -928,16 +928,6 @@ dependencies = [
 [[package]]
 name = "halbarad-slash-commands"
 version = "0.1.0"
-dependencies = [
- "halbarad-engine",
- "halbarad-package",
- "halbarad-protocol",
- "halbarad-script",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "halbarad-supervisor"

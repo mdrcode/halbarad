@@ -1,14 +1,6 @@
-//! Slash-command vocabulary and composed app command handling.
-
-mod packages;
-mod script_commands;
-
-pub use packages::handle_packages;
-pub use script_commands::handle_script_command;
+//! Slash-command vocabulary and parsing.
 
 use std::path::PathBuf;
-
-use halbarad_engine::EngineAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandOwner {
@@ -251,10 +243,6 @@ fn parse_add_local(rest: &str) -> Result<(PathBuf, Option<String>), ()> {
         }
     };
     Ok((PathBuf::from(path), alias))
-}
-
-fn usage_action(command: Command) -> EngineAction {
-    EngineAction::Warning(format!("usage: {}", command.usage()))
 }
 
 fn single_alias(rest: &str) -> Result<String, ()> {

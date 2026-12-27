@@ -6,9 +6,7 @@ use anyhow::{Context, bail};
 
 use super::{ScriptHost, ScriptRecord};
 use crate::ScriptAction;
-use crate::outcome::{
-    AppliedScript, ScriptChange, ScriptChangeOutcome, ScriptLoadOutcome, map_action,
-};
+use crate::outcome::ScriptChange;
 
 struct PreparedScript {
     path: PathBuf,
@@ -16,6 +14,20 @@ struct PreparedScript {
     banner: Option<String>,
     actions: Vec<ScriptAction>,
     callback_actions: Vec<ScriptAction>,
+}
+
+#[derive(Debug)]
+pub(crate) struct HostAppliedScript {
+    pub(crate) path: PathBuf,
+    pub(crate) actions: Vec<ScriptAction>,
+    pub(crate) callback_actions: Vec<ScriptAction>,
+    pub(crate) banner: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct HostScriptChangeOutcome {
+    pub(crate) scripts: Vec<HostAppliedScript>,
+    pub(crate) trailing_actions: Vec<ScriptAction>,
 }
 
 impl ScriptHost {
@@ -29,7 +41,7 @@ impl ScriptHost {
     pub(crate) fn apply_script_changes(
         &mut self,
         changes: &[ScriptChange],
-    ) -> anyhow::Result<ScriptChangeOutcome> {
+    ) -> anyhow::Result<HostScriptChangeOutcome> {
         let mut resolved_changes = Vec::with_capacity(changes.len());
         let mut seen_old = HashSet::new();
         let mut old_paths = HashSet::new();
@@ -149,24 +161,17 @@ impl ScriptHost {
                     banner: script.banner.clone(),
                 },
             );
-            applied.push(AppliedScript {
+            applied.push(HostAppliedScript {
                 path: script.path,
-                outcome: ScriptLoadOutcome {
-                    loaded: true,
-                    actions: script.actions.into_iter().map(map_action).collect(),
-                    callback_actions: script
-                        .callback_actions
-                        .into_iter()
-                        .map(map_action)
-                        .collect(),
-                    banner: script.banner,
-                },
+                actions: script.actions,
+                callback_actions: script.callback_actions,
+                banner: script.banner,
             });
         }
         self.load_order = new_order;
         self.flush_gmcp_supports();
-        let trailing_actions = self.take_actions().into_iter().map(map_action).collect();
-        Ok(ScriptChangeOutcome {
+        let trailing_actions = self.take_actions();
+        Ok(HostScriptChangeOutcome {
             scripts: applied,
             trailing_actions,
         })

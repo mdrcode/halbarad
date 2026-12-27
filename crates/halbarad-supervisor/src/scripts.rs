@@ -1,8 +1,9 @@
 use halbarad_engine::EngineAction;
-use halbarad_script::{ConfigLoadEffect, ConfigLoadOutcome};
+use halbarad_script::{ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome};
 use halbarad_shell::Notice;
 
 use super::connection::ConnectionSlot;
+use super::package_output::format_package_outcome;
 
 pub(super) async fn apply_config_load_outcome(
     outcome: ConfigLoadOutcome,
@@ -13,10 +14,21 @@ pub(super) async fn apply_config_load_outcome(
     runtime_actions.extend(outcome.leading_actions);
     for effect in outcome.effects {
         match effect {
-            ConfigLoadEffect::Config(action) => {
-                apply_config_load_action(action, connection, notices, runtime_actions).await;
+            ConfigLoadEffect::Package(outcome) => {
+                apply_config_load_action(
+                    format_package_outcome(outcome),
+                    connection,
+                    notices,
+                    runtime_actions,
+                )
+                .await;
             }
-            ConfigLoadEffect::Runtime(action) => runtime_actions.push(action),
+            ConfigLoadEffect::Action { origin, action } => match origin {
+                ConfigLoadOrigin::Script => {
+                    apply_config_load_action(action, connection, notices, runtime_actions).await;
+                }
+                ConfigLoadOrigin::Callback => runtime_actions.push(action),
+            },
         }
     }
     runtime_actions.extend(outcome.trailing_actions);

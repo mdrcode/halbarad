@@ -30,12 +30,13 @@ flowchart TB
 
 `halbarad-script` owns `ScriptedEngine`, `ScriptHost`, shared outcome types
 (`outcome.rs`), and the script/package helper modules (`engine/config_load.rs`,
-`host/changes.rs`, `packages.rs`, and `packages/{job,operations,state}.rs`).
-`ScriptedEngine` owns `Option<PackageManager>` and `PackageLoadStates`;
-`packages/job.rs` owns
-the single background package job, generation, cancellation, and stale-result
-rejection. There is no separate package runtime object in the supervisor or
-script crate.
+`host/changes.rs`, `packages.rs`, and
+`packages/{job,operations,result,state}.rs`). `ScriptedEngine` owns
+`Option<PackageManager>` and `PackageLoadStates`; `packages/job.rs` owns the
+single background package job, generation, cancellation, and stale-result
+rejection. Package operations return structured outcomes and hints;
+`halbarad-slash-commands` formats them into `EngineAction` values. There is no
+separate package runtime object in the supervisor or script crate.
 
 `halbarad-package` is storage/domain only:
 
@@ -68,9 +69,9 @@ halbarad-script -> halbarad-package -> halbarad-environment
 - `SessionLifecycle` owns endpoint, connection, journal, start clock, and the
   `ScriptedEngine`; connection-facing GMCP sync and config-load action routing
   stay in the supervisor.
-- `halbarad-slash-commands` keeps slash-command vocabulary, parsing, usage, and
-  formatting. Its handlers take `&mut ScriptedEngine<E>` directly and call the
-  VM facade; no intermediate host traits are needed.
+- `halbarad-slash-commands` keeps slash-command vocabulary, parsing, and usage
+  only. The supervisor owns `/scripts`, `/globals`, and `/packages` handlers and
+  package outcome formatting; handlers take `&mut ScriptedEngine<E>` directly.
 - Package loaded-script ownership remains in `PackageLoadStates`; identity
   and redirect lookup are exposed through `ScriptedEngine`.
 
@@ -78,14 +79,14 @@ halbarad-script -> halbarad-package -> halbarad-environment
 
 ```rust
 impl<E> ScriptedEngine<E> {
-    pub fn new(engine: E) -> anyhow::Result<Self>;
+    pub fn new(engine: E) -> crate::Result<Self>;
 
     // Package storage and state
     pub fn open_package_runtime(
         &mut self,
         home: impl Into<PathBuf>,
         git: Arc<dyn GitBackend>,
-    ) -> anyhow::Result<()>;
+    ) -> crate::Result<()>;
     pub fn package_state(&self, alias: &str) -> PackageLoadState<'_>;
     pub fn package_is_loaded(&self, alias: &str) -> bool;
     pub fn package_is_configured(&self) -> bool;
@@ -93,9 +94,9 @@ impl<E> ScriptedEngine<E> {
     pub fn package_for_script(&self, path: &Path) -> Option<&str>;
 
     // Package commands and background completion
-    pub fn execute_package_operation(&mut self, operation: PackageOperation) -> Vec<EngineAction>;
+    pub fn execute_package_operation(&mut self, operation: PackageOperation) -> Vec<PackageOutcome>;
     pub async fn wait_package_job(&mut self) -> PackageJobResult;
-    pub fn finish_package_job(&mut self, result: PackageJobResult) -> Vec<EngineAction>;
+    pub fn finish_package_job(&mut self, result: PackageJobResult) -> Vec<PackageOutcome>;
 
     // Config/package lifecycle
     pub fn load_startup(
@@ -108,21 +109,21 @@ impl<E> ScriptedEngine<E> {
         gmcp_modules: Option<&[String]>,
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
-    ) -> anyhow::Result<ConfigLoadOutcome>;
+    ) -> crate::Result<ConfigLoadOutcome>;
     pub fn reload_config_disconnected(
         &mut self,
         gmcp_modules: Option<&[String]>,
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
-    ) -> anyhow::Result<ConfigLoadOutcome>;
-    pub fn reset_vm(&mut self) -> anyhow::Result<bool>;
+    ) -> crate::Result<ConfigLoadOutcome>;
+    pub fn reset_vm(&mut self) -> crate::Result<bool>;
 }
 ```
 
-`ConfigLoadOutcome` carries ordered `ConfigLoadEffect::Config` actions (routed
-through startup/config action policy, including GMCP delivery) and
-`ConfigLoadEffect::Runtime` callback actions (appended unchanged), preserving
-the pre-refactor action ordering.
+`ConfigLoadOutcome` carries ordered effects with `ConfigLoadOrigin::Script` or
+`Callback` action metadata and structured `PackageOutcome` values. The
+supervisor routes script/callback actions and formats package outcomes in
+`package_output.rs`, preserving action ordering.
 
 ## Operation flows
 
@@ -138,12 +139,13 @@ the pre-refactor action ordering.
 - **`/reset`:** `SessionLifecycle::reset_script_vm` calls `engine.reset_vm()`
   (cancelling package jobs and clearing package load state), emits clear
   character / GMCP activation / reset notice actions, and syncs GMCP modules.
-- **`/packages`:** slash parsing produces `PackageOperation`; `ScriptedEngine`
-  executes sync requests inline or starts the single background job. The event
-  loop waits on `engine.wait_package_job()` and applies completion through
-  `engine.finish_package_job()`.
-- **`/scripts` and `/globals`:** slash commands call `ScriptedEngine` methods
-  directly.
+- **`/packages`:** supervisor parsing produces `PackageOperation`;
+  `ScriptedEngine` executes sync requests inline or starts the single
+  background job. The event loop waits on `engine.wait_package_job()` and
+  applies completion through `engine.finish_package_job()`, then formats
+  `PackageOutcome` values.
+- **`/scripts` and `/globals`:** supervisor handlers call `ScriptedEngine`
+  methods directly.
 
 ## Out of scope
 

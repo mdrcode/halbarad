@@ -3,8 +3,9 @@ use std::path::PathBuf;
 
 use halbarad_engine::EngineAction;
 use halbarad_script::{ScriptedEngine, lifecycle_notice};
+use halbarad_slash_commands::Command;
 
-use crate::{Command, usage_action};
+use crate::commands::usage_action;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
@@ -297,10 +298,10 @@ fn split_whitespace_token(args: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::CommandOwner;
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
     use halbarad_script::ScriptedEngine;
+    use halbarad_slash_commands::CommandOwner;
     use std::path::PathBuf;
     use tempfile::TempDir;
 

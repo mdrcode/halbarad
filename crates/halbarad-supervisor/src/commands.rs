@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
 use halbarad_shell::{PromptEchoPolicy, Shell};
-use halbarad_slash_commands::{Command, CommandOwner, handle_packages, handle_script_command};
+use halbarad_slash_commands::{Command, CommandOwner};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{
     ContextTracker, SubmittedLine, SubmittedLineExpansion, SubmittedLineFragment,
@@ -13,6 +13,10 @@ use super::actions::{Outbound, apply_engine_action};
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
+
+pub(crate) fn usage_action(command: Command) -> EngineAction {
+    EngineAction::Warning(format!("usage: {}", command.usage()))
+}
 
 fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
     SubmittedLine {
@@ -92,7 +96,11 @@ pub(super) fn handle_submit<S: Shell>(
                     continue;
                 }
                 Command::Globals | Command::Scripts => {
-                    let actions = handle_script_command(session.engine_mut(), command, args);
+                    let actions = crate::script_commands::handle_script_command(
+                        session.engine_mut(),
+                        command,
+                        args,
+                    );
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,
@@ -105,7 +113,8 @@ pub(super) fn handle_submit<S: Shell>(
                     continue;
                 }
                 Command::Packages => {
-                    let actions = handle_packages(args, session.engine_mut());
+                    let actions =
+                        crate::package_commands::handle_packages(args, session.engine_mut());
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,

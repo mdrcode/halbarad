@@ -1,23 +1,24 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::ScriptEvent;
+use crate::error::boxed_error;
 use crate::host::default_gmcp_baseline_specs;
 use crate::host::{GlobalSnapshot, ScriptHost, ScriptSummary};
 use crate::line::{LineOutcome, StyledLine};
-use crate::outcome::{ScriptChange, ScriptChangeOutcome, ScriptLoadOutcome, map_action};
+use crate::outcome::ScriptLoadOutcome;
 use crate::packages::operations;
 use crate::packages::{
     PackageJob, PackageJobResult, PackageLoadState, PackageLoadStates, PackageOperation,
-    script_identity,
+    PackageOutcome, script_identity,
 };
+use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_package::{GitBackend, PackageManager};
 use halbarad_protocol::ProtocolEvent;
 
 mod config_load;
 
-pub use self::config_load::{ConfigLoadEffect, ConfigLoadOutcome};
+pub use self::config_load::{ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome};
 
 const BUSY_ERROR: &str = "another package operation is in progress; wait for it to finish";
 
@@ -32,7 +33,7 @@ pub struct ScriptedEngine<E> {
 
 impl<E> ScriptedEngine<E> {
     /// Load a config-provided script if it is not already loaded.
-    pub fn load_script(&mut self, path: impl AsRef<Path>) -> Result<ScriptLoadOutcome, String> {
+    pub fn load_script(&mut self, path: impl AsRef<Path>) -> crate::Result<ScriptLoadOutcome> {
         self.load_script_inner(path.as_ref(), false)
     }
 
@@ -40,38 +41,23 @@ impl<E> ScriptedEngine<E> {
     pub fn load_script_strict(
         &mut self,
         path: impl AsRef<Path>,
-    ) -> Result<ScriptLoadOutcome, String> {
+    ) -> crate::Result<ScriptLoadOutcome> {
         self.load_script_inner(path.as_ref(), true)
     }
 
     /// Reload a loaded script.
-    pub fn reload_script(&mut self, path: impl AsRef<Path>) -> Result<ScriptLoadOutcome, String> {
+    pub fn reload_script(&mut self, path: impl AsRef<Path>) -> crate::Result<ScriptLoadOutcome> {
         let path = path.as_ref();
         let capture = self.host.capture_callback_actions();
         let result = self.host.reload(path);
         drop(capture);
         match result {
             Ok(banner) => Ok(self.finish_script_load(banner.as_deref())),
-            Err(error) => Err(format!("{error:#}")),
+            Err(error) => Err(boxed_error(format!("{error:#}"))),
         }
     }
 
-    /// Atomically apply a group of script additions, replacements, reloads,
-    /// and removals. Failure leaves the previous loaded set intact.
-    pub fn apply_script_changes(
-        &mut self,
-        changes: &[ScriptChange],
-    ) -> Result<ScriptChangeOutcome, String> {
-        self.host
-            .apply_script_changes(changes)
-            .map_err(|error| format!("{error:#}"))
-    }
-
-    fn load_script_inner(
-        &mut self,
-        path: &Path,
-        strict: bool,
-    ) -> Result<ScriptLoadOutcome, String> {
+    fn load_script_inner(&mut self, path: &Path, strict: bool) -> crate::Result<ScriptLoadOutcome> {
         let capture = self.host.capture_callback_actions();
         let result = if strict {
             self.host.load(path).map(Some)
@@ -86,7 +72,7 @@ impl<E> ScriptedEngine<E> {
         match result {
             Ok(Some(banner)) => Ok(self.finish_script_load(banner.as_deref())),
             Ok(None) => Ok(ScriptLoadOutcome::default()),
-            Err(error) => Err(format!("{error:#}")),
+            Err(error) => Err(boxed_error(format!("{error:#}"))),
         }
     }
 
@@ -101,10 +87,10 @@ impl<E> ScriptedEngine<E> {
         }
     }
 
-    pub fn new(engine: E) -> anyhow::Result<Self> {
+    pub fn new(engine: E) -> crate::Result<Self> {
         Ok(Self {
             engine,
-            host: ScriptHost::new(0)?,
+            host: ScriptHost::new(0).map_err(|error| boxed_error(error.to_string()))?,
             package_manager: None,
             package_states: PackageLoadStates::default(),
             package_job: PackageJob::new(),
@@ -116,9 +102,8 @@ impl<E> ScriptedEngine<E> {
         &mut self,
         home: impl Into<PathBuf>,
         git: Arc<dyn GitBackend>,
-    ) -> anyhow::Result<()> {
-        let manager =
-            PackageManager::open(home, git).map_err(|error| anyhow::anyhow!("{error}"))?;
+    ) -> crate::Result<()> {
+        let manager = PackageManager::open(home, git)?;
         self.invalidate_package_job();
         self.package_manager = Some(manager);
         self.package_states = PackageLoadStates::default();
@@ -153,9 +138,12 @@ impl<E> ScriptedEngine<E> {
 
     /// Execute synchronous package operations inline and start one background
     /// job for network/validation operations. Returns immediate actions.
-    pub fn execute_package_operation(&mut self, operation: PackageOperation) -> Vec<EngineAction> {
+    pub fn execute_package_operation(
+        &mut self,
+        operation: PackageOperation,
+    ) -> Vec<PackageOutcome> {
         if self.package_job.is_busy() {
-            return vec![EngineAction::Error(BUSY_ERROR.to_owned())];
+            return vec![PackageOutcome::error(BUSY_ERROR)];
         }
         if operation.is_background() {
             let Some(manager) = self.package_manager.clone() else {
@@ -178,10 +166,10 @@ impl<E> ScriptedEngine<E> {
         self.package_job.wait().await
     }
 
-    pub fn finish_package_job(&mut self, result: PackageJobResult) -> Vec<EngineAction> {
+    pub fn finish_package_job(&mut self, result: PackageJobResult) -> Vec<PackageOutcome> {
         let Some(result) = self.package_job.accept(result) else {
-            return vec![EngineAction::Warning(
-                "package operation cancelled: script VM changed".to_owned(),
+            return vec![PackageOutcome::warning(
+                "package operation cancelled: script VM changed",
             )];
         };
         match result {
@@ -191,7 +179,7 @@ impl<E> ScriptedEngine<E> {
                 &mut self.host,
                 &mut self.package_states,
             ),
-            Err(reason) => vec![EngineAction::Error(format!(
+            Err(reason) => vec![PackageOutcome::error(format!(
                 "package operation failed: {reason}"
             ))],
         }
@@ -233,13 +221,17 @@ impl<E> ScriptedEngine<E> {
     }
 
     /// JSON encoding of a global's current value; `None` when absent or nil.
-    pub fn global_json(&self, name: &str) -> Result<Option<GlobalSnapshot>, String> {
-        self.host.global_json(name)
+    pub fn global_json(&self, name: &str) -> crate::Result<Option<GlobalSnapshot>> {
+        self.host
+            .global_json(name)
+            .map_err(|error| boxed_error(error))
     }
 
     /// Clear a script global by setting it to nil. Returns false when absent.
-    pub fn clear_global(&self, name: &str) -> Result<bool, String> {
-        self.host.clear_global(name)
+    pub fn clear_global(&self, name: &str) -> crate::Result<bool> {
+        self.host
+            .clear_global(name)
+            .map_err(|error| boxed_error(error))
     }
 
     /// Replace the host-owned GMCP baseline modules advertised by the handshake.
@@ -258,12 +250,12 @@ impl<E> ScriptedEngine<E> {
 
     /// Replace the script VM while keeping the wrapped engine and connection state.
     /// Returns whether the replaced VM's connection had GMCP ready.
-    pub fn reset_vm(&mut self) -> anyhow::Result<bool> {
+    pub fn reset_vm(&mut self) -> crate::Result<bool> {
         let now_ms = self.host.now_ms();
         let snapshot = self.host.gmcp_snapshot();
         let connected = self.host.connection_connected();
         let baseline = self.host.gmcp_baseline_specs();
-        let mut host = ScriptHost::new(now_ms)?;
+        let mut host = ScriptHost::new(now_ms).map_err(|error| boxed_error(error.to_string()))?;
         host.set_gmcp_baseline(&baseline);
         host.seed_gmcp_cache(&snapshot.raw);
         host.set_connection_connected(connected);
@@ -418,6 +410,19 @@ impl<E> ScriptedEngine<E> {
     }
 }
 
+pub(crate) fn map_action(action: ScriptAction) -> EngineAction {
+    match action {
+        ScriptAction::Print(text) => EngineAction::ScriptOutput(text),
+        ScriptAction::SendInput(text) => EngineAction::SubmitInput(text),
+        ScriptAction::SendGmcp(text) => EngineAction::SendGmcp(text),
+        ScriptAction::Notify { title, body } => EngineAction::Notify { title, body },
+        ScriptAction::Error(text) => EngineAction::Error(text),
+        ScriptAction::ReplaceHints(hints) => EngineAction::ReplaceHints(hints),
+        ScriptAction::SetCharacter(name) => EngineAction::SetCharacter(name),
+        ScriptAction::ClearCharacter => EngineAction::ClearCharacter,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,8 +508,8 @@ mod tests {
         let actions = engine.finish_package_job(result);
         assert_eq!(
             actions,
-            [EngineAction::Warning(
-                "package operation cancelled: script VM changed".to_owned()
+            [PackageOutcome::warning(
+                "package operation cancelled: script VM changed"
             )]
         );
         assert!(matches!(
@@ -623,7 +628,10 @@ mod tests {
 
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         let error = engine.load_script_strict(&path).unwrap_err();
-        assert!(error.contains("single line"), "unexpected error: {error}");
+        assert!(
+            error.to_string().contains("single line"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]

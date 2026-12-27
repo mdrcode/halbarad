@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use halbarad_package::{
-    GitBackend, PackageKind, PackageManager, Registry, SystemGit, normalize_https_source,
-    parse_manifest, read_manifest, validate_alias,
+    GitBackend, PackageKind, PackageManager, SystemGit, normalize_https_source, parse_manifest,
+    read_manifest, validate_alias,
 };
 
 const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -103,47 +103,11 @@ scripts = ["main.luau"]
     ]
 }
 
-#[test]
-fn registry_round_trips_and_rejects_unknown_fields() {
-    let text = format!(
-        "schema = 1\n\n[git.\"acme/mume-tools\"]\nsource = \"https://example.test/acme/mume-tools\"\ncommit = \"{COMMIT_A}\"\n\n[local.\"dev\"]\npath = \"/tmp/dev\"\n"
-    );
-    let registry = Registry::parse(&text).expect("valid registry");
-    assert_eq!(
-        registry.git.get("acme/mume-tools").unwrap().commit,
-        COMMIT_A
-    );
-    assert_eq!(
-        registry.local.get("dev").unwrap().path,
-        Path::new("/tmp/dev")
-    );
-    assert_eq!(Registry::parse(&registry.render()).unwrap(), registry);
-    assert!(Registry::parse("schema = 1\nunknown = true\n").is_err());
-    assert!(Registry::parse("schema = 2\n").is_err());
-    assert!(
-        Registry::parse(&format!(
-            "schema = 1\n\n[git.\"same\"]\nsource = \"https://example.test/a/b\"\ncommit = \"{COMMIT_A}\"\n\n[local.\"same\"]\npath = \"/tmp/same\"\n"
-        ))
-        .is_err()
-    );
-}
-
-#[test]
-fn registry_save_atomic_replaces_existing_file() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("packages.toml");
-    let first = Registry::parse(&format!(
-        "schema = 1\n\n[git.\"one\"]\nsource = \"https://example.test/a/b\"\ncommit = \"{COMMIT_A}\"\n"
-    ))
-    .unwrap();
-    first.save_atomic(&path).unwrap();
-
-    let second = Registry::parse(&format!(
-        "schema = 1\n\n[git.\"two\"]\nsource = \"https://example.test/c/d\"\ncommit = \"{COMMIT_B}\"\n"
-    ))
-    .unwrap();
-    second.save_atomic(&path).unwrap();
-    assert_eq!(Registry::load(&path).unwrap(), second);
+fn git_commit(manager: &PackageManager, alias: &str) -> String {
+    manager
+        .git_commit(alias)
+        .unwrap_or_else(|| panic!("expected git package: {alias}"))
+        .to_owned()
 }
 
 #[test]
@@ -263,9 +227,9 @@ async fn add_git_materializes_registers_and_checks_updates() {
         std::fs::read_to_string(&package.scripts[0].path).unwrap(),
         "print('a')"
     );
-    let registry = Registry::load(&home.path().join("packages.toml")).unwrap();
-    assert_eq!(registry.git.len(), 1);
-    assert!(manager.aliases().contains(&"acme/mume-tools".to_owned()));
+    let reloaded =
+        PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
+    assert_eq!(reloaded.aliases(), ["acme/mume-tools"]);
 
     let check = manager.check_update("acme/mume-tools").await.unwrap();
     assert!(!check.update_available);
@@ -358,7 +322,7 @@ async fn update_does_not_repair_corrupt_store_and_remove_allows_reinstall() {
     let update_error = manager.update(alias).await.unwrap_err().to_string();
     assert!(update_error.contains("store is invalid"));
     assert!(!update_error.contains("/packages remove"));
-    assert_eq!(manager.registry().git.get(alias).unwrap().commit, COMMIT_A);
+    assert_eq!(git_commit(&manager, alias), COMMIT_A);
 
     manager.remove(alias).unwrap();
     let reinstalled = manager
@@ -373,7 +337,7 @@ async fn update_does_not_repair_corrupt_store_and_remove_allows_reinstall() {
         std::fs::read_to_string(&reinstalled.scripts[0].path).unwrap(),
         "print('b')"
     );
-    assert!(manager.paths().store_entry(COMMIT_A).exists());
+    assert!(reinstalled.root.exists());
 }
 
 #[tokio::test]
@@ -486,9 +450,10 @@ fn mutation_fails_if_registry_changed_after_open() {
         error.contains("changed outside this Halbarad process"),
         "{error}"
     );
-    let registry = Registry::load(&home.path().join("packages.toml")).unwrap();
-    assert!(registry.local.contains_key("one"));
-    assert!(!registry.local.contains_key("two"));
+    let reloaded =
+        PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
+    assert!(reloaded.has_alias("one"));
+    assert!(!reloaded.has_alias("two"));
 }
 
 #[cfg(unix)]

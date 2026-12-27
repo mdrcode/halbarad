@@ -80,7 +80,8 @@ impl SupervisorBuilder {
             config_loader,
             startup_notices,
         } = self;
-        let mut engine = ScriptedEngine::new(TelnetEngine::new())?;
+        let mut engine =
+            ScriptedEngine::new(TelnetEngine::new()).map_err(|error| anyhow::anyhow!("{error}"))?;
         engine.set_gmcp_baseline(config.gmcp_modules.as_deref());
 
         let endpoint = config
@@ -482,6 +483,7 @@ mod tests {
 
     use super::*;
     use crate::connection::ConnectionSlot;
+    use crate::package_output::format_package_outcomes;
 
     #[derive(Default)]
     struct Recorder {
@@ -717,18 +719,22 @@ mod tests {
             supervisor.session.engine().package_state("dev-tools"),
             PackageLoadState::Failed(reason) if reason.contains("script already loaded:")
         ));
-        let actions = supervisor
-            .session
-            .engine_mut()
-            .execute_package_operation(PackageOperation::List);
+        let actions = format_package_outcomes(
+            supervisor
+                .session
+                .engine_mut()
+                .execute_package_operation(PackageOperation::List),
+        );
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.contains("(load failed)")
         )));
-        let actions = supervisor
-            .session
-            .engine_mut()
-            .execute_package_operation(PackageOperation::Info("dev-tools".to_owned()));
+        let actions = format_package_outcomes(
+            supervisor
+                .session
+                .engine_mut()
+                .execute_package_operation(PackageOperation::Info("dev-tools".to_owned())),
+        );
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text)
@@ -736,10 +742,12 @@ mod tests {
         )));
 
         supervisor.session.reset_script_vm().unwrap();
-        let actions = supervisor
-            .session
-            .engine_mut()
-            .execute_package_operation(PackageOperation::Load("dev-tools".to_owned()));
+        let actions = format_package_outcomes(
+            supervisor
+                .session
+                .engine_mut()
+                .execute_package_operation(PackageOperation::Load("dev-tools".to_owned())),
+        );
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev-tools (")

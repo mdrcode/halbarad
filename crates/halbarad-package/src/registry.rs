@@ -10,24 +10,24 @@ use crate::source::{normalize_https_source, validate_alias, validate_commit};
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitEntry {
+pub(crate) struct GitEntry {
     pub source: String,
     pub commit: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalEntry {
+pub(crate) struct LocalEntry {
     pub path: PathBuf,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Registry {
+pub(crate) struct Registry {
     pub git: BTreeMap<String, GitEntry>,
     pub local: BTreeMap<String, LocalEntry>,
 }
 
 impl Registry {
-    pub fn parse(text: &str) -> Result<Self> {
+    pub(crate) fn parse(text: &str) -> Result<Self> {
         let value: toml::Value =
             toml::from_str(text).map_err(|error| err(format!("parse packages.toml: {error}")))?;
         let table = value
@@ -295,4 +295,57 @@ fn quote_toml(value: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
+    const COMMIT_B: &str = "fedcba9876543210fedcba9876543210fedcba98";
+
+    #[test]
+    fn registry_round_trips_and_rejects_unknown_fields() {
+        let text = format!(
+            "schema = 1\n\n[git.\"acme/mume-tools\"]\nsource = \"https://example.test/acme/mume-tools\"\ncommit = \"{COMMIT_A}\"\n\n[local.\"dev\"]\npath = \"/tmp/dev\"\n"
+        );
+        let registry = Registry::parse(&text).expect("valid registry");
+        assert_eq!(
+            registry.git.get("acme/mume-tools").unwrap().commit,
+            COMMIT_A
+        );
+        assert_eq!(
+            registry.local.get("dev").unwrap().path,
+            Path::new("/tmp/dev")
+        );
+        assert_eq!(Registry::parse(&registry.render()).unwrap(), registry);
+        assert!(Registry::parse("schema = 1\nunknown = true\n").is_err());
+        assert!(Registry::parse("schema = 2\n").is_err());
+        assert!(
+            Registry::parse(&format!(
+                "schema = 1\n\n[git.\"same\"]\nsource = \"https://example.test/a/b\"\ncommit = \"{COMMIT_A}\"\n\n[local.\"same\"]\npath = \"/tmp/same\"\n"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn registry_save_atomic_replaces_existing_file() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("packages.toml");
+        let first = Registry::parse(&format!(
+            "schema = 1\n\n[git.\"one\"]\nsource = \"https://example.test/a/b\"\ncommit = \"{COMMIT_A}\"\n"
+        ))
+        .unwrap();
+        first.save_atomic(&path).unwrap();
+
+        let second = Registry::parse(&format!(
+            "schema = 1\n\n[git.\"two\"]\nsource = \"https://example.test/c/d\"\ncommit = \"{COMMIT_B}\"\n"
+        ))
+        .unwrap();
+        second.save_atomic(&path).unwrap();
+        assert_eq!(Registry::load(&path).unwrap(), second);
+    }
 }

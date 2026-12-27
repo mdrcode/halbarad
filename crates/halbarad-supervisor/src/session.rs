@@ -151,9 +151,10 @@ impl SessionLifecycle {
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
     ) -> anyhow::Result<ConfigLoadOutcome> {
-        let outcome =
-            self.engine
-                .reload_config_connected(gmcp_modules, config_scripts, script_root)?;
+        let outcome = self
+            .engine
+            .reload_config_connected(gmcp_modules, config_scripts, script_root)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
         self.sync_gmcp_modules();
         Ok(outcome)
     }
@@ -165,9 +166,10 @@ impl SessionLifecycle {
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
     ) -> anyhow::Result<ConfigLoadOutcome> {
-        let outcome =
-            self.engine
-                .reload_config_disconnected(gmcp_modules, config_scripts, script_root)?;
+        let outcome = self
+            .engine
+            .reload_config_disconnected(gmcp_modules, config_scripts, script_root)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
         self.endpoint = "disconnected".to_owned();
         self.started = Instant::now();
         Ok(outcome)
@@ -176,7 +178,10 @@ impl SessionLifecycle {
     /// Reset the VM to empty, clear script/package load state, and reactivate
     /// connected GMCP if it was ready before the reset.
     pub(super) fn reset_script_vm(&mut self) -> anyhow::Result<Vec<EngineAction>> {
-        let gmcp_was_ready = self.engine.reset_vm()?;
+        let gmcp_was_ready = self
+            .engine
+            .reset_vm()
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
         let mut actions = vec![EngineAction::ClearCharacter];
         if gmcp_was_ready {
             actions.extend(self.engine.activate_connected_gmcp());

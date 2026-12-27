@@ -18,7 +18,7 @@ use crate::rule::MatchRule;
 use crate::{ScriptAction, ScriptEvent};
 
 mod api;
-mod changes;
+pub(crate) mod changes;
 mod gmcp;
 mod json;
 

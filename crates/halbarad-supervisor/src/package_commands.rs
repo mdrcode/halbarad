@@ -1,14 +1,16 @@
 use halbarad_engine::EngineAction;
 use halbarad_script::{PackageOperation, ScriptedEngine};
+use halbarad_slash_commands::{Command, PackageCommand, UpdateTarget};
 
-use crate::{Command, PackageCommand, UpdateTarget, usage_action};
+use crate::commands::usage_action;
+use crate::package_output::format_package_outcomes;
 
 pub fn handle_packages<E>(args: &str, host: &mut ScriptedEngine<E>) -> Vec<EngineAction> {
     let command = match PackageCommand::parse(args) {
         Ok(command) => command,
         Err(()) => return vec![usage_action(Command::Packages)],
     };
-    host.execute_package_operation(operation(command))
+    format_package_outcomes(host.execute_package_operation(operation(command)))
 }
 
 fn operation(command: PackageCommand) -> PackageOperation {
@@ -66,7 +68,7 @@ mod tests {
         );
         assert!(actions.is_empty());
         let result = engine.wait_package_job().await;
-        let actions = engine.finish_package_job(result);
+        let actions = format_package_outcomes(engine.finish_package_job(result));
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")

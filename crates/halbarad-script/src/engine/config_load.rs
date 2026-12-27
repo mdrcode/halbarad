@@ -3,17 +3,27 @@ use std::path::{Path, PathBuf};
 use halbarad_engine::{Engine, EngineAction};
 
 use super::ScriptedEngine;
+use crate::error::boxed_error;
 use crate::host::ScriptHost;
 use crate::outcome::ScriptLoadOutcome;
-use crate::packages::{lifecycle_notice, operations};
+use crate::packages::{PackageOutcome, lifecycle_notice, operations};
 
-/// One action produced while loading config/package scripts.
-pub enum ConfigLoadEffect {
-    Config(EngineAction),
-    Runtime(EngineAction),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigLoadOrigin {
+    Script,
+    Callback,
 }
 
-#[derive(Default)]
+#[derive(Debug)]
+pub enum ConfigLoadEffect {
+    Action {
+        origin: ConfigLoadOrigin,
+        action: EngineAction,
+    },
+    Package(PackageOutcome),
+}
+
+#[derive(Debug, Default)]
 pub struct ConfigLoadOutcome {
     pub leading_actions: Vec<EngineAction>,
     pub effects: Vec<ConfigLoadEffect>,
@@ -37,7 +47,7 @@ impl<E> ScriptedEngine<E> {
         gmcp_modules: Option<&[String]>,
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
-    ) -> anyhow::Result<ConfigLoadOutcome> {
+    ) -> crate::Result<ConfigLoadOutcome> {
         let gmcp_was_ready = self.reset_vm()?;
         self.set_gmcp_baseline(gmcp_modules);
         let mut outcome = self.load_config_and_packages(config_scripts, script_root);
@@ -58,12 +68,12 @@ impl<E> ScriptedEngine<E> {
         gmcp_modules: Option<&[String]>,
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
-    ) -> anyhow::Result<ConfigLoadOutcome>
+    ) -> crate::Result<ConfigLoadOutcome>
     where
         E: Engine,
     {
         let now_ms = self.host.now_ms();
-        self.host = ScriptHost::new(now_ms)?;
+        self.host = ScriptHost::new(now_ms).map_err(|error| boxed_error(error.to_string()))?;
         self.invalidate_package_job();
         self.set_gmcp_baseline(gmcp_modules);
         self.engine.reset_connection();
@@ -91,24 +101,26 @@ impl<E> ScriptedEngine<E> {
                     }
                     let identity = display_script_path(script, script_root);
                     for action in actions {
-                        outcome.effects.push(ConfigLoadEffect::Config(action));
+                        outcome.effects.push(ConfigLoadEffect::Action {
+                            origin: ConfigLoadOrigin::Script,
+                            action,
+                        });
                     }
-                    outcome
-                        .effects
-                        .push(ConfigLoadEffect::Config(lifecycle_notice(
-                            "Loaded",
-                            &identity,
-                            banner.as_deref(),
-                        )));
+                    outcome.effects.push(ConfigLoadEffect::Action {
+                        origin: ConfigLoadOrigin::Script,
+                        action: lifecycle_notice("Loaded", &identity, banner.as_deref()),
+                    });
                     for action in callback_actions {
-                        outcome.effects.push(ConfigLoadEffect::Runtime(action));
+                        outcome.effects.push(ConfigLoadEffect::Action {
+                            origin: ConfigLoadOrigin::Callback,
+                            action,
+                        });
                     }
                 }
-                Err(error) => outcome
-                    .effects
-                    .push(ConfigLoadEffect::Config(EngineAction::Error(format!(
-                        "script failed: {error}"
-                    )))),
+                Err(error) => outcome.effects.push(ConfigLoadEffect::Action {
+                    origin: ConfigLoadOrigin::Script,
+                    action: EngineAction::Error(format!("script failed: {error}")),
+                }),
             }
         }
         let package_actions = operations::load_all(
@@ -117,7 +129,7 @@ impl<E> ScriptedEngine<E> {
             &mut self.host,
         );
         for action in package_actions {
-            outcome.effects.push(ConfigLoadEffect::Config(action));
+            outcome.effects.push(ConfigLoadEffect::Package(action));
         }
         outcome
     }

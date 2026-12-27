@@ -779,9 +779,9 @@ An explicit check runs asynchronously off the shell critical path when invoked
 and reports concise per-package results (old → new commit or up-to-date); it
 never mutates state or auto-applies.
 
-`/packages` is parsed in `halbarad-slash-commands` and dispatched to the
-`ScriptedEngine` VM facade, which directly owns the `PackageManager`, package
-load state, and background job.
+`/packages` is parsed in `halbarad-slash-commands` and dispatched by the
+supervisor to the `ScriptedEngine` VM facade, which directly owns the
+`PackageManager`, package load state, and background job.
 Synchronous requests (list, info, load, reload, remove) execute inline;
 preparation for validation/Git/network work (add, add-local, check, update)
 runs as the runtime's single background operation. Registry commits and

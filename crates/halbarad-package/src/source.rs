@@ -84,7 +84,7 @@ pub fn derive_alias_from_source(source: &str) -> Result<String> {
         [.., owner, repo] => format!("{owner}/{repo}"),
     };
     validate_alias(&alias)
-        .map_err(|_| err("could not derive a valid package alias; supply one with `as <alias>`"))?;
+        .map_err(|_| err("could not derive a valid package alias; specify an explicit alias"))?;
     Ok(alias)
 }
 
@@ -93,10 +93,10 @@ pub fn derive_alias_from_local(path: &std::path::Path) -> Result<String> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| {
-            err("could not derive a package alias from the path; supply one with `as <alias>`")
+            err("could not derive a package alias from the path; specify an explicit alias")
         })?;
     validate_alias(name)
-        .map_err(|_| err("could not derive a valid package alias; supply one with `as <alias>`"))?;
+        .map_err(|_| err("could not derive a valid package alias; specify an explicit alias"))?;
     Ok(name.to_owned())
 }
 

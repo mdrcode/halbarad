@@ -256,9 +256,10 @@ a no-op.
   completion loop; `session.rs` connection/endpoint/journal, the
   `ScriptedEngine<TelnetEngine>` facade, and VM-reset lifecycle; `history.rs`
   context-keyed history load/record coordination; `actions.rs`
-  engine-to-shell translation; `commands.rs` submission and
-  supervisor-specific command dispatch (package/script/global commands
-  delegate to `halbarad-slash-commands`); `connection.rs` transport switching;
+  engine-to-shell translation; `commands.rs` submission and app command
+  dispatch, with script/global handlers in `script_commands.rs`, package
+  handlers in `package_commands.rs`, and package outcome formatting in
+  `package_output.rs`; `connection.rs` transport switching;
   `scripts.rs` config-load action routing; `help.rs` help/completion metadata;
   and the notice/outcome/latency helpers. The event loop drives
   `EngineEvent::Tick`, package job completions, shell-variable polling, and the
@@ -272,13 +273,11 @@ a no-op.
   and the engine-owned `/password` command. Character identity is script-owned
   through `EngineAction::SetCharacter`/`ClearCharacter`, not inferred from GMCP
   or other server payloads. Gameplay semantics live in Lua scripts (B-073).
-- `halbarad-slash-commands` is the composed interaction layer. It owns the
-  slash-command vocabulary (names, argument shapes, descriptions, and App/Engine
-  ownership) plus command handlers for `/packages`, `/scripts`, and `/globals`
-  that execute directly against `&mut ScriptedEngine<E>` and return engine
-  actions. It may depend on engine, script, and other app crates; logic that
-  must also run outside a slash-command context belongs in the owning subsystem
-  crate instead.
+- `halbarad-slash-commands` is the pure slash-command vocabulary crate. It owns
+  command names, argument shapes, descriptions, App/Engine ownership, and
+  parsing (`Command`, `PackageCommand`, `UpdateTarget`) without depending on
+  engine, script, or supervisor crates. Command execution lives in the
+  supervisor so there is one application dispatch layer.
 - `halbarad-telnet` owns the synchronous Telnet protocol core: incremental
   codec/IAC parsing, option vocabulary and stateful `TelnetSession`
   negotiation, NAWS/TTYPE, GMCP registry/handshake and payload helpers,
@@ -313,11 +312,13 @@ a no-op.
   script-set batches; `host/gmcp.rs` owns GMCP baseline/desired specs, cache
   seeding, ready transitions, and `Core.Supports.Set` emission; `host/json.rs`
   owns budgeted Lua/JSON conversion; `engine/config_load.rs` owns config/package
-  load transitions; `outcome.rs` owns shared script outcomes and action mapping;
+  load transitions and reports effect origins; `outcome.rs` owns script-load
+  outcomes and batch change inputs, while `engine.rs` owns action mapping;
   `packages/job.rs` owns the background package job and stale-result handling,
-  while `packages/operations.rs` and `packages/state.rs` hold execution and load
-  state helpers and `ScriptedEngine` owns the package manager and runtime load
-  state. The supervisor composes `ScriptedEngine<TelnetEngine>`.
+  while `packages/operations.rs`, `packages/result.rs`, and `packages/state.rs`
+  hold execution, structured outcome, and load-state helpers, and
+  `ScriptedEngine` owns the package manager and runtime load state. The
+  supervisor composes `ScriptedEngine<TelnetEngine>`.
 - `halbarad-user-state` owns the user-state SQLite/SeaORM database, migrations,
   `UserStateService`/`UserStateHandle` async runtime, `UserContext`/
   `ContextTracker`, and durable context-keyed (endpoint/character) input

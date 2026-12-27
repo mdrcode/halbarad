@@ -15,7 +15,7 @@ use crate::source::{
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackagePaths {
+pub(crate) struct PackagePaths {
     home: PathBuf,
 }
 
@@ -108,7 +108,13 @@ pub struct PreparedAddLocal {
 }
 
 pub struct PreparedUpdate {
-    pub outcome: UpdateOutcome,
+    outcome: UpdateOutcome,
+}
+
+impl PreparedUpdate {
+    pub fn alias(&self) -> &str {
+        &self.outcome.alias
+    }
 }
 
 #[derive(Clone)]
@@ -163,19 +169,11 @@ impl PackageManager {
         let on_disk = Registry::load(&self.paths.registry_path())?;
         if on_disk != self.registry {
             return Err(err(format!(
-                "packages registry {} changed outside this Halbarad process; restart Halbarad and retry",
+                "packages registry {} changed outside this Halbarad process",
                 self.paths.registry_path().display()
             )));
         }
         Ok(lock)
-    }
-
-    pub fn paths(&self) -> &PackagePaths {
-        &self.paths
-    }
-
-    pub fn registry(&self) -> &Registry {
-        &self.registry
     }
 
     pub fn aliases(&self) -> Vec<String> {
@@ -188,6 +186,13 @@ impl PackageManager {
 
     pub fn has_alias(&self, alias: &str) -> bool {
         self.registry.contains_alias(alias)
+    }
+
+    pub fn git_commit(&self, alias: &str) -> Option<&str> {
+        self.registry
+            .git
+            .get(alias)
+            .map(|entry| entry.commit.as_str())
     }
 
     pub fn resolve(&self, alias: &str) -> Result<ResolvedPackage> {
@@ -262,9 +267,7 @@ impl PackageManager {
         };
         let _lock = self.begin_mutation()?;
         if self.registry.contains_alias(&alias) {
-            return Err(err(format!(
-                "name conflicts; supply a distinct alias with as <alias>: {alias}"
-            )));
+            return Err(err(format!("package alias already exists: {alias}")));
         }
         self.git.check_version().await?;
         let commit = self.git.ls_remote_default_commit(&source).await?;
@@ -300,9 +303,7 @@ impl PackageManager {
         } = prepared;
         let _lock = self.begin_mutation()?;
         if self.registry.contains_alias(&alias) {
-            return Err(err(format!(
-                "name conflicts; supply a distinct alias with as <alias>: {alias}"
-            )));
+            return Err(err(format!("package alias already exists: {alias}")));
         }
         let mut registry = self.registry.clone();
         registry.git.insert(alias, GitEntry { source, commit });
@@ -352,9 +353,7 @@ impl PackageManager {
         let PreparedAddLocal { alias, path } = prepared;
         let _lock = self.begin_mutation()?;
         if self.registry.contains_alias(&alias) {
-            return Err(err(format!(
-                "name conflicts; supply a distinct alias with as <alias>: {alias}"
-            )));
+            return Err(err(format!("package alias already exists: {alias}")));
         }
         let (manifest, scripts) =
             read_manifest(&path).map_err(|error| err(format!("package `{alias}`: {error}")))?;
@@ -475,7 +474,7 @@ impl PackageManager {
         };
         if entry.commit != outcome.old_commit {
             return Err(err(format!(
-                "packages registry {} changed while updating `{}`; restart Halbarad and retry",
+                "packages registry {} changed while updating `{}`",
                 self.paths.registry_path().display(),
                 outcome.alias
             )));

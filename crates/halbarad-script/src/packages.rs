@@ -6,9 +6,11 @@ use halbarad_engine::EngineAction;
 
 mod job;
 pub(crate) mod operations;
+mod result;
 mod state;
 
 pub use job::PackageJobResult;
+pub use result::{PackageHint, PackageOutcome};
 pub use state::{LoadedScript, PackageLoadState};
 
 pub(crate) use job::PackageJob;

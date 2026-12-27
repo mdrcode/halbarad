@@ -17,6 +17,7 @@ use super::history::HistoryCoordinator;
 use super::latency::LatencyProbe;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
+use super::package_output::format_package_outcomes;
 use super::session::SessionLifecycle;
 use halbarad_script::PackageJobResult;
 
@@ -123,7 +124,8 @@ pub(super) async fn run<S: Shell>(
                 running = false;
             }
             Wake::Package(result) => {
-                let actions = session.engine_mut().finish_package_job(result);
+                let actions =
+                    format_package_outcomes(session.engine_mut().finish_package_job(result));
                 apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;
                 if history.sync(ui, context.current()) {
                     dirty = true;

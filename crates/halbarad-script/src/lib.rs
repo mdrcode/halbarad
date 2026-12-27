@@ -5,6 +5,7 @@
 //! load-only.
 
 mod engine;
+mod error;
 pub(crate) mod host;
 mod line;
 mod mutation_api;
@@ -12,11 +13,13 @@ mod outcome;
 mod packages;
 mod rule;
 
-pub use engine::{ConfigLoadEffect, ConfigLoadOutcome, ScriptedEngine};
+pub use engine::{ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome, ScriptedEngine};
+pub use error::{BoxError, Result};
 pub use host::{GlobalSnapshot, ScriptSummary};
-pub use outcome::{AppliedScript, ScriptChange, ScriptChangeOutcome, ScriptLoadOutcome};
+pub use outcome::ScriptLoadOutcome;
 pub use packages::{
-    LoadedScript, PackageJobResult, PackageLoadState, PackageOperation, lifecycle_notice,
+    LoadedScript, PackageHint, PackageJobResult, PackageLoadState, PackageOperation,
+    PackageOutcome, lifecycle_notice,
 };
 
 /// Input to the script host.
