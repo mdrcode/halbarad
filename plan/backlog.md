@@ -1,7 +1,7 @@
 # Backlog
 
 **Status:** active source of truth for planned implementation work
-**Last updated:** 2026-12-26
+**Last updated:** 2026-12-27
 
 This is the consolidated work list. Design documents remain authoritative for
 architecture and rationale; this file owns priority, status, and dependencies.
@@ -23,6 +23,7 @@ Rows are clustered by status: `open` and `deferred` rows sort by priority then I
 | B-111 | Shell/transcript: revisit line-truncation dependency layering | open | P2 | — | Shell transcript-line truncation reuses `halbarad-input`'s ANSI/OSC/grapheme tokenizer (`truncate_to_bytes`) for long-line sanity truncation. Accepted for now; revisit if `halbarad-transcript` should own text normalization or if the terminal text utilities should move to a lower shared crate. |
 | B-113 | Config: revisit the unknown-key ignoring policy | open | P2 | — | `ConfigDocument` documents that unknown sections and keys are ignored, and `ShellConfig::from_value` similarly ignores unknown shell keys; removed options such as `[shell.dock] blank_before` therefore silently have no effect. Decide whether to keep silent ignoring for compatibility, emit warning notices, or reject unknown keys with path-specific errors. Cover root config, `[shell]` nested tables, startup vs `/config` behavior, and docs/tests. |
 | B-114 | Packages: explicit startup ownership conflict state | done | P2 | B-058 | Implemented: shared `ScriptIdentity` (`<path>` for raw scripts, `<alias> (<path>)` for package scripts) is used across conflict warnings, `/scripts`, lifecycle notices, and package failure details. Startup and `/config` reload check every manifest script path; any conflict warns with that identity, skips the entire package, never adopts ownership, and records `LoadFailed`. `PackageLoadStates` tracks `NotLoaded`/`Loaded`/`LoadFailed` separately from registry membership; `/packages` shows `(loaded)` or `(load failed)`, `/packages info` shows the failure reason, successful load/reload clears failures, and `/reset` clears runtime state without touching registry entries. |
+| B-120 | Supervisor: move I/O out of the event loop | open | P2 | — | Move filesystem, package, config, and other blocking I/O out of the supervisor event loop. The event loop must remain responsive while command I/O is pending: model command work as background phases with wakeups/continuations, queue input as needed, and apply Lua/script state on the loop when prepared results arrive (the Lua VM must stay on-loop and is not `Send`). Covers `/scripts`, `/globals`, `/packages` sync operations and finish/rollback, `/config` reload, and lifecycle I/O paths. Design the command/event-loop boundary before implementing; wrapping I/O in `spawn_blocking` and awaiting it inline in command handlers is not sufficient. |
 
 
 
