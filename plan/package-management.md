@@ -782,17 +782,25 @@ never mutates state or auto-applies.
 `/packages` is parsed in `halbarad-slash-commands` and dispatched by the
 supervisor to the `ScriptedEngine` VM facade, which directly owns the
 `PackageManager`, package load state, and background job.
-Synchronous requests (list, info, load, reload, remove) execute inline;
-preparation for validation/Git/network work (add, add-local, check, update)
-runs as the runtime's single background operation. Registry commits and
-VM/script application run on the event loop against the current loaded state
-when that operation completes. One package
-job is in flight per runtime; any further `/packages` command fails immediately
-while busy. `/quit` or supervisor shutdown drops the runtime and aborts the
-job, dropping Git child processes and releasing the package lock. There is no automatic
-startup/periodic check, no auto-update/auto-forward policy, and no persistent
-check cache in v1. Automatic checks/notices and caching can be added later
-without changing the lock model.
+
+Only validation/Git/network operations (`add`, `add-local`, `check`, `update`)
+run through the single-flight background `PackageJob`. Synchronous requests
+(`list`, `info`, `remove`, `load`, `reload`) execute inline on the supervisor
+event loop through `operations::execute_sync`, including manifest/script
+filesystem reads and registry mutations. For background operations, registry
+commits and VM/script application run on the event loop against the current
+loaded state when the job completes. One package job is in flight per runtime;
+any further `/packages` command fails immediately while busy. `/quit` or
+supervisor shutdown drops the runtime and aborts the job, dropping Git child
+processes and releasing the package lock.
+
+This is not a general package-I/O offload: the app uses a current-thread Tokio
+runtime, so `tokio::spawn` tasks still run on the event-loop thread and
+synchronous filesystem work in package preparation/application can block it.
+General package/config/script I/O offload is tracked by `B-120`. There is no
+automatic startup/periodic check, no auto-update/auto-forward policy, and no
+persistent check cache in v1. Automatic checks/notices and caching can be added
+later without changing the lock model.
 
 ### Storage and materialization
 
