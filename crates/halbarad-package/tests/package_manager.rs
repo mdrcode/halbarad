@@ -165,27 +165,59 @@ fn source_and_alias_validation() {
 }
 
 #[test]
-fn manifest_is_strict_and_contains_entry() {
+fn manifest_is_strict_and_contains_scripts() {
     assert_eq!(
         parse_manifest("schema = 1\nentry = \"main.luau\"\n")
             .unwrap()
-            .entry,
-        "main.luau"
+            .scripts,
+        ["main.luau"]
+    );
+    assert_eq!(
+        parse_manifest("schema = 2\nscripts = [\"main.luau\", \"ui.luau\"]\n")
+            .unwrap()
+            .scripts,
+        ["main.luau", "ui.luau"]
     );
     assert!(parse_manifest("schema = 1\nentry = \"main.luau\"\nversion = \"1.0.0\"\n").is_err());
     assert!(parse_manifest("schema = 2\nentry = \"main.luau\"\n").is_err());
+    assert!(parse_manifest("schema = 1\nscripts = [\"main.luau\"]\n").is_err());
     assert!(parse_manifest("schema = 1\nentry = \"../main.luau\"\n").is_err());
+    assert!(parse_manifest("schema = 2\nscripts = []\n").is_err());
+    assert!(parse_manifest("schema = 2\nscripts = [\"main.luau\", \"main.luau\"]\n").is_err());
+    assert!(parse_manifest("schema = 2\nscripts = [\"../main.luau\"]\n").is_err());
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("halbarad-package.toml"),
-        "schema = 1\nentry = \"main.luau\"\n",
+        "schema = 2\nscripts = [\"main.luau\", \"ui.luau\"]\n",
     )
     .unwrap();
     assert!(read_manifest(dir.path()).is_err());
     std::fs::write(dir.path().join("main.luau"), "x = 1").unwrap();
-    let (_, entry) = read_manifest(dir.path()).unwrap();
-    assert_eq!(entry, dir.path().canonicalize().unwrap().join("main.luau"));
+    assert!(read_manifest(dir.path()).is_err());
+    std::fs::write(dir.path().join("ui.luau"), "y = 2").unwrap();
+    let (_, scripts) = read_manifest(dir.path()).unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    assert_eq!(scripts.len(), 2);
+    assert_eq!(scripts[0].name, "main.luau");
+    assert_eq!(scripts[0].path, root.join("main.luau"));
+    assert_eq!(scripts[1].name, "ui.luau");
+    assert_eq!(scripts[1].path, root.join("ui.luau"));
+}
+
+#[cfg(unix)]
+#[test]
+fn manifest_rejects_duplicate_canonical_script_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("halbarad-package.toml"),
+        "schema = 2\nscripts = [\"main.luau\", \"link.luau\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("main.luau"), "x = 1").unwrap();
+    std::os::unix::fs::symlink("main.luau", dir.path().join("link.luau")).unwrap();
+    let error = read_manifest(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("same file"));
 }
 
 #[test]
@@ -218,9 +250,10 @@ async fn add_git_materializes_registers_and_checks_updates() {
             commit: COMMIT_A.to_owned(),
         }
     );
-    assert!(package.entry.ends_with("main.luau"));
+    assert_eq!(package.scripts.len(), 1);
+    assert!(package.scripts[0].path.ends_with("main.luau"));
     assert_eq!(
-        std::fs::read_to_string(&package.entry).unwrap(),
+        std::fs::read_to_string(&package.scripts[0].path).unwrap(),
         "print('a')"
     );
     let registry = Registry::load(&home.path().join("packages.toml")).unwrap();
@@ -248,7 +281,7 @@ async fn add_git_materializes_registers_and_checks_updates() {
     assert_eq!(outcome.old_commit, COMMIT_A);
     assert_eq!(outcome.new_commit, COMMIT_B);
     assert_eq!(
-        std::fs::read_to_string(&outcome.package.entry).unwrap(),
+        std::fs::read_to_string(&outcome.package.scripts[0].path).unwrap(),
         "print('b')"
     );
     assert!(
@@ -291,7 +324,7 @@ async fn missing_store_guides_remove_and_reinstall() {
         .await
         .unwrap();
     assert_eq!(
-        std::fs::read_to_string(&reinstalled.entry).unwrap(),
+        std::fs::read_to_string(&reinstalled.scripts[0].path).unwrap(),
         "print('a')"
     );
 }
@@ -322,11 +355,11 @@ async fn update_does_not_repair_corrupt_store_and_reinstall_replaces_it() {
         .await
         .unwrap();
     assert_eq!(
-        read_manifest(&reinstalled.root).unwrap().0.entry,
-        "main.luau"
+        read_manifest(&reinstalled.root).unwrap().0.scripts,
+        ["main.luau"]
     );
     assert_eq!(
-        std::fs::read_to_string(&reinstalled.entry).unwrap(),
+        std::fs::read_to_string(&reinstalled.scripts[0].path).unwrap(),
         "print('b')"
     );
 }
@@ -367,7 +400,7 @@ fn local_packages_register_resolve_and_remove() {
     assert_eq!(package.alias, "dev-tools");
     assert!(manager.is_local("dev-tools"));
     assert_eq!(
-        manager.resolve("dev-tools").unwrap().entry,
+        manager.resolve("dev-tools").unwrap().scripts[0].path,
         package_dir.path().canonicalize().unwrap().join("main.luau")
     );
     assert!(

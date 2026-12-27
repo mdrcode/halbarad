@@ -1,6 +1,4 @@
-use std::collections::BTreeMap;
 use std::io;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -19,6 +17,7 @@ use super::history::HistoryCoordinator;
 use super::latency::LatencyProbe;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
+use super::package_state::PackageRuntimeState;
 use super::session::SessionLifecycle;
 
 enum Wake<Input> {
@@ -33,7 +32,7 @@ pub(super) async fn run<S: Shell>(
     session: &mut SessionLifecycle,
     context: &mut ContextTracker,
     history: &mut HistoryCoordinator,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {

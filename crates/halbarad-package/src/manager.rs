@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{ContextExt, Result, err};
 use crate::git::GitBackend;
-use crate::manifest::{PackageManifest, read_manifest};
+use crate::manifest::{PackageManifest, PackageScript, read_manifest};
 use crate::registry::{GitEntry, LocalEntry, Registry};
 use crate::source::{
     derive_alias_from_local, derive_alias_from_source, normalize_https_source, source_id,
@@ -70,7 +70,7 @@ pub struct ResolvedPackage {
     pub alias: String,
     pub kind: PackageKind,
     pub root: PathBuf,
-    pub entry: PathBuf,
+    pub scripts: Vec<PackageScript>,
     pub manifest: PackageManifest,
 }
 
@@ -138,7 +138,7 @@ impl PackageManager {
                     store_recovery_guidance(alias)
                 )));
             }
-            let (manifest, entry_path) = read_manifest(&root).map_err(|error| {
+            let (manifest, scripts) = read_manifest(&root).map_err(|error| {
                 err(format!(
                     "package `{alias}` store is invalid: {error}; {}",
                     store_recovery_guidance(alias)
@@ -151,12 +151,12 @@ impl PackageManager {
                     commit: entry.commit.clone(),
                 },
                 root,
-                entry: entry_path,
+                scripts,
                 manifest,
             });
         }
         if let Some(entry) = self.registry.local.get(alias) {
-            let (manifest, entry_path) = read_manifest(&entry.path)
+            let (manifest, scripts) = read_manifest(&entry.path)
                 .map_err(|error| err(format!("package `{alias}`: {error}")))?;
             return Ok(ResolvedPackage {
                 alias: alias.to_owned(),
@@ -164,7 +164,7 @@ impl PackageManager {
                     path: entry.path.clone(),
                 },
                 root: entry.path.clone(),
-                entry: entry_path,
+                scripts,
                 manifest,
             });
         }

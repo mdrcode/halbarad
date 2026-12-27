@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::host::default_gmcp_baseline_specs;
-use crate::host::{GlobalSnapshot, ScriptHost, ScriptSummary};
+use crate::host::{GlobalSnapshot, HostScriptChange, ScriptHost, ScriptSummary};
 use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -19,6 +19,29 @@ pub struct ScriptLoadOutcome {
     pub callback_actions: Vec<EngineAction>,
     /// Single-line banner declared by the script, if any.
     pub banner: Option<String>,
+}
+
+/// One script-set change applied atomically with its sibling changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptChange {
+    pub old_path: Option<PathBuf>,
+    pub new_path: Option<PathBuf>,
+}
+
+/// Outcome for one new or changed script in a batch.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AppliedScript {
+    pub path: PathBuf,
+    pub outcome: ScriptLoadOutcome,
+}
+
+/// Outcome of a transactional script-set change.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ScriptChangeOutcome {
+    /// New/changed scripts in change order.
+    pub scripts: Vec<AppliedScript>,
+    /// Actions emitted after the batch commits, such as GMCP supports updates.
+    pub trailing_actions: Vec<EngineAction>,
 }
 
 /// Engine decorator that gives a `ScriptHost` every engine event.
@@ -68,6 +91,49 @@ impl<E> ScriptedEngine<E> {
             Ok(banner) => Ok(self.finish_script_load(banner.as_deref(), false)),
             Err(error) => Err(format!("{error:#}")),
         }
+    }
+
+    /// Atomically apply a group of script additions, replacements, reloads,
+    /// and removals. Failure leaves the previous loaded set intact.
+    pub fn apply_script_changes(
+        &mut self,
+        changes: &[ScriptChange],
+        capture_callback_actions: bool,
+    ) -> Result<ScriptChangeOutcome, String> {
+        let host_changes = changes
+            .iter()
+            .map(|change| HostScriptChange {
+                old: change.old_path.clone(),
+                new: change.new_path.clone(),
+            })
+            .collect::<Vec<_>>();
+        self.host
+            .apply_script_changes(&host_changes, capture_callback_actions)
+            .map(|outcome| ScriptChangeOutcome {
+                scripts: outcome
+                    .scripts
+                    .into_iter()
+                    .map(|script| AppliedScript {
+                        path: script.path,
+                        outcome: ScriptLoadOutcome {
+                            loaded: true,
+                            actions: script.actions.into_iter().map(map_action).collect(),
+                            callback_actions: script
+                                .callback_actions
+                                .into_iter()
+                                .map(map_action)
+                                .collect(),
+                            banner: script.banner,
+                        },
+                    })
+                    .collect(),
+                trailing_actions: outcome
+                    .trailing_actions
+                    .into_iter()
+                    .map(map_action)
+                    .collect(),
+            })
+            .map_err(|error| format!("{error:#}"))
     }
 
     fn load_script_inner(

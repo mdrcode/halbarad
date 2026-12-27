@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,6 +18,7 @@ use super::history::HistoryCoordinator;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
 use super::package_commands::{self, parse_package_command};
+use super::package_state::PackageRuntimeState;
 use super::script_commands;
 use super::scripts::{load_config_scripts, load_package_scripts};
 use super::session::SessionLifecycle;
@@ -49,7 +49,7 @@ pub struct Supervisor {
     transcript: Transcript,
     user_state: UserStateService,
     packages: Option<PackageManager>,
-    loaded_packages: BTreeMap<String, PathBuf>,
+    loaded_packages: PackageRuntimeState,
 }
 
 pub struct SupervisorBuilder {
@@ -119,7 +119,7 @@ impl SupervisorBuilder {
             },
             None => None,
         };
-        let mut loaded_packages = BTreeMap::new();
+        let mut loaded_packages = PackageRuntimeState::default();
         load_package_scripts(
             packages.as_ref(),
             &mut session,
@@ -265,7 +265,7 @@ impl Supervisor {
                 .set_gmcp_baseline(self.config.gmcp_modules.as_deref());
             self.pending_notices
                 .push(Notice::info(format!("Reloaded: {}", path.display())));
-            self.loaded_packages.clear();
+            self.loaded_packages.clear_all();
             let mut script_actions = Vec::new();
             load_config_scripts(
                 &mut self.session,
@@ -307,7 +307,7 @@ impl Supervisor {
             .map_err(boxed_error)?;
         self.pending_notices
             .push(Notice::info(format!("Reloaded: {}", path.display())));
-        self.loaded_packages.clear();
+        self.loaded_packages.clear_all();
         load_config_scripts(
             &mut self.session,
             &self.config.scripts,
@@ -469,7 +469,7 @@ impl Supervisor {
                     }
                     ShellOutcome::Reset => {
                         let actions = script_commands::reset_scripts(&mut self.session);
-                        self.loaded_packages.clear();
+                        self.loaded_packages.clear_all();
                         self.pending_actions.extend(actions);
                         self.repoll_shell_vars(&mut ui);
                     }
@@ -694,7 +694,7 @@ mod tests {
         };
         let supervisor = Supervisor::builder(config).build().await.unwrap();
         assert!(supervisor.packages.is_some());
-        assert!(supervisor.loaded_packages.contains_key("dev-tools"));
+        assert!(supervisor.loaded_packages.is_loaded("dev-tools"));
         assert_eq!(supervisor.session.engine().scripts().len(), 1);
         assert_eq!(
             supervisor
@@ -720,6 +720,128 @@ mod tests {
         assert!(supervisor.packages.is_none());
         assert!(!supervisor.pending_notices.is_empty());
         assert!(supervisor.session.engine().scripts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn startup_conflict_warns_skips_package_and_records_load_failure() {
+        let home = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 2\nscripts = [\"main.luau\", \"extra.luau\"]\n",
+        )
+        .unwrap();
+        let main = package.path().canonicalize().unwrap().join("main.luau");
+        let extra = package.path().canonicalize().unwrap().join("extra.luau");
+        std::fs::write(&main, "main_loaded = true").unwrap();
+        std::fs::write(&extra, "extra_loaded = true").unwrap();
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager
+            .add_local(package.path(), Some("dev-tools"))
+            .unwrap();
+        drop(manager);
+
+        let config = SupervisorConfig {
+            scripts: vec![extra.clone()],
+            package_home: Some(home.path().to_path_buf()),
+            ..SupervisorConfig::default()
+        };
+        let mut supervisor = Supervisor::builder(config).build().await.unwrap();
+        assert_eq!(supervisor.session.engine().scripts().len(), 1);
+        assert!(
+            supervisor
+                .session
+                .engine()
+                .global_json("main_loaded")
+                .unwrap()
+                .is_none()
+        );
+        assert!(supervisor.pending_notices.iter().any(|notice| {
+            notice
+                .text
+                .contains("package dev-tools not loaded: script already loaded:")
+                && notice.text.contains(&extra.display().to_string())
+                && notice.text.contains("/reset then /packages load dev-tools")
+        }));
+        assert!(matches!(
+            supervisor.loaded_packages.state("dev-tools"),
+            crate::package_state::PackageLoadState::Failed(reason)
+                if reason.contains("script already loaded:")
+        ));
+        let actions = package_commands::execute(
+            package_commands::PackageCommand::List,
+            &mut supervisor.packages,
+            &mut supervisor.session,
+            &mut supervisor.loaded_packages,
+        )
+        .await;
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.contains("(load failed)")
+        )));
+        let actions = package_commands::execute(
+            package_commands::PackageCommand::Info("dev-tools".to_owned()),
+            &mut supervisor.packages,
+            &mut supervisor.session,
+            &mut supervisor.loaded_packages,
+        )
+        .await;
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text)
+                if text.contains("state: load failed: script already loaded:")
+        )));
+
+        let _ = script_commands::reset_scripts(&mut supervisor.session);
+        supervisor.loaded_packages.clear_all();
+        let actions = package_commands::execute(
+            package_commands::PackageCommand::Load("dev-tools".to_owned()),
+            &mut supervisor.packages,
+            &mut supervisor.session,
+            &mut supervisor.loaded_packages,
+        )
+        .await;
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: dev-tools (")
+        )));
+        assert_eq!(supervisor.session.engine().scripts().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn startup_conflict_between_packages_names_existing_package_identity() {
+        let home = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 1\nentry = \"main.luau\"\n",
+        )
+        .unwrap();
+        let main = package.path().canonicalize().unwrap().join("main.luau");
+        std::fs::write(&main, "loaded = true").unwrap();
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager.add_local(package.path(), Some("alpha")).unwrap();
+        manager.add_local(package.path(), Some("beta")).unwrap();
+        drop(manager);
+
+        let config = SupervisorConfig {
+            package_home: Some(home.path().to_path_buf()),
+            ..SupervisorConfig::default()
+        };
+        let supervisor = Supervisor::builder(config).build().await.unwrap();
+        assert!(supervisor.loaded_packages.is_loaded("alpha"));
+        assert_eq!(supervisor.session.engine().scripts().len(), 1);
+        let expected = format!("alpha ({})", main.display());
+        assert!(supervisor.pending_notices.iter().any(|notice| {
+            notice
+                .text
+                .contains("package beta not loaded: script already loaded:")
+                && notice.text.contains(&expected)
+        }));
+        assert!(matches!(
+            supervisor.loaded_packages.state("beta"),
+            crate::package_state::PackageLoadState::Failed(reason) if reason.contains(&expected)
+        ));
     }
 
     fn test_config(
@@ -927,7 +1049,7 @@ mod tests {
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
             packages: None,
-            loaded_packages: BTreeMap::new(),
+            loaded_packages: PackageRuntimeState::default(),
         };
 
         assert!(supervisor.connect_endpoint(&unreachable).await.is_err());
@@ -1052,7 +1174,7 @@ mod tests {
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
             packages: None,
-            loaded_packages: BTreeMap::new(),
+            loaded_packages: PackageRuntimeState::default(),
         };
 
         supervisor.connect_endpoint(&endpoint).await.unwrap();
@@ -1129,7 +1251,7 @@ mod tests {
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
             packages: None,
-            loaded_packages: BTreeMap::new(),
+            loaded_packages: PackageRuntimeState::default(),
         };
         supervisor.connect_endpoint(&endpoint).await.unwrap();
         let _ = tokio::time::timeout(
@@ -1256,7 +1378,7 @@ mod tests {
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
             packages: None,
-            loaded_packages: BTreeMap::new(),
+            loaded_packages: PackageRuntimeState::default(),
         };
         let mut shell = RecordingShell {
             recorder: Arc::new(Recorder::default()),
@@ -1371,7 +1493,7 @@ mod tests {
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
             packages: None,
-            loaded_packages: BTreeMap::new(),
+            loaded_packages: PackageRuntimeState::default(),
         };
 
         supervisor.connect_endpoint(&endpoint).await.unwrap();

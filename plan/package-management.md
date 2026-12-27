@@ -1,6 +1,6 @@
 # Package Management
 
-**Status:** draft / research; core distribution decisions accepted  
+**Status:** v1 and schema 2 multi-script package support implemented; runtime states and B-114 conflict policy landed
 **Branch:** `feat/package-management`  
 **Crate:** `halbarad-package` (Git backend as a `git` submodule)  
 **Related:** `plan/backlog.md` B-058, `plan/user-state.md`,
@@ -819,14 +819,29 @@ shared commits and couple cleanup/provenance to global aliases.
 
 ### Package manifest and loading
 
-Each package repository carries a root `halbarad-package.toml` manifest:
+Each package repository carries a root `halbarad-package.toml` manifest.
+Schema 1 remains accepted as a one-script package:
 
 ```toml
 schema = 1
-entry = "main.luau"        # required; single entry in v1
+entry = "main.luau"        # single script; maps to a one-element script list
 ```
 
-v1 manifests have no `name`, `version`, or permissions fields. Future
+Schema 2 declares an ordered, non-empty script list:
+
+```toml
+schema = 2
+scripts = ["main.luau", "ui.luau"]
+```
+
+`entry` and `scripts` are mutually exclusive and schema-specific. Every script
+path must be relative, stay inside the package root after canonicalization, and
+resolve to a regular file; duplicate script entries (including duplicates after
+canonicalization) are rejected. Scripts load as independent script units in
+manifest order; this is not a module/`require` system, so additional `.luau`
+files are still not auto-loaded or importable until module loading exists.
+
+Manifests have no `name`, `version`, or permissions fields yet. Future
 capability declarations will be a schema addition once external capabilities
 exist. Semantic/labeled packaging versions are out of scope; identity is
 source + locked commit (or canonical local path).
@@ -837,24 +852,27 @@ never source substitution. Identity is source + commit (or canonical local
 path); changing/migrating a package's source under the same alias requires an
 explicit operation rather than silent mirror swapping.
 
-Halbarad scripts currently have one shared VM and no module/import system. v1
-packages are self-contained, single-entry packages loaded in order. Transitive
+Halbarad scripts currently have one shared VM and no module/import system.
+Packages are self-contained and may declare multiple entry scripts loaded in
+order; each script remains an independent unit sharing the VM. Transitive
 dependencies, per-package isolation, and namespaced module semantics are
-deferred; multi-file packages and module loading are the first fast-follow
-candidates beyond v1 and do not change the lock/store contract.
+deferred; module loading is the first fast-follow candidate beyond manifest
+script lists and does not change the lock/store contract.
 
 ### Packages, scripts, and VM lifecycle
 
-v1 treats a package as a distribution/trust/lifecycle wrapper around one root
-entry script (`entry`, relative to the package root, validated no absolute path,
-no `..`, no symlink escape, must be a regular file). Additional `.luau` files
-are not auto-loaded and cannot be imported until the module system exists.
+A package is a distribution/trust/lifecycle wrapper around an ordered list of
+root entry scripts (schema 1 contributes one `entry` path; schema 2 declares
+`scripts = [...]`). Every script path is relative to the package root, validated
+no absolute path, no `..`, no symlink escape, and must resolve to a regular file.
+Additional `.luau` files are not auto-loaded and cannot be imported until the
+module system exists.
 
 Script sources:
 
 - `config.scripts`: user-owned scripts loaded in configured order.
-- Package entry scripts: owned by package registrations; one script unit per
-  package in v1.
+- Package entry scripts: owned by package registrations; one ordered script
+  unit per manifest entry.
 - `/scripts load <path>`: session-only ad-hoc scripts.
 - Package scripts use the existing scripting API unchanged; package alias is
   the owner label in notices/errors, and package alias itself does not create a
@@ -863,15 +881,21 @@ Script sources:
 Loading and ownership:
 
 - Load order is deterministic: config scripts in configured order, then
-  installed package entries in deterministic package order. Startup load happens
-  before connecting so GMCP registrations are available for the initial
-  handshake; dynamic loads resync GMCP without reconnecting.
-- Each script unit has a stable identity: config/ad-hoc path, or package
-  alias + entry. Package update/reload may change the resolved source path while
-  preserving unit identity, load position, and alias.
+  installed packages in deterministic package order, and each package's script
+  list in manifest order. Startup load happens before connecting so GMCP
+  registrations are available for the initial handshake; dynamic loads resync
+  GMCP without reconnecting.
+- Every script has one default display identity, used in conflict warnings,
+  `/scripts`, lifecycle notices, and package failure details: a raw/config/ad-hoc
+  script is `<path>`; a package-owned script is `<alias> (<path>)`. A package's
+  script unit is paired across reload/update by its manifest-relative path, so
+  update/reload may change the resolved canonical source path while preserving
+  unit identity, load position, and alias.
 - Each unit has generation-owned registrations (triggers, aliases, timers,
   GMCP/connection callbacks). Reload loads the new source and swaps registrations
-  atomically; failure preserves previous registrations. Unload removes
+  atomically; failure preserves previous registrations. Multi-script package
+  load/reload/update stages all new script generations before removing old
+  generations, so a failure preserves the previous package set. Unload removes
   registrations; package removal uses clean-VM removal instead.
 - Shared VM means globals/tables are not isolated between config scripts and
   packages; reload/unload cannot erase globals, and failed loads can leave
@@ -880,16 +904,30 @@ Loading and ownership:
 - Capability ownership attaches to the package script generation so host API
   calls from package callbacks can check that package's approved capabilities.
   Config scripts remain user-local trusted scripts.
+- Package runtime state is separate from registry membership:
+  `NotLoaded`, `Loaded { scripts }`, or `LoadFailed { reason }`. Installed
+  packages remain listed in `/packages` even when loading fails; `/packages`
+  shows `(loaded)` or `(load failed)`, `/packages info` shows the reason, and
+  `/reset` clears runtime state back to `NotLoaded` without touching the
+  registry.
+- Startup and `/config` reload check every manifest script path before loading
+  a package. If any path is already loaded, emit a warning with its script
+  identity, skip the entire package, never adopt ownership, and record
+  `LoadFailed`. `/packages load` keeps an explicit conflict error. This avoids
+  partial package loads and keeps config/ad-hoc scripts user-owned.
 
 Commands and VM lifecycle:
 
 - `/scripts` is list/load/reload only; no `/scripts rebuild` or `/scripts reset`.
-  Package-managed entries are listed with their package alias; raw reload of a
-  package entry redirects to `/packages reload <alias>`.
+  Package-managed scripts display their `<alias> (<path>)` identity and every
+  package script path redirects raw load/reload to `/packages`; raw reload of a
+  package script redirects to `/packages reload <alias>`.
 - `/packages` owns package lifecycle including `load` and `reload`. Package
-  reload/update swaps only that package's entry unit; other script units are
-  untouched. `/packages remove` succeeds only when the VM is clean (no loaded
-  script units); otherwise it tells the user to run `/reset` first.
+  reload/update swaps only that package's script units, preserving existing
+  units' load positions and appending newly added scripts in manifest order;
+  other script units are untouched. `/packages remove` succeeds only when the VM
+  is clean (no loaded script units); otherwise it tells the user to run
+  `/reset` first.
 - `/reset` is top-level: replace the VM with an empty one without disconnecting,
   clearing all scripts/globals/callbacks/timers/GMCP desires and script-owned
   session state, while leaving package registry entries intact.
@@ -1041,18 +1079,19 @@ Rules:
 | Command | Effect |
 |---|---|
 | `/packages` | List installed packages, aliases, sources, local status, and load state |
-| `/packages info <alias>` | Show source, commit, entry script, local path/state, and declared capabilities when supported |
-| `/packages add <https-git-url> [as <alias>]` | Fetch/validate/lock, register, and load entry script |
-| `/packages add-local <path> [as <alias>]` | Register a local checkout and load it; never fetched or locked |
+| `/packages info <alias>` | Show source, commit, manifest scripts, local path, load/failure state, and declared capabilities when supported |
+| `/packages add <https-git-url> [as <alias>]` | Fetch/validate/lock, register, and load all manifest scripts |
+| `/packages add-local <path> [as <alias>]` | Register a local checkout and load all manifest scripts; never fetched or locked |
 | `/packages remove <alias>` | Succeeds only on a clean VM; otherwise directs user to `/reset`; then removes its registry entry |
 | `/packages check [alias]` | Read-only remote update check; never mutates state or reloads |
-| `/packages update [alias\|--all]` | Re-resolve/fetch/validate/update; reload loaded package entries with last-good failure behavior |
-| `/packages load <alias>` | Attach an installed, not-currently-loaded package entry to the VM; refuses if any manifest-listed script is already loaded outside the package (use `/reset`) |
-| `/packages reload <alias>` | Revalidate and atomically replace that package's loaded entry script unit; failure preserves previous registrations |
+| `/packages update [alias\|--all]` | Re-resolve/fetch/validate/update; atomically reload a loaded package's script set with last-good failure behavior |
+| `/packages load <alias>` | Attach an installed, not-currently-loaded package's scripts to the VM; refuses if any manifest script is already loaded outside the package (use `/reset`) |
+| `/packages reload <alias>` | Revalidate and atomically replace that package's loaded script set; failure preserves previous registrations and state |
 
-Package entry = one script unit. Updates/reloads preserve load position and do
-not rebuild other scripts. Removed in v1: `/packages restore`, `/packages dev`,
-and `/packages dev off` (local checkouts use `add-local`).
+Package scripts = one ordered set of script units. Updates/reloads preserve
+existing units' load positions and do not rebuild other scripts; newly added
+manifest scripts append in manifest order. Removed in v1: `/packages restore`,
+`/packages dev`, and `/packages dev off` (local checkouts use `add-local`).
 
 ### `/scripts`
 
@@ -1064,7 +1103,7 @@ and `/packages dev off` (local checkouts use `add-local`).
 
 | Command | Effect |
 |---|---|
-| `/scripts` | List loaded script units; package entries are identified by package alias |
+| `/scripts` | List loaded script units using `ScriptIdentity` (`<path>` or `<alias> (<path>)`) |
 | `/scripts load <path>` | Load a raw config/ad-hoc `.luau` file as a new unit |
 | `/scripts reload <path>` | Atomically replace that loaded raw script unit; failure preserves previous registrations |
 
@@ -1122,9 +1161,9 @@ Potential delight features after the core works:
    cache, immutable store materialization, global lockfile write/read,
    list/add/remove/load/reload, explicit local package registration loaded
    from worktree without touching lock (private-repo clones and local
-   development), single-entry script units, `/scripts` list/load/reload,
-   top-level `/reset`, clean-VM removal; no permission prompt until
-   capability-bearing APIs are introduced.
+   development), ordered multi-script package units (schema 1 and 2),
+   `/scripts` list/load/reload, top-level `/reset`, clean-VM removal; no
+   permission prompt until capability-bearing APIs are introduced.
 3. **Manual checks, explicit updates, reproducibility:** manual `/packages check`
    (`ls-remote`), explicit update/rollback, offline restore, lockfile diffs and
    exact lockfile tests.
@@ -1143,10 +1182,12 @@ Potential delight features after the core works:
 
 First candidates after the v1 core lands:
 
-- **Multi-file packages:** manifest script list and/or module loader
-  (`require`-style sibling resolution), deterministic load order, package
-  ownership of multiple script units, atomic package reload/update across
-  files, and clear failure-rollback semantics.
+- **Multi-script packages (implemented with schema 2):** ordered manifest
+  script list, package ownership of multiple script units, one shared script
+  identity, explicit runtime load/failure states, deterministic load order,
+  transactional load/reload/update with failure rollback to the previous
+  registrations, and B-114 startup conflict policy. Module/`require`-style
+  sibling resolution remains deferred.
 
 Deferred beyond v1: transitive dependencies and dependency graph, per-package
 VM/isolation, lifecycle hooks, automatic update checks/notices and persistent

@@ -10,7 +10,9 @@ mod line;
 mod mutation_api;
 mod rule;
 
-pub use engine::{ScriptLoadOutcome, ScriptedEngine};
+pub use engine::{
+    AppliedScript, ScriptChange, ScriptChangeOutcome, ScriptLoadOutcome, ScriptedEngine,
+};
 pub use host::{GlobalSnapshot, ScriptSummary};
 
 /// Input to the script host.

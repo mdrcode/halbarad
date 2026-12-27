@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use halbarad_engine::EngineAction;
 use halbarad_package::{PackageKind, PackageManager, ResolvedPackage};
+use halbarad_script::{ScriptChange, ScriptChangeOutcome};
 
+use super::package_state::{LoadedScript, PackageLoadState, PackageRuntimeState, ScriptIdentity};
 use super::script_commands::lifecycle_notice;
 use super::session::SessionLifecycle;
 
@@ -106,7 +107,7 @@ pub(super) async fn execute(
     command: PackageCommand,
     manager: &mut Option<PackageManager>,
     session: &mut SessionLifecycle,
-    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    loaded_packages: &mut PackageRuntimeState,
 ) -> Vec<EngineAction> {
     match command {
         PackageCommand::List => list(manager.as_ref(), loaded_packages),
@@ -148,8 +149,15 @@ fn package_storage_unavailable() -> EngineAction {
     EngineAction::Error("package storage is not configured".to_owned())
 }
 
-fn manifest_script_paths(package: &ResolvedPackage) -> Vec<PathBuf> {
-    vec![package.entry.clone()]
+fn package_loaded_scripts(package: &ResolvedPackage) -> Vec<LoadedScript> {
+    package
+        .scripts
+        .iter()
+        .map(|script| LoadedScript {
+            name: script.name.clone(),
+            path: script.path.clone(),
+        })
+        .collect()
 }
 
 fn first_loaded_conflict(
@@ -158,21 +166,79 @@ fn first_loaded_conflict(
     allowed: &[PathBuf],
 ) -> Option<PathBuf> {
     let loaded = session.engine().loaded_script_paths_in_order();
-    manifest_script_paths(package)
-        .into_iter()
+    package
+        .scripts
+        .iter()
+        .map(|script| script.path.clone())
         .find(|path| !allowed.contains(path) && loaded.contains(path))
 }
 
-fn conflict_message(alias: &str, path: &std::path::Path) -> String {
+fn conflict_reason(path: &std::path::Path, runtime: &PackageRuntimeState) -> String {
     format!(
-        "cannot load package {alias}: script already loaded: {}; run /reset first",
-        path.display()
+        "script already loaded: {}",
+        ScriptIdentity::for_loaded_path(path, runtime)
     )
+}
+
+fn conflict_message(alias: &str, path: &std::path::Path, runtime: &PackageRuntimeState) -> String {
+    format!(
+        "cannot load package {alias}: {}; run /reset first",
+        conflict_reason(path, runtime)
+    )
+}
+
+fn build_script_changes(old: &[LoadedScript], package: &ResolvedPackage) -> Vec<ScriptChange> {
+    let mut changes = Vec::new();
+    for script in &package.scripts {
+        if let Some(old_script) = old.iter().find(|old| old.name == script.name) {
+            changes.push(ScriptChange {
+                old_path: Some(old_script.path.clone()),
+                new_path: Some(script.path.clone()),
+            });
+        } else {
+            changes.push(ScriptChange {
+                old_path: None,
+                new_path: Some(script.path.clone()),
+            });
+        }
+    }
+    for old_script in old {
+        if !package
+            .scripts
+            .iter()
+            .any(|script| script.name == old_script.name)
+        {
+            changes.push(ScriptChange {
+                old_path: Some(old_script.path.clone()),
+                new_path: None,
+            });
+        }
+    }
+    changes
+}
+
+fn extend_outcome_actions(
+    alias: &str,
+    verb: &str,
+    outcome: ScriptChangeOutcome,
+    actions: &mut Vec<EngineAction>,
+) {
+    for applied in outcome.scripts {
+        actions.extend(applied.outcome.actions);
+        let identity = ScriptIdentity::package(alias, &applied.path);
+        actions.push(lifecycle_notice(
+            verb,
+            &identity.to_string(),
+            applied.outcome.banner.as_deref(),
+        ));
+        actions.extend(applied.outcome.callback_actions);
+    }
+    actions.extend(outcome.trailing_actions);
 }
 
 fn list(
     manager: Option<&PackageManager>,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
 ) -> Vec<EngineAction> {
     let Some(manager) = manager else {
         return vec![EngineAction::Notice("no packages installed".to_owned())];
@@ -184,37 +250,38 @@ fn list(
     aliases
         .into_iter()
         .map(|alias| match manager.resolve(&alias) {
-            Ok(package) => {
-                let loaded = loaded_packages.contains_key(&alias);
-                list_line(&package, loaded)
-            }
+            Ok(package) => list_line(&package, loaded_packages.state(&alias)),
             Err(error) => EngineAction::Error(format!("package `{alias}`: {error}")),
         })
         .collect()
 }
 
-fn list_line(package: &ResolvedPackage, loaded: bool) -> EngineAction {
-    let loaded_suffix = if loaded { " (loaded)" } else { "" };
+fn list_line(package: &ResolvedPackage, state: PackageLoadState<'_>) -> EngineAction {
+    let suffix = match state {
+        PackageLoadState::Loaded(_) => " (loaded)",
+        PackageLoadState::Failed(_) => " (load failed)",
+        PackageLoadState::NotLoaded => "",
+    };
     match &package.kind {
         PackageKind::Git { source, commit } => EngineAction::Notice(format!(
             "{} installed {} {}{}",
             package.alias,
             short_commit(commit),
             source,
-            loaded_suffix
+            suffix
         )),
         PackageKind::Local { path } => EngineAction::Notice(format!(
             "{} local {}{}",
             package.alias,
             path.display(),
-            loaded_suffix
+            suffix
         )),
     }
 }
 
 fn info(
     manager: Option<&PackageManager>,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
     alias: &str,
 ) -> Vec<EngineAction> {
     let Some(manager) = manager else {
@@ -224,7 +291,6 @@ fn info(
         Ok(package) => package,
         Err(error) => return vec![EngineAction::Error(format!("info failed: {error}"))],
     };
-    let loaded = loaded_packages.contains_key(alias);
     let mut lines = vec![format!("alias: {}", package.alias)];
     match &package.kind {
         PackageKind::Git { source, commit } => {
@@ -235,18 +301,20 @@ fn info(
             lines.push(format!("local: {}", path.display()));
         }
     }
-    lines.push(format!("entry: {}", package.manifest.entry));
-    lines.push(format!(
-        "state: {}",
-        if loaded { "loaded" } else { "not loaded" }
-    ));
+    lines.push(format!("scripts: {}", package.manifest.scripts.join(", ")));
+    let state = match loaded_packages.state(alias) {
+        PackageLoadState::NotLoaded => "not loaded".to_owned(),
+        PackageLoadState::Loaded(_) => "loaded".to_owned(),
+        PackageLoadState::Failed(reason) => format!("load failed: {reason}"),
+    };
+    lines.push(format!("state: {state}"));
     vec![EngineAction::Notice(lines.join("\n"))]
 }
 
 async fn add_git(
     manager: &mut PackageManager,
     session: &mut SessionLifecycle,
-    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    loaded_packages: &mut PackageRuntimeState,
     source: &str,
     alias: Option<&str>,
 ) -> Vec<EngineAction> {
@@ -259,7 +327,7 @@ async fn add_git(
 fn add_local(
     manager: &mut PackageManager,
     session: &mut SessionLifecycle,
-    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    loaded_packages: &mut PackageRuntimeState,
     path: &std::path::Path,
     alias: Option<&str>,
 ) -> Vec<EngineAction> {
@@ -272,31 +340,36 @@ fn add_local(
 fn finish_add(
     manager: &mut PackageManager,
     session: &mut SessionLifecycle,
-    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    loaded_packages: &mut PackageRuntimeState,
     package: ResolvedPackage,
 ) -> Vec<EngineAction> {
     let alias = package.alias.clone();
     if let Some(conflict) = first_loaded_conflict(session, &package, &[]) {
         let mut actions = vec![EngineAction::Error(format!(
             "load failed for {alias}: {}",
-            conflict_message(&alias, &conflict)
+            conflict_message(&alias, &conflict, loaded_packages)
         ))];
         if let Err(rollback_error) = manager.remove(&alias) {
             actions.push(EngineAction::Error(format!(
                 "rollback failed for {alias}: {rollback_error}"
             )));
         }
+        loaded_packages.clear(&alias);
         return actions;
     }
-    match session.engine_mut().load_script_strict(&package.entry) {
+    let changes = package
+        .scripts
+        .iter()
+        .map(|script| ScriptChange {
+            old_path: None,
+            new_path: Some(script.path.clone()),
+        })
+        .collect::<Vec<_>>();
+    match session.engine_mut().apply_script_changes(&changes, false) {
         Ok(outcome) => {
-            loaded_packages.insert(alias.clone(), package.entry);
-            let mut actions = outcome.actions;
-            actions.push(lifecycle_notice(
-                "Loaded",
-                &alias,
-                outcome.banner.as_deref(),
-            ));
+            loaded_packages.mark_loaded(alias.clone(), package_loaded_scripts(&package));
+            let mut actions = Vec::new();
+            extend_outcome_actions(&alias, "Loaded", outcome, &mut actions);
             actions
         }
         Err(error) => {
@@ -308,6 +381,7 @@ fn finish_add(
                     "rollback failed for {alias}: {rollback_error}"
                 )));
             }
+            loaded_packages.clear(&alias);
             actions
         }
     }
@@ -316,7 +390,7 @@ fn finish_add(
 fn remove(
     manager: &mut PackageManager,
     session: &SessionLifecycle,
-    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    loaded_packages: &mut PackageRuntimeState,
     alias: &str,
 ) -> Vec<EngineAction> {
     if !session.engine().scripts().is_empty() {
@@ -326,7 +400,7 @@ fn remove(
     }
     match manager.remove(alias) {
         Ok(()) => {
-            loaded_packages.remove(alias);
+            loaded_packages.clear(alias);
             vec![EngineAction::Notice(format!("Removed: {alias}"))]
         }
         Err(error) => vec![EngineAction::Error(format!("remove failed: {error}"))],
@@ -336,74 +410,82 @@ fn remove(
 fn load(
     manager: &PackageManager,
     session: &mut SessionLifecycle,
-    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    loaded_packages: &mut PackageRuntimeState,
     alias: &str,
 ) -> Vec<EngineAction> {
     let package = match manager.resolve(alias) {
         Ok(package) => package,
-        Err(error) => return vec![EngineAction::Error(format!("load failed: {error}"))],
+        Err(error) => {
+            let reason = error.to_string();
+            loaded_packages.mark_failed(alias.to_owned(), reason.clone());
+            return vec![EngineAction::Error(format!("load failed: {reason}"))];
+        }
     };
-    if loaded_packages.contains_key(alias) {
+    if loaded_packages.is_loaded(alias) {
         return vec![EngineAction::Warning(format!(
             "package already loaded: {alias}"
         ))];
     }
     if let Some(conflict) = first_loaded_conflict(session, &package, &[]) {
+        let reason = conflict_reason(&conflict, loaded_packages);
+        loaded_packages.mark_failed(alias.to_owned(), reason.clone());
         return vec![EngineAction::Error(format!(
-            "load failed: {}",
-            conflict_message(alias, &conflict)
+            "load failed: cannot load package {alias}: {reason}; run /reset first"
         ))];
     }
-    match session.engine_mut().load_script_strict(&package.entry) {
+    let changes = package
+        .scripts
+        .iter()
+        .map(|script| ScriptChange {
+            old_path: None,
+            new_path: Some(script.path.clone()),
+        })
+        .collect::<Vec<_>>();
+    match session.engine_mut().apply_script_changes(&changes, false) {
         Ok(outcome) => {
-            loaded_packages.insert(alias.to_owned(), package.entry);
-            let mut actions = outcome.actions;
-            actions.push(lifecycle_notice("Loaded", alias, outcome.banner.as_deref()));
+            loaded_packages.mark_loaded(alias.to_owned(), package_loaded_scripts(&package));
+            let mut actions = Vec::new();
+            extend_outcome_actions(alias, "Loaded", outcome, &mut actions);
             actions
         }
-        Err(error) => vec![EngineAction::Error(format!("load failed: {error}"))],
+        Err(error) => {
+            loaded_packages.mark_failed(alias.to_owned(), error.clone());
+            vec![EngineAction::Error(format!("load failed: {error}"))]
+        }
     }
 }
 
 fn reload(
     manager: &PackageManager,
     session: &mut SessionLifecycle,
-    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    loaded_packages: &mut PackageRuntimeState,
     alias: &str,
 ) -> Vec<EngineAction> {
     let package = match manager.resolve(alias) {
         Ok(package) => package,
         Err(error) => return vec![EngineAction::Error(format!("reload failed: {error}"))],
     };
-    let Some(old_entry) = loaded_packages.get(alias).cloned() else {
+    let Some(old_scripts) = loaded_packages.loaded(alias).map(<[LoadedScript]>::to_vec) else {
         return vec![EngineAction::Warning(format!(
             "package not loaded: {alias}; run /packages load {alias}"
         ))];
     };
-    if let Some(conflict) =
-        first_loaded_conflict(session, &package, std::slice::from_ref(&old_entry))
-    {
+    let old_paths = old_scripts
+        .iter()
+        .map(|script| script.path.clone())
+        .collect::<Vec<_>>();
+    if let Some(conflict) = first_loaded_conflict(session, &package, &old_paths) {
         return vec![EngineAction::Error(format!(
             "reload failed: {}",
-            conflict_message(alias, &conflict)
+            conflict_message(alias, &conflict, loaded_packages)
         ))];
     }
-    let outcome = if old_entry == package.entry {
-        session.engine_mut().reload_script(&package.entry)
-    } else {
-        session
-            .engine_mut()
-            .replace_script(&old_entry, &package.entry)
-    };
-    match outcome {
+    let changes = build_script_changes(&old_scripts, &package);
+    match session.engine_mut().apply_script_changes(&changes, false) {
         Ok(outcome) => {
-            loaded_packages.insert(alias.to_owned(), package.entry);
-            let mut actions = outcome.actions;
-            actions.push(lifecycle_notice(
-                "Reloaded",
-                alias,
-                outcome.banner.as_deref(),
-            ));
+            loaded_packages.mark_loaded(alias.to_owned(), package_loaded_scripts(&package));
+            let mut actions = Vec::new();
+            extend_outcome_actions(alias, "Reloaded", outcome, &mut actions);
             actions
         }
         Err(error) => vec![EngineAction::Error(format!("reload failed: {error}"))],
@@ -460,7 +542,7 @@ async fn check(manager: &PackageManager, alias: Option<&str>) -> Vec<EngineActio
 async fn update(
     manager: &mut PackageManager,
     session: &mut SessionLifecycle,
-    loaded_packages: &mut BTreeMap<String, PathBuf>,
+    loaded_packages: &mut PackageRuntimeState,
     target: UpdateTarget,
 ) -> Vec<EngineAction> {
     let targets = match target {
@@ -487,7 +569,8 @@ async fn update(
             )));
             continue;
         }
-        let outcome = match manager.update(&alias).await {
+        let old_scripts = loaded_packages.loaded(&alias).map(<[LoadedScript]>::to_vec);
+        let update_outcome = match manager.update(&alias).await {
             Ok(outcome) => outcome,
             Err(error) => {
                 actions.push(EngineAction::Error(format!(
@@ -499,53 +582,52 @@ async fn update(
         let transition = format!(
             "{} ({} -> {})",
             alias,
-            short_commit(&outcome.old_commit),
-            short_commit(&outcome.new_commit)
+            short_commit(&update_outcome.old_commit),
+            short_commit(&update_outcome.new_commit)
         );
-        if !outcome.changed {
+        if !update_outcome.changed {
             actions.push(EngineAction::Notice(format!(
                 "Up to date: {alias} ({})",
-                short_commit(&outcome.new_commit)
+                short_commit(&update_outcome.new_commit)
             )));
             continue;
         }
-        let Some(old_entry) = loaded_packages.get(&alias).cloned() else {
+        let Some(old_scripts) = old_scripts else {
             actions.push(EngineAction::Notice(format!("Updated: {transition}")));
             continue;
         };
-        if let Some(conflict) =
-            first_loaded_conflict(session, &outcome.package, std::slice::from_ref(&old_entry))
+        let old_paths = old_scripts
+            .iter()
+            .map(|script| script.path.clone())
+            .collect::<Vec<_>>();
+        if let Some(conflict) = first_loaded_conflict(session, &update_outcome.package, &old_paths)
         {
             let mut message = format!(
                 "update failed for {alias}: {}",
-                conflict_message(&alias, &conflict)
+                conflict_message(&alias, &conflict, loaded_packages)
             );
-            if let Err(rollback_error) = manager.rollback_git_update(&alias, &outcome.old_commit) {
+            if let Err(rollback_error) =
+                manager.rollback_git_update(&alias, &update_outcome.old_commit)
+            {
                 message.push_str(&format!("; rollback failed: {rollback_error}"));
             }
             actions.push(EngineAction::Error(message));
             continue;
         }
-        let new_entry = outcome.package.entry.clone();
-        let reloaded = if old_entry == new_entry {
-            session.engine_mut().reload_script(&new_entry)
-        } else {
-            session.engine_mut().replace_script(&old_entry, &new_entry)
-        };
-        match reloaded {
-            Ok(loaded) => {
-                loaded_packages.insert(alias.clone(), new_entry);
-                actions.extend(loaded.actions);
-                actions.push(lifecycle_notice(
-                    "Updated",
-                    &transition,
-                    loaded.banner.as_deref(),
-                ));
+        let changes = build_script_changes(&old_scripts, &update_outcome.package);
+        match session.engine_mut().apply_script_changes(&changes, false) {
+            Ok(applied) => {
+                loaded_packages.mark_loaded(
+                    alias.clone(),
+                    package_loaded_scripts(&update_outcome.package),
+                );
+                extend_outcome_actions(&alias, "Updated", applied, &mut actions);
+                actions.push(EngineAction::Notice(format!("Commit: {transition}")));
             }
             Err(error) => {
                 let mut message = format!("update failed for {alias}: {error}");
                 if let Err(rollback_error) =
-                    manager.rollback_git_update(&alias, &outcome.old_commit)
+                    manager.rollback_git_update(&alias, &update_outcome.old_commit)
                 {
                     message.push_str(&format!("; rollback failed: {rollback_error}"));
                 }
@@ -657,6 +739,24 @@ mod tests {
         dir
     }
 
+    fn local_multi_package(scripts: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let names = scripts
+            .iter()
+            .map(|(name, _)| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        std::fs::write(
+            dir.path().join("halbarad-package.toml"),
+            format!("schema = 2\nscripts = [{names}]\n"),
+        )
+        .unwrap();
+        for (name, source) in scripts {
+            std::fs::write(dir.path().join(name), source).unwrap();
+        }
+        dir
+    }
+
     #[test]
     fn parses_package_command_forms() {
         assert_eq!(parse_package_command(""), Ok(PackageCommand::List));
@@ -705,7 +805,7 @@ mod tests {
             PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap(),
         );
         let mut session = session();
-        let mut loaded = BTreeMap::new();
+        let mut loaded = PackageRuntimeState::default();
 
         let actions = execute(
             PackageCommand::List,
@@ -731,9 +831,9 @@ mod tests {
         .await;
         assert!(actions.iter().any(|action| matches!(
             action,
-            EngineAction::Notice(text) if text == "Loaded: dev"
+            EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
         )));
-        assert!(loaded.contains_key("dev"));
+        assert!(loaded.is_loaded("dev"));
         assert_eq!(session.engine().scripts().len(), 1);
 
         let actions = execute(
@@ -760,7 +860,7 @@ mod tests {
             [EngineAction::Notice(text)]
                 if text.contains("alias: dev")
                     && text.contains("local: ")
-                    && text.contains("entry: main.luau")
+                    && text.contains("scripts: main.luau")
                     && text.contains("state: loaded")
         ));
 
@@ -769,10 +869,10 @@ mod tests {
         let actions = script_commands::handle(&mut session, command, args, &loaded);
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Notice(text)] if text.contains("package=dev")
+            [EngineAction::Notice(text)] if text.starts_with("dev (")
         ));
 
-        let entry = loaded.get("dev").unwrap().clone();
+        let entry = loaded.loaded("dev").unwrap()[0].path.clone();
         let line = format!("/scripts reload {}", entry.display());
         let (command, args) = Command::parse_for(CommandOwner::App, &line).unwrap();
         let actions = script_commands::handle(&mut session, command, args, &loaded);
@@ -795,7 +895,7 @@ mod tests {
         .await;
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Notice(text)] if text == "Reloaded: dev"
+            [EngineAction::Notice(text)] if text.starts_with("Reloaded: dev (")
         ));
 
         let actions =
@@ -822,7 +922,7 @@ mod tests {
         ));
 
         let _ = script_commands::reset_scripts(&mut session);
-        loaded.clear();
+        loaded.clear_all();
         let actions = execute(
             PackageCommand::Remove("dev".to_owned()),
             &mut manager,
@@ -849,9 +949,9 @@ mod tests {
         let mut session = session();
         session
             .engine_mut()
-            .load_script_strict(&resolved.entry)
+            .load_script_strict(&resolved.scripts[0].path)
             .unwrap();
-        let mut loaded = BTreeMap::new();
+        let mut loaded = PackageRuntimeState::default();
 
         let actions = execute(
             PackageCommand::List,
@@ -877,8 +977,36 @@ mod tests {
             [EngineAction::Error(text)]
                 if text.contains("script already loaded") && text.contains("/reset")
         ));
-        assert!(loaded.is_empty());
+        assert!(!loaded.is_loaded("dev"));
+        assert!(matches!(
+            loaded.state("dev"),
+            PackageLoadState::Failed(reason) if reason.contains("script already loaded")
+        ));
         assert!(manager.as_ref().unwrap().has_alias("dev"));
+
+        let actions = execute(
+            PackageCommand::List,
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Notice(text)] if text.contains("(load failed)")
+        ));
+        let actions = execute(
+            PackageCommand::Info("dev".to_owned()),
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Notice(text)]
+                if text.contains("state: load failed: script already loaded:")
+        ));
 
         let actions = execute(
             PackageCommand::Remove("dev".to_owned()),
@@ -901,7 +1029,7 @@ mod tests {
             PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap(),
         );
         let mut session = session();
-        let mut loaded = BTreeMap::new();
+        let mut loaded = PackageRuntimeState::default();
         let actions = execute(
             PackageCommand::AddLocal {
                 path: package.path().to_path_buf(),
@@ -917,7 +1045,7 @@ mod tests {
             [EngineAction::Error(text)] if text.contains("load failed for broken")
         ));
         assert!(manager.as_ref().unwrap().aliases().is_empty());
-        assert!(loaded.is_empty());
+        assert!(!loaded.is_loaded("broken"));
         assert!(session.engine().scripts().is_empty());
     }
 
@@ -931,7 +1059,7 @@ mod tests {
         let mut manager =
             Some(PackageManager::open(home.path().to_path_buf(), git.clone()).unwrap());
         let mut session = session();
-        let mut loaded = BTreeMap::new();
+        let mut loaded = PackageRuntimeState::default();
 
         let actions = execute(
             PackageCommand::Add {
@@ -945,9 +1073,9 @@ mod tests {
         .await;
         assert!(actions.iter().any(|action| matches!(
             action,
-            EngineAction::Notice(text) if text == "Loaded: tools"
+            EngineAction::Notice(text) if text.starts_with("Loaded: tools (")
         )));
-        let old_entry = loaded.get("tools").unwrap().clone();
+        let old_entry = loaded.loaded("tools").unwrap()[0].path.clone();
 
         git.set(COMMIT_B, "function (");
         let actions = execute(
@@ -961,7 +1089,7 @@ mod tests {
             action,
             EngineAction::Error(text) if text.contains("update failed for tools")
         )));
-        assert_eq!(loaded.get("tools"), Some(&old_entry));
+        assert_eq!(loaded.loaded("tools").unwrap()[0].path, old_entry);
         assert_eq!(
             manager.as_ref().unwrap().resolve("tools").unwrap().kind,
             PackageKind::Git {
@@ -995,7 +1123,7 @@ mod tests {
             action,
             EngineAction::Notice(text) if text.starts_with("Updated: tools (")
         )));
-        assert_ne!(loaded.get("tools"), Some(&old_entry));
+        assert_ne!(loaded.loaded("tools").unwrap()[0].path, old_entry);
         assert_eq!(
             manager.as_ref().unwrap().resolve("tools").unwrap().kind,
             PackageKind::Git {
@@ -1023,7 +1151,7 @@ mod tests {
             PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap(),
         );
         let mut session = session();
-        let mut loaded = BTreeMap::new();
+        let mut loaded = PackageRuntimeState::default();
         execute(
             PackageCommand::AddLocal {
                 path: package.path().to_path_buf(),
@@ -1057,5 +1185,288 @@ mod tests {
             [EngineAction::Warning(text)] if text.contains("local packages do not update")
         ));
         assert!(session.engine().scripts().len() == 1);
+    }
+
+    #[tokio::test]
+    async fn multi_script_local_package_loads_reloads_and_updates_script_set() {
+        let home = tempfile::tempdir().unwrap();
+        let package = local_multi_package(&[
+            (
+                "main.luau",
+                r#"trigger_literal("hello", function() print("old-main") end)"#,
+            ),
+            (
+                "extra.luau",
+                r#"trigger_literal("world", function() print("old-extra") end)"#,
+            ),
+        ]);
+        let mut manager = Some(
+            PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap(),
+        );
+        let mut session = session();
+        let mut loaded = PackageRuntimeState::default();
+
+        let actions = execute(
+            PackageCommand::AddLocal {
+                path: package.path().to_path_buf(),
+                alias: Some("bundle".to_owned()),
+            },
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: bundle (")
+        )));
+        assert_eq!(session.engine().scripts().len(), 2);
+        let root = package.path().canonicalize().unwrap();
+        assert_eq!(
+            session.engine().loaded_script_paths_in_order(),
+            [root.join("main.luau"), root.join("extra.luau"),]
+        );
+        assert_eq!(
+            loaded
+                .loaded("bundle")
+                .unwrap()
+                .iter()
+                .map(|script| script.name.as_str())
+                .collect::<Vec<_>>(),
+            ["main.luau", "extra.luau"]
+        );
+
+        let (command, args) = Command::parse_for(CommandOwner::App, "/scripts").unwrap();
+        let actions = script_commands::handle(&mut session, command, args, &loaded);
+        let texts = actions
+            .iter()
+            .filter_map(|action| match action {
+                EngineAction::Notice(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.starts_with("bundle (") && text.contains("main.luau"))
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.starts_with("bundle (") && text.contains("extra.luau"))
+        );
+
+        let actions = execute(
+            PackageCommand::Info("bundle".to_owned()),
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Notice(text)]
+                if text.contains("scripts: main.luau, extra.luau")
+                    && text.contains("state: loaded")
+        ));
+
+        std::fs::write(
+            package.path().join("main.luau"),
+            r#"trigger_literal("hello", function() print("new-main") end)"#,
+        )
+        .unwrap();
+        std::fs::write(
+            package.path().join("extra.luau"),
+            r#"trigger_literal("world", function() print("new-extra") end)"#,
+        )
+        .unwrap();
+        let actions = execute(
+            PackageCommand::Reload("bundle".to_owned()),
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(
+            actions
+                .iter()
+                .filter(|action| matches!(
+                    action,
+                    EngineAction::Notice(text) if text.starts_with("Reloaded: bundle (")
+                ))
+                .count()
+                == 2
+        );
+        let hello = session
+            .engine_mut()
+            .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+                ServerLine {
+                    text: "hello".to_owned(),
+                    generation: 1,
+                },
+            )));
+        assert!(hello.contains(&EngineAction::ScriptOutput("new-main".to_owned())));
+        let world = session
+            .engine_mut()
+            .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+                ServerLine {
+                    text: "world".to_owned(),
+                    generation: 1,
+                },
+            )));
+        assert!(world.contains(&EngineAction::ScriptOutput("new-extra".to_owned())));
+
+        std::fs::write(
+            package.path().join("main.luau"),
+            r#"trigger_literal("hello", function() print("failed-main") end)"#,
+        )
+        .unwrap();
+        std::fs::write(package.path().join("extra.luau"), "function (").unwrap();
+        let actions = execute(
+            PackageCommand::Reload("bundle".to_owned()),
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Error(text)] if text.contains("reload failed")
+        ));
+        let hello = session
+            .engine_mut()
+            .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+                ServerLine {
+                    text: "hello".to_owned(),
+                    generation: 1,
+                },
+            )));
+        assert!(hello.contains(&EngineAction::ScriptOutput("new-main".to_owned())));
+        let world = session
+            .engine_mut()
+            .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+                ServerLine {
+                    text: "world".to_owned(),
+                    generation: 1,
+                },
+            )));
+        assert!(world.contains(&EngineAction::ScriptOutput("new-extra".to_owned())));
+
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 2\nscripts = [\"main.luau\", \"third.luau\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            package.path().join("main.luau"),
+            r#"trigger_literal("hello", function() print("final-main") end)"#,
+        )
+        .unwrap();
+        std::fs::write(
+            package.path().join("third.luau"),
+            r#"trigger_literal("third", function() print("new-third") end)"#,
+        )
+        .unwrap();
+        let actions = execute(
+            PackageCommand::Reload("bundle".to_owned()),
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(
+            actions
+                .iter()
+                .filter(|action| matches!(
+                    action,
+                    EngineAction::Notice(text) if text.starts_with("Reloaded: bundle (")
+                ))
+                .count()
+                == 2
+        );
+        assert_eq!(
+            loaded
+                .loaded("bundle")
+                .unwrap()
+                .iter()
+                .map(|script| script.name.as_str())
+                .collect::<Vec<_>>(),
+            ["main.luau", "third.luau"]
+        );
+        assert_eq!(
+            session.engine().loaded_script_paths_in_order(),
+            [root.join("main.luau"), root.join("third.luau"),]
+        );
+    }
+
+    #[tokio::test]
+    async fn multi_script_package_load_failure_rolls_back_earlier_scripts() {
+        let home = tempfile::tempdir().unwrap();
+        let package = local_multi_package(&[
+            ("main.luau", "loaded_marker = true"),
+            ("broken.luau", "function ("),
+        ]);
+        let mut manager = Some(
+            PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap(),
+        );
+        let mut session = session();
+        let mut loaded = PackageRuntimeState::default();
+
+        let actions = execute(
+            PackageCommand::AddLocal {
+                path: package.path().to_path_buf(),
+                alias: Some("broken".to_owned()),
+            },
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Error(text)] if text.contains("load failed for broken")
+        ));
+        assert!(manager.as_ref().unwrap().aliases().is_empty());
+        assert!(!loaded.is_loaded("broken"));
+        assert!(session.engine().scripts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn add_local_conflict_names_existing_package_identity() {
+        let home = tempfile::tempdir().unwrap();
+        let package = local_multi_package(&[("main.luau", "x = 1")]);
+        let mut manager = Some(
+            PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap(),
+        );
+        let mut session = session();
+        let mut loaded = PackageRuntimeState::default();
+        execute(
+            PackageCommand::AddLocal {
+                path: package.path().to_path_buf(),
+                alias: Some("first".to_owned()),
+            },
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+
+        let actions = execute(
+            PackageCommand::AddLocal {
+                path: package.path().to_path_buf(),
+                alias: Some("second".to_owned()),
+            },
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        let main = package.path().canonicalize().unwrap().join("main.luau");
+        let expected = format!("first ({})", main.display());
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Error(text)] if text.contains(&expected)
+        ));
+        assert!(!manager.as_ref().unwrap().has_alias("second"));
     }
 }

@@ -14,7 +14,7 @@ pub use git::{GitBackend, SystemGit};
 pub use manager::{
     PackageKind, PackageManager, PackagePaths, ResolvedPackage, UpdateCheck, UpdateOutcome,
 };
-pub use manifest::{MANIFEST_FILE, PackageManifest, parse_manifest, read_manifest};
+pub use manifest::{MANIFEST_FILE, PackageManifest, PackageScript, parse_manifest, read_manifest};
 pub use path::validate_relative_path;
 pub use registry::{GitEntry, LocalEntry, Registry};
 pub use source::{

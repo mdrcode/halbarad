@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -6,6 +5,7 @@ use halbarad_engine::{EngineAction, TelnetEngine};
 use halbarad_script::ScriptedEngine;
 use halbarad_slash_commands::Command;
 
+use super::package_state::{PackageRuntimeState, ScriptIdentity};
 use super::session::SessionLifecycle;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
@@ -14,7 +14,7 @@ pub(super) fn handle(
     session: &mut SessionLifecycle,
     command: Command,
     args: &str,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
 ) -> Vec<EngineAction> {
     match command {
         Command::Globals => globals_command(session.engine_mut(), args),
@@ -23,25 +23,27 @@ pub(super) fn handle(
     }
 }
 
-fn package_for_path(path: &str, loaded_packages: &BTreeMap<String, PathBuf>) -> Option<String> {
+fn package_for_path(
+    path: &str,
+    loaded_packages: &PackageRuntimeState,
+) -> Option<(String, PathBuf)> {
     let canonical = std::fs::canonicalize(path).ok()?;
-    loaded_packages
-        .iter()
-        .find(|(_, entry)| **entry == canonical)
-        .map(|(alias, _)| alias.clone())
+    let (alias, _) = loaded_packages.owner_for_path(&canonical)?;
+    Some((alias.to_owned(), canonical))
 }
 
 fn load_command(
     engine: &mut ScriptedEngine<TelnetEngine>,
     path: &str,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
 ) -> Vec<EngineAction> {
     if path.is_empty() {
         return vec![EngineAction::Usage(Command::Scripts)];
     }
-    if let Some(alias) = package_for_path(path, loaded_packages) {
+    if let Some((alias, canonical)) = package_for_path(path, loaded_packages) {
+        let identity = ScriptIdentity::for_loaded_path(&canonical, loaded_packages);
         return vec![EngineAction::Warning(format!(
-            "package-managed script; use /packages reload {alias}"
+            "package-managed script: {identity}; use /packages reload {alias}"
         ))];
     }
     match engine.load_script_strict(path) {
@@ -60,14 +62,15 @@ fn load_command(
 fn reload_command(
     engine: &mut ScriptedEngine<TelnetEngine>,
     path: &str,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
 ) -> Vec<EngineAction> {
     if path.is_empty() {
         return vec![EngineAction::Usage(Command::Scripts)];
     }
-    if let Some(alias) = package_for_path(path, loaded_packages) {
+    if let Some((alias, canonical)) = package_for_path(path, loaded_packages) {
+        let identity = ScriptIdentity::for_loaded_path(&canonical, loaded_packages);
         return vec![EngineAction::Warning(format!(
-            "package-managed script; use /packages reload {alias}"
+            "package-managed script: {identity}; use /packages reload {alias}"
         ))];
     }
     match engine.reload_script(path) {
@@ -279,7 +282,7 @@ fn globals_export(
 fn scripts_command(
     session: &mut SessionLifecycle,
     args: &str,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
 ) -> Vec<EngineAction> {
     if args.is_empty() {
         return list_scripts(session.engine(), loaded_packages);
@@ -296,7 +299,7 @@ fn scripts_command(
 
 fn list_scripts(
     engine: &ScriptedEngine<TelnetEngine>,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
 ) -> Vec<EngineAction> {
     let scripts = engine.scripts();
     if scripts.is_empty() {
@@ -305,16 +308,9 @@ fn list_scripts(
     scripts
         .into_iter()
         .map(|script| {
-            let package = loaded_packages
-                .iter()
-                .find(|(_, entry)| **entry == script.path)
-                .map(|(alias, _)| alias.as_str());
-            let label = match package {
-                Some(alias) => format!("{} package={alias}", script.path.display()),
-                None => script.path.display().to_string(),
-            };
+            let identity = ScriptIdentity::for_loaded_path(&script.path, loaded_packages);
             EngineAction::Notice(format!(
-                "{label}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
+                "{identity}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
                 script.triggers, script.aliases, script.timers, script.gmcp, script.gmcp_ready,
             ))
         })
@@ -369,7 +365,7 @@ mod tests {
 
     fn run(engine: &mut SessionLifecycle, line: &str) -> Vec<EngineAction> {
         let (command, args) = Command::parse_for(CommandOwner::App, line).expect("known command");
-        handle(engine, command, args, &BTreeMap::new())
+        handle(engine, command, args, &PackageRuntimeState::default())
     }
 
     fn script_file(dir: &TempDir, name: &str, source: &str) -> PathBuf {

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -13,6 +12,7 @@ use halbarad_user_state::{
 use super::actions::{Outbound, apply_engine_action};
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
+use super::package_state::PackageRuntimeState;
 use super::script_commands;
 use super::session::SessionLifecycle;
 
@@ -43,7 +43,7 @@ pub(super) fn handle_submit<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     session: &mut SessionLifecycle,
-    loaded_packages: &BTreeMap<String, PathBuf>,
+    loaded_packages: &PackageRuntimeState,
     input_line: InputLine,
     outbound: &mut Outbound,
     transcript: &mut Transcript,
