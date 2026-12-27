@@ -1,5 +1,5 @@
 use halbarad_engine::EngineAction;
-use halbarad_script::{PackageRequest, ScriptedEngine};
+use halbarad_script::{PackageOperation, ScriptedEngine};
 
 use crate::{Command, PackageCommand, UpdateTarget, usage_action};
 
@@ -8,21 +8,21 @@ pub fn handle_packages<E>(args: &str, host: &mut ScriptedEngine<E>) -> Vec<Engin
         Ok(command) => command,
         Err(()) => return vec![usage_action(Command::Packages)],
     };
-    host.execute_package_request(request(command))
+    host.execute_package_operation(operation(command))
 }
 
-fn request(command: PackageCommand) -> PackageRequest {
+fn operation(command: PackageCommand) -> PackageOperation {
     match command {
-        PackageCommand::List => PackageRequest::List,
-        PackageCommand::Info(alias) => PackageRequest::Info(alias),
-        PackageCommand::Add { source, alias } => PackageRequest::Add { source, alias },
-        PackageCommand::AddLocal { path, alias } => PackageRequest::AddLocal { path, alias },
-        PackageCommand::Remove(alias) => PackageRequest::Remove(alias),
-        PackageCommand::Check(alias) => PackageRequest::Check(alias),
-        PackageCommand::Update(UpdateTarget::Alias(alias)) => PackageRequest::Update(Some(alias)),
-        PackageCommand::Update(UpdateTarget::All) => PackageRequest::Update(None),
-        PackageCommand::Load(alias) => PackageRequest::Load(alias),
-        PackageCommand::Reload(alias) => PackageRequest::Reload(alias),
+        PackageCommand::List => PackageOperation::List,
+        PackageCommand::Info(alias) => PackageOperation::Info(alias),
+        PackageCommand::Add { source, alias } => PackageOperation::Add { source, alias },
+        PackageCommand::AddLocal { path, alias } => PackageOperation::AddLocal { path, alias },
+        PackageCommand::Remove(alias) => PackageOperation::Remove(alias),
+        PackageCommand::Check(alias) => PackageOperation::Check(alias),
+        PackageCommand::Update(UpdateTarget::Alias(alias)) => PackageOperation::Update(Some(alias)),
+        PackageCommand::Update(UpdateTarget::All) => PackageOperation::Update(None),
+        PackageCommand::Load(alias) => PackageOperation::Load(alias),
+        PackageCommand::Reload(alias) => PackageOperation::Reload(alias),
     }
 }
 

@@ -6,7 +6,7 @@ use halbarad_package::{
     UpdateOutcome,
 };
 
-use super::PackageRequest;
+use super::PackageOperation;
 use super::lifecycle_notice;
 use super::state::{
     LoadedScript, PackageLoadState, PackageLoadStates, package_identity, script_identity,
@@ -29,41 +29,41 @@ pub(crate) enum PreparedUpdateItem {
 }
 
 pub(crate) fn execute_sync(
-    request: PackageRequest,
+    request: PackageOperation,
     manager: Option<&mut PackageManager>,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
 ) -> Vec<EngineAction> {
     match request {
-        PackageRequest::List => list(manager.as_deref(), loaded_packages),
-        PackageRequest::Info(alias) => info(manager.as_deref(), loaded_packages, &alias),
-        PackageRequest::Remove(alias) => match manager {
+        PackageOperation::List => list(manager.as_deref(), loaded_packages),
+        PackageOperation::Info(alias) => info(manager.as_deref(), loaded_packages, &alias),
+        PackageOperation::Remove(alias) => match manager {
             Some(manager) => remove(manager, session, loaded_packages, &alias),
             None => vec![package_storage_unavailable()],
         },
-        PackageRequest::Load(alias) => match manager {
+        PackageOperation::Load(alias) => match manager {
             Some(manager) => load(manager, session, loaded_packages, &alias),
             None => vec![package_storage_unavailable()],
         },
-        PackageRequest::Reload(alias) => match manager {
+        PackageOperation::Reload(alias) => match manager {
             Some(manager) => reload(manager, session, loaded_packages, &alias),
             None => vec![package_storage_unavailable()],
         },
-        PackageRequest::Add { .. }
-        | PackageRequest::AddLocal { .. }
-        | PackageRequest::Check(_)
-        | PackageRequest::Update(_) => {
+        PackageOperation::Add { .. }
+        | PackageOperation::AddLocal { .. }
+        | PackageOperation::Check(_)
+        | PackageOperation::Update(_) => {
             unreachable!("background package request routed to execute_sync")
         }
     }
 }
 
 pub(crate) async fn prepare(
-    request: PackageRequest,
+    request: PackageOperation,
     manager: Option<PackageManager>,
 ) -> PackagePreparation {
     match (request, manager) {
-        (PackageRequest::Add { source, alias }, Some(mut manager)) => {
+        (PackageOperation::Add { source, alias }, Some(mut manager)) => {
             match manager.prepare_add_git(&source, alias.as_deref()).await {
                 Ok(prepared) => PackagePreparation::AddGit(prepared),
                 Err(error) => PackagePreparation::Actions(vec![EngineAction::Error(format!(
@@ -71,7 +71,7 @@ pub(crate) async fn prepare(
                 ))]),
             }
         }
-        (PackageRequest::AddLocal { path, alias }, Some(manager)) => {
+        (PackageOperation::AddLocal { path, alias }, Some(manager)) => {
             match manager.prepare_add_local(&path, alias.as_deref()) {
                 Ok(prepared) => PackagePreparation::AddLocal(prepared),
                 Err(error) => PackagePreparation::Actions(vec![EngineAction::Error(format!(
@@ -79,17 +79,17 @@ pub(crate) async fn prepare(
                 ))]),
             }
         }
-        (PackageRequest::Check(alias), Some(manager)) => {
+        (PackageOperation::Check(alias), Some(manager)) => {
             PackagePreparation::Actions(check(&manager, alias.as_deref()).await)
         }
-        (PackageRequest::Update(target), Some(mut manager)) => {
+        (PackageOperation::Update(target), Some(mut manager)) => {
             prepare_update_command(&mut manager, target).await
         }
         (
-            PackageRequest::Add { .. }
-            | PackageRequest::AddLocal { .. }
-            | PackageRequest::Check(_)
-            | PackageRequest::Update(_),
+            PackageOperation::Add { .. }
+            | PackageOperation::AddLocal { .. }
+            | PackageOperation::Check(_)
+            | PackageOperation::Update(_),
             None,
         ) => PackagePreparation::Actions(vec![package_storage_unavailable()]),
         _ => unreachable!("synchronous package request routed to prepare"),
@@ -704,7 +704,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use crate::{PackageLoadState, PackageRequest, ScriptedEngine};
+    use crate::{PackageLoadState, PackageOperation, ScriptedEngine};
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
     use halbarad_package::{GitBackend, Registry, Result as PackageResult, SystemGit};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
@@ -720,10 +720,10 @@ mod tests {
     }
 
     async fn execute(
-        request: PackageRequest,
+        request: PackageOperation,
         engine: &mut ScriptedEngine<TelnetEngine>,
     ) -> Vec<EngineAction> {
-        let mut actions = engine.execute_package_request(request);
+        let mut actions = engine.execute_package_operation(request);
         if engine.package_is_busy() {
             let result = engine.wait_package_job().await;
             actions.extend(engine.finish_package_job(result));
@@ -874,14 +874,14 @@ mod tests {
         let package = local_package(r#"trigger_literal("hello", function() print("old") end)"#);
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
 
-        let actions = execute(PackageRequest::List, &mut engine).await;
+        let actions = execute(PackageOperation::List, &mut engine).await;
         assert_eq!(
             actions,
             [EngineAction::Notice("no packages installed".to_owned())]
         );
 
         let actions = execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("dev".to_owned()),
             },
@@ -895,13 +895,13 @@ mod tests {
         assert!(engine.package_is_loaded("dev"));
         assert_eq!(engine.scripts().len(), 1);
 
-        let actions = execute(PackageRequest::List, &mut engine).await;
+        let actions = execute(PackageOperation::List, &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && text.contains("(loaded)")
         ));
 
-        let actions = execute(PackageRequest::Info("dev".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Info("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)]
@@ -916,7 +916,7 @@ mod tests {
             r#"trigger_literal("hello", function() print("new") end)"#,
         )
         .unwrap();
-        let actions = execute(PackageRequest::Reload("dev".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Reload("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("Reloaded: dev (")
@@ -930,14 +930,14 @@ mod tests {
         )));
         assert!(actions.contains(&EngineAction::ScriptOutput("new".to_owned())));
 
-        let actions = execute(PackageRequest::Remove("dev".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Remove("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("/reset")
         ));
 
         let _ = engine.reset_vm().unwrap();
-        let actions = execute(PackageRequest::Remove("dev".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Remove("dev".to_owned()), &mut engine).await;
         assert_eq!(actions, [EngineAction::Notice("Removed: dev".to_owned())]);
         assert!(engine.package_manager().unwrap().aliases().is_empty());
     }
@@ -956,13 +956,13 @@ mod tests {
             .load_script_strict(&resolved.scripts[0].path)
             .unwrap();
 
-        let actions = execute(PackageRequest::List, &mut engine).await;
+        let actions = execute(PackageOperation::List, &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && !text.contains("(loaded)")
         ));
 
-        let actions = execute(PackageRequest::Load("dev".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Load("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)]
@@ -975,19 +975,19 @@ mod tests {
         ));
         assert!(engine.package_manager().unwrap().has_alias("dev"));
 
-        let actions = execute(PackageRequest::List, &mut engine).await;
+        let actions = execute(PackageOperation::List, &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.contains("(load failed)")
         ));
-        let actions = execute(PackageRequest::Info("dev".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Info("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)]
                 if text.contains("state: load failed: script already loaded:")
         ));
 
-        let actions = execute(PackageRequest::Remove("dev".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Remove("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("/reset")
@@ -1000,7 +1000,7 @@ mod tests {
         let package = local_package("marker = 1");
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
         execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("dev".to_owned()),
             },
@@ -1011,7 +1011,7 @@ mod tests {
         assert_eq!(engine.scripts().len(), 1);
 
         std::fs::remove_file(package.path().join("halbarad-package.toml")).unwrap();
-        let actions = execute(PackageRequest::Load("dev".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Load("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("package already loaded: dev")
@@ -1019,7 +1019,7 @@ mod tests {
         assert!(engine.package_is_loaded("dev"));
         assert_eq!(engine.scripts().len(), 1);
 
-        let actions = execute(PackageRequest::Load("missing".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Load("missing".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("package not found")
@@ -1035,7 +1035,7 @@ mod tests {
         engine.connection_connected();
 
         let actions = execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("dev".to_owned()),
             },
@@ -1073,7 +1073,7 @@ mod tests {
         let package = local_package("function (");
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
         let actions = execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("broken".to_owned()),
             },
@@ -1095,7 +1095,7 @@ mod tests {
         let git = Arc::new(FakeGit::new(COMMIT_A, "print('a')"));
         let mut engine = test_engine(home.path(), git);
 
-        let actions = engine.execute_package_request(PackageRequest::Add {
+        let actions = engine.execute_package_operation(PackageOperation::Add {
             source: "https://example.test/acme/tools".to_owned(),
             alias: Some("tools".to_owned()),
         });
@@ -1134,7 +1134,7 @@ mod tests {
         let mut engine = test_engine(home.path(), git.clone());
 
         execute(
-            PackageRequest::Add {
+            PackageOperation::Add {
                 source: "https://example.test/acme/tools".to_owned(),
                 alias: Some("tools".to_owned()),
             },
@@ -1145,7 +1145,7 @@ mod tests {
 
         git.set(COMMIT_B, "print('new')");
         let actions =
-            engine.execute_package_request(PackageRequest::Update(Some("tools".to_owned())));
+            engine.execute_package_operation(PackageOperation::Update(Some("tools".to_owned())));
         assert!(actions.is_empty());
         let result = engine.wait_package_job().await;
         assert_eq!(
@@ -1187,7 +1187,7 @@ mod tests {
         let mut engine = test_engine(home.path(), git.clone());
 
         let actions = execute(
-            PackageRequest::Add {
+            PackageOperation::Add {
                 source: "https://example.test/acme/tools".to_owned(),
                 alias: Some("tools".to_owned()),
             },
@@ -1204,7 +1204,7 @@ mod tests {
 
         git.set(COMMIT_B, "function (");
         let actions = execute(
-            PackageRequest::Update(Some("tools".to_owned())),
+            PackageOperation::Update(Some("tools".to_owned())),
             &mut engine,
         )
         .await;
@@ -1241,7 +1241,7 @@ mod tests {
             r#"trigger_literal("hello", function() print("new") end)"#,
         );
         let actions = execute(
-            PackageRequest::Update(Some("tools".to_owned())),
+            PackageOperation::Update(Some("tools".to_owned())),
             &mut engine,
         )
         .await;
@@ -1280,19 +1280,23 @@ mod tests {
         let package = local_package("x = 1");
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
         execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("dev".to_owned()),
             },
             &mut engine,
         )
         .await;
-        let actions = execute(PackageRequest::Check(Some("dev".to_owned())), &mut engine).await;
+        let actions = execute(PackageOperation::Check(Some("dev".to_owned())), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("local packages do not have remote")
         ));
-        let actions = execute(PackageRequest::Update(Some("dev".to_owned())), &mut engine).await;
+        let actions = execute(
+            PackageOperation::Update(Some("dev".to_owned())),
+            &mut engine,
+        )
+        .await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("local packages do not update")
@@ -1316,7 +1320,7 @@ mod tests {
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
 
         let actions = execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("bundle".to_owned()),
             },
@@ -1344,7 +1348,7 @@ mod tests {
             ["main.luau", "extra.luau"]
         );
 
-        let actions = execute(PackageRequest::Info("bundle".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Info("bundle".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)]
@@ -1362,7 +1366,7 @@ mod tests {
             r#"trigger_literal("world", function() print("new-extra") end)"#,
         )
         .unwrap();
-        let actions = execute(PackageRequest::Reload("bundle".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Reload("bundle".to_owned()), &mut engine).await;
         assert!(
             actions
                 .iter()
@@ -1394,7 +1398,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(package.path().join("extra.luau"), "function (").unwrap();
-        let actions = execute(PackageRequest::Reload("bundle".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Reload("bundle".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("reload failed")
@@ -1429,7 +1433,7 @@ mod tests {
             r#"trigger_literal("third", function() print("new-third") end)"#,
         )
         .unwrap();
-        let actions = execute(PackageRequest::Reload("bundle".to_owned()), &mut engine).await;
+        let actions = execute(PackageOperation::Reload("bundle".to_owned()), &mut engine).await;
         assert!(
             actions
                 .iter()
@@ -1466,7 +1470,7 @@ mod tests {
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
 
         let actions = execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("broken".to_owned()),
             },
@@ -1491,7 +1495,7 @@ mod tests {
         });
         let mut engine = test_engine(home.path(), git.clone());
 
-        let actions = engine.execute_package_request(PackageRequest::Add {
+        let actions = engine.execute_package_operation(PackageOperation::Add {
             source: "https://example.test/acme/tools".to_owned(),
             alias: None,
         });
@@ -1500,7 +1504,7 @@ mod tests {
             .await
             .unwrap();
 
-        let actions = engine.execute_package_request(PackageRequest::List);
+        let actions = engine.execute_package_operation(PackageOperation::List);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)]
@@ -1533,7 +1537,7 @@ mod tests {
         let package = local_multi_package(&[("main.luau", "x = 1")]);
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
         execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("first".to_owned()),
             },
@@ -1542,7 +1546,7 @@ mod tests {
         .await;
 
         let actions = execute(
-            PackageRequest::AddLocal {
+            PackageOperation::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("second".to_owned()),
             },

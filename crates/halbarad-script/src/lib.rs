@@ -16,7 +16,7 @@ pub use engine::{
     ScriptChangeOutcome, ScriptLoadOutcome, ScriptedEngine,
 };
 pub use host::{GlobalSnapshot, ScriptSummary};
-pub use packages::{LoadedScript, PackageLoadState, PackageRequest, lifecycle_notice};
+pub use packages::{LoadedScript, PackageLoadState, PackageOperation, lifecycle_notice};
 
 /// Input to the script host.
 #[derive(Clone, Debug, PartialEq, Eq)]

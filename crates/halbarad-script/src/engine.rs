@@ -4,9 +4,9 @@ use std::sync::Arc;
 use crate::host::default_gmcp_baseline_specs;
 use crate::host::{GlobalSnapshot, ScriptHost, ScriptSummary};
 use crate::line::{LineOutcome, StyledLine};
-use crate::packages::commands::{self, PackagePreparation};
+use crate::packages::operations::{self, PackagePreparation};
 use crate::packages::{
-    PackageLoadState, PackageLoadStates, PackageRequest, lifecycle_notice, script_identity,
+    PackageLoadState, PackageLoadStates, PackageOperation, lifecycle_notice, script_identity,
 };
 use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -203,20 +203,20 @@ impl<E> ScriptedEngine<E> {
 
     /// Execute synchronous package operations inline and start one background
     /// job for network/validation operations. Returns immediate actions.
-    pub fn execute_package_request(&mut self, request: PackageRequest) -> Vec<EngineAction> {
+    pub fn execute_package_operation(&mut self, operation: PackageOperation) -> Vec<EngineAction> {
         if self.package_job.is_some() {
             return vec![EngineAction::Error(BUSY_ERROR.to_owned())];
         }
-        if request.is_background() {
+        if operation.is_background() {
             let Some(manager) = self.package_manager.clone() else {
-                return vec![commands::storage_unavailable_action()];
+                return vec![operations::storage_unavailable_action()];
             };
-            self.package_job = Some(tokio::spawn(commands::prepare(request, Some(manager))));
+            self.package_job = Some(tokio::spawn(operations::prepare(operation, Some(manager))));
             self.package_job_generation = Some(self.package_generation);
             Vec::new()
         } else {
-            commands::execute_sync(
-                request,
+            operations::execute_sync(
+                operation,
                 self.package_manager.as_mut(),
                 &mut self.host,
                 &mut self.package_states,
@@ -245,7 +245,7 @@ impl<E> ScriptedEngine<E> {
             )];
         }
         match result.result {
-            Ok(prepared) => commands::apply(
+            Ok(prepared) => operations::apply(
                 prepared,
                 &mut self.package_manager,
                 &mut self.host,
@@ -559,7 +559,7 @@ impl<E> ScriptedEngine<E> {
                     )))),
             }
         }
-        let package_actions = commands::load_all(
+        let package_actions = operations::load_all(
             self.package_manager.as_ref(),
             &mut self.package_states,
             &mut self.host,
@@ -650,7 +650,7 @@ mod tests {
     }
 
     fn start_local_add(engine: &mut ScriptedEngine<TelnetEngine>, package: &std::path::Path) {
-        let actions = engine.execute_package_request(PackageRequest::AddLocal {
+        let actions = engine.execute_package_operation(PackageOperation::AddLocal {
             path: package.to_path_buf(),
             alias: Some("dev".to_owned()),
         });

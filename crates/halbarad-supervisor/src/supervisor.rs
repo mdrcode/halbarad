@@ -476,7 +476,7 @@ mod tests {
     use halbarad_input::{InputLine, InputLineFragment};
     use halbarad_package::{PackageManager, SystemGit};
     use halbarad_protocol::{ProtocolEvent, TerminalSize};
-    use halbarad_script::{PackageLoadState, PackageRequest};
+    use halbarad_script::{PackageLoadState, PackageOperation};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 
@@ -720,7 +720,7 @@ mod tests {
         let actions = supervisor
             .session
             .engine_mut()
-            .execute_package_request(PackageRequest::List);
+            .execute_package_operation(PackageOperation::List);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.contains("(load failed)")
@@ -728,7 +728,7 @@ mod tests {
         let actions = supervisor
             .session
             .engine_mut()
-            .execute_package_request(PackageRequest::Info("dev-tools".to_owned()));
+            .execute_package_operation(PackageOperation::Info("dev-tools".to_owned()));
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text)
@@ -739,7 +739,7 @@ mod tests {
         let actions = supervisor
             .session
             .engine_mut()
-            .execute_package_request(PackageRequest::Load("dev-tools".to_owned()));
+            .execute_package_operation(PackageOperation::Load("dev-tools".to_owned()));
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev-tools (")

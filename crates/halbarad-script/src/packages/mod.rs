@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use halbarad_engine::EngineAction;
 
-pub(crate) mod commands;
+pub(crate) mod operations;
 mod state;
 
 pub use state::{LoadedScript, PackageLoadState};
@@ -13,7 +13,7 @@ pub(crate) use state::{PackageLoadStates, script_identity};
 
 /// A package operation expressed without slash-command syntax.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PackageRequest {
+pub enum PackageOperation {
     List,
     Info(String),
     Add {
@@ -31,7 +31,7 @@ pub enum PackageRequest {
     Reload(String),
 }
 
-impl PackageRequest {
+impl PackageOperation {
     pub(crate) fn is_background(&self) -> bool {
         matches!(
             self,

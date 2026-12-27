@@ -29,7 +29,7 @@ flowchart TB
 ```
 
 `halbarad-script` owns `ScriptedEngine`, `ScriptHost`, and the package helper
-modules (`packages/mod.rs`, `commands.rs`, `state.rs`). `ScriptedEngine`
+modules (`packages/mod.rs`, `operations.rs`, `state.rs`). `ScriptedEngine`
 directly owns `Option<PackageManager>`, `PackageLoadStates`, the single
 background `JoinHandle`, and job generation; there is no separate package
 runtime object in the supervisor or script crate.
@@ -90,7 +90,7 @@ impl<E> ScriptedEngine<E> {
     pub fn package_for_script(&self, path: &Path) -> Option<&str>;
 
     // Package commands and background completion
-    pub fn execute_package_request(&mut self, request: PackageRequest) -> Vec<EngineAction>;
+    pub fn execute_package_operation(&mut self, operation: PackageOperation) -> Vec<EngineAction>;
     pub async fn wait_package_job(&mut self) -> PackageJobResult;
     pub fn finish_package_job(&mut self, result: PackageJobResult) -> Vec<EngineAction>;
 
@@ -135,7 +135,7 @@ the pre-refactor action ordering.
 - **`/reset`:** `SessionLifecycle::reset_script_vm` calls `engine.reset_vm()`
   (cancelling package jobs and clearing package load state), emits clear
   character / GMCP activation / reset notice actions, and syncs GMCP modules.
-- **`/packages`:** slash parsing produces `PackageRequest`; `ScriptedEngine`
+- **`/packages`:** slash parsing produces `PackageOperation`; `ScriptedEngine`
   executes sync requests inline or starts the single background job. The event
   loop waits on `engine.wait_package_job()` and applies completion through
   `engine.finish_package_job()`.
