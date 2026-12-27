@@ -647,7 +647,7 @@ mod tests {
                 std::fs::create_dir_all(destination)?;
                 std::fs::write(
                     destination.join("halbarad-package.toml"),
-                    "schema = 1\nentry = \"main.luau\"\n",
+                    "schema = 1\nscripts = [\"main.luau\"]\n",
                 )?;
                 std::fs::write(destination.join("main.luau"), main)?;
                 Ok(())
@@ -659,7 +659,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("halbarad-package.toml"),
-            "schema = 1\nentry = \"main.luau\"\n",
+            "schema = 1\nscripts = [\"main.luau\"]\n",
         )
         .unwrap();
         std::fs::write(dir.path().join("main.luau"), script).unwrap();
@@ -675,7 +675,7 @@ mod tests {
             .join(", ");
         std::fs::write(
             dir.path().join("halbarad-package.toml"),
-            format!("schema = 2\nscripts = [{names}]\n"),
+            format!("schema = 1\nscripts = [{names}]\n"),
         )
         .unwrap();
         for (name, source) in scripts {
@@ -1204,7 +1204,7 @@ mod tests {
 
         std::fs::write(
             package.path().join("halbarad-package.toml"),
-            "schema = 2\nscripts = [\"main.luau\", \"third.luau\"]\n",
+            "schema = 1\nscripts = [\"main.luau\", \"third.luau\"]\n",
         )
         .unwrap();
         std::fs::write(

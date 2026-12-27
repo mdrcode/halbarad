@@ -678,7 +678,7 @@ mod tests {
         let package = tempfile::tempdir().unwrap();
         std::fs::write(
             package.path().join("halbarad-package.toml"),
-            "schema = 1\nentry = \"main.luau\"\n",
+            "schema = 1\nscripts = [\"main.luau\"]\n",
         )
         .unwrap();
         std::fs::write(package.path().join("main.luau"), r#"pkg_marker = "loaded""#).unwrap();
@@ -728,7 +728,7 @@ mod tests {
         let package = tempfile::tempdir().unwrap();
         std::fs::write(
             package.path().join("halbarad-package.toml"),
-            "schema = 2\nscripts = [\"main.luau\", \"extra.luau\"]\n",
+            "schema = 1\nscripts = [\"main.luau\", \"extra.luau\"]\n",
         )
         .unwrap();
         let main = package.path().canonicalize().unwrap().join("main.luau");
@@ -813,7 +813,7 @@ mod tests {
         let package = tempfile::tempdir().unwrap();
         std::fs::write(
             package.path().join("halbarad-package.toml"),
-            "schema = 1\nentry = \"main.luau\"\n",
+            "schema = 1\nscripts = [\"main.luau\"]\n",
         )
         .unwrap();
         let main = package.path().canonicalize().unwrap().join("main.luau");

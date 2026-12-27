@@ -11,6 +11,11 @@ use halbarad_package::{
 const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
 const COMMIT_B: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
+// Advisory file locks are inherited by forked children until exec (even with
+// CLOEXEC). Serialize tests that hold package locks with the test that spawns
+// Git children so a concurrent fork cannot transiently retain a dropped lock.
+static FORK_SENSITIVE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 struct FakeGit {
     remote: Mutex<String>,
     files: Mutex<HashMap<String, Vec<u8>>>,
@@ -91,7 +96,7 @@ fn git_files<'a>(main: &'a [u8]) -> Vec<(&'static str, &'a [u8])> {
         (
             "halbarad-package.toml",
             br#"schema = 1
-entry = "main.luau"
+scripts = ["main.luau"]
 "# as &[u8],
         ),
         ("main.luau", main),
@@ -167,29 +172,30 @@ fn source_and_alias_validation() {
 #[test]
 fn manifest_is_strict_and_contains_scripts() {
     assert_eq!(
-        parse_manifest("schema = 1\nentry = \"main.luau\"\n")
+        parse_manifest("schema = 1\nscripts = [\"main.luau\"]\n")
             .unwrap()
             .scripts,
         ["main.luau"]
     );
     assert_eq!(
-        parse_manifest("schema = 2\nscripts = [\"main.luau\", \"ui.luau\"]\n")
+        parse_manifest("schema = 1\nscripts = [\"main.luau\", \"ui.luau\"]\n")
             .unwrap()
             .scripts,
         ["main.luau", "ui.luau"]
     );
-    assert!(parse_manifest("schema = 1\nentry = \"main.luau\"\nversion = \"1.0.0\"\n").is_err());
-    assert!(parse_manifest("schema = 2\nentry = \"main.luau\"\n").is_err());
-    assert!(parse_manifest("schema = 1\nscripts = [\"main.luau\"]\n").is_err());
-    assert!(parse_manifest("schema = 1\nentry = \"../main.luau\"\n").is_err());
-    assert!(parse_manifest("schema = 2\nscripts = []\n").is_err());
-    assert!(parse_manifest("schema = 2\nscripts = [\"main.luau\", \"main.luau\"]\n").is_err());
-    assert!(parse_manifest("schema = 2\nscripts = [\"../main.luau\"]\n").is_err());
+    assert!(
+        parse_manifest("schema = 1\nscripts = [\"main.luau\"]\nversion = \"1.0.0\"\n").is_err()
+    );
+    assert!(parse_manifest("schema = 2\nscripts = [\"main.luau\"]\n").is_err());
+    assert!(parse_manifest("schema = 1\nentry = \"main.luau\"\n").is_err());
+    assert!(parse_manifest("schema = 1\nscripts = []\n").is_err());
+    assert!(parse_manifest("schema = 1\nscripts = [\"main.luau\", \"main.luau\"]\n").is_err());
+    assert!(parse_manifest("schema = 1\nscripts = [\"../main.luau\"]\n").is_err());
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("halbarad-package.toml"),
-        "schema = 2\nscripts = [\"main.luau\", \"ui.luau\"]\n",
+        "schema = 1\nscripts = [\"main.luau\", \"ui.luau\"]\n",
     )
     .unwrap();
     assert!(read_manifest(dir.path()).is_err());
@@ -211,7 +217,7 @@ fn manifest_rejects_duplicate_canonical_script_paths() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("halbarad-package.toml"),
-        "schema = 2\nscripts = [\"main.luau\", \"link.luau\"]\n",
+        "schema = 1\nscripts = [\"main.luau\", \"link.luau\"]\n",
     )
     .unwrap();
     std::fs::write(dir.path().join("main.luau"), "x = 1").unwrap();
@@ -234,6 +240,7 @@ fn manifest_rejects_oversized_file() {
 
 #[tokio::test]
 async fn add_git_materializes_registers_and_checks_updates() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
     let home = tempfile::tempdir().unwrap();
     let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
     let mut manager = PackageManager::open(home.path().to_path_buf(), git.clone()).unwrap();
@@ -297,6 +304,7 @@ async fn add_git_materializes_registers_and_checks_updates() {
 
 #[tokio::test]
 async fn missing_store_guides_remove_and_reinstall() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
     let home = tempfile::tempdir().unwrap();
     let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
     let mut manager = PackageManager::open(home.path().to_path_buf(), git).unwrap();
@@ -330,7 +338,8 @@ async fn missing_store_guides_remove_and_reinstall() {
 }
 
 #[tokio::test]
-async fn update_does_not_repair_corrupt_store_and_reinstall_replaces_it() {
+async fn update_does_not_repair_corrupt_store_and_remove_allows_reinstall() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
     let home = tempfile::tempdir().unwrap();
     let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
     let mut manager = PackageManager::open(home.path().to_path_buf(), git.clone()).unwrap();
@@ -362,6 +371,122 @@ async fn update_does_not_repair_corrupt_store_and_reinstall_replaces_it() {
         std::fs::read_to_string(&reinstalled.scripts[0].path).unwrap(),
         "print('b')"
     );
+    assert!(manager.paths().store_entry(COMMIT_A).exists());
+}
+
+#[tokio::test]
+async fn reinstall_same_commit_does_not_replace_invalid_store() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
+    let mut manager = PackageManager::open(home.path().to_path_buf(), git).unwrap();
+    let alias = "acme/mume-tools";
+    let package = manager
+        .add_git("https://github.com/acme/mume-tools.git", None)
+        .await
+        .unwrap();
+    let manifest = package.root.join("halbarad-package.toml");
+    std::fs::remove_file(&manifest).unwrap();
+
+    manager.remove(alias).unwrap();
+    let error = manager
+        .add_git("https://github.com/acme/mume-tools.git", None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("store is invalid"), "{error}");
+    assert!(
+        error.contains(&package.root.display().to_string()),
+        "{error}"
+    );
+    assert!(!manifest.exists());
+    assert!(!manager.has_alias(alias));
+
+    std::fs::remove_dir_all(&package.root).unwrap();
+    let reinstalled = manager
+        .add_git("https://github.com/acme/mume-tools.git", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&reinstalled.scripts[0].path).unwrap(),
+        "print('a')"
+    );
+}
+
+#[test]
+fn mutation_fails_when_package_lock_is_held() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let packages_dir = home.path().join("packages");
+    std::fs::create_dir_all(&packages_dir).unwrap();
+    let lock_path = packages_dir.join(".lock");
+    let holder = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    holder.try_lock().unwrap();
+
+    let package_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        package_dir.path().join("halbarad-package.toml"),
+        "schema = 1\nscripts = [\"main.luau\"]\n",
+    )
+    .unwrap();
+    std::fs::write(package_dir.path().join("main.luau"), "print('ok')").unwrap();
+    let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"x = 1")));
+    let mut manager = PackageManager::open(home.path().to_path_buf(), git).unwrap();
+
+    let error = manager
+        .add_local(package_dir.path(), Some("dev-tools"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("another Halbarad package operation is in progress"),
+        "{error}"
+    );
+    assert!(error.contains(&lock_path.display().to_string()), "{error}");
+    assert!(!manager.has_alias("dev-tools"));
+
+    drop(holder);
+    manager
+        .add_local(package_dir.path(), Some("dev-tools"))
+        .unwrap();
+    assert!(manager.has_alias("dev-tools"));
+}
+
+#[test]
+fn mutation_fails_if_registry_changed_after_open() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let package_one = tempfile::tempdir().unwrap();
+    let package_two = tempfile::tempdir().unwrap();
+    for dir in [package_one.path(), package_two.path()] {
+        std::fs::write(
+            dir.join("halbarad-package.toml"),
+            "schema = 1\nscripts = [\"main.luau\"]\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("main.luau"), "print('ok')").unwrap();
+    }
+    let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"x = 1")));
+    let mut first = PackageManager::open(home.path().to_path_buf(), git.clone()).unwrap();
+    let mut second = PackageManager::open(home.path().to_path_buf(), git).unwrap();
+
+    second.add_local(package_one.path(), Some("one")).unwrap();
+    let error = first
+        .add_local(package_two.path(), Some("two"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("changed outside this Halbarad process"),
+        "{error}"
+    );
+    let registry = Registry::load(&home.path().join("packages.toml")).unwrap();
+    assert!(registry.local.contains_key("one"));
+    assert!(!registry.local.contains_key("two"));
 }
 
 #[cfg(unix)]
@@ -373,7 +498,7 @@ fn manifest_rejects_entry_symlink_escape() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("halbarad-package.toml"),
-        "schema = 1\nentry = \"main.luau\"\n",
+        "schema = 1\nscripts = [\"main.luau\"]\n",
     )
     .unwrap();
     std::os::unix::fs::symlink(&outside_file, dir.path().join("main.luau")).unwrap();
@@ -383,11 +508,12 @@ fn manifest_rejects_entry_symlink_escape() {
 
 #[test]
 fn local_packages_register_resolve_and_remove() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
     let home = tempfile::tempdir().unwrap();
     let package_dir = tempfile::tempdir().unwrap();
     std::fs::write(
         package_dir.path().join("halbarad-package.toml"),
-        "schema = 1\nentry = \"main.luau\"\n",
+        "schema = 1\nscripts = [\"main.luau\"]\n",
     )
     .unwrap();
     std::fs::write(package_dir.path().join("main.luau"), "print('local')").unwrap();
@@ -414,7 +540,24 @@ fn local_packages_register_resolve_and_remove() {
 }
 
 #[tokio::test]
+async fn corrupt_mirror_fails_instead_of_reinitializing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mirror = dir.path().join("mirror.git");
+    std::fs::create_dir(&mirror).unwrap();
+    let error = SystemGit::new()
+        .fetch_commit("https://example.test/acme/mume-tools", &mirror, COMMIT_A)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Git mirror"), "{error}");
+    assert!(error.contains("incomplete or invalid"), "{error}");
+    assert!(error.contains(&mirror.display().to_string()), "{error}");
+    assert!(mirror.exists());
+}
+
+#[tokio::test]
 async fn system_git_backend_fetches_and_checks_out_a_local_repository() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
     if std::process::Command::new("git")
         .arg("--version")
         .output()
@@ -446,7 +589,7 @@ async fn system_git_backend_fetches_and_checks_out_a_local_repository() {
     run(&["config", "user.email", "test@example.test"]);
     std::fs::write(
         repo.join("halbarad-package.toml"),
-        "schema = 1\nentry = \"main.luau\"\n",
+        "schema = 1\nscripts = [\"main.luau\"]\n",
     )
     .unwrap();
     std::fs::write(repo.join("main.luau"), "print('git')").unwrap();

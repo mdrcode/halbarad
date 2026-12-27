@@ -11,7 +11,6 @@ const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageManifest {
-    pub schema: i64,
     pub scripts: Vec<String>,
 }
 
@@ -36,61 +35,48 @@ pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
         })?
         .as_integer()
         .ok_or_else(|| err(format!("{MANIFEST_FILE}: `schema` must be an integer")))?;
-    if !matches!(schema, 1 | 2) {
+    if schema != 1 {
         return Err(err(format!(
-            "unsupported {MANIFEST_FILE} schema {schema} (expected 1 or 2)"
+            "unsupported {MANIFEST_FILE} schema {schema} (expected 1)"
         )));
     }
-    let required = if schema == 1 { "entry" } else { "scripts" };
     for key in table.keys() {
-        if key != "schema" && key != required {
+        if key != "schema" && key != "scripts" {
             return Err(err(format!("unknown field in {MANIFEST_FILE}: {key}")));
         }
     }
-    let scripts = if schema == 1 {
-        let entry = table
-            .get("entry")
-            .ok_or_else(|| err(format!("{MANIFEST_FILE} is missing required field `entry`")))?
+    let values = table
+        .get("scripts")
+        .ok_or_else(|| {
+            err(format!(
+                "{MANIFEST_FILE} is missing required field `scripts`"
+            ))
+        })?
+        .as_array()
+        .ok_or_else(|| err(format!("{MANIFEST_FILE}: `scripts` must be an array")))?;
+    if values.is_empty() {
+        return Err(err(format!("{MANIFEST_FILE}: `scripts` must not be empty")));
+    }
+    let mut scripts = Vec::with_capacity(values.len());
+    let mut seen = HashSet::new();
+    for value in values {
+        let script = value
             .as_str()
-            .ok_or_else(|| err(format!("{MANIFEST_FILE}: `entry` must be a string")))?
-            .to_owned();
-        validate_relative_path(&entry)?;
-        vec![entry]
-    } else {
-        let values = table
-            .get("scripts")
             .ok_or_else(|| {
                 err(format!(
-                    "{MANIFEST_FILE} is missing required field `scripts`"
+                    "{MANIFEST_FILE}: `scripts` entries must be strings"
                 ))
             })?
-            .as_array()
-            .ok_or_else(|| err(format!("{MANIFEST_FILE}: `scripts` must be an array")))?;
-        if values.is_empty() {
-            return Err(err(format!("{MANIFEST_FILE}: `scripts` must not be empty")));
+            .to_owned();
+        validate_relative_path(&script)?;
+        if !seen.insert(script.clone()) {
+            return Err(err(format!(
+                "{MANIFEST_FILE}: duplicate script entry: {script}"
+            )));
         }
-        let mut scripts = Vec::with_capacity(values.len());
-        let mut seen = HashSet::new();
-        for value in values {
-            let script = value
-                .as_str()
-                .ok_or_else(|| {
-                    err(format!(
-                        "{MANIFEST_FILE}: `scripts` entries must be strings"
-                    ))
-                })?
-                .to_owned();
-            validate_relative_path(&script)?;
-            if !seen.insert(script.clone()) {
-                return Err(err(format!(
-                    "{MANIFEST_FILE}: duplicate script entry: {script}"
-                )));
-            }
-            scripts.push(script);
-        }
-        scripts
-    };
-    Ok(PackageManifest { schema, scripts })
+        scripts.push(script);
+    }
+    Ok(PackageManifest { scripts })
 }
 
 pub fn read_manifest(root: &Path) -> Result<(PackageManifest, Vec<PackageScript>)> {

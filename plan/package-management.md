@@ -1,6 +1,6 @@
 # Package Management
 
-**Status:** v1 and schema 2 multi-script package support implemented; runtime states and B-114 conflict policy landed
+**Status:** v1 multi-script package support implemented (manifest schema 1); runtime states and B-114 conflict policy landed
 **Branch:** `feat/package-management`  
 **Crate:** `halbarad-package` (Git backend as a `git` submodule)  
 **Related:** `plan/backlog.md` B-058, `plan/user-state.md`,
@@ -120,7 +120,7 @@ implemented behavior yet; it captures the intended user experience.
    ```
 
    The package list marks it `local`. Explicit reload revalidates the working
-   tree and atomically replaces the entry script unit; failure preserves the
+   tree and atomically replaces the package's script units; failure preserves the
    last-good loaded registrations. Once capability-bearing APIs exist,
    capability expansion requires re-approval. Local code is never committed or
    pushed automatically. Local overrides of published packages are deferred in
@@ -208,9 +208,10 @@ Accepted direction as of 2026-12-26:
   store keys. The manifest must exist at the repository/checkout root;
    otherwise `add` fails with a clear message. Multi-package monorepos and
    subdirectory packages are deferred.
-8. **Packages are script units; VM lifecycle is explicit.** A v1 package has
-   one root entry script loaded as an individual script unit in the shared VM.
-   Script reloads are atomic at registration level. `/scripts` is list/load/
+8. **Packages are script units; VM lifecycle is explicit.** A v1 package
+   declares an ordered, non-empty list of root scripts, each loaded as an
+   individual script unit in the shared VM. Script reloads are atomic at
+   registration level. `/scripts` is list/load/
    reload only; `/reset` is the top-level VM clear preserving connection;
    `/packages remove` requires a clean VM. `/scripts rebuild`, `/scripts reset`,
    `/packages restore`, and `/packages dev` overrides are not in v1.
@@ -259,6 +260,16 @@ Accepted direction as of 2026-12-26:
     rewritten URL or machine-local transport settings. Future signature policy
     uses Git's configured verification (`verify-commit`/`verify-tag`) rather
     than a custom crypto/keyring implementation.
+15. **Fail fast rather than self-heal.** Unexpected package state is reported
+    with the offending path and a clear next action; Halbarad does not
+    automatically repair, retry, or delete immutable store entries, incomplete
+    mirrors, registry state, or leftover temporary artifacts. Package
+    mutations take one installation-wide advisory lock with try-lock semantics
+    and fail immediately if another Halbarad process holds it; mutations
+    reload the registry under the lock and fail if it changed outside this
+    process. Startup, resolve, and check paths stay lock-free. A failed
+    explicit update still restores the previous commit as transaction abort; if
+    that restoration fails, both errors are reported without further recovery.
 
 ## Research findings
 
@@ -569,7 +580,7 @@ from source identity.
   of source/commit identity, remains stable across updates, and is freed when
   the package is removed.
 - **Manifest metadata:** v1 manifest has no `name` field. The alias comes from
-  an explicit `as <alias>` or the source-derived default; manifest/entrypoint
+  an explicit `as <alias>` or the source-derived default; manifest/script
   changes on update never rename an existing package.
 
 Alias selection order:
@@ -727,7 +738,7 @@ local development checkouts:
   vice versa).
 - A missing local path or invalid manifest fails visibly with a clear diagnosis.
 - Explicit reload is the baseline workflow: validate the new manifest/code and
-  atomically replace the package entry script unit; a syntax/load failure reports
+  atomically replace the package script units; a syntax/load failure reports
   the error and preserves the last-good loaded registrations. Once
   capability-bearing APIs exist, expansion requires re-approval.
 - No file watching or automatic reload in v1: local edits take effect on
@@ -776,10 +787,11 @@ without changing the lock model.
 App-home layout; `<data>` is app home (`HalbaradDirectories::home_dir()`):
 
 ```text
-<data>/packages.toml                     # installation-global package registry (git + local)
-<data>/packages/git/<source-id>.git/     # bare mirror/object cache per repo
-<data>/packages/store/<commit>/          # immutable materialized package tree
-```
+ <data>/packages.toml                     # installation-global package registry (git + local)
+ <data>/packages/.lock                    # advisory lock for package mutations (no persistent state)
+ <data>/packages/git/<source-id>.git/     # bare mirror/object cache per repo
+ <data>/packages/store/<commit>/          # immutable materialized package tree
+ ```
 The lockfile is installation-global machine-local state with separate Git and
 local sections; local checkout paths appear only in local entries.
 
@@ -793,8 +805,23 @@ shared commits and couple cleanup/provenance to global aliases.
 - Store keyed by commit so identical commits are deduplicated across aliases
   and future profiles. Keep active locked commits cached even if remote
   branches are force-pushed or repos disappear.
-- Materialize into a temporary directory, validate the manifest and entrypoint,
-  then atomically move into the store; store entries are immutable.
+ - Materialize into a temporary directory, validate the manifest and scripts,
+   then atomically move into the store; store entries are immutable.
+- Store entries are write-once and never repaired automatically. If an existing
+  store entry is missing required files or fails validation, fail with the
+  store path and explicit removal/reinstall guidance instead of deleting or
+  rematerializing it. Leftover temporary directories are ignored, not cleaned.
+- Package mutations (`add`, `update`, `remove`, rollback) acquire one
+  installation-wide OS advisory lock with try-lock semantics and fail
+  immediately when another Halbarad process holds it. No wait loops, retries,
+  stale-lock cleanup, or merge logic. Lock release is automatic on process
+  death; startup, resolve, and check paths take no lock. While holding the
+  lock, a mutation loads `packages.toml` and fails if it differs from the
+  process snapshot, rather than overwriting another writer's changes.
+- Shared bare-mirror mutations happen only under the package mutation lock. A
+  missing mirror is initialized once; an existing path that is not a complete
+  bare mirror (missing `HEAD`) fails with the mirror path instead of being
+  reinitialized automatically.
 - Materialize by local Git checkout from the shared bare mirror into the
   temporary directory (`git clone --local --no-checkout` followed by
   `git checkout --detach <commit>`), following normal Git checkout semantics
@@ -820,26 +847,19 @@ shared commits and couple cleanup/provenance to global aliases.
 ### Package manifest and loading
 
 Each package repository carries a root `halbarad-package.toml` manifest.
-Schema 1 remains accepted as a one-script package:
+There is one current schema, numbered 1, with no legacy schema branches:
 
 ```toml
 schema = 1
-entry = "main.luau"        # single script; maps to a one-element script list
-```
-
-Schema 2 declares an ordered, non-empty script list:
-
-```toml
-schema = 2
 scripts = ["main.luau", "ui.luau"]
 ```
 
-`entry` and `scripts` are mutually exclusive and schema-specific. Every script
-path must be relative, stay inside the package root after canonicalization, and
-resolve to a regular file; duplicate script entries (including duplicates after
-canonicalization) are rejected. Scripts load as independent script units in
-manifest order; this is not a module/`require` system, so additional `.luau`
-files are still not auto-loaded or importable until module loading exists.
+`scripts` is an ordered, non-empty list. Every script path must be relative,
+stay inside the package root after canonicalization, and resolve to a regular
+file; duplicate script entries (including duplicates after canonicalization)
+are rejected. Scripts load as independent script units in manifest order; this
+is not a module/`require` system, so additional `.luau` files are still not
+auto-loaded or importable until module loading exists.
 
 Manifests have no `name`, `version`, or permissions fields yet. Future
 capability declarations will be a schema addition once external capabilities
@@ -853,7 +873,7 @@ path); changing/migrating a package's source under the same alias requires an
 explicit operation rather than silent mirror swapping.
 
 Halbarad scripts currently have one shared VM and no module/import system.
-Packages are self-contained and may declare multiple entry scripts loaded in
+Packages are self-contained and may declare multiple root scripts loaded in
 order; each script remains an independent unit sharing the VM. Transitive
 dependencies, per-package isolation, and namespaced module semantics are
 deferred; module loading is the first fast-follow candidate beyond manifest
@@ -862,17 +882,16 @@ script lists and does not change the lock/store contract.
 ### Packages, scripts, and VM lifecycle
 
 A package is a distribution/trust/lifecycle wrapper around an ordered list of
-root entry scripts (schema 1 contributes one `entry` path; schema 2 declares
-`scripts = [...]`). Every script path is relative to the package root, validated
-no absolute path, no `..`, no symlink escape, and must resolve to a regular file.
-Additional `.luau` files are not auto-loaded and cannot be imported until the
-module system exists.
+root scripts from its schema 1 `scripts = [...]` array. Every script path is
+relative to the package root, validated to have no absolute path, no `..`, no
+symlink escape, and must resolve to a regular file. Additional `.luau` files
+are not auto-loaded and cannot be imported until the module system exists.
 
 Script sources:
 
 - `config.scripts`: user-owned scripts loaded in configured order.
-- Package entry scripts: owned by package registrations; one ordered script
-  unit per manifest entry.
+- Package scripts: owned by package registrations; one ordered script unit per
+  manifest `scripts` entry.
 - `/scripts load <path>`: session-only ad-hoc scripts.
 - Package scripts use the existing scripting API unchanged; package alias is
   the owner label in notices/errors, and package alias itself does not create a
@@ -1046,14 +1065,20 @@ Rules:
 - Use normal Git commands for Git behavior (`ls-remote --symref`, fetch,
   `clone`, `checkout`); parse only the minimum output needed. Do not duplicate
   Git ref/protocol logic or blob materialization.
-- V1 runs package operations serially in a single supervisor instance;
-  per-source locking and multi-process safety around shared bare-mirror
-  mutations are deferred (`plan/backlog.md` B-116).
+- Package mutations acquire the single installation-wide advisory lock with
+  try-lock and fail immediately when busy; no retry or stale-lock cleanup.
+  Read-only startup/resolve/check paths do not lock. Shared bare-mirror
+  mutations occur only under this lock, and a mutation verifies the on-disk
+  `packages.toml` still matches its process snapshot before writing.
+- Never automatically repair unexpected package state: invalid existing store
+  entries are not deleted or rematerialized, incomplete mirrors are not
+  reinitialized, and leftover temp directories are ignored. Fail with the
+  exact path and user action.
 - Materialize through a local checkout into a temp directory under the same
-  parent, validate the manifest and entrypoint, remove `.git`, then rename into
+  parent, validate the manifest and scripts, remove `.git`, then rename into
   the commit store. Delegate checkout details to installed Git.
-- Keep manifest and entrypoint path validation: reject absolute paths, `..`,
-  and entry symlink escapes from the package root. On Windows use OS-native
+- Keep manifest and script path validation: reject absolute paths, `..`,
+  and script symlink escapes from the package root. On Windows use OS-native
   `OsStr` paths and the same generic failure path; add focused path/rename tests
   when CI supports Windows.
 - Tests use a backend seam/test-only local fixture path, not published reference
@@ -1161,7 +1186,7 @@ Potential delight features after the core works:
    cache, immutable store materialization, global lockfile write/read,
    list/add/remove/load/reload, explicit local package registration loaded
    from worktree without touching lock (private-repo clones and local
-   development), ordered multi-script package units (schema 1 and 2),
+   development), ordered multi-script package units (manifest schema 1),
    `/scripts` list/load/reload, top-level `/reset`, clean-VM removal; no
    permission prompt until capability-bearing APIs are introduced.
 3. **Manual checks, explicit updates, reproducibility:** manual `/packages check`
@@ -1182,7 +1207,7 @@ Potential delight features after the core works:
 
 First candidates after the v1 core lands:
 
-- **Multi-script packages (implemented with schema 2):** ordered manifest
+- **Multi-script packages (implemented in manifest schema 1):** ordered manifest
   script list, package ownership of multiple script units, one shared script
   identity, explicit runtime load/failure states, deterministic load order,
   transactional load/reload/update with failure rollback to the previous
@@ -1213,8 +1238,8 @@ the audit fixes; these are the remaining gaps:
   materialization failures, and edge cases around the remove/reinstall
   recovery flow. Basic missing/corrupt store guidance and reinstall cache
   replacement are covered.
-- **PKG-T03 — Path and manifest edge cases:** manifest entry symlink escape
-  from a local package root, entry pointing at a directory, checkout paths on
+- **PKG-T03 — Path and manifest edge cases:** manifest script symlink escape
+  from a local package root, script pointing at a directory, checkout paths on
   Windows, case-colliding checkout paths on case-insensitive filesystems, and
   symlink/executable-bit checkout behavior on Unix.
 - **PKG-T04 — Registry validation and save failures:** non-canonical source,
@@ -1230,7 +1255,7 @@ the audit fixes; these are the remaining gaps:
   `/scripts load`/listing.
 - **PKG-T06 — Direct script replacement tests:** preserving load order with
   multiple scripts, rejecting replacement onto an already-loaded path, and
-  preserving old registrations on failure. The deleted-old-entry-path case is
+  preserving old registrations on failure. The deleted-old-script-path case is
   covered; update rollback is covered indirectly through supervisor tests.
 
 ## Open questions

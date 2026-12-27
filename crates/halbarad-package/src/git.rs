@@ -411,19 +411,29 @@ impl GitBackend for SystemGit {
                 );
                 return Err(error);
             }
-            if let Some(parent) = mirror.parent() {
-                halbarad_environment::create_private_dir_all(parent)
-                    .context(|| format!("create Git mirror directory {}", parent.display()))
-                    .map_err(|error| {
-                        tracing::warn!(
-                            mirror = %mirror.display(),
-                            error = %error,
-                            "failed to create Git mirror parent directory"
-                        );
-                        error
-                    })?;
-            }
-            if !mirror.join("HEAD").exists() {
+            let mirror_exists = match fs::symlink_metadata(mirror) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => {
+                    return Err(err(format!(
+                        "inspect Git mirror {}: {error}",
+                        mirror.display()
+                    )));
+                }
+            };
+            if !mirror_exists {
+                if let Some(parent) = mirror.parent() {
+                    halbarad_environment::create_private_dir_all(parent)
+                        .context(|| format!("create Git mirror directory {}", parent.display()))
+                        .map_err(|error| {
+                            tracing::warn!(
+                                mirror = %mirror.display(),
+                                error = %error,
+                                "failed to create Git mirror parent directory"
+                            );
+                            error
+                        })?;
+                }
                 tracing::debug!(mirror = %mirror.display(), "initializing bare git mirror");
                 halbarad_environment::create_private_dir_all(mirror)
                     .context(|| format!("create Git mirror directory {}", mirror.display()))
@@ -445,6 +455,17 @@ impl GitBackend for SystemGit {
                     "git init --bare",
                 )
                 .await?;
+            } else if !mirror.is_dir() || !mirror.join("HEAD").is_file() {
+                let error = err(format!(
+                    "Git mirror at {} is incomplete or invalid; delete that directory and retry",
+                    mirror.display()
+                ));
+                tracing::warn!(
+                    mirror = %mirror.display(),
+                    error = %error,
+                    "invalid Git mirror"
+                );
+                return Err(error);
             }
             self.run_checked(
                 vec![

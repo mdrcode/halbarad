@@ -1,9 +1,9 @@
-use std::fs;
+use std::fs::{self, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::error::{ContextExt, Result, err};
+use crate::error::{BoxError, ContextExt, Result, err};
 use crate::git::GitBackend;
 use crate::manifest::{PackageManifest, PackageScript, read_manifest};
 use crate::registry::{GitEntry, LocalEntry, Registry};
@@ -30,6 +30,10 @@ impl PackagePaths {
 
     pub fn registry_path(&self) -> PathBuf {
         self.home.join("packages.toml")
+    }
+
+    pub fn lock_path(&self) -> PathBuf {
+        self.packages_dir().join(".lock")
     }
 
     pub fn packages_dir(&self) -> PathBuf {
@@ -91,6 +95,10 @@ pub struct UpdateOutcome {
     pub package: ResolvedPackage,
 }
 
+struct PackageLock {
+    _file: fs::File,
+}
+
 pub struct PackageManager {
     paths: PackagePaths,
     registry: Registry,
@@ -106,6 +114,47 @@ impl PackageManager {
             registry,
             git,
         })
+    }
+
+    fn acquire_lock(&self) -> Result<PackageLock> {
+        let lock_path = self.paths.lock_path();
+        if let Some(parent) = lock_path.parent() {
+            halbarad_environment::create_private_dir_all(parent)
+                .context(|| format!("create package state directory {}", parent.display()))?;
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
+            .open(&lock_path)
+            .context(|| format!("open package state lock {}", lock_path.display()))?;
+        match file.try_lock() {
+            Ok(()) => Ok(PackageLock { _file: file }),
+            Err(TryLockError::WouldBlock) => Err(err(format!(
+                "another Halbarad package operation is in progress; retry after it finishes (lock {})",
+                lock_path.display()
+            ))),
+            Err(TryLockError::Error(error)) => Err(err(format!(
+                "lock package state {}: {error}",
+                lock_path.display()
+            ))),
+        }
+    }
+
+    fn begin_mutation(&mut self) -> Result<PackageLock> {
+        let lock = self.acquire_lock()?;
+        let on_disk = Registry::load(&self.paths.registry_path())?;
+        if on_disk != self.registry {
+            return Err(err(format!(
+                "packages registry {} changed outside this Halbarad process; restart Halbarad and retry",
+                self.paths.registry_path().display()
+            )));
+        }
+        Ok(lock)
     }
 
     pub fn paths(&self) -> &PackagePaths {
@@ -138,12 +187,8 @@ impl PackageManager {
                     store_recovery_guidance(alias)
                 )));
             }
-            let (manifest, scripts) = read_manifest(&root).map_err(|error| {
-                err(format!(
-                    "package `{alias}` store is invalid: {error}; {}",
-                    store_recovery_guidance(alias)
-                ))
-            })?;
+            let (manifest, scripts) =
+                read_manifest(&root).map_err(|error| invalid_store_error(alias, &root, &error))?;
             return Ok(ResolvedPackage {
                 alias: alias.to_owned(),
                 kind: PackageKind::Git {
@@ -194,6 +239,7 @@ impl PackageManager {
             }
             None => derive_alias_from_source(&source)?,
         };
+        let _lock = self.begin_mutation()?;
         if self.registry.contains_alias(&alias) {
             return Err(err(format!(
                 "name conflicts; supply a distinct alias with as <alias>: {alias}"
@@ -203,29 +249,8 @@ impl PackageManager {
         let commit = self.git.ls_remote_default_commit(&source).await?;
         validate_commit(&commit)?;
         let store = self.paths.store_entry(&commit);
-        if store.exists() {
-            if let Err(error) = read_manifest(&store) {
-                tracing::warn!(
-                    alias = %alias,
-                    commit = commit,
-                    target = %store.display(),
-                    error = %error,
-                    "removing invalid package store entry before install"
-                );
-                remove_store_entry(&store)?;
-            }
-        }
-        if !store.is_dir() {
-            let mirror = self.paths.mirror_dir(&source);
-            self.git.fetch_commit(&source, &mirror, &commit).await?;
-            self.materialize_commit(&mirror, &commit, &store).await?;
-        }
-        read_manifest(&store).map_err(|error| {
-            err(format!(
-                "package `{alias}` store is invalid: {error}; {}",
-                store_recovery_guidance(&alias)
-            ))
-        })?;
+        self.ensure_store_entry(&alias, &source, &commit, &store)
+            .await?;
         let mut registry = self.registry.clone();
         registry
             .git
@@ -253,15 +278,16 @@ impl PackageManager {
             }
             None => derive_alias_from_local(&expanded)?,
         };
+        canonical
+            .to_str()
+            .ok_or_else(|| err("local package path must be valid UTF-8"))?;
+        read_manifest(&canonical).map_err(|error| err(format!("package `{alias}`: {error}")))?;
+        let _lock = self.begin_mutation()?;
         if self.registry.contains_alias(&alias) {
             return Err(err(format!(
                 "name conflicts; supply a distinct alias with as <alias>: {alias}"
             )));
         }
-        canonical
-            .to_str()
-            .ok_or_else(|| err("local package path must be valid UTF-8"))?;
-        read_manifest(&canonical).map_err(|error| err(format!("package `{alias}`: {error}")))?;
         let mut registry = self.registry.clone();
         registry
             .local
@@ -272,6 +298,7 @@ impl PackageManager {
     }
 
     pub fn remove(&mut self, alias: &str) -> Result<()> {
+        let _lock = self.begin_mutation()?;
         if !self.registry.contains_alias(alias) {
             return Err(err(format!("package not found: {alias}")));
         }
@@ -304,6 +331,7 @@ impl PackageManager {
     }
 
     pub async fn update(&mut self, alias: &str) -> Result<UpdateOutcome> {
+        let _lock = self.begin_mutation()?;
         let Some(entry) = self.registry.git.get(alias).cloned() else {
             if self.registry.local.contains_key(alias) {
                 return Err(err(format!(
@@ -326,19 +354,8 @@ impl PackageManager {
             });
         }
         let store = self.paths.store_entry(&remote);
-        if !store.is_dir() {
-            let mirror = self.paths.mirror_dir(&entry.source);
-            self.git
-                .fetch_commit(&entry.source, &mirror, &remote)
-                .await?;
-            self.materialize_commit(&mirror, &remote, &store).await?;
-        }
-        read_manifest(&store).map_err(|error| {
-            err(format!(
-                "package `{alias}` store is invalid: {error}; {}",
-                store_recovery_guidance(alias)
-            ))
-        })?;
+        self.ensure_store_entry(alias, &entry.source, &remote, &store)
+            .await?;
         let mut registry = self.registry.clone();
         let Some(target) = registry.git.get_mut(alias) else {
             return Err(err(format!("package not found: {alias}")));
@@ -356,6 +373,7 @@ impl PackageManager {
     }
 
     pub fn rollback_git_update(&mut self, alias: &str, old_commit: &str) -> Result<()> {
+        let _lock = self.begin_mutation()?;
         validate_commit(old_commit)?;
         let Some(entry) = self.registry.git.get(alias) else {
             return Err(err(format!("package not found: {alias}")));
@@ -374,6 +392,26 @@ impl PackageManager {
         registry.save_atomic(&self.paths.registry_path())?;
         self.registry = registry;
         Ok(())
+    }
+
+    async fn ensure_store_entry(
+        &self,
+        alias: &str,
+        source: &str,
+        commit: &str,
+        store: &Path,
+    ) -> Result<()> {
+        if store.exists() {
+            return read_manifest(store)
+                .map(|_| ())
+                .map_err(|error| invalid_store_error(alias, store, &error));
+        }
+        let mirror = self.paths.mirror_dir(source);
+        self.git.fetch_commit(source, &mirror, commit).await?;
+        self.materialize_commit(&mirror, commit, store).await?;
+        read_manifest(store)
+            .map(|_| ())
+            .map_err(|error| invalid_store_error(alias, store, &error))
     }
 
     async fn materialize_commit(&self, mirror: &Path, commit: &str, target: &Path) -> Result<()> {
@@ -427,18 +465,11 @@ fn store_recovery_guidance(alias: &str) -> String {
     )
 }
 
-fn remove_store_entry(path: &Path) -> Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_dir() => fs::remove_dir_all(path)
-            .context(|| format!("remove invalid package store entry {}", path.display())),
-        Ok(_) => fs::remove_file(path)
-            .context(|| format!("remove invalid package store entry {}", path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(err(format!(
-            "inspect package store entry {}: {error}",
-            path.display()
-        ))),
-    }
+fn invalid_store_error(alias: &str, root: &Path, error: impl std::fmt::Display) -> BoxError {
+    err(format!(
+        "package `{alias}` store is invalid: {error}; delete the invalid store entry {} (run `/reset` if scripts are loaded, `/packages remove {alias}` if installed), then reinstall the package",
+        root.display()
+    ))
 }
 
 fn expand_tilde(path: &Path) -> PathBuf {
