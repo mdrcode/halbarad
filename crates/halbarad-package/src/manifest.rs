@@ -1,10 +1,12 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::{ContextExt, Result, err};
 use crate::path::validate_relative_path;
 
 pub const MANIFEST_FILE: &str = "halbarad-package.toml";
+const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageManifest {
@@ -62,8 +64,19 @@ pub fn read_manifest(root: &Path) -> Result<(PackageManifest, PathBuf)> {
     }
     let manifest_path = root_canonical.join(MANIFEST_FILE);
     let manifest_canonical = checked_root_file(&root_canonical, &manifest_path, MANIFEST_FILE)?;
-    let text = fs::read_to_string(&manifest_canonical)
+    let file = fs::File::open(&manifest_canonical)
+        .context(|| format!("open {}", manifest_canonical.display()))?;
+    let mut bytes = Vec::new();
+    file.take((MAX_MANIFEST_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
         .context(|| format!("read {}", manifest_canonical.display()))?;
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(err(format!(
+            "{MANIFEST_FILE} exceeds maximum size of {MAX_MANIFEST_BYTES} bytes"
+        )));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|error| err(format!("{MANIFEST_FILE} is not valid UTF-8: {error}")))?;
     let manifest = parse_manifest(&text)?;
     let entry_path = root_canonical.join(validate_relative_path(&manifest.entry)?);
     let entry_canonical = checked_root_file(&root_canonical, &entry_path, &manifest.entry)?;

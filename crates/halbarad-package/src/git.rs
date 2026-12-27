@@ -1,24 +1,21 @@
 use std::ffi::OsString;
+use std::fs;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use tokio::io::{AsyncRead, AsyncReadExt};
+
 use crate::error::{ContextExt, Result, err};
 use crate::source::{is_full_commit, validate_commit};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_ERROR_STDERR: usize = 4096;
+const MAX_CAPTURED_OUTPUT: usize = 64 * 1024;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeEntry {
-    pub path: String,
-    pub mode: String,
-    pub oid: String,
-}
 
 pub trait GitBackend: Send + Sync {
     fn check_version<'a>(&'a self) -> BoxFuture<'a, Result<()>>;
@@ -29,12 +26,12 @@ pub trait GitBackend: Send + Sync {
         mirror: &'a Path,
         commit: &'a str,
     ) -> BoxFuture<'a, Result<()>>;
-    fn list_tree<'a>(
+    fn checkout_commit<'a>(
         &'a self,
         mirror: &'a Path,
         commit: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<TreeEntry>>>;
-    fn read_blob<'a>(&'a self, mirror: &'a Path, oid: &'a str) -> BoxFuture<'a, Result<Vec<u8>>>;
+        destination: &'a Path,
+    ) -> BoxFuture<'a, Result<()>>;
 }
 
 #[derive(Debug, Clone)]
@@ -84,7 +81,7 @@ impl SystemGit {
             .stderr(Stdio::piped())
             .env("GIT_TERMINAL_PROMPT", "0")
             .kill_on_drop(true);
-        let child = match command.spawn() {
+        let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
                 let message = if error.kind() == std::io::ErrorKind::NotFound {
@@ -104,20 +101,21 @@ impl SystemGit {
                 return Err(err(message));
             }
         };
-        let output = match tokio::time::timeout(self.timeout, child.wait_with_output()).await {
-            Ok(Ok(output)) => output,
-            Ok(Err(error)) => {
-                let message = format!("wait for git {operation}: {error}");
-                tracing::warn!(
-                    operation = operation,
-                    args = ?args,
-                    cwd = ?cwd,
-                    elapsed_ms = started.elapsed().as_millis() as u64,
-                    error = %error,
-                    "failed to wait for git command"
-                );
-                return Err(err(message));
-            }
+        let Some(mut stdout) = child.stdout.take() else {
+            return Err(err(format!("git {operation} did not provide stdout")));
+        };
+        let Some(mut stderr) = child.stderr.take() else {
+            return Err(err(format!("git {operation} did not provide stderr")));
+        };
+        let captured = async {
+            tokio::join!(
+                child.wait(),
+                read_capped(&mut stdout, MAX_CAPTURED_OUTPUT),
+                read_capped(&mut stderr, MAX_CAPTURED_OUTPUT),
+            )
+        };
+        let (status, stdout, stderr) = match tokio::time::timeout(self.timeout, captured).await {
+            Ok(captured) => captured,
             Err(_) => {
                 tracing::warn!(
                     operation = operation,
@@ -132,6 +130,74 @@ impl SystemGit {
                     self.timeout
                 )));
             }
+        };
+        let status = match status {
+            Ok(status) => status,
+            Err(error) => {
+                tracing::warn!(
+                    operation = operation,
+                    args = ?args,
+                    cwd = ?cwd,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    error = %error,
+                    "failed to wait for git command"
+                );
+                return Err(err(format!("wait for git {operation}: {error}")));
+            }
+        };
+        let (stdout, stdout_overflowed) = match stdout {
+            Ok(output) => output,
+            Err(error) => {
+                tracing::warn!(
+                    operation = operation,
+                    args = ?args,
+                    cwd = ?cwd,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    error = %error,
+                    "failed to read git stdout"
+                );
+                return Err(err(format!("read git {operation} stdout: {error}")));
+            }
+        };
+        let (stderr, stderr_overflowed) = match stderr {
+            Ok(output) => output,
+            Err(error) => {
+                tracing::warn!(
+                    operation = operation,
+                    args = ?args,
+                    cwd = ?cwd,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    error = %error,
+                    "failed to read git stderr"
+                );
+                return Err(err(format!("read git {operation} stderr: {error}")));
+            }
+        };
+        if stdout_overflowed {
+            let message =
+                format!("{operation} produced more than {MAX_CAPTURED_OUTPUT} bytes of stdout");
+            tracing::warn!(
+                operation = operation,
+                args = ?args,
+                cwd = ?cwd,
+                stdout_bytes = stdout.len(),
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                error = %message,
+                "git command produced too much stdout"
+            );
+            return Err(err(message));
+        }
+        if stderr_overflowed {
+            tracing::debug!(
+                operation = operation,
+                stderr_bytes = stderr.len(),
+                "git command stderr exceeded capture limit; draining remainder"
+            );
+        }
+        let output = std::process::Output {
+            status,
+            stdout,
+            stderr,
         };
         tracing::debug!(
             operation = operation,
@@ -170,6 +236,32 @@ impl SystemGit {
         );
         Err(err(format!("{operation} failed: {detail}")))
     }
+}
+
+async fn read_capped<R>(reader: &mut R, limit: usize) -> std::io::Result<(Vec<u8>, bool)>
+where
+    R: AsyncRead + Unpin + ?Sized,
+{
+    let mut captured = Vec::new();
+    let mut buffer = [0u8; 8192];
+    let mut overflowed = false;
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        if captured.len() < limit {
+            let remaining = limit - captured.len();
+            let keep = remaining.min(read);
+            captured.extend_from_slice(&buffer[..keep]);
+            if keep < read {
+                overflowed = true;
+            }
+        } else {
+            overflowed = true;
+        }
+    }
+    Ok((captured, overflowed))
 }
 
 fn truncate_detail(detail: &mut String) {
@@ -357,6 +449,7 @@ impl GitBackend for SystemGit {
             self.run_checked(
                 vec![
                     OsString::from("fetch"),
+                    OsString::from("--quiet"),
                     OsString::from("--no-tags"),
                     OsString::from("--no-recurse-submodules"),
                     OsString::from(source),
@@ -377,123 +470,67 @@ impl GitBackend for SystemGit {
         })
     }
 
-    fn list_tree<'a>(
+    fn checkout_commit<'a>(
         &'a self,
         mirror: &'a Path,
         commit: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<TreeEntry>>> {
+        destination: &'a Path,
+    ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let started = Instant::now();
             tracing::debug!(
                 mirror = %mirror.display(),
                 commit = commit,
-                "listing package tree"
+                destination = %destination.display(),
+                "checking out package commit"
             );
             if let Err(error) = validate_commit(commit) {
                 tracing::warn!(
                     mirror = %mirror.display(),
                     commit = commit,
                     error = %error,
-                    "invalid package commit for tree listing"
+                    "invalid package commit for checkout"
                 );
                 return Err(error);
             }
-            let output = self
-                .run_checked(
-                    vec![
-                        OsString::from("ls-tree"),
-                        OsString::from("-r"),
-                        OsString::from("-z"),
-                        OsString::from("--full-tree"),
-                        OsString::from(commit),
-                    ],
-                    Some(mirror),
-                    "git ls-tree",
-                )
-                .await?;
-            let parsed = (|| -> Result<Vec<TreeEntry>> {
-                let mut entries = Vec::new();
-                for record in output.stdout.split(|byte| *byte == 0) {
-                    if record.is_empty() {
-                        continue;
-                    }
-                    let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
-                        return Err(err("git ls-tree returned a malformed entry"));
-                    };
-                    let metadata = std::str::from_utf8(&record[..tab]).map_err(|error| {
-                        err(format!("git ls-tree metadata is not UTF-8: {error}"))
-                    })?;
-                    let path = std::str::from_utf8(&record[tab + 1..])
-                        .map_err(|error| err(format!("package path is not UTF-8: {error}")))?
-                        .to_owned();
-                    let mut fields = metadata.split_whitespace();
-                    let (Some(mode), Some(kind), Some(oid), None) =
-                        (fields.next(), fields.next(), fields.next(), fields.next())
-                    else {
-                        return Err(err("git ls-tree returned malformed metadata"));
-                    };
-                    if kind != "blob" {
-                        return Err(err(format!(
-                            "unsupported non-file package entry `{path}` ({kind})"
-                        )));
-                    }
-                    entries.push(TreeEntry {
-                        path,
-                        mode: mode.to_owned(),
-                        oid: oid.to_owned(),
-                    });
-                }
-                Ok(entries)
-            })();
-            match parsed {
-                Ok(entries) => {
-                    tracing::debug!(
-                        mirror = %mirror.display(),
-                        commit = commit,
-                        entries = entries.len(),
-                        elapsed_ms = started.elapsed().as_millis() as u64,
-                        "listed package tree"
-                    );
-                    Ok(entries)
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        mirror = %mirror.display(),
-                        commit = commit,
-                        stdout_bytes = output.stdout.len(),
-                        elapsed_ms = started.elapsed().as_millis() as u64,
-                        error = %error,
-                        "failed to parse git ls-tree output"
-                    );
-                    Err(error)
-                }
-            }
-        })
-    }
-
-    fn read_blob<'a>(&'a self, mirror: &'a Path, oid: &'a str) -> BoxFuture<'a, Result<Vec<u8>>> {
-        Box::pin(async move {
-            let started = Instant::now();
-            tracing::debug!(mirror = %mirror.display(), oid = oid, "reading git blob");
-            let output = self
-                .run_checked(
-                    vec![
-                        OsString::from("cat-file"),
-                        OsString::from("blob"),
-                        OsString::from(oid),
-                    ],
-                    Some(mirror),
-                    "git cat-file",
-                )
-                .await?;
+            self.run_checked(
+                vec![
+                    OsString::from("clone"),
+                    OsString::from("--quiet"),
+                    OsString::from("--local"),
+                    OsString::from("--no-checkout"),
+                    OsString::from("--no-recurse-submodules"),
+                    OsString::from("--template="),
+                    mirror.as_os_str().to_os_string(),
+                    destination.as_os_str().to_os_string(),
+                ],
+                None,
+                "git clone",
+            )
+            .await?;
+            self.run_checked(
+                vec![
+                    OsString::from("checkout"),
+                    OsString::from("--quiet"),
+                    OsString::from("--force"),
+                    OsString::from("--detach"),
+                    OsString::from(commit),
+                ],
+                Some(destination),
+                "git checkout",
+            )
+            .await?;
+            let git_dir = destination.join(".git");
+            fs::remove_dir_all(&git_dir)
+                .context(|| format!("remove checkout metadata {}", git_dir.display()))?;
             tracing::debug!(
                 mirror = %mirror.display(),
-                oid = oid,
-                bytes = output.stdout.len(),
+                commit = commit,
+                destination = %destination.display(),
                 elapsed_ms = started.elapsed().as_millis() as u64,
-                "read git blob"
+                "checked out package commit"
             );
-            Ok(output.stdout)
+            Ok(())
         })
     }
 }
@@ -515,5 +552,28 @@ mod tests {
         let mut detail = "short error".to_owned();
         truncate_detail(&mut detail);
         assert_eq!(detail, "short error");
+    }
+
+    #[tokio::test]
+    async fn caps_and_drains_git_output() {
+        use tokio::io::{AsyncWriteExt, duplex};
+
+        let (mut writer, mut reader) = duplex(8);
+        let writer_task = tokio::spawn(async move {
+            writer.write_all(b"0123456789abcdef").await.unwrap();
+        });
+        let (captured, overflowed) = read_capped(&mut reader, 10).await.unwrap();
+        writer_task.await.unwrap();
+        assert_eq!(captured, b"0123456789");
+        assert!(overflowed);
+
+        let (mut writer, mut reader) = duplex(8);
+        let writer_task = tokio::spawn(async move {
+            writer.write_all(b"abc").await.unwrap();
+        });
+        let (captured, overflowed) = read_capped(&mut reader, 3).await.unwrap();
+        writer_task.await.unwrap();
+        assert_eq!(captured, b"abc");
+        assert!(!overflowed);
     }
 }

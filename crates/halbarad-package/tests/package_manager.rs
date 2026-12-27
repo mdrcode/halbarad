@@ -4,52 +4,34 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use halbarad_package::{
-    GitBackend, PackageKind, PackageManager, Registry, SystemGit, TreeEntry,
-    normalize_https_source, parse_manifest, read_manifest, validate_alias,
+    GitBackend, PackageKind, PackageManager, Registry, SystemGit, normalize_https_source,
+    parse_manifest, read_manifest, validate_alias,
 };
 
 const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
 const COMMIT_B: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const BLOB_MANIFEST: &str = "1111111111111111111111111111111111111111";
-const BLOB_MAIN: &str = "2222222222222222222222222222222222222222";
 
 struct FakeGit {
     remote: Mutex<String>,
-    entries: Mutex<Vec<TreeEntry>>,
-    blobs: Mutex<HashMap<String, Vec<u8>>>,
+    files: Mutex<HashMap<String, Vec<u8>>>,
 }
 
 impl FakeGit {
     fn new(commit: &str, files: &[(&str, &[u8])]) -> Self {
-        let mut entries = Vec::new();
-        let mut blobs = HashMap::new();
-        for (index, (path, data)) in files.iter().enumerate() {
-            let oid = if *path == "halbarad-package.toml" {
-                BLOB_MANIFEST.to_owned()
-            } else if *path == "main.luau" {
-                BLOB_MAIN.to_owned()
-            } else {
-                format!("{:040x}", index + 1000)
-            };
-            entries.push(TreeEntry {
-                path: (*path).to_owned(),
-                mode: "100644".to_owned(),
-                oid: oid.clone(),
-            });
-            blobs.insert(oid, data.to_vec());
-        }
+        let files = files
+            .iter()
+            .map(|(path, data)| ((*path).to_owned(), data.to_vec()))
+            .collect();
         Self {
             remote: Mutex::new(commit.to_owned()),
-            entries: Mutex::new(entries),
-            blobs: Mutex::new(blobs),
+            files: Mutex::new(files),
         }
     }
 
     fn set_remote(&self, commit: &str, files: &[(&str, &[u8])]) {
         let replacement = Self::new(commit, files);
         *self.remote.lock().unwrap() = replacement.remote.lock().unwrap().clone();
-        *self.entries.lock().unwrap() = replacement.entries.lock().unwrap().clone();
-        *self.blobs.lock().unwrap() = replacement.blobs.lock().unwrap().clone();
+        *self.files.lock().unwrap() = replacement.files.lock().unwrap().clone();
     }
 }
 
@@ -82,30 +64,24 @@ impl GitBackend for FakeGit {
         Box::pin(async { Ok(()) })
     }
 
-    fn list_tree<'a>(
+    fn checkout_commit<'a>(
         &'a self,
         _mirror: &'a Path,
         _commit: &'a str,
+        destination: &'a Path,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = halbarad_package::Result<Vec<TreeEntry>>> + Send + 'a>,
-    > {
-        Box::pin(async move { Ok(self.entries.lock().unwrap().clone()) })
-    }
-
-    fn read_blob<'a>(
-        &'a self,
-        _mirror: &'a Path,
-        oid: &'a str,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = halbarad_package::Result<Vec<u8>>> + Send + 'a>,
+        Box<dyn std::future::Future<Output = halbarad_package::Result<()>> + Send + 'a>,
     > {
         Box::pin(async move {
-            self.blobs
-                .lock()
-                .unwrap()
-                .get(oid)
-                .cloned()
-                .ok_or_else(|| std::io::Error::other("missing fake blob").into())
+            let files = self.files.lock().unwrap().clone();
+            for (path, data) in files {
+                let path = destination.join(path);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, data)?;
+            }
+            Ok(())
         })
     }
 }
@@ -145,6 +121,24 @@ fn registry_round_trips_and_rejects_unknown_fields() {
         ))
         .is_err()
     );
+}
+
+#[test]
+fn registry_save_atomic_replaces_existing_file() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("packages.toml");
+    let first = Registry::parse(&format!(
+        "schema = 1\n\n[git.\"one\"]\nsource = \"https://example.test/a/b\"\ncommit = \"{COMMIT_A}\"\n"
+    ))
+    .unwrap();
+    first.save_atomic(&path).unwrap();
+
+    let second = Registry::parse(&format!(
+        "schema = 1\n\n[git.\"two\"]\nsource = \"https://example.test/c/d\"\ncommit = \"{COMMIT_B}\"\n"
+    ))
+    .unwrap();
+    second.save_atomic(&path).unwrap();
+    assert_eq!(Registry::load(&path).unwrap(), second);
 }
 
 #[test]
@@ -192,6 +186,18 @@ fn manifest_is_strict_and_contains_entry() {
     std::fs::write(dir.path().join("main.luau"), "x = 1").unwrap();
     let (_, entry) = read_manifest(dir.path()).unwrap();
     assert_eq!(entry, dir.path().canonicalize().unwrap().join("main.luau"));
+}
+
+#[test]
+fn manifest_rejects_oversized_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("halbarad-package.toml"),
+        vec![b' '; 1024 * 1024 + 1],
+    )
+    .unwrap();
+    let error = read_manifest(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("exceeds maximum size"));
 }
 
 #[tokio::test]
@@ -325,40 +331,21 @@ async fn update_does_not_repair_corrupt_store_and_reinstall_replaces_it() {
     );
 }
 
-#[tokio::test]
-async fn materialization_rejects_unsafe_and_symlink_entries() {
-    let home = tempfile::tempdir().unwrap();
-    let traversal = Arc::new(FakeGit::new(
-        COMMIT_A,
-        &[
-            (
-                "halbarad-package.toml",
-                b"schema = 1\nentry = \"main.luau\"\n",
-            ),
-            ("main.luau", b"x = 1"),
-            ("../escape.luau", b"x = 2"),
-        ],
-    ));
-    let mut manager = PackageManager::open(home.path().to_path_buf(), traversal).unwrap();
-    let error = manager
-        .add_git("https://example.test/acme/bad.git", None)
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("unsafe package path"));
-    assert!(manager.aliases().is_empty());
-
-    let mut files = git_files(b"x = 1");
-    files.push(("link", b"target"));
-    let symlink_git = Arc::new(FakeGit::new(COMMIT_A, &files));
-    // Replace mode of the added symlink entry.
-    symlink_git.entries.lock().unwrap().last_mut().unwrap().mode = "120000".to_owned();
-    let mut manager = PackageManager::open(home.path().to_path_buf(), symlink_git).unwrap();
-    let error = manager
-        .add_git("https://example.test/acme/symlink.git", None)
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("unsupported symlink"));
-    assert!(manager.aliases().is_empty());
+#[cfg(unix)]
+#[test]
+fn manifest_rejects_entry_symlink_escape() {
+    let outside = tempfile::tempdir().unwrap();
+    let outside_file = outside.path().join("outside.luau");
+    std::fs::write(&outside_file, "x = 1").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("halbarad-package.toml"),
+        "schema = 1\nentry = \"main.luau\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&outside_file, dir.path().join("main.luau")).unwrap();
+    let error = read_manifest(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("escapes package root"));
 }
 
 #[test]
@@ -394,7 +381,7 @@ fn local_packages_register_resolve_and_remove() {
 }
 
 #[tokio::test]
-async fn system_git_backend_reads_a_local_repository() {
+async fn system_git_backend_fetches_and_checks_out_a_local_repository() {
     if std::process::Command::new("git")
         .arg("--version")
         .output()
@@ -430,6 +417,17 @@ async fn system_git_backend_reads_a_local_repository() {
     )
     .unwrap();
     std::fs::write(repo.join("main.luau"), "print('git')").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(repo.join("run.luau"), "print('run')").unwrap();
+        std::fs::set_permissions(
+            repo.join("run.luau"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("main.luau", repo.join("link.luau")).unwrap();
+    }
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "initial"]);
     let commit = run(&["rev-parse", "HEAD"]).trim().to_owned();
@@ -442,14 +440,27 @@ async fn system_git_backend_reads_a_local_repository() {
     assert_eq!(git.ls_remote_default_commit(&source).await.unwrap(), commit);
     let mirror = dir.path().join("mirror.git");
     git.fetch_commit(&source, &mirror, &commit).await.unwrap();
-    let entries = git.list_tree(&mirror, &commit).await.unwrap();
-    assert!(entries.iter().any(|entry| entry.path == "main.luau"));
-    let main = entries
-        .iter()
-        .find(|entry| entry.path == "main.luau")
+    let checkout = dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    git.checkout_commit(&mirror, &commit, &checkout)
+        .await
         .unwrap();
     assert_eq!(
-        git.read_blob(&mirror, &main.oid).await.unwrap(),
-        b"print('git')"
+        std::fs::read_to_string(checkout.join("main.luau")).unwrap(),
+        "print('git')"
     );
+    assert!(!checkout.join(".git").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::read_link(checkout.join("link.luau")).unwrap(),
+            Path::new("main.luau")
+        );
+        let mode = std::fs::metadata(checkout.join("run.luau"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_ne!(mode & 0o111, 0);
+    }
 }

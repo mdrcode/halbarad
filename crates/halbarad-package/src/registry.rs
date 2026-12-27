@@ -244,7 +244,7 @@ impl Registry {
             file.sync_all()
                 .context(|| format!("sync temporary registry {}", temp_path.display()))?;
             drop(file);
-            rename_replace(&temp_path, path)
+            fs::rename(&temp_path, path)
                 .context(|| format!("replace registry {}", path.display()))?;
             Ok(())
         })();
@@ -271,22 +271,6 @@ impl Registry {
 
     pub fn is_local(&self, alias: &str) -> bool {
         self.local.contains_key(alias)
-    }
-}
-
-fn rename_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    match fs::rename(from, to) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            #[cfg(not(unix))]
-            {
-                if to.exists() {
-                    fs::remove_file(to)?;
-                    return fs::rename(from, to);
-                }
-            }
-            Err(error)
-        }
     }
 }
 

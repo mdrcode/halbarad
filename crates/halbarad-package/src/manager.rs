@@ -1,14 +1,11 @@
-use std::collections::{BTreeSet, HashMap};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{ContextExt, Result, err};
-use crate::git::{GitBackend, TreeEntry};
+use crate::git::GitBackend;
 use crate::manifest::{PackageManifest, read_manifest};
-use crate::path::validate_relative_path;
 use crate::registry::{GitEntry, LocalEntry, Registry};
 use crate::source::{
     derive_alias_from_local, derive_alias_from_source, normalize_https_source, source_id,
@@ -380,8 +377,7 @@ impl PackageManager {
     }
 
     async fn materialize_commit(&self, mirror: &Path, commit: &str, target: &Path) -> Result<()> {
-        let entries = self.git.list_tree(mirror, commit).await?;
-        let validated = validate_tree_entries(&entries)?;
+        validate_commit(commit)?;
         let parent = target
             .parent()
             .ok_or_else(|| err(format!("store entry has no parent: {}", target.display())))?;
@@ -396,26 +392,7 @@ impl PackageManager {
         fs::create_dir(&temp)
             .context(|| format!("create temporary store directory {}", temp.display()))?;
         let result: Result<()> = async {
-            for entry in validated {
-                let data = self.git.read_blob(mirror, &entry.oid).await?;
-                let path = temp.join(&entry.relative);
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)
-                        .context(|| format!("create package directory {}", parent.display()))?;
-                }
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&path)
-                    .context(|| format!("create package file {}", path.display()))?;
-                file.write_all(&data)
-                    .context(|| format!("write package file {}", path.display()))?;
-                file.sync_all()
-                    .context(|| format!("sync package file {}", path.display()))?;
-                drop(file);
-                #[cfg(unix)]
-                set_read_only(&path, entry.executable, &entry.relative)?;
-            }
+            self.git.checkout_commit(mirror, commit, &temp).await?;
             read_manifest(&temp)
                 .map_err(|error| err(format!("validate materialized package: {error}")))?;
             if target.exists() {
@@ -442,102 +419,6 @@ impl PackageManager {
         }
         result
     }
-}
-
-struct ValidatedEntry {
-    relative: PathBuf,
-    oid: String,
-    executable: bool,
-}
-
-fn validate_tree_entries(entries: &[TreeEntry]) -> Result<Vec<ValidatedEntry>> {
-    let mut validated = Vec::with_capacity(entries.len());
-    let mut files = BTreeSet::new();
-    let mut directories = HashMap::new();
-    for entry in entries {
-        let executable = match entry.mode.as_str() {
-            "100644" => false,
-            "100755" => true,
-            "120000" => {
-                return Err(err(format!(
-                    "package contains unsupported symlink: {}",
-                    entry.path
-                )));
-            }
-            "160000" => {
-                return Err(err(format!(
-                    "package contains unsupported submodule: {}",
-                    entry.path
-                )));
-            }
-            other => {
-                return Err(err(format!(
-                    "package contains unsupported file mode {other}: {}",
-                    entry.path
-                )));
-            }
-        };
-        let relative = validate_relative_path(&entry.path)?;
-        let lowered = entry.path.to_lowercase();
-        if !files.insert(lowered) {
-            return Err(err(format!(
-                "package contains a case-insensitive path collision: {}",
-                entry.path
-            )));
-        }
-        let parts = entry.path.split('/').collect::<Vec<_>>();
-        let mut original_prefix = String::new();
-        for part in parts.iter().take(parts.len().saturating_sub(1)) {
-            if !original_prefix.is_empty() {
-                original_prefix.push('/');
-            }
-            original_prefix.push_str(part);
-            let lowered_prefix = original_prefix.to_lowercase();
-            match directories.get(&lowered_prefix) {
-                Some(existing) if existing != &original_prefix => {
-                    return Err(err(format!(
-                        "package contains a case-insensitive directory collision: {original_prefix}"
-                    )));
-                }
-                Some(_) => {}
-                None => {
-                    directories.insert(lowered_prefix, original_prefix.clone());
-                }
-            }
-        }
-        validate_commit(&entry.oid)?;
-        validated.push(ValidatedEntry {
-            relative,
-            oid: entry.oid.clone(),
-            executable,
-        });
-    }
-    for entry in &validated {
-        let lowered = entry.relative.to_string_lossy().to_lowercase();
-        let parts = lowered.split('/').collect::<Vec<_>>();
-        let mut prefix = String::new();
-        for part in parts.iter().take(parts.len().saturating_sub(1)) {
-            if !prefix.is_empty() {
-                prefix.push('/');
-            }
-            prefix.push_str(part);
-            if files.contains(&prefix) {
-                return Err(err(format!(
-                    "package contains a file/directory path collision: {}",
-                    entry.relative.display()
-                )));
-            }
-        }
-    }
-    Ok(validated)
-}
-
-#[cfg(unix)]
-fn set_read_only(path: &Path, executable: bool, relative: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = if executable { 0o555 } else { 0o444 };
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-        .context(|| format!("mark package file read-only: {}", relative.display()))
 }
 
 fn store_recovery_guidance(alias: &str) -> String {

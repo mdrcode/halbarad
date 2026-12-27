@@ -234,9 +234,10 @@ Accepted direction as of 2026-12-26:
     and non-interactive process behavior (no TTY, closed stdin,
     `GIT_TERMINAL_PROMPT=0`). Validate input URLs and let the installed Git own
     transport, TLS/proxy/CA, URL rewrites, credential helpers, hooks, and normal
-    config; do not inject blanket safety/protocol overrides. Materialize raw
-    Git tree objects rather than checking out worktrees. Keep an embedded
-    `gix` backend out of v1.
+    config; do not inject blanket safety/protocol overrides. Materialize
+    committed trees with a local Git checkout from the shared bare mirror into
+    a staging directory, following the normal Git checkout semantics and
+    precedent used by Cargo and uv. Keep an embedded `gix` backend out of v1.
 12. **No package version label in v1.** Manifests have no `version` field and
     Halbarad does not derive or display semantic package versions. Identity is
     alias + source + locked commit (or canonical local path for local packages);
@@ -252,8 +253,8 @@ Accepted direction as of 2026-12-26:
     executable and defers as much as possible to that instance's configuration,
     policy, and behavior. Git owns transport, auth, network/TLS, ref resolution,
     URL rewrites, hooks, and normal user config; Halbarad only enforces source
-    input syntax, package identity, raw-object materialization,
-    non-interactive/timeout process bounds, immutability, and atomic state.
+    input syntax, package identity, checkout materialization into the immutable
+    store, non-interactive/timeout process bounds, and atomic state.
     Lockfiles record the declared canonical source, never Git's effective
     rewritten URL or machine-local transport settings. Future signature policy
     uses Git's configured verification (`verify-commit`/`verify-tag`) rather
@@ -506,9 +507,10 @@ Pitfalls and footguns the design must avoid:
   repository-controlled metadata and submodules; untrusted `.git` metadata;
   symlink/path escapes and path traversal in manifests; interactive prompts or
   hangs. Use argument-vector Git calls, non-interactive process bounds, input
-  validation, raw-object materialization (never checkout/archive), explicit
-  `--no-recurse-submodules`, and strict path validation. Defer user Git config
-  and installed hooks; do not execute repository hooks/filters.
+  validation, a local Git checkout from the mirrored objects, explicit
+  `--no-recurse-submodules`, and manifest/entry path validation. Let installed
+  Git own checkout behavior and configuration; do not copy `.git` into the
+  package store or reimplement blob materialization.
 - **Credential leaks / private repos:** tokens in URLs, lockfiles, logs,
   diagnostics, or updates. Halbarad never stores credentials or provides
   credential prompts/UI; it delegates HTTPS auth to the configured Git. Auth
@@ -791,13 +793,15 @@ shared commits and couple cleanup/provenance to global aliases.
 - Store keyed by commit so identical commits are deduplicated across aliases
   and future profiles. Keep active locked commits cached even if remote
   branches are force-pushed or repos disappear.
-- Materialize into a temporary directory, validate safely, then atomically move
-  into the store; store entries are read-only and immutable.
-- Materialize by reading raw Git tree entries/blobs (`ls-tree`/`cat-file`) into
-  the temporary directory; never run a live checkout or `git archive`, because
-  repository attributes/filters/export rules/submodules can change content.
-  Pass explicit contract flags such as `--no-recurse-submodules` where Git could
-  otherwise recurse; do not inject blanket safety overrides.
+- Materialize into a temporary directory, validate the manifest and entrypoint,
+  then atomically move into the store; store entries are immutable.
+- Materialize by local Git checkout from the shared bare mirror into the
+  temporary directory (`git clone --local --no-checkout` followed by
+  `git checkout --detach <commit>`), following normal Git checkout semantics
+  and the Cargo/uv precedent. Remove checkout `.git` metadata before exposing
+  the store entry. Pass explicit contract flags such as
+  `--no-recurse-submodules` where Git could otherwise recurse; do not inject
+  blanket safety overrides or reimplement Git object materialization.
 - The global lockfile is authoritative for the current installation. The
   immutable store is a cache: removal and lock updates do not eagerly delete
   store entries. Do not promise automatic reference-counted garbage collection.
@@ -914,13 +918,14 @@ package trust/signatures. Minimum package-manager rules at that point:
   re-approval; local mode never bypasses path containment or trust boundaries.
 - No automatic package installation from server output or GMCP. Server
   suggestions may be displayed later, but user action is required.
-- Never execute repository hooks/filters or recursively initialize submodules;
-  raw-object materialization keeps repository-controlled checkout behavior out
-  of the store. Input sources are validated as credential-free HTTPS URLs, so
-  untrusted content cannot introduce `ext::`/remote-helper protocols. The
-  user's installed Git config/hooks are user policy, not repository input.
-  Validate symlinks/paths so packages cannot escape their materialized tree.
-- Never copy an untrusted `.git` directory into the store.
+- Delegate working-tree materialization to installed Git with normal checkout
+  semantics, and do not recursively initialize submodules. Input sources are
+  validated as credential-free HTTPS URLs, so untrusted content cannot
+  introduce `ext::`/remote-helper protocols. The user's installed Git
+  config/hooks are user policy, not repository input. Manifest and entrypoint
+  paths are containment-checked so packages cannot escape their materialized
+  tree.
+- Never copy a `.git` directory into the store.
 - Lockfile records resolved full source so transitive dependencies cannot be
   silently substituted by a same-named package from another source. Package
   display aliases are not identity.
@@ -997,24 +1002,25 @@ Rules:
   credentials or provides credential prompts/UI. Auth failure gives the
   clone-locally + `add-local` guidance.
 - Do not add blanket per-invocation safety overrides for hooks, filters,
-  autocrlf, LFS, or protocol policy. Raw-object materialization keeps checkout
-  behavior out of the store; pass only contract flags needed (for example
-  `--no-recurse-submodules` where Git could otherwise recurse).
+  autocrlf, LFS, or protocol policy. Defer checkout content, modes, symlinks,
+  and attributes to normal Git semantics; pass only contract flags needed (for
+  example `--no-recurse-submodules` where Git could otherwise recurse).
 - Use normal Git commands for Git behavior (`ls-remote --symref`, fetch,
-  `ls-tree`, `cat-file`); parse only the minimum output needed. Do not duplicate
-  Git ref/protocol logic.
+  `clone`, `checkout`); parse only the minimum output needed. Do not duplicate
+  Git ref/protocol logic or blob materialization.
 - V1 runs package operations serially in a single supervisor instance;
   per-source locking and multi-process safety around shared bare-mirror
   mutations are deferred (`plan/backlog.md` B-116).
-- Materialize raw tree entries/blobs into a temp directory under the same parent,
-  validate safely, then rename into the commit store. Never run a live
-  working-tree checkout or `git archive` (repository attributes/filters/export
-  rules/submodules can alter content), and never execute repository hooks.
-- Reject traversal, escaping symlinks, case-insensitive collisions, and
-  reserved/unsafe paths. On Windows use OS-native `OsStr` paths and the same
-  generic failure path; add focused path/rename tests when CI supports Windows.
+- Materialize through a local checkout into a temp directory under the same
+  parent, validate the manifest and entrypoint, remove `.git`, then rename into
+  the commit store. Delegate checkout details to installed Git.
+- Keep manifest and entrypoint path validation: reject absolute paths, `..`,
+  and entry symlink escapes from the package root. On Windows use OS-native
+  `OsStr` paths and the same generic failure path; add focused path/rename tests
+  when CI supports Windows.
 - Tests use a backend seam/test-only local fixture path, not published reference
-  syntax, and isolate Git config so developer settings cannot affect results.
+  syntax; fixture Git setup isolates config so developer settings cannot affect
+  repository construction.
 
 ## Command surface
 
@@ -1124,9 +1130,9 @@ Potential delight features after the core works:
    exact lockfile tests.
 4. **Capabilities and security hardening:** introduce capability-bearing APIs
    and permission declarations/runtime enforcement from B-058, input
-   validation and raw-object materialization tests, path/symlink/submodule
-   defenses, and optional signed-package policy delegated to Git's configured
-   `verify-commit`/`verify-tag`.
+   validation and Git checkout materialization tests, manifest/entry path
+   containment tests, and optional signed-package policy delegated to Git's
+   configured `verify-commit`/`verify-tag`.
 5. **Ecosystem polish:** auth-failure/local-package UX, package scaffolding/lint,
    diagnostics/doctor, plain-language error mapping and pit-of-success workflow
    review, docs and shareable example URL lists. Convenience shorthand or an
@@ -1150,6 +1156,41 @@ subdirectory/monorepo packages.
 No central registry service or client-resolved index is in scope. Full Git
 sources plus a local lockfile and a safe store are enough for a compelling
 release; discovery stays outside the client as shared documentation/URLs.
+
+## Deferred test coverage follow-ups
+
+Recorded from the package implementation audit (PKG-T01–PKG-T06); handle
+after the active v1 package work. Some cases gained partial coverage during
+the audit fixes; these are the remaining gaps:
+
+- **PKG-T01 — Git backend failure paths:** missing Git executable, too-old
+  version, non-zero exits, timeouts/kill behavior, malformed or empty
+  `ls-remote` output, fetch/clone/checkout failure, and fixture Git-config
+  isolation.
+- **PKG-T02 — Store lifecycle:** valid existing store reuse, unchanged update,
+  rollback with a missing/corrupt old store, temporary-directory cleanup on
+  materialization failures, and edge cases around the remove/reinstall
+  recovery flow. Basic missing/corrupt store guidance and reinstall cache
+  replacement are covered.
+- **PKG-T03 — Path and manifest edge cases:** manifest entry symlink escape
+  from a local package root, entry pointing at a directory, checkout paths on
+  Windows, case-colliding checkout paths on case-insensitive filesystems, and
+  symlink/executable-bit checkout behavior on Unix.
+- **PKG-T04 — Registry validation and save failures:** non-canonical source,
+  relative local paths, abbreviated or uppercase commits, missing required
+  fields, invalid aliases, save failure and temporary-file cleanup; overwrite
+  replacement is covered. Verify Windows replacement behavior in Windows CI.
+- **PKG-T05 — Supervisor/PTY/config lifecycle:** end-to-end `/packages`
+  commands through the event loop and PTY, connected `/config` reload with
+  packages, one failing package not blocking startup of others, duplicate
+  config/package entry paths, `/packages update --all` with mixed outcomes,
+  `/packages check` with mixed local/Git/errors, `/reset` clearing package
+  ownership before `/packages load`, and package-path protection across
+  `/scripts load`/listing.
+- **PKG-T06 — Direct script replacement tests:** preserving load order with
+  multiple scripts, rejecting replacement onto an already-loaded path, and
+  preserving old registrations on failure. The deleted-old-entry-path case is
+  covered; update rollback is covered indirectly through supervisor tests.
 
 ## Open questions
 

@@ -562,14 +562,13 @@ fn short_commit(commit: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::future::Future;
     use std::path::{Path, PathBuf};
     use std::pin::Pin;
     use std::sync::{Arc, Mutex};
 
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
-    use halbarad_package::{GitBackend, SystemGit, TreeEntry};
+    use halbarad_package::{GitBackend, SystemGit};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
     use halbarad_script::ScriptedEngine;
     use halbarad_slash_commands::{Command, CommandOwner};
@@ -585,34 +584,23 @@ mod tests {
     const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
     const COMMIT_B: &str = "fedcba9876543210fedcba9876543210fedcba98";
     const COMMIT_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const MANIFEST_OID: &str = "1111111111111111111111111111111111111111";
-    const MAIN_OID: &str = "2222222222222222222222222222222222222222";
 
     struct FakeGit {
         commit: Mutex<String>,
-        blobs: Mutex<HashMap<String, Vec<u8>>>,
+        main: Mutex<String>,
     }
 
     impl FakeGit {
         fn new(commit: &str, main: &str) -> Self {
-            let mut blobs = HashMap::new();
-            blobs.insert(
-                MANIFEST_OID.to_owned(),
-                b"schema = 1\nentry = \"main.luau\"\n".to_vec(),
-            );
-            blobs.insert(MAIN_OID.to_owned(), main.as_bytes().to_vec());
             Self {
                 commit: Mutex::new(commit.to_owned()),
-                blobs: Mutex::new(blobs),
+                main: Mutex::new(main.to_owned()),
             }
         }
 
         fn set(&self, commit: &str, main: &str) {
             *self.commit.lock().unwrap() = commit.to_owned();
-            self.blobs
-                .lock()
-                .unwrap()
-                .insert(MAIN_OID.to_owned(), main.as_bytes().to_vec());
+            *self.main.lock().unwrap() = main.to_owned();
         }
     }
 
@@ -639,40 +627,21 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn list_tree<'a>(
+        fn checkout_commit<'a>(
             &'a self,
             _mirror: &'a Path,
             _commit: &'a str,
-        ) -> Pin<Box<dyn Future<Output = halbarad_package::Result<Vec<TreeEntry>>> + Send + 'a>>
-        {
-            Box::pin(async {
-                Ok(vec![
-                    TreeEntry {
-                        path: "halbarad-package.toml".to_owned(),
-                        mode: "100644".to_owned(),
-                        oid: MANIFEST_OID.to_owned(),
-                    },
-                    TreeEntry {
-                        path: "main.luau".to_owned(),
-                        mode: "100644".to_owned(),
-                        oid: MAIN_OID.to_owned(),
-                    },
-                ])
-            })
-        }
-
-        fn read_blob<'a>(
-            &'a self,
-            _mirror: &'a Path,
-            oid: &'a str,
-        ) -> Pin<Box<dyn Future<Output = halbarad_package::Result<Vec<u8>>> + Send + 'a>> {
+            destination: &'a Path,
+        ) -> Pin<Box<dyn Future<Output = halbarad_package::Result<()>> + Send + 'a>> {
             Box::pin(async move {
-                self.blobs
-                    .lock()
-                    .unwrap()
-                    .get(oid)
-                    .cloned()
-                    .ok_or_else(|| std::io::Error::other("missing fake blob").into())
+                let main = self.main.lock().unwrap().clone();
+                std::fs::create_dir_all(destination)?;
+                std::fs::write(
+                    destination.join("halbarad-package.toml"),
+                    "schema = 1\nentry = \"main.luau\"\n",
+                )?;
+                std::fs::write(destination.join("main.luau"), main)?;
+                Ok(())
             })
         }
     }

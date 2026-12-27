@@ -10,7 +10,7 @@ mod registry;
 mod source;
 
 pub use error::{BoxError, ContextExt, Result};
-pub use git::{GitBackend, SystemGit, TreeEntry};
+pub use git::{GitBackend, SystemGit};
 pub use manager::{
     PackageKind, PackageManager, PackagePaths, ResolvedPackage, UpdateCheck, UpdateOutcome,
 };
