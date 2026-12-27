@@ -1559,6 +1559,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reset_keeps_job_busy_until_cancelled_lock_is_reaped() {
+        let home = tempfile::tempdir().unwrap();
+        let git = Arc::new(BlockingGit {
+            commit: COMMIT_A.to_owned(),
+            started: tokio::sync::Notify::new(),
+        });
+        let mut engine = test_engine(home.path(), git.clone());
+
+        let actions = engine.execute_package_operation(PackageOperation::Add {
+            source: "https://example.test/acme/tools".to_owned(),
+            alias: None,
+        });
+        assert!(actions.is_empty());
+        tokio::time::timeout(Duration::from_secs(1), git.started.notified())
+            .await
+            .unwrap();
+
+        engine.reset_vm().unwrap();
+        assert!(engine.package_is_busy());
+        let actions = format_outcomes(engine.execute_package_operation(PackageOperation::List));
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Error(text)]
+                if text.contains("another package operation is in progress")
+        ));
+
+        let result = engine.wait_package_job().await;
+        let actions = format_outcomes(engine.finish_package_job(result));
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Warning(text)] if text.contains("package operation cancelled")
+        ));
+        assert!(!engine.package_is_busy());
+
+        let package = local_package("marker = 1");
+        let actions = execute(
+            PackageOperation::AddLocal {
+                path: package.path().to_path_buf(),
+                alias: Some("dev".to_owned()),
+            },
+            &mut engine,
+        )
+        .await;
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
+        )));
+    }
+
+    #[tokio::test]
     async fn busy_engine_rejects_commands_and_drop_aborts_job_lock() {
         let home = tempfile::tempdir().unwrap();
         let git = Arc::new(BlockingGit {

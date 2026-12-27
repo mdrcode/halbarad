@@ -53,8 +53,7 @@ impl PackageJob {
 
     pub(crate) fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.job_generation = None;
-        if let Some(handle) = self.handle.take() {
+        if let Some(handle) = self.handle.as_ref() {
             handle.abort();
         }
     }

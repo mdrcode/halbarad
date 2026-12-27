@@ -482,6 +482,15 @@ mod tests {
         start_local_add(&mut engine, package.path());
 
         engine.reset_vm().unwrap();
+        assert!(engine.package_is_busy());
+        let result = engine.wait_package_job().await;
+        let actions = engine.finish_package_job(result);
+        assert_eq!(
+            actions,
+            [PackageOutcome::warning(
+                "package operation cancelled: script VM changed"
+            )]
+        );
         assert!(!engine.package_is_busy());
         assert!(matches!(
             engine.package_state("dev"),
@@ -495,6 +504,15 @@ mod tests {
         start_local_add(&mut engine, package.path());
 
         engine.reload_config_disconnected(None, &[], None).unwrap();
+        assert!(engine.package_is_busy());
+        let result = engine.wait_package_job().await;
+        let actions = engine.finish_package_job(result);
+        assert_eq!(
+            actions,
+            [PackageOutcome::warning(
+                "package operation cancelled: script VM changed"
+            )]
+        );
         assert!(!engine.package_is_busy());
     }
 
