@@ -12,6 +12,9 @@ use anyhow::{Context, bail};
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use serde_json::Value as JsonValue;
 
+use crate::engine::{
+    AppliedScript, ScriptChange, ScriptChangeOutcome, ScriptLoadOutcome, map_action,
+};
 use crate::line::LineMutation;
 use crate::mutation_api::LineMutationHandle;
 use crate::rule::MatchRule;
@@ -143,26 +146,6 @@ pub struct GlobalSnapshot {
 struct ScriptRecord {
     script_generation: u64,
     banner: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HostScriptChange {
-    pub old: Option<PathBuf>,
-    pub new: Option<PathBuf>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct HostAppliedScript {
-    pub path: PathBuf,
-    pub banner: Option<String>,
-    pub actions: Vec<ScriptAction>,
-    pub callback_actions: Vec<ScriptAction>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct HostScriptChangeOutcome {
-    pub scripts: Vec<HostAppliedScript>,
-    pub trailing_actions: Vec<ScriptAction>,
 }
 
 struct PreparedScript {
@@ -416,59 +399,18 @@ impl ScriptHost {
         let path = path.as_ref();
         let canonical = fs::canonicalize(path)
             .with_context(|| format!("resolve script path {}", path.display()))?;
-        self.reload_from(&canonical, &canonical)
-    }
-
-    /// Replace a loaded script path with a new source path, preserving load position.
-    pub(crate) fn replace(
-        &mut self,
-        old_path: impl AsRef<Path>,
-        new_path: impl AsRef<Path>,
-    ) -> anyhow::Result<Option<String>> {
-        let old = old_path.as_ref();
-        let old = if self.loaded.contains_key(old) {
-            old.to_path_buf()
-        } else {
-            fs::canonicalize(old)
-                .with_context(|| format!("resolve script path {}", old.display()))?
-        };
-        let new = fs::canonicalize(new_path.as_ref())
-            .with_context(|| format!("resolve script path {}", new_path.as_ref().display()))?;
-        self.reload_from(&old, &new)
-    }
-
-    fn reload_from(
-        &mut self,
-        old_canonical: &Path,
-        new_canonical: &Path,
-    ) -> anyhow::Result<Option<String>> {
         let old = self
             .loaded
-            .get(old_canonical)
+            .get(&canonical)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", old_canonical.display()))?;
-        if old_canonical != new_canonical && self.loaded.contains_key(new_canonical) {
-            anyhow::bail!("script already loaded: {}", new_canonical.display());
-        }
-        let source = fs::read_to_string(new_canonical)
-            .with_context(|| format!("read script {}", new_canonical.display()))?;
+            .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", canonical.display()))?;
+        let source = fs::read_to_string(&canonical)
+            .with_context(|| format!("read script {}", canonical.display()))?;
         let script_generation = self.allocate_generation();
-        let banner = self.load_source_inner(new_canonical, &source, script_generation)?;
+        let banner = self.load_source_inner(&canonical, &source, script_generation)?;
         self.remove_script(old.script_generation);
-        if old_canonical != new_canonical {
-            self.loaded.remove(old_canonical);
-            if let Some(position) = self
-                .load_order
-                .iter()
-                .position(|path| path == old_canonical)
-            {
-                self.load_order[position] = new_canonical.to_path_buf();
-            } else {
-                self.load_order.push(new_canonical.to_path_buf());
-            }
-        }
         self.loaded.insert(
-            new_canonical.to_path_buf(),
+            canonical,
             ScriptRecord {
                 script_generation,
                 banner: banner.clone(),
@@ -487,17 +429,17 @@ impl ScriptHost {
     /// back, matching single-script reload semantics.
     pub(crate) fn apply_script_changes(
         &mut self,
-        changes: &[HostScriptChange],
+        changes: &[ScriptChange],
         capture_callback_actions: bool,
-    ) -> anyhow::Result<HostScriptChangeOutcome> {
+    ) -> anyhow::Result<ScriptChangeOutcome> {
         let mut resolved_changes = Vec::with_capacity(changes.len());
         let mut seen_old = HashSet::new();
         let mut old_paths = HashSet::new();
         for change in changes {
-            if change.old.is_none() && change.new.is_none() {
+            if change.old_path.is_none() && change.new_path.is_none() {
                 bail!("script change must include an old or new path");
             }
-            if let Some(old) = &change.old {
+            if let Some(old) = &change.old_path {
                 if !seen_old.insert(old.clone()) {
                     bail!("script changed more than once: {}", old.display());
                 }
@@ -509,7 +451,7 @@ impl ScriptHost {
         }
         let mut seen_new = HashSet::new();
         for change in changes {
-            let new = match &change.new {
+            let new = match &change.new_path {
                 Some(new) => {
                     let canonical = fs::canonicalize(new)
                         .with_context(|| format!("resolve script path {}", new.display()))?;
@@ -523,7 +465,7 @@ impl ScriptHost {
                 }
                 None => None,
             };
-            resolved_changes.push((change.old.clone(), new));
+            resolved_changes.push((change.old_path.clone(), new));
         }
 
         let initial_gmcp_dirty = self.state.borrow().gmcp_supports_dirty;
@@ -613,17 +555,24 @@ impl ScriptHost {
                     banner: script.banner.clone(),
                 },
             );
-            applied.push(HostAppliedScript {
+            applied.push(AppliedScript {
                 path: script.path,
-                banner: script.banner,
-                actions: script.actions,
-                callback_actions: script.callback_actions,
+                outcome: ScriptLoadOutcome {
+                    loaded: true,
+                    actions: script.actions.into_iter().map(map_action).collect(),
+                    callback_actions: script
+                        .callback_actions
+                        .into_iter()
+                        .map(map_action)
+                        .collect(),
+                    banner: script.banner,
+                },
             });
         }
         self.load_order = new_order;
         self.flush_gmcp_supports();
-        let trailing_actions = self.take_actions();
-        Ok(HostScriptChangeOutcome {
+        let trailing_actions = self.take_actions().into_iter().map(map_action).collect();
+        Ok(ScriptChangeOutcome {
             scripts: applied,
             trailing_actions,
         })
@@ -1912,36 +1861,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_allows_deleted_old_entry_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let old_path = dir.path().join("main.luau");
-        std::fs::write(
-            &old_path,
-            r#"trigger_literal("hello", function() print("old") end)"#,
-        )
-        .unwrap();
-        let old_path = fs::canonicalize(&old_path).unwrap();
-
-        let mut host = ScriptHost::new(0).unwrap();
-        host.load(&old_path).unwrap();
-
-        let new_path = dir.path().join("entry.luau");
-        std::fs::write(
-            &new_path,
-            r#"trigger_literal("hello", function() print("new") end)"#,
-        )
-        .unwrap();
-        std::fs::remove_file(&old_path).unwrap();
-
-        host.replace(&old_path, &new_path).unwrap();
-        assert_eq!(host.scripts().len(), 1);
-        assert_eq!(
-            on_line(&mut host, "hello"),
-            [ScriptAction::Print("new".to_owned())]
-        );
-    }
-
-    #[test]
     fn reload_replaces_registrations() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("script.luau");
@@ -2259,13 +2178,13 @@ mod tests {
         let mut host = ScriptHost::new(0).unwrap();
         host.apply_script_changes(
             &[
-                HostScriptChange {
-                    old: None,
-                    new: Some(a.clone()),
+                ScriptChange {
+                    old_path: None,
+                    new_path: Some(a.clone()),
                 },
-                HostScriptChange {
-                    old: None,
-                    new: Some(b.clone()),
+                ScriptChange {
+                    old_path: None,
+                    new_path: Some(b.clone()),
                 },
             ],
             false,
@@ -2289,13 +2208,13 @@ mod tests {
         let error = host
             .apply_script_changes(
                 &[
-                    HostScriptChange {
-                        old: Some(a.clone()),
-                        new: Some(a.clone()),
+                    ScriptChange {
+                        old_path: Some(a.clone()),
+                        new_path: Some(a.clone()),
                     },
-                    HostScriptChange {
-                        old: Some(b.clone()),
-                        new: Some(b.clone()),
+                    ScriptChange {
+                        old_path: Some(b.clone()),
+                        new_path: Some(b.clone()),
                     },
                 ],
                 false,
@@ -2325,17 +2244,17 @@ mod tests {
         let c = c.canonicalize().unwrap();
         host.apply_script_changes(
             &[
-                HostScriptChange {
-                    old: Some(b.clone()),
-                    new: Some(b.clone()),
+                ScriptChange {
+                    old_path: Some(b.clone()),
+                    new_path: Some(b.clone()),
                 },
-                HostScriptChange {
-                    old: Some(a.clone()),
-                    new: None,
+                ScriptChange {
+                    old_path: Some(a.clone()),
+                    new_path: None,
                 },
-                HostScriptChange {
-                    old: None,
-                    new: Some(c.clone()),
+                ScriptChange {
+                    old_path: None,
+                    new_path: Some(c.clone()),
                 },
             ],
             false,

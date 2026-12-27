@@ -6,6 +6,7 @@ use halbarad_package::runtime::{
     PackageRuntimeState, add_script_changes, conflict_reason, first_loaded_conflict,
     lifecycle_notice, package_identity, package_loaded_scripts,
 };
+use halbarad_script::ScriptLoadOutcome;
 use halbarad_shell::Notice;
 
 use super::connection::ConnectionSlot;
@@ -24,23 +25,26 @@ pub(super) async fn load_config_scripts(
         let result = session.engine_mut().load_script_split(script);
         match result {
             Ok(loaded) => {
-                if !loaded.loaded {
+                let ScriptLoadOutcome {
+                    loaded: did_load,
+                    actions,
+                    callback_actions,
+                    banner,
+                } = loaded;
+                if !did_load {
                     continue;
                 }
-                let mut actions = loaded.actions;
-                actions.push(lifecycle_notice(
-                    "Loaded",
-                    &display_script_path(script, script_root),
-                    loaded.banner.as_deref(),
-                ));
-                apply_config_load_actions(
+                let identity = display_script_path(script, script_root);
+                emit_script_load_actions(
                     actions,
+                    callback_actions,
+                    &identity,
+                    banner.as_deref(),
                     session.connection_mut(),
                     notices,
                     runtime_actions,
                 )
                 .await;
-                runtime_actions.extend(loaded.callback_actions);
             }
             Err(error) => notices.push(Notice::error(format!("script failed: {error}"))),
         }
@@ -82,20 +86,22 @@ pub(super) async fn load_package_scripts(
             Ok(outcome) => {
                 for applied in outcome.scripts {
                     let identity = package_identity(&alias, &applied.path);
-                    let mut actions = applied.outcome.actions;
-                    actions.push(lifecycle_notice(
-                        "Loaded",
-                        &identity,
-                        applied.outcome.banner.as_deref(),
-                    ));
-                    apply_config_load_actions(
+                    let ScriptLoadOutcome {
                         actions,
+                        callback_actions,
+                        banner,
+                        ..
+                    } = applied.outcome;
+                    emit_script_load_actions(
+                        actions,
+                        callback_actions,
+                        &identity,
+                        banner.as_deref(),
                         session.connection_mut(),
                         notices,
                         runtime_actions,
                     )
                     .await;
-                    runtime_actions.extend(applied.outcome.callback_actions);
                 }
                 if !outcome.trailing_actions.is_empty() {
                     apply_config_load_actions(
@@ -114,6 +120,20 @@ pub(super) async fn load_package_scripts(
             }
         }
     }
+}
+
+async fn emit_script_load_actions(
+    mut actions: Vec<EngineAction>,
+    callback_actions: Vec<EngineAction>,
+    identity: &str,
+    banner: Option<&str>,
+    connection: &mut ConnectionSlot,
+    notices: &mut Vec<Notice>,
+    runtime_actions: &mut Vec<EngineAction>,
+) {
+    actions.push(lifecycle_notice("Loaded", identity, banner));
+    apply_config_load_actions(actions, connection, notices, runtime_actions).await;
+    runtime_actions.extend(callback_actions);
 }
 
 pub(super) async fn apply_config_load_actions(
@@ -163,7 +183,15 @@ pub(super) async fn apply_config_load_actions(
             }
             // Startup notifications are intentionally dropped; `notify` is runtime-only.
             EngineAction::Notify { .. } => {}
-            _ => {}
+            action @ (EngineAction::ServerPrompt(_)
+            | EngineAction::ServerLine(_)
+            | EngineAction::ClearPrompt
+            | EngineAction::Readiness(_)
+            | EngineAction::Secret(_)
+            | EngineAction::CharacterMode(_)
+            | EngineAction::SubmitSecret) => {
+                tracing::warn!(?action, "session engine action ignored during script load");
+            }
         }
     }
 }

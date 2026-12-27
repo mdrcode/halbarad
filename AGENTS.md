@@ -29,14 +29,11 @@ be a simple, intuitive composition of these components. A human should be able
 to read through the components and their interfaces, and derive a useful mental
 model of our architecture as a whole.
 
-# Hard technology dependencies
-
-- Rust
-- Tokio
-- SeaORM
-
 # Conventions
 
+- **Fail fast and inform:** do not silently swallow errors, or attempt to
+  recover or repair automatically. Fail eagerly and informatively. Do not
+  convolute the code with elaborate, compensatory error handling and recovery logic.$$
 - **Errors:** workspace crates return `Box<dyn Error + Send + Sync>` at their
   boundaries; the binary CLI (`main.rs`) uses qualified `anyhow::Result`
   throughout.
@@ -47,3 +44,10 @@ model of our architecture as a whole.
 - **Diff summaries include LOC split by impl +/- and test +/-:** When I ask you
   to summarize a diff, include the lines of code (LOC) split by implementation
   changes (+/-) and test changes (+/-).
+
+# Hard technology dependencies
+
+- Rust
+- Tokio
+- SeaORM
+

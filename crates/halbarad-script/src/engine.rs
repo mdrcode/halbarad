@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::host::default_gmcp_baseline_specs;
-use crate::host::{GlobalSnapshot, HostScriptChange, ScriptHost, ScriptSummary};
+use crate::host::{GlobalSnapshot, ScriptHost, ScriptSummary};
 use crate::line::{LineOutcome, StyledLine};
 use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -81,18 +81,6 @@ impl<E> ScriptedEngine<E> {
         }
     }
 
-    /// Replace a loaded script path with a new source path, preserving load position.
-    pub fn replace_script(
-        &mut self,
-        old_path: impl AsRef<Path>,
-        new_path: impl AsRef<Path>,
-    ) -> Result<ScriptLoadOutcome, String> {
-        match self.host.replace(old_path, new_path) {
-            Ok(banner) => Ok(self.finish_script_load(banner.as_deref(), false)),
-            Err(error) => Err(format!("{error:#}")),
-        }
-    }
-
     /// Atomically apply a group of script additions, replacements, reloads,
     /// and removals. Failure leaves the previous loaded set intact.
     pub fn apply_script_changes(
@@ -100,39 +88,8 @@ impl<E> ScriptedEngine<E> {
         changes: &[ScriptChange],
         capture_callback_actions: bool,
     ) -> Result<ScriptChangeOutcome, String> {
-        let host_changes = changes
-            .iter()
-            .map(|change| HostScriptChange {
-                old: change.old_path.clone(),
-                new: change.new_path.clone(),
-            })
-            .collect::<Vec<_>>();
         self.host
-            .apply_script_changes(&host_changes, capture_callback_actions)
-            .map(|outcome| ScriptChangeOutcome {
-                scripts: outcome
-                    .scripts
-                    .into_iter()
-                    .map(|script| AppliedScript {
-                        path: script.path,
-                        outcome: ScriptLoadOutcome {
-                            loaded: true,
-                            actions: script.actions.into_iter().map(map_action).collect(),
-                            callback_actions: script
-                                .callback_actions
-                                .into_iter()
-                                .map(map_action)
-                                .collect(),
-                            banner: script.banner,
-                        },
-                    })
-                    .collect(),
-                trailing_actions: outcome
-                    .trailing_actions
-                    .into_iter()
-                    .map(map_action)
-                    .collect(),
-            })
+            .apply_script_changes(changes, capture_callback_actions)
             .map_err(|error| format!("{error:#}"))
     }
 
@@ -387,7 +344,7 @@ impl<E> ScriptedEngine<E> {
     }
 }
 
-fn map_action(action: ScriptAction) -> EngineAction {
+pub(crate) fn map_action(action: ScriptAction) -> EngineAction {
     match action {
         ScriptAction::Print(text) => EngineAction::ScriptOutput(text),
         ScriptAction::SendInput(text) => EngineAction::SubmitInput(text),

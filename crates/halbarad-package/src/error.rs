@@ -27,9 +27,3 @@ impl<T, E: fmt::Display> ContextExt<T> for std::result::Result<T, E> {
         self.map_err(|error| err(format!("{}: {error}", context())))
     }
 }
-
-impl<T> ContextExt<T> for Option<T> {
-    fn context(self, context: impl FnOnce() -> String) -> Result<T> {
-        self.ok_or_else(|| err(context()))
-    }
-}

@@ -24,10 +24,6 @@ impl PackagePaths {
         Self { home: home.into() }
     }
 
-    pub fn home(&self) -> &Path {
-        &self.home
-    }
-
     pub fn registry_path(&self) -> PathBuf {
         self.home.join("packages.toml")
     }
@@ -99,19 +95,19 @@ struct PackageLock {
     _file: fs::File,
 }
 
-pub(crate) struct PreparedAddGit {
+pub struct PreparedAddGit {
     pub(crate) alias: String,
     pub(crate) source: String,
     pub(crate) commit: String,
     pub(crate) package: ResolvedPackage,
 }
 
-pub(crate) struct PreparedAddLocal {
+pub struct PreparedAddLocal {
     pub(crate) alias: String,
     pub(crate) path: PathBuf,
 }
 
-pub(crate) struct PreparedUpdate {
+pub struct PreparedUpdate {
     pub(crate) outcome: UpdateOutcome,
 }
 
