@@ -714,7 +714,11 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
     // The first Tab accepts the ghost-preview candidate without revealing the carousel.
     terminal.send(Key::Tab)?;
     terminal.wait_until(|screen| {
-        screen.row_text(20).contains("loot") && !screen.row_text(19).contains("look")
+        let (row, col, _) = screen.cursor();
+        screen.row_text(20).contains("loot")
+            && !screen.row_text(19).contains("look")
+            && row == 20
+            && col == 7
     })?;
 
     // Subsequent Tab presses cycle candidates and reveal the carousel.

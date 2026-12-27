@@ -331,6 +331,7 @@ dependencies = [
  "bitflags 2.13.2",
  "crossterm_winapi",
  "document-features",
+ "filedescriptor",
  "futures-core",
  "mio",
  "parking_lot",

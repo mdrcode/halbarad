@@ -589,7 +589,6 @@ async fn prepare_update_command(
     manager: &mut PackageManager,
     target: Option<String>,
 ) -> PackagePreparation {
-    let target = target;
     let targets = match selected_package_aliases(manager, target) {
         Ok(targets) => targets,
         Err(action) => return PackagePreparation::Actions(vec![action]),

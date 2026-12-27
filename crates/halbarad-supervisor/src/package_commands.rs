@@ -8,7 +8,7 @@ use crate::package_output::format_package_outcomes;
 pub fn handle_packages<E>(args: &str, host: &mut ScriptedEngine<E>) -> Vec<EngineAction> {
     let command = match PackageCommand::parse(args) {
         Ok(command) => command,
-        Err(()) => return vec![usage_action(Command::Packages)],
+        Err(_) => return vec![usage_action(Command::Packages)],
     };
     format_package_outcomes(host.execute_package_operation(operation(command)))
 }

@@ -14,7 +14,7 @@ const COMMIT_B: &str = "fedcba9876543210fedcba9876543210fedcba98";
 // Advisory file locks are inherited by forked children until exec (even with
 // CLOEXEC). Serialize tests that hold package locks with the test that spawns
 // Git children so a concurrent fork cannot transiently retain a dropped lock.
-static FORK_SENSITIVE_TEST_LOCK: Mutex<()> = Mutex::new(());
+static FORK_SENSITIVE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct FakeGit {
     remote: Mutex<String>,
@@ -91,7 +91,7 @@ impl GitBackend for FakeGit {
     }
 }
 
-fn git_files<'a>(main: &'a [u8]) -> Vec<(&'static str, &'a [u8])> {
+fn git_files(main: &[u8]) -> Vec<(&'static str, &[u8])> {
     vec![
         (
             "halbarad-package.toml",
@@ -204,7 +204,7 @@ fn manifest_rejects_oversized_file() {
 
 #[tokio::test]
 async fn add_git_materializes_registers_and_checks_updates() {
-    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().await;
     let home = tempfile::tempdir().unwrap();
     let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
     let mut manager = PackageManager::open(home.path().to_path_buf(), git.clone()).unwrap();
@@ -268,7 +268,7 @@ async fn add_git_materializes_registers_and_checks_updates() {
 
 #[tokio::test]
 async fn missing_store_fails_resolution_and_remove_allows_reinstall() {
-    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().await;
     let home = tempfile::tempdir().unwrap();
     let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
     let mut manager = PackageManager::open(home.path().to_path_buf(), git).unwrap();
@@ -303,7 +303,7 @@ async fn missing_store_fails_resolution_and_remove_allows_reinstall() {
 
 #[tokio::test]
 async fn update_does_not_repair_corrupt_store_and_remove_allows_reinstall() {
-    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().await;
     let home = tempfile::tempdir().unwrap();
     let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
     let mut manager = PackageManager::open(home.path().to_path_buf(), git.clone()).unwrap();
@@ -342,7 +342,7 @@ async fn update_does_not_repair_corrupt_store_and_remove_allows_reinstall() {
 
 #[tokio::test]
 async fn reinstall_same_commit_does_not_replace_invalid_store() {
-    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().await;
     let home = tempfile::tempdir().unwrap();
     let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
     let mut manager = PackageManager::open(home.path().to_path_buf(), git).unwrap();
@@ -379,9 +379,9 @@ async fn reinstall_same_commit_does_not_replace_invalid_store() {
     );
 }
 
-#[test]
-fn mutation_fails_when_package_lock_is_held() {
-    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+#[tokio::test]
+async fn mutation_fails_when_package_lock_is_held() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().await;
     let home = tempfile::tempdir().unwrap();
     let packages_dir = home.path().join("packages");
     std::fs::create_dir_all(&packages_dir).unwrap();
@@ -423,9 +423,9 @@ fn mutation_fails_when_package_lock_is_held() {
     assert!(manager.has_alias("dev-tools"));
 }
 
-#[test]
-fn mutation_fails_if_registry_changed_after_open() {
-    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+#[tokio::test]
+async fn mutation_fails_if_registry_changed_after_open() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().await;
     let home = tempfile::tempdir().unwrap();
     let package_one = tempfile::tempdir().unwrap();
     let package_two = tempfile::tempdir().unwrap();
@@ -473,9 +473,9 @@ fn manifest_rejects_entry_symlink_escape() {
     assert!(error.contains("escapes package root"));
 }
 
-#[test]
-fn local_packages_register_resolve_and_remove() {
-    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+#[tokio::test]
+async fn local_packages_register_resolve_and_remove() {
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().await;
     let home = tempfile::tempdir().unwrap();
     let package_dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -524,7 +524,7 @@ async fn corrupt_mirror_fails_instead_of_reinitializing() {
 
 #[tokio::test]
 async fn system_git_backend_fetches_and_checks_out_a_local_repository() {
-    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().unwrap();
+    let _serial = FORK_SENSITIVE_TEST_LOCK.lock().await;
     if std::process::Command::new("git")
         .arg("--version")
         .output()

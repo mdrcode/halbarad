@@ -195,9 +195,9 @@ impl<T: TerminalSurface> Renderer<T> {
         self.end_frame()
     }
 
-    fn paint_lines_with_live<'a>(
+    fn paint_lines_with_live(
         &mut self,
-        lines: &[&'a TranscriptLine],
+        lines: &[&TranscriptLine],
         dock: &[String],
         cursor: Option<LiveCursor>,
     ) -> Result<(), RenderError<T::Error>> {

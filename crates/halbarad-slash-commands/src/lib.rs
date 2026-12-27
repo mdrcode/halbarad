@@ -160,8 +160,11 @@ pub enum UpdateTarget {
     All,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackageCommandParseError;
+
 impl PackageCommand {
-    pub fn parse(args: &str) -> Result<Self, ()> {
+    pub fn parse(args: &str) -> Result<Self, PackageCommandParseError> {
         let args = args.trim();
         if args.is_empty() {
             return Ok(Self::List);
@@ -174,11 +177,11 @@ impl PackageCommand {
             "info" => single_alias(rest).map(Self::Info),
             "add" => {
                 let mut parts = rest.split_whitespace();
-                let source = parts.next().ok_or(())?.to_owned();
+                let source = parts.next().ok_or(PackageCommandParseError)?.to_owned();
                 let alias = match (parts.next(), parts.next(), parts.next()) {
                     (None, _, _) => None,
                     (Some("as"), Some(alias), None) => Some(alias.to_owned()),
-                    _ => return Err(()),
+                    _ => return Err(PackageCommandParseError),
                 };
                 Ok(Self::Add { source, alias })
             }
@@ -199,30 +202,33 @@ impl PackageCommand {
                 "" | "--all" => Ok(Self::Update(UpdateTarget::All)),
                 _ => single_alias(rest).map(|alias| Self::Update(UpdateTarget::Alias(alias))),
             },
-            _ => Err(()),
+            _ => Err(PackageCommandParseError),
         }
     }
 }
 
-fn parse_add_local(rest: &str) -> Result<(PathBuf, Option<String>), ()> {
+fn parse_add_local(rest: &str) -> Result<(PathBuf, Option<String>), PackageCommandParseError> {
     if let Some(quote) = rest
         .chars()
         .next()
         .filter(|quote| matches!(quote, '"' | '\''))
     {
         let inner = &rest[1..];
-        let end = inner.find(quote).ok_or(())?;
+        let end = inner.find(quote).ok_or(PackageCommandParseError)?;
         let path = &inner[..end];
         if path.is_empty() {
-            return Err(());
+            return Err(PackageCommandParseError);
         }
         let trailing = inner[end + 1..].trim_start();
         if trailing.is_empty() {
             return Ok((PathBuf::from(path), None));
         }
-        let alias = trailing.strip_prefix("as ").ok_or(())?.trim();
+        let alias = trailing
+            .strip_prefix("as ")
+            .ok_or(PackageCommandParseError)?
+            .trim();
         if alias.is_empty() || alias.chars().any(char::is_whitespace) {
-            return Err(());
+            return Err(PackageCommandParseError);
         }
         return Ok((PathBuf::from(path), Some(alias.to_owned())));
     }
@@ -231,13 +237,13 @@ fn parse_add_local(rest: &str) -> Result<(PathBuf, Option<String>), ()> {
             let alias = alias.trim();
             if path.trim().is_empty() || alias.is_empty() || alias.chars().any(char::is_whitespace)
             {
-                return Err(());
+                return Err(PackageCommandParseError);
             }
             (path.trim(), Some(alias.to_owned()))
         }
         None => {
             if rest.is_empty() || rest.ends_with(" as") {
-                return Err(());
+                return Err(PackageCommandParseError);
             }
             (rest, None)
         }
@@ -245,9 +251,9 @@ fn parse_add_local(rest: &str) -> Result<(PathBuf, Option<String>), ()> {
     Ok((PathBuf::from(path), alias))
 }
 
-fn single_alias(rest: &str) -> Result<String, ()> {
+fn single_alias(rest: &str) -> Result<String, PackageCommandParseError> {
     if rest.is_empty() || rest.chars().any(char::is_whitespace) {
-        return Err(());
+        return Err(PackageCommandParseError);
     }
     Ok(rest.to_owned())
 }

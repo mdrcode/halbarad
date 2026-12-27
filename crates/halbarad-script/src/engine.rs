@@ -222,16 +222,12 @@ impl<E> ScriptedEngine<E> {
 
     /// JSON encoding of a global's current value; `None` when absent or nil.
     pub fn global_json(&self, name: &str) -> crate::Result<Option<GlobalSnapshot>> {
-        self.host
-            .global_json(name)
-            .map_err(|error| boxed_error(error))
+        self.host.global_json(name).map_err(boxed_error)
     }
 
     /// Clear a script global by setting it to nil. Returns false when absent.
     pub fn clear_global(&self, name: &str) -> crate::Result<bool> {
-        self.host
-            .clear_global(name)
-            .map_err(|error| boxed_error(error))
+        self.host.clear_global(name).map_err(boxed_error)
     }
 
     /// Replace the host-owned GMCP baseline modules advertised by the handshake.
@@ -334,10 +330,10 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
     }
 
     fn apply(&mut self, event: EngineEvent) -> Vec<EngineAction> {
-        if let EngineEvent::Input(line) = &event {
-            if let Some(actions) = self.host.on_input(line) {
-                return actions.into_iter().map(map_action).collect();
-            }
+        if let EngineEvent::Input(line) = &event
+            && let Some(actions) = self.host.on_input(line)
+        {
+            return actions.into_iter().map(map_action).collect();
         }
 
         if let EngineEvent::Connection(ProtocolEvent::ServerLine(line)) = &event {

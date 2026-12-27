@@ -887,8 +887,10 @@ mod tests {
 
     #[test]
     fn restore_history_preserves_completion_preview_for_current_input() {
-        let mut config = ShellConfig::default();
-        config.completions = vec!["/prompt-echo".to_owned()];
+        let config = ShellConfig {
+            completions: vec!["/prompt-echo".to_owned()],
+            ..ShellConfig::default()
+        };
         let mut state = ShellState::new("a:1", config).unwrap();
         state.input.model.set_text("/pro");
         state.refresh_completion_preview();
@@ -973,18 +975,24 @@ mod tests {
 
     #[test]
     fn config_applies_and_updates_renderer_replay_window() {
-        let mut config = ShellConfig::default();
-        config.resize_replay_lines = 1;
+        let config = ShellConfig {
+            resize_replay_lines: 1,
+            ..ShellConfig::default()
+        };
         let mut state = ShellState::new("a:1", config).unwrap();
         assert_eq!(state.view.renderer.resize_replay_lines(), 1);
 
-        let mut next = ShellConfig::default();
-        next.resize_replay_lines = 2;
+        let next = ShellConfig {
+            resize_replay_lines: 2,
+            ..ShellConfig::default()
+        };
         state.apply_config(next).unwrap();
         assert_eq!(state.view.renderer.resize_replay_lines(), 2);
 
-        let mut shrunk = ShellConfig::default();
-        shrunk.resize_replay_lines = 0;
+        let shrunk = ShellConfig {
+            resize_replay_lines: 0,
+            ..ShellConfig::default()
+        };
         state.apply_config(shrunk).unwrap();
         assert_eq!(state.view.renderer.resize_replay_lines(), 0);
     }
@@ -1062,8 +1070,10 @@ mod tests {
             .model
             .record_history("n|sh|flee", &InputSyntax::new(';'));
 
-        let mut config = ShellConfig::default();
-        config.compound_delimiter = '|';
+        let config = ShellConfig {
+            compound_delimiter: '|',
+            ..ShellConfig::default()
+        };
         state.apply_config(config).unwrap();
 
         state.input.model.set_text("n|sh|fle");
@@ -1073,8 +1083,10 @@ mod tests {
 
     #[test]
     fn completion_uses_configured_compound_delimiter() {
-        let mut config = ShellConfig::default();
-        config.compound_delimiter = '|';
+        let config = ShellConfig {
+            compound_delimiter: '|',
+            ..ShellConfig::default()
+        };
         let mut state = ShellState::new("a:1", config).unwrap();
         state
             .input

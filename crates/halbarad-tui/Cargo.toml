@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-crossterm = { workspace = true, features = ["events", "bracketed-paste", "event-stream"] }
+crossterm = { workspace = true, features = ["events", "bracketed-paste", "event-stream", "use-dev-tty"] }
 futures-util = "0.3"
 halbarad-input = { path = "../halbarad-input" }
 halbarad-text = { path = "../halbarad-text" }

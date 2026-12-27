@@ -76,7 +76,7 @@ pub(super) async fn run<S: Shell>(
             probe.begin_frame();
             let (rows, content_size) = ui.render(transcript).map_err(boxed_error)?;
             if reported_size != Some(content_size) {
-                let _ = connection_try!(session.connection_mut().resize(content_size).await);
+                connection_try!(session.connection_mut().resize(content_size).await);
                 reported_size = Some(content_size);
             }
             probe.finish_frame(rows);
@@ -168,7 +168,7 @@ pub(super) async fn run<S: Shell>(
                         running = false;
                     }
                     ShellInput::Bytes(bytes) => {
-                        let _ = connection_try!(session.connection_mut().send_bytes(&bytes).await);
+                        connection_try!(session.connection_mut().send_bytes(&bytes).await);
                     }
                     ShellInput::Empty => outbound.inputs.push(String::new()),
                     ShellInput::Secret(password) => {
@@ -189,7 +189,7 @@ pub(super) async fn run<S: Shell>(
                             }
                         }
                         if send_secret {
-                            let _ = connection_try!(
+                            connection_try!(
                                 session
                                     .connection_mut()
                                     .send_secret(password.as_str())

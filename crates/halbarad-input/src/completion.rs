@@ -169,15 +169,7 @@ impl Completer {
         }
 
         if let Some(range) = request.syntax.token_range(request.text, request.cursor) {
-            self.word_completions(
-                request.text,
-                request.cursor,
-                &request.text[range.clone()],
-                range,
-                request.syntax,
-                request.limit,
-                request.hints,
-            )
+            self.word_completions(&request, range)
         } else {
             self.trailing_space_word_completions(
                 request.text,
@@ -191,17 +183,18 @@ impl Completer {
 
     fn word_completions(
         &self,
-        text: &str,
-        cursor: usize,
-        query: &str,
+        request: &CompletionRequest<'_>,
         range: Range<usize>,
-        syntax: &InputSyntax,
-        limit: usize,
-        hints: &[CompletionHint],
     ) -> Vec<CompletionCandidate> {
-        if limit == 0 {
+        if request.limit == 0 {
             return Vec::new();
         }
+        let text = request.text;
+        let cursor = request.cursor;
+        let query = &text[range.clone()];
+        let syntax = request.syntax;
+        let limit = request.limit;
+        let hints = request.hints;
         let folded_query = query.to_lowercase();
         let scope_command = preceding_command_word(syntax, text, cursor, range.start);
         let hint_texts = matching_hint_texts(hints, &folded_query, scope_command);
