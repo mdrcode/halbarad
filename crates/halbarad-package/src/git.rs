@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use crate::error::{ContextExt, Result, err};
+use crate::error::{BoxError, ContextExt, Result, err};
 use crate::source::{is_full_commit, validate_commit};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_ERROR_STDERR: usize = 4096;
 const MAX_CAPTURED_OUTPUT: usize = 64 * 1024;
+const ADD_LOCAL_HINT: &str = "If unable to add, you can try cloning the repo externally and referencing it via /packages add-local <path>";
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -264,6 +265,10 @@ where
     Ok((captured, overflowed))
 }
 
+fn with_add_local_hint(error: BoxError) -> BoxError {
+    err(format!("{error}\n{ADD_LOCAL_HINT}"))
+}
+
 fn truncate_detail(detail: &mut String) {
     if detail.len() <= MAX_ERROR_STDERR {
         return;
@@ -336,7 +341,8 @@ impl GitBackend for SystemGit {
                     None,
                     "git ls-remote",
                 )
-                .await?;
+                .await
+                .map_err(with_add_local_hint)?;
             let text = String::from_utf8(output.stdout).map_err(|error| {
                 tracing::warn!(
                     source = source,
@@ -479,7 +485,8 @@ impl GitBackend for SystemGit {
                 Some(mirror),
                 "git fetch",
             )
-            .await?;
+            .await
+            .map_err(with_add_local_hint)?;
             tracing::debug!(
                 source = source,
                 mirror = %mirror.display(),
@@ -573,6 +580,15 @@ mod tests {
         let mut detail = "short error".to_owned();
         truncate_detail(&mut detail);
         assert_eq!(detail, "short error");
+    }
+
+    #[test]
+    fn appends_add_local_hint_to_remote_error() {
+        let error = with_add_local_hint(err("git fetch failed: auth"));
+        assert_eq!(
+            error.to_string(),
+            format!("git fetch failed: auth\n{ADD_LOCAL_HINT}")
+        );
     }
 
     #[tokio::test]

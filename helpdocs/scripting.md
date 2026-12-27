@@ -47,7 +47,7 @@ Installed scripts can also be managed as packages:
 | Command | Effect |
 |---|---|
 | `/packages` | List installed packages and their load state |
-| `/packages info <alias>` | Show source, commit, entry script, and local path/state |
+| `/packages info <alias>` | Show source, commit, scripts, and local path/load state |
 | `/packages add <https-git-url> [as <alias>]` | Fetch, validate, register, and load a Git package |
 | `/packages add-local <path> [as <alias>]` | Register and load a local checkout |
 | `/packages remove <alias>` | Remove a package when the VM is clean (`/reset` first) |
@@ -59,6 +59,20 @@ Installed scripts can also be managed as packages:
 Package-managed entries can be reloaded only through `/packages reload <alias>`;
 their lifecycle is tied to the package rather than raw `/scripts` paths. Scripts
 do not have a module system or `require`.
+
+### Package troubleshooting
+
+- Halbarad uses the system `git` executable (2.30+) from `PATH`; install or
+  upgrade Git there if package commands report it is missing or too old.
+- Halbarad does not store Git credentials or prompt for them. Configure your
+  Git credential helper for private HTTPS repositories.
+- If unable to add, you can try cloning the repo externally and referencing it
+  via `/packages add-local <path>`.
+- Local packages load directly from their checkout. After editing, reload
+  explicitly with `/packages reload <alias>`.
+- `/packages remove <alias>` requires a clean VM; run `/reset` first.
+- Failed remote operations preserve Git's bounded diagnostic output. Halbarad
+  does not rewrite Git configuration or repair repositories automatically.
 
 ## A first script
 

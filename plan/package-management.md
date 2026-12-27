@@ -460,7 +460,7 @@ Takeaways shared by mature package managers and Fish plugin managers:
   offline-tolerant. Apply is explicit, atomic, reviewable, and reversible.
 - Updates should skip unchanged commits, keep the old commit active on
   per-package failure, continue other packages, and report failures per package
-  with the underlying error. Parallel independent fetches are deferred.
+  with the underlying error.
 - Ownership and collisions still matter even without copying files into user
   config: package IDs, namespaces, script globals, completions, and capabilities
   can collide. Track ownership; display aliases are not identity.
@@ -768,9 +768,9 @@ Separate three operations:
   object cache, materialize it in the content store, validate
   manifest/entrypoints, update the lockfile atomically, then reload affected
   packages. Re-resolve at apply time and report the actual old → new commit.
-  Skip unchanged commits, process independent packages sequentially in v1
-  (parallel updates are deferred), continue past per-package failures, and
-  leave the previous locked commit active on failure. Report one concise line
+  Skip unchanged commits, process independent packages sequentially, continue
+  past per-package failures, and leave the previous locked commit active on
+  failure. Report one concise line
   per package with old → new commit.
 - **Restore/install:** materialize exactly what the lockfile says; never
   silently advance a branch.
