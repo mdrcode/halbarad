@@ -2,10 +2,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use halbarad_engine::{EngineAction, TelnetEngine};
+use halbarad_package::runtime::{PackageRuntimeState, lifecycle_notice, script_identity};
 use halbarad_script::ScriptedEngine;
 use halbarad_slash_commands::Command;
 
-use super::package_state::{PackageRuntimeState, ScriptIdentity};
 use super::session::SessionLifecycle;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
@@ -41,7 +41,7 @@ fn load_command(
         return vec![EngineAction::Usage(Command::Scripts)];
     }
     if let Some((alias, canonical)) = package_for_path(path, loaded_packages) {
-        let identity = ScriptIdentity::for_loaded_path(&canonical, loaded_packages);
+        let identity = script_identity(&canonical, loaded_packages);
         return vec![EngineAction::Warning(format!(
             "package-managed script: {identity}; use /packages reload {alias}"
         ))];
@@ -68,7 +68,7 @@ fn reload_command(
         return vec![EngineAction::Usage(Command::Scripts)];
     }
     if let Some((alias, canonical)) = package_for_path(path, loaded_packages) {
-        let identity = ScriptIdentity::for_loaded_path(&canonical, loaded_packages);
+        let identity = script_identity(&canonical, loaded_packages);
         return vec![EngineAction::Warning(format!(
             "package-managed script: {identity}; use /packages reload {alias}"
         ))];
@@ -308,7 +308,7 @@ fn list_scripts(
     scripts
         .into_iter()
         .map(|script| {
-            let identity = ScriptIdentity::for_loaded_path(&script.path, loaded_packages);
+            let identity = script_identity(&script.path, loaded_packages);
             EngineAction::Notice(format!(
                 "{identity}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
                 script.triggers, script.aliases, script.timers, script.gmcp, script.gmcp_ready,
@@ -329,16 +329,6 @@ pub(super) fn display_script_path(path: &Path, script_root: Option<&Path>) -> St
         .unwrap_or_else(|| path.to_path_buf())
         .display()
         .to_string()
-}
-
-pub(super) fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineAction {
-    let mut text = format!("{verb}: {path}");
-    if let Some(banner) = banner.filter(|banner| !banner.is_empty()) {
-        text.push_str(" [");
-        text.push_str(banner);
-        text.push(']');
-    }
-    EngineAction::Notice(text)
 }
 
 fn lossy_json_warning(name: &str) -> EngineAction {

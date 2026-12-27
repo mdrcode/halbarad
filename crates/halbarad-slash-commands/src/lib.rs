@@ -1,5 +1,7 @@
 //! Slash-command vocabulary shared by dispatch, usage text, help, and completion.
 
+use std::path::PathBuf;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandOwner {
     App,
@@ -133,6 +135,103 @@ impl CommandSpec {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageCommand {
+    List,
+    Info(String),
+    Add {
+        source: String,
+        alias: Option<String>,
+    },
+    AddLocal {
+        path: PathBuf,
+        alias: Option<String>,
+    },
+    Remove(String),
+    Check(Option<String>),
+    Update(UpdateTarget),
+    Load(String),
+    Reload(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateTarget {
+    Alias(String),
+    All,
+}
+
+impl PackageCommand {
+    pub fn parse(args: &str) -> Result<Self, ()> {
+        let args = args.trim();
+        if args.is_empty() {
+            return Ok(Self::List);
+        }
+        let (subcommand, rest) = match args.split_once(char::is_whitespace) {
+            Some((subcommand, rest)) => (subcommand, rest.trim()),
+            None => (args, ""),
+        };
+        match subcommand {
+            "info" => single_alias(rest).map(Self::Info),
+            "add" => {
+                let mut parts = rest.split_whitespace();
+                let source = parts.next().ok_or(())?.to_owned();
+                let alias = match (parts.next(), parts.next(), parts.next()) {
+                    (None, _, _) => None,
+                    (Some("as"), Some(alias), None) => Some(alias.to_owned()),
+                    _ => return Err(()),
+                };
+                Ok(Self::Add { source, alias })
+            }
+            "add-local" => {
+                let (path, alias) = match rest.rsplit_once(" as ") {
+                    Some((path, alias)) => {
+                        let alias = alias.trim();
+                        if path.trim().is_empty()
+                            || alias.is_empty()
+                            || alias.chars().any(char::is_whitespace)
+                        {
+                            return Err(());
+                        }
+                        (path.trim(), Some(alias.to_owned()))
+                    }
+                    None => {
+                        if rest.is_empty() {
+                            return Err(());
+                        }
+                        (rest, None)
+                    }
+                };
+                Ok(Self::AddLocal {
+                    path: PathBuf::from(path),
+                    alias,
+                })
+            }
+            "remove" => single_alias(rest).map(Self::Remove),
+            "load" => single_alias(rest).map(Self::Load),
+            "reload" => single_alias(rest).map(Self::Reload),
+            "check" => {
+                if rest.is_empty() {
+                    Ok(Self::Check(None))
+                } else {
+                    single_alias(rest).map(|alias| Self::Check(Some(alias)))
+                }
+            }
+            "update" => match rest {
+                "" | "--all" => Ok(Self::Update(UpdateTarget::All)),
+                _ => single_alias(rest).map(|alias| Self::Update(UpdateTarget::Alias(alias))),
+            },
+            _ => Err(()),
+        }
+    }
+}
+
+fn single_alias(rest: &str) -> Result<String, ()> {
+    if rest.is_empty() || rest.chars().any(char::is_whitespace) {
+        return Err(());
+    }
+    Ok(rest.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -206,6 +305,46 @@ mod tests {
             assert!(!spec.description.is_empty());
             assert_eq!(spec.command.spec(), spec);
         }
+    }
+
+    #[test]
+    fn parses_package_command_forms() {
+        assert_eq!(PackageCommand::parse(""), Ok(PackageCommand::List));
+        assert_eq!(
+            PackageCommand::parse("info acme/mume"),
+            Ok(PackageCommand::Info("acme/mume".to_owned()))
+        );
+        assert_eq!(
+            PackageCommand::parse("add https://example.test/a/b as tools"),
+            Ok(PackageCommand::Add {
+                source: "https://example.test/a/b".to_owned(),
+                alias: Some("tools".to_owned())
+            })
+        );
+        assert_eq!(
+            PackageCommand::parse("add-local /a b/c as tools"),
+            Ok(PackageCommand::AddLocal {
+                path: PathBuf::from("/a b/c"),
+                alias: Some("tools".to_owned())
+            })
+        );
+        assert_eq!(
+            PackageCommand::parse("update --all"),
+            Ok(PackageCommand::Update(UpdateTarget::All))
+        );
+        assert_eq!(
+            PackageCommand::parse("update tools"),
+            Ok(PackageCommand::Update(UpdateTarget::Alias(
+                "tools".to_owned()
+            )))
+        );
+        assert_eq!(
+            PackageCommand::parse("check"),
+            Ok(PackageCommand::Check(None))
+        );
+        assert!(PackageCommand::parse("bogus").is_err());
+        assert!(PackageCommand::parse("add").is_err());
+        assert!(PackageCommand::parse("remove a b").is_err());
     }
 
     #[test]

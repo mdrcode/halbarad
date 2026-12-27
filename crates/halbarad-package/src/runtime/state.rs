@@ -1,55 +1,25 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// Stable display identity for one script, used across warnings, errors,
-/// `/scripts`, and package lifecycle notices.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ScriptIdentity {
-    package: Option<String>,
-    path: PathBuf,
+pub fn package_identity(alias: &str, path: &Path) -> String {
+    format!("{alias} ({})", path.display())
 }
 
-impl ScriptIdentity {
-    pub(super) fn raw(path: impl Into<PathBuf>) -> Self {
-        Self {
-            package: None,
-            path: path.into(),
-        }
-    }
-
-    pub(super) fn package(alias: impl Into<String>, path: impl Into<PathBuf>) -> Self {
-        Self {
-            package: Some(alias.into()),
-            path: path.into(),
-        }
-    }
-
-    pub(super) fn for_loaded_path(path: &Path, runtime: &PackageRuntimeState) -> Self {
-        match runtime.owner_for_path(path) {
-            Some((alias, _)) => Self::package(alias, path),
-            None => Self::raw(path),
-        }
-    }
-}
-
-impl fmt::Display for ScriptIdentity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.package {
-            Some(alias) => write!(f, "{alias} ({})", self.path.display()),
-            None => write!(f, "{}", self.path.display()),
-        }
+pub fn script_identity(path: &Path, runtime: &PackageRuntimeState) -> String {
+    match runtime.owner_for_path(path) {
+        Some((alias, _)) => package_identity(alias, path),
+        None => path.display().to_string(),
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct LoadedScript {
-    pub name: String,
-    pub path: PathBuf,
+pub struct LoadedScript {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PackageLoadState<'a> {
+pub enum PackageLoadState<'a> {
     NotLoaded,
     Loaded(&'a [LoadedScript]),
     Failed(&'a str),
@@ -57,13 +27,13 @@ pub(super) enum PackageLoadState<'a> {
 
 /// Runtime load state per package alias, separate from registry membership.
 #[derive(Debug, Default)]
-pub(super) struct PackageRuntimeState {
+pub struct PackageRuntimeState {
     loaded: BTreeMap<String, Vec<LoadedScript>>,
     failures: BTreeMap<String, String>,
 }
 
 impl PackageRuntimeState {
-    pub(super) fn state(&self, alias: &str) -> PackageLoadState<'_> {
+    pub fn state(&self, alias: &str) -> PackageLoadState<'_> {
         if let Some(scripts) = self.loaded.get(alias) {
             PackageLoadState::Loaded(scripts)
         } else if let Some(reason) = self.failures.get(alias) {
@@ -73,36 +43,36 @@ impl PackageRuntimeState {
         }
     }
 
-    pub(super) fn loaded(&self, alias: &str) -> Option<&[LoadedScript]> {
+    pub fn loaded(&self, alias: &str) -> Option<&[LoadedScript]> {
         self.loaded.get(alias).map(Vec::as_slice)
     }
 
-    pub(super) fn is_loaded(&self, alias: &str) -> bool {
+    pub fn is_loaded(&self, alias: &str) -> bool {
         self.loaded.contains_key(alias)
     }
 
-    pub(super) fn mark_loaded(&mut self, alias: String, scripts: Vec<LoadedScript>) {
+    pub fn mark_loaded(&mut self, alias: String, scripts: Vec<LoadedScript>) {
         self.failures.remove(&alias);
         self.loaded.insert(alias, scripts);
     }
 
-    pub(super) fn mark_failed(&mut self, alias: impl Into<String>, reason: impl Into<String>) {
+    pub fn mark_failed(&mut self, alias: impl Into<String>, reason: impl Into<String>) {
         let alias = alias.into();
         self.loaded.remove(&alias);
         self.failures.insert(alias, reason.into());
     }
 
-    pub(super) fn clear(&mut self, alias: &str) {
+    pub fn clear(&mut self, alias: &str) {
         self.loaded.remove(alias);
         self.failures.remove(alias);
     }
 
-    pub(super) fn clear_all(&mut self) {
+    pub fn clear_all(&mut self) {
         self.loaded.clear();
         self.failures.clear();
     }
 
-    pub(super) fn owner_for_path(&self, path: &Path) -> Option<(&str, &LoadedScript)> {
+    pub fn owner_for_path(&self, path: &Path) -> Option<(&str, &LoadedScript)> {
         self.loaded.iter().find_map(|(alias, scripts)| {
             scripts
                 .iter()
@@ -118,12 +88,13 @@ mod tests {
 
     #[test]
     fn script_identity_is_raw_path_or_package_alias_and_path() {
+        let runtime = PackageRuntimeState::default();
         assert_eq!(
-            ScriptIdentity::raw("/tmp/raw.luau").to_string(),
+            script_identity(Path::new("/tmp/raw.luau"), &runtime),
             "/tmp/raw.luau"
         );
         assert_eq!(
-            ScriptIdentity::package("dev", "/tmp/dev/main.luau").to_string(),
+            package_identity("dev", Path::new("/tmp/dev/main.luau")),
             "dev (/tmp/dev/main.luau)"
         );
     }

@@ -1,5 +1,5 @@
-//! Package registry, manifest validation, Git fetching, and immutable store
-//! materialization.
+//! Package registry, manifest validation, Git fetching, immutable store
+//! materialization, and runtime command execution.
 
 mod error;
 mod git;
@@ -7,6 +7,7 @@ mod manager;
 mod manifest;
 mod path;
 mod registry;
+pub mod runtime;
 mod source;
 
 pub use error::{BoxError, ContextExt, Result};

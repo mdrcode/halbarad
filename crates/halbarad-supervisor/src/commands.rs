@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
+use halbarad_package::runtime::PackageRuntimeState;
 use halbarad_shell::{PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner};
 use halbarad_transcript::Transcript;
@@ -12,7 +13,6 @@ use halbarad_user_state::{
 use super::actions::{Outbound, apply_engine_action};
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
-use super::package_state::PackageRuntimeState;
 use super::script_commands;
 use super::session::SessionLifecycle;
 

@@ -2,11 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
+use halbarad_package::runtime::{self as package_commands, PackageRuntimeState};
 use halbarad_package::{PackageManager, SystemGit};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell, ShellConfig};
-use halbarad_slash_commands::Command;
+use halbarad_slash_commands::{Command, PackageCommand};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, UserStateService};
 
@@ -17,8 +18,6 @@ use super::help;
 use super::history::HistoryCoordinator;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
-use super::package_commands::{self, parse_package_command};
-use super::package_state::PackageRuntimeState;
 use super::script_commands;
 use super::scripts::{load_config_scripts, load_package_scripts};
 use super::session::SessionLifecycle;
@@ -347,7 +346,7 @@ impl Supervisor {
     }
 
     async fn handle_packages_command(&mut self, args: &str) {
-        let command = match parse_package_command(args) {
+        let command = match PackageCommand::parse(args) {
             Ok(command) => command,
             Err(()) => {
                 self.pending_actions
@@ -358,7 +357,7 @@ impl Supervisor {
         let actions = package_commands::execute(
             command,
             &mut self.packages,
-            &mut self.session,
+            self.session.engine_mut(),
             &mut self.loaded_packages,
         )
         .await;
@@ -526,6 +525,7 @@ mod tests {
 
     use halbarad_engine::EngineEvent;
     use halbarad_input::{InputLine, InputLineFragment};
+    use halbarad_package::runtime::PackageLoadState;
     use halbarad_protocol::{ProtocolEvent, TerminalSize};
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
@@ -765,13 +765,12 @@ mod tests {
         }));
         assert!(matches!(
             supervisor.loaded_packages.state("dev-tools"),
-            crate::package_state::PackageLoadState::Failed(reason)
-                if reason.contains("script already loaded:")
+            PackageLoadState::Failed(reason) if reason.contains("script already loaded:")
         ));
         let actions = package_commands::execute(
-            package_commands::PackageCommand::List,
+            PackageCommand::List,
             &mut supervisor.packages,
-            &mut supervisor.session,
+            supervisor.session.engine_mut(),
             &mut supervisor.loaded_packages,
         )
         .await;
@@ -780,9 +779,9 @@ mod tests {
             EngineAction::Notice(text) if text.contains("(load failed)")
         )));
         let actions = package_commands::execute(
-            package_commands::PackageCommand::Info("dev-tools".to_owned()),
+            PackageCommand::Info("dev-tools".to_owned()),
             &mut supervisor.packages,
-            &mut supervisor.session,
+            supervisor.session.engine_mut(),
             &mut supervisor.loaded_packages,
         )
         .await;
@@ -795,9 +794,9 @@ mod tests {
         let _ = script_commands::reset_scripts(&mut supervisor.session);
         supervisor.loaded_packages.clear_all();
         let actions = package_commands::execute(
-            package_commands::PackageCommand::Load("dev-tools".to_owned()),
+            PackageCommand::Load("dev-tools".to_owned()),
             &mut supervisor.packages,
-            &mut supervisor.session,
+            supervisor.session.engine_mut(),
             &mut supervisor.loaded_packages,
         )
         .await;
@@ -840,7 +839,7 @@ mod tests {
         }));
         assert!(matches!(
             supervisor.loaded_packages.state("beta"),
-            crate::package_state::PackageLoadState::Failed(reason) if reason.contains(&expected)
+            PackageLoadState::Failed(reason) if reason.contains(&expected)
         ));
     }
 

@@ -2,13 +2,15 @@ use std::path::{Path, PathBuf};
 
 use halbarad_engine::EngineAction;
 use halbarad_package::PackageManager;
-use halbarad_script::ScriptChange;
+use halbarad_package::runtime::{
+    PackageRuntimeState, add_script_changes, conflict_reason, first_loaded_conflict,
+    lifecycle_notice, package_identity, package_loaded_scripts,
+};
 use halbarad_shell::Notice;
 
 use super::connection::ConnectionSlot;
 use super::notice::usage_notice;
-use super::package_state::{LoadedScript, PackageRuntimeState, ScriptIdentity};
-use super::script_commands::{display_script_path, lifecycle_notice};
+use super::script_commands::display_script_path;
 use super::session::SessionLifecycle;
 
 pub(super) async fn load_config_scripts(
@@ -65,37 +67,25 @@ pub(super) async fn load_package_scripts(
                 continue;
             }
         };
-        let loaded_paths = session.engine().loaded_script_paths_in_order();
-        if let Some(path) = package
-            .scripts
-            .iter()
-            .map(|script| &script.path)
-            .find(|path| loaded_paths.contains(path))
-        {
-            let identity = ScriptIdentity::for_loaded_path(path, loaded_packages);
-            let reason = format!("script already loaded: {identity}");
+        if let Some(path) = first_loaded_conflict(session.engine(), &package, &[]) {
+            let reason = conflict_reason(&path, loaded_packages);
             notices.push(Notice::warning(format!(
                 "package {alias} not loaded: {reason}; run /reset then /packages load {alias}"
             )));
             loaded_packages.mark_failed(alias, reason);
             continue;
         }
-        let changes = package
-            .scripts
-            .iter()
-            .map(|script| ScriptChange {
-                old_path: None,
-                new_path: Some(script.path.clone()),
-            })
-            .collect::<Vec<_>>();
-        match session.engine_mut().apply_script_changes(&changes, true) {
+        match session
+            .engine_mut()
+            .apply_script_changes(&add_script_changes(&package), true)
+        {
             Ok(outcome) => {
                 for applied in outcome.scripts {
-                    let identity = ScriptIdentity::package(&alias, &applied.path);
+                    let identity = package_identity(&alias, &applied.path);
                     let mut actions = applied.outcome.actions;
                     actions.push(lifecycle_notice(
                         "Loaded",
-                        &identity.to_string(),
+                        &identity,
                         applied.outcome.banner.as_deref(),
                     ));
                     apply_config_load_actions(
@@ -116,15 +106,7 @@ pub(super) async fn load_package_scripts(
                     )
                     .await;
                 }
-                let scripts = package
-                    .scripts
-                    .iter()
-                    .map(|script| LoadedScript {
-                        name: script.name.clone(),
-                        path: script.path.clone(),
-                    })
-                    .collect();
-                loaded_packages.mark_loaded(alias, scripts);
+                loaded_packages.mark_loaded(alias, package_loaded_scripts(&package));
             }
             Err(error) => {
                 notices.push(Notice::error(format!("package {alias} failed: {error}")));

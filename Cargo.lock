@@ -874,7 +874,11 @@ dependencies = [
 name = "halbarad-package"
 version = "0.1.0"
 dependencies = [
+ "halbarad-engine",
  "halbarad-environment",
+ "halbarad-protocol",
+ "halbarad-script",
+ "halbarad-slash-commands",
  "sha2",
  "tempfile",
  "tokio",

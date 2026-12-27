@@ -2,6 +2,7 @@ use std::io;
 use std::time::Duration;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
+use halbarad_package::runtime::PackageRuntimeState;
 use halbarad_protocol::ProtocolEvent;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;
@@ -17,7 +18,6 @@ use super::history::HistoryCoordinator;
 use super::latency::LatencyProbe;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
-use super::package_state::PackageRuntimeState;
 use super::session::SessionLifecycle;
 
 enum Wake<Input> {

@@ -6,7 +6,10 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+halbarad-engine = { path = "../halbarad-engine" }
 halbarad-environment = { path = "../halbarad-environment" }
+halbarad-script = { path = "../halbarad-script" }
+halbarad-slash-commands = { path = "../halbarad-slash-commands" }
 sha2 = "0.10"
 toml.workspace = true
 tokio = { version = "1", features = ["process", "fs", "io-util", "rt", "macros", "sync", "time"] }
@@ -14,5 +17,6 @@ tracing.workspace = true
 url = "2"
 
 [dev-dependencies]
+halbarad-protocol = { path = "../halbarad-protocol" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
