@@ -829,7 +829,7 @@ shared commits and couple cleanup/provenance to global aliases.
    then atomically move into the store; store entries are immutable.
 - Store entries are write-once and never repaired automatically. If an existing
   store entry is missing required files or fails validation, fail with the
-  store path and explicit removal/reinstall guidance instead of deleting or
+  validation error and store path instead of deleting, repairing, or
   rematerializing it. Leftover temporary directories are ignored, not cleaned.
 - Package mutations (`add`, `update`, `remove`, rollback) acquire one
   installation-wide OS advisory lock with try-lock semantics and fail

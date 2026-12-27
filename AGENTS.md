@@ -33,7 +33,7 @@ model of our architecture as a whole.
 
 - **Fail fast and inform:** do not silently swallow errors, or attempt to
   recover or repair automatically. Fail eagerly and informatively. Do not
-  convolute the code with elaborate, compensatory error handling and recovery logic.$$
+  convolute the code with elaborate, compensatory error handling and recovery logic.
 - **Errors:** workspace crates return `Box<dyn Error + Send + Sync>` at their
   boundaries; the binary CLI (`main.rs`) uses qualified `anyhow::Result`
   throughout.

@@ -30,12 +30,20 @@
   (default 10,000 logical lines) controls retention, individual lines longer
   than 10,000 bytes are truncated, and `[shell] resize_replay_lines` (default
   5,000 logical lines) bounds how much is replayed.
+- Package management: `/packages` can add HTTPS Git or local packages, list and
+  inspect installed entries, check for upstream default-branch commits, update
+  with rollback on failure, and load or reload package-owned script units.
+  Packages use an installation-global `packages.toml`, an immutable commit
+  store, write-once entries, fail-fast multi-process locking, manifest schema 1
+  with ordered scripts, and system Git 2.30+ from `PATH`.
 
 ### Fixed
 
 - Rapid terminal resize bursts preserve input and the final frame; no-resize
   output preserves native scrollback.
 - Local-only commands and aliases no longer clear the live server prompt.
+  Compound input sends fragments queued before lifecycle commands such as
+  `/config` and `/quit` before handing control back to the supervisor.
 
 ### Changed
 
@@ -73,6 +81,9 @@
   `/reset` clears the VM and `/config <path>` replaces it. A failed
   `/config <path>` endpoint connect retains its prepared engine for a matching
   `/connect`.
+- `/scripts reset` and `/scripts rebuild` are replaced by top-level `/reset`;
+  `/scripts` is list/load/reload only. Package-managed scripts keep a
+  `<alias> (<path>)` identity and must be reloaded with `/packages reload`.
 
 ## [0.1.0] - 2026-12-13
 

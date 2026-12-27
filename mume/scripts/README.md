@@ -25,10 +25,10 @@ Most files are standalone; load any subset. `shell_vars.luau` requires
 `room_chars.luau` to be loaded first, and `completion_hints.luau` requires
 `exits.luau` to be loaded first. `comms.luau` relies on `shell_vars.luau`
 enabling the advertised channels in the MUME profile. `/scripts load` rejects an
-already-loaded path; use `/scripts reload <path>` to reload it, `/scripts
-rebuild` to rebuild the loaded set in order, or `/scripts reset` to clear the VM.
-`/scripts load` paths are relative to the client process working directory;
-config script paths are resolved relative to the config file.
+already-loaded path; use `/scripts reload <path>` to reload it. `/reset` clears
+the VM and all loaded scripts without disconnecting. `/scripts load` paths are
+relative to the client process working directory; config script paths are
+resolved relative to the config file.
 
 | Script | What it does | Try |
 | --- | --- | --- |
