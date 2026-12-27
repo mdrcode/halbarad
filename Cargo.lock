@@ -873,10 +873,8 @@ dependencies = [
 name = "halbarad-package"
 version = "0.1.0"
 dependencies = [
- "halbarad-engine",
  "halbarad-environment",
  "halbarad-protocol",
- "halbarad-script",
  "sha2",
  "tempfile",
  "tokio",
@@ -901,6 +899,7 @@ dependencies = [
  "anyhow",
  "globset",
  "halbarad-engine",
+ "halbarad-package",
  "halbarad-protocol",
  "halbarad-telnet",
  "halbarad-text",
@@ -908,6 +907,7 @@ dependencies = [
  "regex",
  "serde_json",
  "tempfile",
+ "tokio",
  "tracing",
 ]
 

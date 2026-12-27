@@ -1,10 +1,11 @@
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
-use halbarad_script::ScriptedEngine;
+use halbarad_script::{ConfigLoadOutcome, ScriptedEngine};
 
 use super::connection::ConnectionSlot;
 
@@ -15,13 +16,6 @@ pub(super) struct SessionLifecycle {
     journal: Option<Arc<dyn ProtocolJournal>>,
     engine: ScriptedEngine<TelnetEngine>,
     started: Instant,
-}
-
-/// Token preserving the previous VM's connection-owned GMCP state across a
-/// two-step reset (reset VM, load scripts/baseline, then activate).
-pub(super) struct VmReset {
-    gmcp_was_ready: bool,
-    initial_actions: Vec<EngineAction>,
 }
 
 pub(super) struct DisconnectOutcome {
@@ -106,6 +100,12 @@ impl SessionLifecycle {
         &mut self.connection
     }
 
+    pub(super) fn connection_and_engine_mut(
+        &mut self,
+    ) -> (&mut ConnectionSlot, &mut ScriptedEngine<TelnetEngine>) {
+        (&mut self.connection, &mut self.engine)
+    }
+
     /// Open the transport, preserving the current VM and advertising its
     /// effective GMCP modules. Connect hooks run only after transport success.
     pub(super) async fn connect(&mut self, endpoint: &str) -> io::Result<Vec<EngineAction>> {
@@ -144,49 +144,45 @@ impl SessionLifecycle {
         self.connection.close_with_detail(detail).await
     }
 
-    /// Install a fresh engine while disconnected, resetting the engine clock.
-    pub(super) fn replace_engine(&mut self, engine: ScriptedEngine<TelnetEngine>) {
-        debug_assert!(!self.is_connected());
-        self.endpoint = "disconnected".to_owned();
-        self.engine = engine;
-        self.started = Instant::now();
-    }
-
-    /// Replace the current VM and capture whether the old VM's connection had
-    /// GMCP ready. Call `finish_vm_reset` after applying baseline/scripts.
-    pub(super) fn begin_vm_reset(&mut self) -> anyhow::Result<VmReset> {
-        let gmcp_was_ready = self.engine.reset_vm()?;
-        Ok(VmReset {
-            gmcp_was_ready,
-            initial_actions: vec![EngineAction::ClearCharacter],
-        })
-    }
-
-    /// Finish a two-step VM reset: emit reset actions before script-load
-    /// actions, reactivate connected GMCP if it was ready before the reset,
-    /// then sync effective modules to the connection.
-    pub(super) fn finish_vm_reset(
+    /// Reset the VM, reload config scripts and packages, and sync GMCP modules.
+    pub(super) fn reload_config_connected(
         &mut self,
-        reset: VmReset,
-        script_actions: Vec<EngineAction>,
-    ) -> Vec<EngineAction> {
-        let VmReset {
-            gmcp_was_ready,
-            mut initial_actions,
-        } = reset;
-        initial_actions.extend(script_actions);
-        if gmcp_was_ready {
-            initial_actions.extend(self.engine.activate_connected_gmcp());
-        }
+        gmcp_modules: Option<&[String]>,
+        config_scripts: &[PathBuf],
+        script_root: Option<&Path>,
+    ) -> anyhow::Result<ConfigLoadOutcome> {
+        let outcome =
+            self.engine
+                .reload_config_connected(gmcp_modules, config_scripts, script_root)?;
         self.sync_gmcp_modules();
-        initial_actions
+        Ok(outcome)
     }
 
-    /// Replace the VM, clear character context, and reactivate connected GMCP.
+    /// Replace the disconnected VM and reload config scripts and packages.
+    pub(super) fn reload_config_disconnected(
+        &mut self,
+        gmcp_modules: Option<&[String]>,
+        config_scripts: &[PathBuf],
+        script_root: Option<&Path>,
+    ) -> anyhow::Result<ConfigLoadOutcome> {
+        let outcome =
+            self.engine
+                .reload_config_disconnected(gmcp_modules, config_scripts, script_root)?;
+        self.endpoint = "disconnected".to_owned();
+        self.started = Instant::now();
+        Ok(outcome)
+    }
+
+    /// Reset the VM to empty, clear script/package load state, and reactivate
+    /// connected GMCP if it was ready before the reset.
     pub(super) fn reset_script_vm(&mut self) -> anyhow::Result<Vec<EngineAction>> {
-        let reset = self.begin_vm_reset()?;
-        let mut actions = self.finish_vm_reset(reset, Vec::new());
+        let gmcp_was_ready = self.engine.reset_vm()?;
+        let mut actions = vec![EngineAction::ClearCharacter];
+        if gmcp_was_ready {
+            actions.extend(self.engine.activate_connected_gmcp());
+        }
         actions.push(EngineAction::Notice("Reset: script VM cleared".to_owned()));
+        self.sync_gmcp_modules();
         Ok(actions)
     }
 

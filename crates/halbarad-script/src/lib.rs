@@ -8,12 +8,15 @@ mod engine;
 pub(crate) mod host;
 mod line;
 mod mutation_api;
+mod packages;
 mod rule;
 
 pub use engine::{
-    AppliedScript, ScriptChange, ScriptChangeOutcome, ScriptLoadOutcome, ScriptedEngine,
+    AppliedScript, ConfigLoadEffect, ConfigLoadOutcome, PackageJobResult, ScriptChange,
+    ScriptChangeOutcome, ScriptLoadOutcome, ScriptedEngine,
 };
 pub use host::{GlobalSnapshot, ScriptSummary};
+pub use packages::{LoadedScript, PackageLoadState, PackageRequest, lifecycle_notice};
 
 /// Input to the script host.
 #[derive(Clone, Debug, PartialEq, Eq)]

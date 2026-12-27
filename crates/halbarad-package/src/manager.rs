@@ -108,7 +108,7 @@ pub struct PreparedAddLocal {
 }
 
 pub struct PreparedUpdate {
-    pub(crate) outcome: UpdateOutcome,
+    pub outcome: UpdateOutcome,
 }
 
 #[derive(Clone)]
@@ -247,7 +247,7 @@ impl PackageManager {
         self.commit_add_git(prepared)
     }
 
-    pub(crate) async fn prepare_add_git(
+    pub async fn prepare_add_git(
         &mut self,
         input_source: &str,
         alias: Option<&str>,
@@ -291,7 +291,7 @@ impl PackageManager {
         })
     }
 
-    pub(crate) fn commit_add_git(&mut self, prepared: PreparedAddGit) -> Result<ResolvedPackage> {
+    pub fn commit_add_git(&mut self, prepared: PreparedAddGit) -> Result<ResolvedPackage> {
         let PreparedAddGit {
             alias,
             source,
@@ -316,7 +316,7 @@ impl PackageManager {
         self.commit_add_local(prepared)
     }
 
-    pub(crate) fn prepare_add_local(
+    pub fn prepare_add_local(
         &self,
         input_path: &Path,
         alias: Option<&str>,
@@ -348,10 +348,7 @@ impl PackageManager {
         })
     }
 
-    pub(crate) fn commit_add_local(
-        &mut self,
-        prepared: PreparedAddLocal,
-    ) -> Result<ResolvedPackage> {
+    pub fn commit_add_local(&mut self, prepared: PreparedAddLocal) -> Result<ResolvedPackage> {
         let PreparedAddLocal { alias, path } = prepared;
         let _lock = self.begin_mutation()?;
         if self.registry.contains_alias(&alias) {
@@ -414,7 +411,7 @@ impl PackageManager {
         self.commit_update(prepared)
     }
 
-    pub(crate) async fn prepare_update(&mut self, alias: &str) -> Result<PreparedUpdate> {
+    pub async fn prepare_update(&mut self, alias: &str) -> Result<PreparedUpdate> {
         let _lock = self.begin_mutation()?;
         let Some(entry) = self.registry.git.get(alias).cloned() else {
             if self.registry.local.contains_key(alias) {
@@ -464,7 +461,7 @@ impl PackageManager {
         })
     }
 
-    pub(crate) fn commit_update(&mut self, prepared: PreparedUpdate) -> Result<UpdateOutcome> {
+    pub fn commit_update(&mut self, prepared: PreparedUpdate) -> Result<UpdateOutcome> {
         let _lock = self.begin_mutation()?;
         let outcome = prepared.outcome;
         let Some(entry) = self.registry.git.get(&outcome.alias) else {

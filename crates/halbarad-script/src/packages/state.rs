@@ -5,8 +5,8 @@ pub fn package_identity(alias: &str, path: &Path) -> String {
     format!("{alias} ({})", path.display())
 }
 
-pub fn script_identity(path: &Path, runtime: &PackageRuntimeState) -> String {
-    match runtime.owner_for_path(path) {
+pub fn script_identity(path: &Path, states: &PackageLoadStates) -> String {
+    match states.owner_for_path(path) {
         Some((alias, _)) => package_identity(alias, path),
         None => path.display().to_string(),
     }
@@ -25,14 +25,14 @@ pub enum PackageLoadState<'a> {
     Failed(&'a str),
 }
 
-/// Runtime load state per package alias, separate from registry membership.
+/// Load state per package alias, separate from registry membership.
 #[derive(Debug, Default)]
-pub struct PackageRuntimeState {
+pub struct PackageLoadStates {
     loaded: BTreeMap<String, Vec<LoadedScript>>,
     failures: BTreeMap<String, String>,
 }
 
-impl PackageRuntimeState {
+impl PackageLoadStates {
     pub fn state(&self, alias: &str) -> PackageLoadState<'_> {
         if let Some(scripts) = self.loaded.get(alias) {
             PackageLoadState::Loaded(scripts)
@@ -88,9 +88,9 @@ mod tests {
 
     #[test]
     fn script_identity_is_raw_path_or_package_alias_and_path() {
-        let runtime = PackageRuntimeState::default();
+        let states = PackageLoadStates::default();
         assert_eq!(
-            script_identity(Path::new("/tmp/raw.luau"), &runtime),
+            script_identity(Path::new("/tmp/raw.luau"), &states),
             "/tmp/raw.luau"
         );
         assert_eq!(
@@ -100,34 +100,34 @@ mod tests {
     }
 
     #[test]
-    fn package_runtime_state_tracks_loaded_and_failed_separately() {
-        let mut runtime = PackageRuntimeState::default();
-        assert_eq!(runtime.state("dev"), PackageLoadState::NotLoaded);
+    fn package_load_states_track_loaded_and_failed_separately() {
+        let mut states = PackageLoadStates::default();
+        assert_eq!(states.state("dev"), PackageLoadState::NotLoaded);
 
-        runtime.mark_failed("dev", "script already loaded: /tmp/main.luau");
+        states.mark_failed("dev", "script already loaded: /tmp/main.luau");
         assert_eq!(
-            runtime.state("dev"),
+            states.state("dev"),
             PackageLoadState::Failed("script already loaded: /tmp/main.luau")
         );
-        assert!(!runtime.is_loaded("dev"));
+        assert!(!states.is_loaded("dev"));
 
         let scripts = vec![LoadedScript {
             name: "main.luau".to_owned(),
             path: PathBuf::from("/tmp/dev/main.luau"),
         }];
-        runtime.mark_loaded("dev".to_owned(), scripts);
+        states.mark_loaded("dev".to_owned(), scripts);
         assert!(matches!(
-            runtime.state("dev"),
+            states.state("dev"),
             PackageLoadState::Loaded(loaded) if loaded.len() == 1
         ));
         assert_eq!(
-            runtime
+            states
                 .owner_for_path(Path::new("/tmp/dev/main.luau"))
                 .map(|(alias, _)| alias),
             Some("dev")
         );
 
-        runtime.clear_all();
-        assert_eq!(runtime.state("dev"), PackageLoadState::NotLoaded);
+        states.clear_all();
+        assert_eq!(states.state("dev"), PackageLoadState::NotLoaded);
     }
 }

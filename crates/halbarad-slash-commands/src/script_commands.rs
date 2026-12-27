@@ -1,49 +1,42 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use halbarad_engine::{EngineAction, TelnetEngine};
-use halbarad_package::PackageRuntime;
-use halbarad_package::runtime::lifecycle_notice;
-use halbarad_script::ScriptedEngine;
+use halbarad_engine::EngineAction;
+use halbarad_script::{ScriptedEngine, lifecycle_notice};
 
 use crate::{Command, usage_action};
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
-pub fn handle_script_command(
-    engine: &mut ScriptedEngine<TelnetEngine>,
-    packages: &PackageRuntime,
+pub fn handle_script_command<E>(
+    host: &mut ScriptedEngine<E>,
     command: Command,
     args: &str,
 ) -> Vec<EngineAction> {
     match command {
-        Command::Globals => globals_command(engine, args),
-        Command::Scripts => scripts_command(engine, args, packages),
+        Command::Globals => globals_command(host, args),
+        Command::Scripts => scripts_command(host, args),
         _ => unreachable!("script command handler only receives /scripts and /globals"),
     }
 }
 
-fn package_for_path(path: &str, packages: &PackageRuntime) -> Option<(String, PathBuf)> {
+fn package_for_path<E>(path: &str, host: &ScriptedEngine<E>) -> Option<(String, PathBuf)> {
     let canonical = std::fs::canonicalize(path).ok()?;
-    let alias = packages.package_for_script(&canonical)?;
+    let alias = host.package_for_script(&canonical)?;
     Some((alias.to_owned(), canonical))
 }
 
-fn load_command(
-    engine: &mut ScriptedEngine<TelnetEngine>,
-    path: &str,
-    packages: &PackageRuntime,
-) -> Vec<EngineAction> {
+fn load_command<E>(host: &mut ScriptedEngine<E>, path: &str) -> Vec<EngineAction> {
     if path.is_empty() {
         return vec![usage_action(Command::Scripts)];
     }
-    if let Some((alias, canonical)) = package_for_path(path, packages) {
-        let identity = packages.script_identity(&canonical);
+    if let Some((alias, canonical)) = package_for_path(path, host) {
+        let identity = host.script_identity(&canonical);
         return vec![EngineAction::Warning(format!(
             "package-managed script: {identity}; use /packages reload {alias}"
         ))];
     }
-    match engine.load_script_strict(path) {
+    match host.load_script_strict(path) {
         Ok(outcome) => {
             let mut actions = outcome.actions;
             actions.push(lifecycle_notice("Loaded", path, outcome.banner.as_deref()));
@@ -57,21 +50,17 @@ fn load_command(
     }
 }
 
-fn reload_command(
-    engine: &mut ScriptedEngine<TelnetEngine>,
-    path: &str,
-    packages: &PackageRuntime,
-) -> Vec<EngineAction> {
+fn reload_command<E>(host: &mut ScriptedEngine<E>, path: &str) -> Vec<EngineAction> {
     if path.is_empty() {
         return vec![usage_action(Command::Scripts)];
     }
-    if let Some((alias, canonical)) = package_for_path(path, packages) {
-        let identity = packages.script_identity(&canonical);
+    if let Some((alias, canonical)) = package_for_path(path, host) {
+        let identity = host.script_identity(&canonical);
         return vec![EngineAction::Warning(format!(
             "package-managed script: {identity}; use /packages reload {alias}"
         ))];
     }
-    match engine.reload_script(path) {
+    match host.reload_script(path) {
         Ok(outcome) => {
             let mut actions = outcome.actions;
             actions.push(lifecycle_notice(
@@ -89,19 +78,19 @@ fn reload_command(
     }
 }
 
-fn globals_command(engine: &mut ScriptedEngine<TelnetEngine>, args: &str) -> Vec<EngineAction> {
+fn globals_command<E>(host: &mut ScriptedEngine<E>, args: &str) -> Vec<EngineAction> {
     if args.is_empty() {
         return vec![usage_action(Command::Globals)];
     }
     let (subcommand, rest) = split_whitespace_token(args);
     match subcommand {
-        "list" if rest.is_empty() => globals_list(engine),
+        "list" if rest.is_empty() => globals_list(host),
         "show" => {
             let (name, extra) = split_whitespace_token(rest);
             if name.is_empty() || !extra.is_empty() {
                 vec![usage_action(Command::Globals)]
             } else {
-                globals_show(engine, name)
+                globals_show(host, name)
             }
         }
         "export" => {
@@ -109,7 +98,7 @@ fn globals_command(engine: &mut ScriptedEngine<TelnetEngine>, args: &str) -> Vec
             if name.is_empty() || path.is_empty() {
                 vec![usage_action(Command::Globals)]
             } else {
-                globals_export(engine, name, path)
+                globals_export(host, name, path)
             }
         }
         "clear" => {
@@ -117,15 +106,15 @@ fn globals_command(engine: &mut ScriptedEngine<TelnetEngine>, args: &str) -> Vec
             if name.is_empty() || !extra.is_empty() {
                 vec![usage_action(Command::Globals)]
             } else {
-                globals_clear(engine, name)
+                globals_clear(host, name)
             }
         }
         _ => vec![usage_action(Command::Globals)],
     }
 }
 
-fn globals_list(engine: &ScriptedEngine<TelnetEngine>) -> Vec<EngineAction> {
-    let names = engine.script_global_names();
+fn globals_list<E>(host: &ScriptedEngine<E>) -> Vec<EngineAction> {
+    let names = host.script_global_names();
     if names.is_empty() {
         vec![EngineAction::Notice("no globals".to_owned())]
     } else {
@@ -136,8 +125,8 @@ fn globals_list(engine: &ScriptedEngine<TelnetEngine>) -> Vec<EngineAction> {
     }
 }
 
-fn globals_show(engine: &ScriptedEngine<TelnetEngine>, name: &str) -> Vec<EngineAction> {
-    let snapshot = match engine.global_json(name) {
+fn globals_show<E>(host: &ScriptedEngine<E>, name: &str) -> Vec<EngineAction> {
+    let snapshot = match host.global_json(name) {
         Ok(Some(snapshot)) => snapshot,
         Ok(None) => {
             return vec![EngineAction::Error(format!("global not found: {name}"))];
@@ -195,20 +184,16 @@ fn globals_show(engine: &ScriptedEngine<TelnetEngine>, name: &str) -> Vec<Engine
     actions
 }
 
-fn globals_clear(engine: &ScriptedEngine<TelnetEngine>, name: &str) -> Vec<EngineAction> {
-    match engine.clear_global(name) {
+fn globals_clear<E>(host: &ScriptedEngine<E>, name: &str) -> Vec<EngineAction> {
+    match host.clear_global(name) {
         Ok(true) => vec![EngineAction::Notice(format!("Cleared {name}"))],
         Ok(false) => vec![EngineAction::Error(format!("global not found: {name}"))],
         Err(error) => vec![EngineAction::Error(format!("clear failed: {error}"))],
     }
 }
 
-fn globals_export(
-    engine: &ScriptedEngine<TelnetEngine>,
-    name: &str,
-    path: &str,
-) -> Vec<EngineAction> {
-    let snapshot = match engine.global_json(name) {
+fn globals_export<E>(host: &ScriptedEngine<E>, name: &str, path: &str) -> Vec<EngineAction> {
+    let snapshot = match host.global_json(name) {
         Ok(Some(snapshot)) => snapshot,
         Ok(None) => {
             return vec![EngineAction::Error(format!("global not found: {name}"))];
@@ -265,36 +250,29 @@ fn globals_export(
     actions
 }
 
-fn scripts_command(
-    engine: &mut ScriptedEngine<TelnetEngine>,
-    args: &str,
-    packages: &PackageRuntime,
-) -> Vec<EngineAction> {
+fn scripts_command<E>(host: &mut ScriptedEngine<E>, args: &str) -> Vec<EngineAction> {
     if args.is_empty() {
-        return list_scripts(engine, packages);
+        return list_scripts(host);
     }
     let (subcommand, rest) = args
         .split_once(' ')
         .map_or((args, ""), |(subcommand, rest)| (subcommand, rest.trim()));
     match subcommand {
-        "load" => load_command(engine, rest, packages),
-        "reload" => reload_command(engine, rest, packages),
+        "load" => load_command(host, rest),
+        "reload" => reload_command(host, rest),
         _ => vec![usage_action(Command::Scripts)],
     }
 }
 
-fn list_scripts(
-    engine: &ScriptedEngine<TelnetEngine>,
-    packages: &PackageRuntime,
-) -> Vec<EngineAction> {
-    let scripts = engine.scripts();
+fn list_scripts<E>(host: &ScriptedEngine<E>) -> Vec<EngineAction> {
+    let scripts = host.scripts();
     if scripts.is_empty() {
         return vec![EngineAction::Notice("no scripts loaded".to_owned())];
     }
     scripts
         .into_iter()
         .map(|script| {
-            let identity = packages.script_identity(&script.path);
+            let identity = host.script_identity(&script.path);
             EngineAction::Notice(format!(
                 "{identity}  triggers={} aliases={} timers={} gmcp={} gmcp_ready={}",
                 script.triggers, script.aliases, script.timers, script.gmcp, script.gmcp_ready,
@@ -322,6 +300,7 @@ mod tests {
     use crate::CommandOwner;
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
+    use halbarad_script::ScriptedEngine;
     use std::path::PathBuf;
     use tempfile::TempDir;
 
@@ -331,7 +310,7 @@ mod tests {
 
     fn run(engine: &mut ScriptedEngine<TelnetEngine>, line: &str) -> Vec<EngineAction> {
         let (command, args) = Command::parse_for(CommandOwner::App, line).expect("known command");
-        handle_script_command(engine, &PackageRuntime::disabled(), command, args)
+        handle_script_command(engine, command, args)
     }
 
     fn script_file(dir: &TempDir, name: &str, source: &str) -> PathBuf {

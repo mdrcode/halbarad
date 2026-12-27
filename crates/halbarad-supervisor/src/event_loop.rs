@@ -2,7 +2,6 @@ use std::io;
 use std::time::Duration;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
-use halbarad_package::{PackageOperationResult, PackageRuntime};
 use halbarad_protocol::ProtocolEvent;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;
@@ -19,12 +18,13 @@ use super::latency::LatencyProbe;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
+use halbarad_script::PackageJobResult;
 
 enum Wake<Input> {
     History(Option<Vec<String>>),
     Tick,
     Connection(Option<ProtocolEvent>),
-    Package(PackageOperationResult),
+    Package(PackageJobResult),
     Input(Option<io::Result<Input>>),
 }
 
@@ -33,7 +33,6 @@ pub(super) async fn run<S: Shell>(
     session: &mut SessionLifecycle,
     context: &mut ContextTracker,
     history: &mut HistoryCoordinator,
-    packages: &mut PackageRuntime,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {
@@ -83,12 +82,15 @@ pub(super) async fn run<S: Shell>(
             dirty = false;
         }
 
-        let wake = tokio::select! {
-            loaded = history.wait_loaded() => Wake::History(loaded),
-            event = ui.next_input() => Wake::Input(event),
-            _ = ticker.tick() => Wake::Tick,
-            event = session.connection_mut().next_event() => Wake::Connection(event),
-            result = packages.wait_operation() => Wake::Package(result),
+        let wake = {
+            let (connection, engine) = session.connection_and_engine_mut();
+            tokio::select! {
+                loaded = history.wait_loaded() => Wake::History(loaded),
+                event = ui.next_input() => Wake::Input(event),
+                _ = ticker.tick() => Wake::Tick,
+                event = connection.next_event() => Wake::Connection(event),
+                result = engine.wait_package_job() => Wake::Package(result),
+            }
         };
 
         match wake {
@@ -121,7 +123,7 @@ pub(super) async fn run<S: Shell>(
                 running = false;
             }
             Wake::Package(result) => {
-                let actions = packages.finish_operation(result, session.engine_mut());
+                let actions = session.engine_mut().finish_package_job(result);
                 apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;
                 if history.sync(ui, context.current()) {
                     dirty = true;
@@ -206,7 +208,6 @@ pub(super) async fn run<S: Shell>(
                             ui,
                             context,
                             session,
-                            packages,
                             input_line,
                             &mut outbound,
                             transcript,
@@ -312,7 +313,7 @@ mod tests {
 
     use halbarad_engine::TelnetEngine;
     use halbarad_input::{InputLine, InputLineFragment};
-    use halbarad_package::{PackageRuntime, SystemGit};
+    use halbarad_package::SystemGit;
     use halbarad_protocol::TerminalSize;
     use halbarad_script::ScriptedEngine;
     use halbarad_shell::{PromptEchoPolicy, ShellConfig};
@@ -434,10 +435,11 @@ mod tests {
         )
         .unwrap();
         std::fs::write(package.path().join("main.luau"), "marker = 1").unwrap();
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session =
-            SessionLifecycle::new(ScriptedEngine::new(TelnetEngine::new()).unwrap(), None);
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
+            .unwrap();
+        let mut session = SessionLifecycle::new(engine, None);
         let service = UserStateService::spawn();
         let mut history = HistoryCoordinator::new(service.handle());
         let mut context = ContextTracker::disconnected();
@@ -459,7 +461,6 @@ mod tests {
                 &mut session,
                 &mut context,
                 &mut history,
-                &mut runtime,
                 &mut actions,
                 &mut transcript,
             ),
@@ -468,7 +469,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(matches!(outcome, ShellOutcome::Quit));
-        assert!(runtime.is_loaded("dev"));
+        assert!(session.engine().package_is_loaded("dev"));
         assert_eq!(session.engine().scripts().len(), 1);
         service.shutdown().await;
     }

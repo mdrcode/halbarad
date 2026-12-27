@@ -1,20 +1,14 @@
 use halbarad_engine::EngineAction;
-use halbarad_engine::TelnetEngine;
-use halbarad_package::{PackageRequest, PackageRuntime};
-use halbarad_script::ScriptedEngine;
+use halbarad_script::{PackageRequest, ScriptedEngine};
 
 use crate::{Command, PackageCommand, UpdateTarget, usage_action};
 
-pub fn handle_packages(
-    args: &str,
-    runtime: &mut PackageRuntime,
-    engine: &mut ScriptedEngine<TelnetEngine>,
-) -> Vec<EngineAction> {
+pub fn handle_packages<E>(args: &str, host: &mut ScriptedEngine<E>) -> Vec<EngineAction> {
     let command = match PackageCommand::parse(args) {
         Ok(command) => command,
         Err(()) => return vec![usage_action(Command::Packages)],
     };
-    runtime.execute(request(command), engine)
+    host.execute_package_request(request(command))
 }
 
 fn request(command: PackageCommand) -> PackageRequest {
@@ -38,6 +32,7 @@ mod tests {
 
     use halbarad_engine::TelnetEngine;
     use halbarad_package::SystemGit;
+    use halbarad_script::ScriptedEngine;
 
     use super::*;
 
@@ -52,12 +47,13 @@ mod tests {
         .unwrap();
         std::fs::write(package.path().join("main.luau"), "marker = 1").unwrap();
 
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
+            .unwrap();
 
         assert_eq!(
-            handle_packages("bogus", &mut runtime, &mut engine),
+            handle_packages("bogus", &mut engine),
             [EngineAction::Warning(format!(
                 "usage: {}",
                 Command::Packages.usage()
@@ -66,20 +62,18 @@ mod tests {
 
         let actions = handle_packages(
             &format!("add-local {} as dev", package.path().display()),
-            &mut runtime,
             &mut engine,
         );
         assert!(actions.is_empty());
-        assert!(runtime.is_busy());
-        let result = runtime.wait_operation().await;
-        let actions = runtime.finish_operation(result, &mut engine);
+        let result = engine.wait_package_job().await;
+        let actions = engine.finish_package_job(result);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
         )));
-        assert!(runtime.is_loaded("dev"));
+        assert!(engine.package_is_loaded("dev"));
 
-        let actions = handle_packages("", &mut runtime, &mut engine);
+        let actions = handle_packages("", &mut engine);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && text.contains("(loaded)")

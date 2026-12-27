@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_package::PackageRuntime;
 use halbarad_shell::{PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner, handle_packages, handle_script_command};
 use halbarad_transcript::Transcript;
@@ -42,7 +41,6 @@ pub(super) fn handle_submit<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     session: &mut SessionLifecycle,
-    packages: &mut PackageRuntime,
     input_line: InputLine,
     outbound: &mut Outbound,
     transcript: &mut Transcript,
@@ -94,8 +92,7 @@ pub(super) fn handle_submit<S: Shell>(
                     continue;
                 }
                 Command::Globals | Command::Scripts => {
-                    let actions =
-                        handle_script_command(session.engine_mut(), packages, command, args);
+                    let actions = handle_script_command(session.engine_mut(), command, args);
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,
@@ -108,7 +105,7 @@ pub(super) fn handle_submit<S: Shell>(
                     continue;
                 }
                 Command::Packages => {
-                    let actions = handle_packages(args, packages, session.engine_mut());
+                    let actions = handle_packages(args, session.engine_mut());
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,

@@ -1,35 +1,38 @@
 use std::path::PathBuf;
 
-use crate::manager::{PreparedAddGit, PreparedAddLocal, PreparedUpdate};
-use crate::{PackageKind, PackageManager, ResolvedPackage, UpdateOutcome};
-use halbarad_engine::{EngineAction, TelnetEngine};
-use halbarad_script::{ScriptChange, ScriptChangeOutcome, ScriptedEngine};
+use halbarad_engine::EngineAction;
+use halbarad_package::{
+    PackageKind, PackageManager, PreparedAddGit, PreparedAddLocal, PreparedUpdate, ResolvedPackage,
+    UpdateOutcome,
+};
 
 use super::PackageRequest;
 use super::lifecycle_notice;
 use super::state::{
-    LoadedScript, PackageLoadState, PackageRuntimeState, package_identity, script_identity,
+    LoadedScript, PackageLoadState, PackageLoadStates, package_identity, script_identity,
 };
+use crate::engine::{ScriptChange, ScriptChangeOutcome};
+use crate::host::ScriptHost;
 
 const ADD_LOCAL_HINT: &str = "If unable to add, you can try cloning the repo externally and referencing it via /packages add-local <path>";
 
-pub(super) enum PackagePreparation {
+pub(crate) enum PackagePreparation {
     Actions(Vec<EngineAction>),
     AddGit(PreparedAddGit),
     AddLocal(PreparedAddLocal),
     Update(Vec<PreparedUpdateItem>),
 }
 
-pub(super) enum PreparedUpdateItem {
+pub(crate) enum PreparedUpdateItem {
     Action(EngineAction),
     Prepared(PreparedUpdate),
 }
 
-pub(super) fn execute_sync(
+pub(crate) fn execute_sync(
     request: PackageRequest,
     manager: Option<&mut PackageManager>,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
 ) -> Vec<EngineAction> {
     match request {
         PackageRequest::List => list(manager.as_deref(), loaded_packages),
@@ -55,7 +58,7 @@ pub(super) fn execute_sync(
     }
 }
 
-pub(super) async fn prepare(
+pub(crate) async fn prepare(
     request: PackageRequest,
     manager: Option<PackageManager>,
 ) -> PackagePreparation {
@@ -93,11 +96,11 @@ pub(super) async fn prepare(
     }
 }
 
-pub(super) fn apply(
+pub(crate) fn apply(
     prepared: PackagePreparation,
     manager: &mut Option<PackageManager>,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
 ) -> Vec<EngineAction> {
     let Some(manager) = manager.as_mut() else {
         return match prepared {
@@ -123,7 +126,7 @@ pub(super) fn apply(
     }
 }
 
-pub(super) fn storage_unavailable_action() -> EngineAction {
+pub(crate) fn storage_unavailable_action() -> EngineAction {
     package_storage_unavailable()
 }
 
@@ -131,10 +134,10 @@ fn package_storage_unavailable() -> EngineAction {
     EngineAction::Error("package storage is not configured".to_owned())
 }
 
-pub(super) fn load_all(
+pub(crate) fn load_all(
     manager: Option<&PackageManager>,
-    loaded_packages: &mut PackageRuntimeState,
-    session: &mut ScriptedEngine<TelnetEngine>,
+    loaded_packages: &mut PackageLoadStates,
+    session: &mut ScriptHost,
 ) -> Vec<EngineAction> {
     loaded_packages.clear_all();
     let Some(manager) = manager else {
@@ -185,11 +188,11 @@ pub fn package_loaded_scripts(package: &ResolvedPackage) -> Vec<LoadedScript> {
 }
 
 pub fn first_loaded_conflict(
-    session: &ScriptedEngine<TelnetEngine>,
+    session: &ScriptHost,
     package: &ResolvedPackage,
     allowed: &[PathBuf],
 ) -> Option<PathBuf> {
-    let loaded = session.loaded_script_paths_in_order();
+    let loaded = session.loaded_paths_in_order();
     package
         .scripts
         .iter()
@@ -197,14 +200,14 @@ pub fn first_loaded_conflict(
         .find(|path| !allowed.contains(path) && loaded.contains(path))
 }
 
-pub fn conflict_reason(path: &std::path::Path, runtime: &PackageRuntimeState) -> String {
-    format!("script already loaded: {}", script_identity(path, runtime))
+pub fn conflict_reason(path: &std::path::Path, states: &PackageLoadStates) -> String {
+    format!("script already loaded: {}", script_identity(path, states))
 }
 
-fn conflict_message(alias: &str, path: &std::path::Path, runtime: &PackageRuntimeState) -> String {
+fn conflict_message(alias: &str, path: &std::path::Path, states: &PackageLoadStates) -> String {
     format!(
         "cannot load package {alias}: {}; run /reset first",
-        conflict_reason(path, runtime)
+        conflict_reason(path, states)
     )
 }
 
@@ -218,12 +221,12 @@ fn apply_package_changes(
     verb: &str,
     package: &ResolvedPackage,
     changes: Vec<ScriptChange>,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
 ) -> Result<Vec<EngineAction>, PackageApplyError> {
     let outcome = session
         .apply_script_changes(&changes)
-        .map_err(PackageApplyError::Apply)?;
+        .map_err(|error| PackageApplyError::Apply(format!("{error:#}")))?;
     loaded_packages.mark_loaded(alias.to_owned(), package_loaded_scripts(package));
     let mut actions = Vec::new();
     extend_outcome_actions(alias, verb, outcome, &mut actions);
@@ -235,8 +238,8 @@ fn apply_package_script_set(
     verb: &str,
     package: &ResolvedPackage,
     old_scripts: &[LoadedScript],
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
 ) -> Result<Vec<EngineAction>, PackageApplyError> {
     let old_paths = old_scripts
         .iter()
@@ -306,7 +309,7 @@ fn extend_outcome_actions(
 
 fn list(
     manager: Option<&PackageManager>,
-    loaded_packages: &PackageRuntimeState,
+    loaded_packages: &PackageLoadStates,
 ) -> Vec<EngineAction> {
     let Some(manager) = manager else {
         return vec![EngineAction::Notice("no packages installed".to_owned())];
@@ -349,7 +352,7 @@ fn list_line(package: &ResolvedPackage, state: PackageLoadState<'_>) -> EngineAc
 
 fn info(
     manager: Option<&PackageManager>,
-    loaded_packages: &PackageRuntimeState,
+    loaded_packages: &PackageLoadStates,
     alias: &str,
 ) -> Vec<EngineAction> {
     let Some(manager) = manager else {
@@ -381,8 +384,8 @@ fn info(
 
 fn finish_add(
     manager: &mut PackageManager,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
     package: ResolvedPackage,
 ) -> Vec<EngineAction> {
     let alias = package.alias.clone();
@@ -408,8 +411,8 @@ fn finish_add(
 
 fn remove(
     manager: &mut PackageManager,
-    session: &ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
     alias: &str,
 ) -> Vec<EngineAction> {
     if !session.scripts().is_empty() {
@@ -428,8 +431,8 @@ fn remove(
 
 fn load(
     manager: &PackageManager,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
     alias: &str,
 ) -> Vec<EngineAction> {
     if loaded_packages.is_loaded(alias) {
@@ -465,8 +468,8 @@ fn load(
 
 fn reload(
     manager: &PackageManager,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
     alias: &str,
 ) -> Vec<EngineAction> {
     let package = match manager.resolve(alias) {
@@ -588,8 +591,8 @@ async fn prepare_update_command(
 
 fn apply_update_items(
     manager: &mut PackageManager,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
     items: Vec<PreparedUpdateItem>,
 ) -> Vec<EngineAction> {
     let mut actions = Vec::new();
@@ -630,8 +633,8 @@ fn update_failure_action(
 
 fn apply_update_outcome(
     manager: &mut PackageManager,
-    session: &mut ScriptedEngine<TelnetEngine>,
-    loaded_packages: &mut PackageRuntimeState,
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
     update_outcome: UpdateOutcome,
     actions: &mut Vec<EngineAction>,
 ) {
@@ -701,42 +704,29 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use crate::runtime::PackageRuntime;
-    use crate::{GitBackend, PackageLoadState, PackageRequest, Registry, SystemGit};
+    use crate::{PackageLoadState, PackageRequest, ScriptedEngine};
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
+    use halbarad_package::{GitBackend, Registry, Result as PackageResult, SystemGit};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
-    use halbarad_script::ScriptedEngine;
 
     use super::*;
 
-    trait SessionEngine {
-        fn engine(&self) -> &ScriptedEngine<TelnetEngine>;
-        fn engine_mut(&mut self) -> &mut ScriptedEngine<TelnetEngine>;
-    }
-
-    impl SessionEngine for ScriptedEngine<TelnetEngine> {
-        fn engine(&self) -> &ScriptedEngine<TelnetEngine> {
-            self
-        }
-
-        fn engine_mut(&mut self) -> &mut ScriptedEngine<TelnetEngine> {
-            self
-        }
-    }
-
-    fn session() -> ScriptedEngine<TelnetEngine> {
-        ScriptedEngine::new(TelnetEngine::new()).unwrap()
+    fn test_engine(home: &Path, git: Arc<dyn GitBackend>) -> ScriptedEngine<TelnetEngine> {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .open_package_runtime(home.to_path_buf(), git)
+            .unwrap();
+        engine
     }
 
     async fn execute(
         request: PackageRequest,
-        runtime: &mut PackageRuntime,
-        session: &mut ScriptedEngine<TelnetEngine>,
+        engine: &mut ScriptedEngine<TelnetEngine>,
     ) -> Vec<EngineAction> {
-        let mut actions = runtime.execute(request, session);
-        if runtime.is_busy() {
-            let result = runtime.wait_operation().await;
-            actions.extend(runtime.finish_operation(result, session));
+        let mut actions = engine.execute_package_request(request);
+        if engine.package_is_busy() {
+            let result = engine.wait_package_job().await;
+            actions.extend(engine.finish_package_job(result));
         }
         actions
     }
@@ -767,14 +757,14 @@ mod tests {
     impl GitBackend for FakeGit {
         fn check_version<'a>(
             &'a self,
-        ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = PackageResult<()>> + Send + 'a>> {
             Box::pin(async { Ok(()) })
         }
 
         fn ls_remote_default_commit<'a>(
             &'a self,
             _source: &'a str,
-        ) -> Pin<Box<dyn Future<Output = crate::Result<String>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = PackageResult<String>> + Send + 'a>> {
             Box::pin(async move { Ok(self.commit.lock().unwrap().clone()) })
         }
 
@@ -783,7 +773,7 @@ mod tests {
             _source: &'a str,
             _mirror: &'a Path,
             _commit: &'a str,
-        ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = PackageResult<()>> + Send + 'a>> {
             Box::pin(async { Ok(()) })
         }
 
@@ -792,7 +782,7 @@ mod tests {
             _mirror: &'a Path,
             _commit: &'a str,
             destination: &'a Path,
-        ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = PackageResult<()>> + Send + 'a>> {
             Box::pin(async move {
                 let main = self.main.lock().unwrap().clone();
                 std::fs::create_dir_all(destination)?;
@@ -814,14 +804,14 @@ mod tests {
     impl GitBackend for BlockingGit {
         fn check_version<'a>(
             &'a self,
-        ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = PackageResult<()>> + Send + 'a>> {
             Box::pin(async { Ok(()) })
         }
 
         fn ls_remote_default_commit<'a>(
             &'a self,
             _source: &'a str,
-        ) -> Pin<Box<dyn Future<Output = crate::Result<String>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = PackageResult<String>> + Send + 'a>> {
             let commit = self.commit.clone();
             Box::pin(async move { Ok(commit) })
         }
@@ -831,7 +821,7 @@ mod tests {
             _source: &'a str,
             _mirror: &'a Path,
             _commit: &'a str,
-        ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = PackageResult<()>> + Send + 'a>> {
             Box::pin(async move {
                 self.started.notify_one();
                 std::future::pending::<()>().await;
@@ -844,7 +834,7 @@ mod tests {
             _mirror: &'a Path,
             _commit: &'a str,
             _destination: &'a Path,
-        ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = PackageResult<()>> + Send + 'a>> {
             Box::pin(async { Err("unexpected checkout".into()) })
         }
     }
@@ -882,11 +872,9 @@ mod tests {
     async fn local_package_commands_list_info_load_reload_and_remove() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package(r#"trigger_literal("hello", function() print("old") end)"#);
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
 
-        let actions = execute(PackageRequest::List, &mut runtime, &mut session).await;
+        let actions = execute(PackageRequest::List, &mut engine).await;
         assert_eq!(
             actions,
             [EngineAction::Notice("no packages installed".to_owned())]
@@ -897,29 +885,23 @@ mod tests {
                 path: package.path().to_path_buf(),
                 alias: Some("dev".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
         )));
-        assert!(runtime.is_loaded("dev"));
-        assert_eq!(session.engine().scripts().len(), 1);
+        assert!(engine.package_is_loaded("dev"));
+        assert_eq!(engine.scripts().len(), 1);
 
-        let actions = execute(PackageRequest::List, &mut runtime, &mut session).await;
+        let actions = execute(PackageRequest::List, &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && text.contains("(loaded)")
         ));
 
-        let actions = execute(
-            PackageRequest::Info("dev".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Info("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)]
@@ -934,116 +916,78 @@ mod tests {
             r#"trigger_literal("hello", function() print("new") end)"#,
         )
         .unwrap();
-        let actions = execute(
-            PackageRequest::Reload("dev".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Reload("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("Reloaded: dev (")
         ));
 
-        let actions =
-            session
-                .engine_mut()
-                .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
-                    ServerLine {
-                        text: "hello".to_owned(),
-                        generation: 1,
-                    },
-                )));
+        let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+            ServerLine {
+                text: "hello".to_owned(),
+                generation: 1,
+            },
+        )));
         assert!(actions.contains(&EngineAction::ScriptOutput("new".to_owned())));
 
-        let actions = execute(
-            PackageRequest::Remove("dev".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Remove("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("/reset")
         ));
 
-        let _ = session.reset_vm().unwrap();
-        runtime.clear_loaded();
-        let actions = execute(
-            PackageRequest::Remove("dev".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let _ = engine.reset_vm().unwrap();
+        let actions = execute(PackageRequest::Remove("dev".to_owned()), &mut engine).await;
         assert_eq!(actions, [EngineAction::Notice("Removed: dev".to_owned())]);
-        assert!(runtime.manager.as_ref().unwrap().aliases().is_empty());
+        assert!(engine.package_manager().unwrap().aliases().is_empty());
     }
 
     #[tokio::test]
     async fn load_refuses_when_manifest_script_is_already_loaded_raw() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package("marker = 1");
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let resolved = runtime
-            .manager
-            .as_mut()
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
+        let resolved = engine
+            .package_manager_mut()
             .unwrap()
             .add_local(package.path(), Some("dev"))
             .unwrap();
-        let mut session = session();
-        session
-            .engine_mut()
+        engine
             .load_script_strict(&resolved.scripts[0].path)
             .unwrap();
 
-        let actions = execute(PackageRequest::List, &mut runtime, &mut session).await;
+        let actions = execute(PackageRequest::List, &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && !text.contains("(loaded)")
         ));
 
-        let actions = execute(
-            PackageRequest::Load("dev".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Load("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)]
                 if text.contains("script already loaded") && text.contains("/reset")
         ));
-        assert!(!runtime.is_loaded("dev"));
+        assert!(!engine.package_is_loaded("dev"));
         assert!(matches!(
-            runtime.state("dev"),
+            engine.package_state("dev"),
             PackageLoadState::Failed(reason) if reason.contains("script already loaded")
         ));
-        assert!(runtime.manager.as_ref().unwrap().has_alias("dev"));
+        assert!(engine.package_manager().unwrap().has_alias("dev"));
 
-        let actions = execute(PackageRequest::List, &mut runtime, &mut session).await;
+        let actions = execute(PackageRequest::List, &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.contains("(load failed)")
         ));
-        let actions = execute(
-            PackageRequest::Info("dev".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Info("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)]
                 if text.contains("state: load failed: script already loaded:")
         ));
 
-        let actions = execute(
-            PackageRequest::Remove("dev".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Remove("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("/reset")
@@ -1054,64 +998,48 @@ mod tests {
     async fn load_preserves_loaded_state_on_resolve_failure_and_ignores_missing_alias() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package("marker = 1");
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
         execute(
             PackageRequest::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("dev".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
-        assert!(runtime.is_loaded("dev"));
-        assert_eq!(session.engine().scripts().len(), 1);
+        assert!(engine.package_is_loaded("dev"));
+        assert_eq!(engine.scripts().len(), 1);
 
         std::fs::remove_file(package.path().join("halbarad-package.toml")).unwrap();
-        let actions = execute(
-            PackageRequest::Load("dev".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Load("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("package already loaded: dev")
         ));
-        assert!(runtime.is_loaded("dev"));
-        assert_eq!(session.engine().scripts().len(), 1);
+        assert!(engine.package_is_loaded("dev"));
+        assert_eq!(engine.scripts().len(), 1);
 
-        let actions = execute(
-            PackageRequest::Load("missing".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Load("missing".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("package not found")
         ));
-        assert_eq!(runtime.state("missing"), PackageLoadState::NotLoaded);
+        assert_eq!(engine.package_state("missing"), PackageLoadState::NotLoaded);
     }
 
     #[tokio::test]
     async fn package_load_runs_immediate_callbacks_after_load_notice() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package(r#"connection.on_connect(function() print("hook") end)"#);
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session = session();
-        session.engine_mut().connection_connected();
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
+        engine.connection_connected();
 
         let actions = execute(
             PackageRequest::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("dev".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
 
@@ -1143,44 +1071,37 @@ mod tests {
     async fn add_local_rolls_back_registration_when_script_fails_to_load() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package("function (");
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
         let actions = execute(
             PackageRequest::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("broken".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("load failed for broken")
         ));
-        assert!(runtime.manager.as_ref().unwrap().aliases().is_empty());
-        assert!(!runtime.is_loaded("broken"));
-        assert!(session.engine().scripts().is_empty());
+        assert!(engine.package_manager().unwrap().aliases().is_empty());
+        assert!(!engine.package_is_loaded("broken"));
+        assert!(engine.scripts().is_empty());
     }
 
     #[tokio::test]
     async fn prepare_add_does_not_register_until_apply() {
         let home = tempfile::tempdir().unwrap();
         let git = Arc::new(FakeGit::new(COMMIT_A, "print('a')"));
-        let mut runtime = PackageRuntime::open(home.path().to_path_buf(), git).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), git);
 
-        let actions = runtime.execute(
-            PackageRequest::Add {
-                source: "https://example.test/acme/tools".to_owned(),
-                alias: Some("tools".to_owned()),
-            },
-            &mut session,
-        );
+        let actions = engine.execute_package_request(PackageRequest::Add {
+            source: "https://example.test/acme/tools".to_owned(),
+            alias: Some("tools".to_owned()),
+        });
         assert!(actions.is_empty());
-        assert!(runtime.is_busy());
-        assert!(runtime.manager.as_ref().unwrap().aliases().is_empty());
+        assert!(engine.package_is_busy());
+        assert!(engine.package_manager().unwrap().aliases().is_empty());
         assert!(
             Registry::load(&home.path().join("packages.toml"))
                 .unwrap()
@@ -1188,14 +1109,14 @@ mod tests {
                 .is_empty()
         );
 
-        let result = runtime.wait_operation().await;
-        assert!(runtime.manager.as_ref().unwrap().aliases().is_empty());
-        let actions = runtime.finish_operation(result, &mut session);
+        let result = engine.wait_package_job().await;
+        assert!(engine.package_manager().unwrap().aliases().is_empty());
+        let actions = engine.finish_package_job(result);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: tools (")
         )));
-        assert!(runtime.is_loaded("tools"));
+        assert!(engine.package_is_loaded("tools"));
         assert_eq!(
             Registry::load(&home.path().join("packages.toml"))
                 .unwrap()
@@ -1207,32 +1128,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prepared_update_applies_against_current_loaded_state() {
+    async fn prepared_update_commits_only_on_finish() {
         let home = tempfile::tempdir().unwrap();
         let git = Arc::new(FakeGit::new(COMMIT_A, "print('old')"));
-        let mut runtime = PackageRuntime::open(home.path().to_path_buf(), git.clone()).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), git.clone());
 
         execute(
             PackageRequest::Add {
                 source: "https://example.test/acme/tools".to_owned(),
                 alias: Some("tools".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
-        assert!(runtime.is_loaded("tools"));
+        assert!(engine.package_is_loaded("tools"));
 
         git.set(COMMIT_B, "print('new')");
-        let actions = runtime.execute(
-            PackageRequest::Update(Some("tools".to_owned())),
-            &mut session,
-        );
+        let actions =
+            engine.execute_package_request(PackageRequest::Update(Some("tools".to_owned())));
         assert!(actions.is_empty());
-        let result = runtime.wait_operation().await;
+        let result = engine.wait_package_job().await;
         assert_eq!(
-            runtime.manager.as_ref().unwrap().registry().git["tools"].commit,
+            engine.package_manager().unwrap().registry().git["tools"].commit,
             COMMIT_A
         );
         assert_eq!(
@@ -1243,23 +1160,21 @@ mod tests {
             COMMIT_A
         );
 
-        session = self::session();
-        runtime.clear_loaded();
-        let actions = runtime.finish_operation(result, &mut session);
+        let actions = engine.finish_package_job(result);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Updated: tools (")
         )));
-        assert!(!actions.iter().any(|action| matches!(
+        assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Commit: ")
         )));
         assert_eq!(
-            runtime.manager.as_ref().unwrap().registry().git["tools"].commit,
+            engine.package_manager().unwrap().registry().git["tools"].commit,
             COMMIT_B
         );
-        assert!(!runtime.is_loaded("tools"));
-        assert!(session.engine().scripts().is_empty());
+        assert!(engine.package_is_loaded("tools"));
+        assert_eq!(engine.scripts().len(), 1);
     }
 
     #[tokio::test]
@@ -1269,40 +1184,41 @@ mod tests {
             COMMIT_A,
             r#"trigger_literal("hello", function() print("old") end)"#,
         ));
-        let mut runtime = PackageRuntime::open(home.path().to_path_buf(), git.clone()).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), git.clone());
 
         let actions = execute(
             PackageRequest::Add {
                 source: "https://example.test/acme/tools".to_owned(),
                 alias: Some("tools".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: tools (")
         )));
-        let old_entry = runtime.state.loaded("tools").unwrap()[0].path.clone();
+        let old_entry = engine.package_states().loaded("tools").unwrap()[0]
+            .path
+            .clone();
 
         git.set(COMMIT_B, "function (");
         let actions = execute(
             PackageRequest::Update(Some("tools".to_owned())),
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Error(text) if text.contains("update failed for tools")
         )));
-        assert_eq!(runtime.state.loaded("tools").unwrap()[0].path, old_entry);
         assert_eq!(
-            runtime
-                .manager
-                .as_ref()
+            engine.package_states().loaded("tools").unwrap()[0].path,
+            old_entry
+        );
+        assert_eq!(
+            engine
+                .package_manager()
                 .unwrap()
                 .resolve("tools")
                 .unwrap()
@@ -1312,15 +1228,12 @@ mod tests {
                 commit: COMMIT_A.to_owned()
             }
         );
-        let actions =
-            session
-                .engine_mut()
-                .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
-                    ServerLine {
-                        text: "hello".to_owned(),
-                        generation: 1,
-                    },
-                )));
+        let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+            ServerLine {
+                text: "hello".to_owned(),
+                generation: 1,
+            },
+        )));
         assert!(actions.contains(&EngineAction::ScriptOutput("old".to_owned())));
 
         git.set(
@@ -1329,19 +1242,20 @@ mod tests {
         );
         let actions = execute(
             PackageRequest::Update(Some("tools".to_owned())),
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Updated: tools (")
         )));
-        assert_ne!(runtime.state.loaded("tools").unwrap()[0].path, old_entry);
+        assert_ne!(
+            engine.package_states().loaded("tools").unwrap()[0].path,
+            old_entry
+        );
         assert_eq!(
-            runtime
-                .manager
-                .as_ref()
+            engine
+                .package_manager()
                 .unwrap()
                 .resolve("tools")
                 .unwrap()
@@ -1351,15 +1265,12 @@ mod tests {
                 commit: COMMIT_C.to_owned()
             }
         );
-        let actions =
-            session
-                .engine_mut()
-                .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
-                    ServerLine {
-                        text: "hello".to_owned(),
-                        generation: 1,
-                    },
-                )));
+        let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+            ServerLine {
+                text: "hello".to_owned(),
+                generation: 1,
+            },
+        )));
         assert!(actions.contains(&EngineAction::ScriptOutput("new".to_owned())));
     }
 
@@ -1367,39 +1278,26 @@ mod tests {
     async fn update_and_check_local_packages_report_no_remote() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package("x = 1");
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
         execute(
             PackageRequest::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("dev".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
-        let actions = execute(
-            PackageRequest::Check(Some("dev".to_owned())),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Check(Some("dev".to_owned())), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("local packages do not have remote")
         ));
-        let actions = execute(
-            PackageRequest::Update(Some("dev".to_owned())),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Update(Some("dev".to_owned())), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("local packages do not update")
         ));
-        assert!(session.engine().scripts().len() == 1);
+        assert!(engine.scripts().len() == 1);
     }
 
     #[tokio::test]
@@ -1415,32 +1313,29 @@ mod tests {
                 r#"trigger_literal("world", function() print("old-extra") end)"#,
             ),
         ]);
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
 
         let actions = execute(
             PackageRequest::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("bundle".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: bundle (")
         )));
-        assert_eq!(session.engine().scripts().len(), 2);
+        assert_eq!(engine.scripts().len(), 2);
         let root = package.path().canonicalize().unwrap();
         assert_eq!(
-            session.engine().loaded_script_paths_in_order(),
+            engine.loaded_script_paths_in_order(),
             [root.join("main.luau"), root.join("extra.luau"),]
         );
         assert_eq!(
-            runtime
-                .state
+            engine
+                .package_states()
                 .loaded("bundle")
                 .unwrap()
                 .iter()
@@ -1449,12 +1344,7 @@ mod tests {
             ["main.luau", "extra.luau"]
         );
 
-        let actions = execute(
-            PackageRequest::Info("bundle".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Info("bundle".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)]
@@ -1472,12 +1362,7 @@ mod tests {
             r#"trigger_literal("world", function() print("new-extra") end)"#,
         )
         .unwrap();
-        let actions = execute(
-            PackageRequest::Reload("bundle".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Reload("bundle".to_owned()), &mut engine).await;
         assert!(
             actions
                 .iter()
@@ -1488,23 +1373,19 @@ mod tests {
                 .count()
                 == 2
         );
-        let hello = session
-            .engine_mut()
-            .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
-                ServerLine {
-                    text: "hello".to_owned(),
-                    generation: 1,
-                },
-            )));
+        let hello = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+            ServerLine {
+                text: "hello".to_owned(),
+                generation: 1,
+            },
+        )));
         assert!(hello.contains(&EngineAction::ScriptOutput("new-main".to_owned())));
-        let world = session
-            .engine_mut()
-            .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
-                ServerLine {
-                    text: "world".to_owned(),
-                    generation: 1,
-                },
-            )));
+        let world = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+            ServerLine {
+                text: "world".to_owned(),
+                generation: 1,
+            },
+        )));
         assert!(world.contains(&EngineAction::ScriptOutput("new-extra".to_owned())));
 
         std::fs::write(
@@ -1513,33 +1394,24 @@ mod tests {
         )
         .unwrap();
         std::fs::write(package.path().join("extra.luau"), "function (").unwrap();
-        let actions = execute(
-            PackageRequest::Reload("bundle".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Reload("bundle".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("reload failed")
         ));
-        let hello = session
-            .engine_mut()
-            .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
-                ServerLine {
-                    text: "hello".to_owned(),
-                    generation: 1,
-                },
-            )));
+        let hello = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+            ServerLine {
+                text: "hello".to_owned(),
+                generation: 1,
+            },
+        )));
         assert!(hello.contains(&EngineAction::ScriptOutput("new-main".to_owned())));
-        let world = session
-            .engine_mut()
-            .apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
-                ServerLine {
-                    text: "world".to_owned(),
-                    generation: 1,
-                },
-            )));
+        let world = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
+            ServerLine {
+                text: "world".to_owned(),
+                generation: 1,
+            },
+        )));
         assert!(world.contains(&EngineAction::ScriptOutput("new-extra".to_owned())));
 
         std::fs::write(
@@ -1557,12 +1429,7 @@ mod tests {
             r#"trigger_literal("third", function() print("new-third") end)"#,
         )
         .unwrap();
-        let actions = execute(
-            PackageRequest::Reload("bundle".to_owned()),
-            &mut runtime,
-            &mut session,
-        )
-        .await;
+        let actions = execute(PackageRequest::Reload("bundle".to_owned()), &mut engine).await;
         assert!(
             actions
                 .iter()
@@ -1574,8 +1441,8 @@ mod tests {
                 == 2
         );
         assert_eq!(
-            runtime
-                .state
+            engine
+                .package_states()
                 .loaded("bundle")
                 .unwrap()
                 .iter()
@@ -1584,7 +1451,7 @@ mod tests {
             ["main.luau", "third.luau"]
         );
         assert_eq!(
-            session.engine().loaded_script_paths_in_order(),
+            engine.loaded_script_paths_in_order(),
             [root.join("main.luau"), root.join("third.luau"),]
         );
     }
@@ -1596,58 +1463,51 @@ mod tests {
             ("main.luau", "loaded_marker = true"),
             ("broken.luau", "function ("),
         ]);
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
 
         let actions = execute(
             PackageRequest::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("broken".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("load failed for broken")
         ));
-        assert!(runtime.manager.as_ref().unwrap().aliases().is_empty());
-        assert!(!runtime.is_loaded("broken"));
-        assert!(session.engine().scripts().is_empty());
+        assert!(engine.package_manager().unwrap().aliases().is_empty());
+        assert!(!engine.package_is_loaded("broken"));
+        assert!(engine.scripts().is_empty());
     }
 
     #[tokio::test]
-    async fn busy_runtime_rejects_commands_and_drop_aborts_job_lock() {
+    async fn busy_engine_rejects_commands_and_drop_aborts_job_lock() {
         let home = tempfile::tempdir().unwrap();
         let git = Arc::new(BlockingGit {
             commit: COMMIT_A.to_owned(),
             started: tokio::sync::Notify::new(),
         });
-        let mut runtime = PackageRuntime::open(home.path().to_path_buf(), git.clone()).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), git.clone());
 
-        let actions = runtime.execute(
-            PackageRequest::Add {
-                source: "https://example.test/acme/tools".to_owned(),
-                alias: None,
-            },
-            &mut session,
-        );
+        let actions = engine.execute_package_request(PackageRequest::Add {
+            source: "https://example.test/acme/tools".to_owned(),
+            alias: None,
+        });
         assert!(actions.is_empty());
         tokio::time::timeout(Duration::from_secs(1), git.started.notified())
             .await
             .unwrap();
 
-        let actions = runtime.execute(PackageRequest::List, &mut session);
+        let actions = engine.execute_package_request(PackageRequest::List);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)]
                 if text.contains("another package operation is in progress")
         ));
 
-        drop(runtime);
+        drop(engine);
         let lock_path = home.path().join("packages").join(".lock");
         let mut released = false;
         for _ in 0..100 {
@@ -1664,23 +1524,20 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert!(released, "package lock remained held after runtime drop");
+        assert!(released, "package lock remained held after engine drop");
     }
 
     #[tokio::test]
     async fn add_local_conflict_names_existing_package_identity() {
         let home = tempfile::tempdir().unwrap();
         let package = local_multi_package(&[("main.luau", "x = 1")]);
-        let mut runtime =
-            PackageRuntime::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap();
-        let mut session = session();
+        let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
         execute(
             PackageRequest::AddLocal {
                 path: package.path().to_path_buf(),
                 alias: Some("first".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
 
@@ -1689,8 +1546,7 @@ mod tests {
                 path: package.path().to_path_buf(),
                 alias: Some("second".to_owned()),
             },
-            &mut runtime,
-            &mut session,
+            &mut engine,
         )
         .await;
         let main = package.path().canonicalize().unwrap().join("main.luau");
@@ -1699,6 +1555,6 @@ mod tests {
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains(&expected)
         ));
-        assert!(!runtime.manager.as_ref().unwrap().has_alias("second"));
+        assert!(!engine.package_manager().unwrap().has_alias("second"));
     }
 }

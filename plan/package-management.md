@@ -2,7 +2,7 @@
 
 **Status:** v1 multi-script package support implemented (manifest schema 1); runtime states and B-114 conflict policy landed
 **Branch:** `feat/package-management`  
-**Crate:** `halbarad-package` (Git backend as a `git` submodule)  
+**Crates:** `halbarad-package` (storage/Git/registry); `halbarad-script` (`ScriptedEngine` owns the embedded package runtime)
 **Related:** `plan/backlog.md` B-058, B-119, `plan/user-state.md`,
 `plan/architecture.md`, `helpdocs/scripting.md`,
 `plan/archive/scripting-design-v1.md`,
@@ -780,11 +780,13 @@ and reports concise per-package results (old → new commit or up-to-date); it
 never mutates state or auto-applies.
 
 `/packages` is parsed in `halbarad-slash-commands` and dispatched to the
-package subsystem's `PackageRuntime`. Synchronous requests (list, info, load,
-reload, remove) execute inline; preparation for validation/Git/network work
-(add, add-local, check, update) runs as the runtime's single background
-operation. Registry commits and VM/script application run on the event loop
-against the current loaded state when that operation completes. One package
+`ScriptedEngine` VM facade, which directly owns the `PackageManager`, package
+load state, and background job.
+Synchronous requests (list, info, load, reload, remove) execute inline;
+preparation for validation/Git/network work (add, add-local, check, update)
+runs as the runtime's single background operation. Registry commits and
+VM/script application run on the event loop against the current loaded state
+when that operation completes. One package
 job is in flight per runtime; any further `/packages` command fails immediately
 while busy. `/quit` or supervisor shutdown drops the runtime and aborts the
 job, dropping Git child processes and releasing the package lock. There is no automatic
