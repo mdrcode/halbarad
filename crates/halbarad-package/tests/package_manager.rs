@@ -257,6 +257,75 @@ async fn add_git_materializes_registers_and_checks_updates() {
 }
 
 #[tokio::test]
+async fn missing_store_guides_remove_and_reinstall() {
+    let home = tempfile::tempdir().unwrap();
+    let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
+    let mut manager = PackageManager::open(home.path().to_path_buf(), git).unwrap();
+    let alias = "acme/mume-tools";
+    let package = manager
+        .add_git("https://github.com/acme/mume-tools.git", None)
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(&package.root).unwrap();
+
+    let resolve_error = manager.resolve(alias).unwrap_err().to_string();
+    assert!(resolve_error.contains("package files missing"));
+    assert!(resolve_error.contains(&format!("/packages remove {alias}")));
+    assert!(resolve_error.contains("reinstall"));
+    assert!(!resolve_error.contains("/packages update"));
+
+    let update_error = manager.update(alias).await.unwrap_err().to_string();
+    assert!(update_error.contains(&format!("/packages remove {alias}")));
+    assert!(manager.has_alias(alias));
+
+    manager.remove(alias).unwrap();
+    assert!(!manager.has_alias(alias));
+    let reinstalled = manager
+        .add_git("https://github.com/acme/mume-tools.git", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&reinstalled.entry).unwrap(),
+        "print('a')"
+    );
+}
+
+#[tokio::test]
+async fn update_does_not_repair_corrupt_store_and_reinstall_replaces_it() {
+    let home = tempfile::tempdir().unwrap();
+    let git = Arc::new(FakeGit::new(COMMIT_A, &git_files(b"print('a')")));
+    let mut manager = PackageManager::open(home.path().to_path_buf(), git.clone()).unwrap();
+    let alias = "acme/mume-tools";
+    let package = manager
+        .add_git("https://github.com/acme/mume-tools.git", None)
+        .await
+        .unwrap();
+    std::fs::remove_file(package.root.join("halbarad-package.toml")).unwrap();
+    git.set_remote(COMMIT_B, &git_files(b"print('b')"));
+
+    let resolve_error = manager.resolve(alias).unwrap_err().to_string();
+    assert!(resolve_error.contains("store is invalid"));
+    assert!(resolve_error.contains(&format!("/packages remove {alias}")));
+    let update_error = manager.update(alias).await.unwrap_err().to_string();
+    assert!(update_error.contains(&format!("/packages remove {alias}")));
+    assert_eq!(manager.registry().git.get(alias).unwrap().commit, COMMIT_A);
+
+    manager.remove(alias).unwrap();
+    let reinstalled = manager
+        .add_git("https://github.com/acme/mume-tools.git", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_manifest(&reinstalled.root).unwrap().0.entry,
+        "main.luau"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&reinstalled.entry).unwrap(),
+        "print('b')"
+    );
+}
+
+#[tokio::test]
 async fn materialization_rejects_unsafe_and_symlink_entries() {
     let home = tempfile::tempdir().unwrap();
     let traversal = Arc::new(FakeGit::new(
