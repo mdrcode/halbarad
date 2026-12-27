@@ -30,8 +30,9 @@ flowchart TB
 
 `halbarad-script` owns `ScriptedEngine`, `ScriptHost`, shared outcome types
 (`outcome.rs`), and the script/package helper modules (`engine/config_load.rs`,
-`host/changes.rs`, `packages/{mod,job,operations,state}.rs`). `ScriptedEngine`
-owns `Option<PackageManager>` and `PackageLoadStates`; `packages/job.rs` owns
+`host/changes.rs`, `packages.rs`, and `packages/{job,operations,state}.rs`).
+`ScriptedEngine` owns `Option<PackageManager>` and `PackageLoadStates`;
+`packages/job.rs` owns
 the single background package job, generation, cancellation, and stale-result
 rejection. There is no separate package runtime object in the supervisor or
 script crate.
