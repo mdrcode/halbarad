@@ -136,12 +136,17 @@ impl PackageManager {
             let root = self.paths.store_entry(&entry.commit);
             if !root.is_dir() {
                 return Err(err(format!(
-                    "package files missing for `{alias}` at {}; run `/packages update {alias}` to restore",
-                    root.display()
+                    "package files missing for `{alias}` at {}; {}",
+                    root.display(),
+                    store_recovery_guidance(alias)
                 )));
             }
-            let (manifest, entry_path) =
-                read_manifest(&root).map_err(|error| err(format!("package `{alias}`: {error}")))?;
+            let (manifest, entry_path) = read_manifest(&root).map_err(|error| {
+                err(format!(
+                    "package `{alias}` store is invalid: {error}; {}",
+                    store_recovery_guidance(alias)
+                ))
+            })?;
             return Ok(ResolvedPackage {
                 alias: alias.to_owned(),
                 kind: PackageKind::Git {
@@ -201,12 +206,29 @@ impl PackageManager {
         let commit = self.git.ls_remote_default_commit(&source).await?;
         validate_commit(&commit)?;
         let store = self.paths.store_entry(&commit);
+        if store.exists() {
+            if let Err(error) = read_manifest(&store) {
+                tracing::warn!(
+                    alias = %alias,
+                    commit = commit,
+                    target = %store.display(),
+                    error = %error,
+                    "removing invalid package store entry before install"
+                );
+                remove_store_entry(&store)?;
+            }
+        }
         if !store.is_dir() {
             let mirror = self.paths.mirror_dir(&source);
             self.git.fetch_commit(&source, &mirror, &commit).await?;
             self.materialize_commit(&mirror, &commit, &store).await?;
         }
-        read_manifest(&store).map_err(|error| err(format!("package `{alias}`: {error}")))?;
+        read_manifest(&store).map_err(|error| {
+            err(format!(
+                "package `{alias}` store is invalid: {error}; {}",
+                store_recovery_guidance(&alias)
+            ))
+        })?;
         let mut registry = self.registry.clone();
         registry
             .git
@@ -293,6 +315,7 @@ impl PackageManager {
             }
             return Err(err(format!("package not found: {alias}")));
         };
+        let current = self.resolve(alias)?;
         self.git.check_version().await?;
         let remote = self.git.ls_remote_default_commit(&entry.source).await?;
         validate_commit(&remote)?;
@@ -302,7 +325,7 @@ impl PackageManager {
                 old_commit: entry.commit.clone(),
                 new_commit: remote,
                 changed: false,
-                package: self.resolve(alias)?,
+                package: current,
             });
         }
         let store = self.paths.store_entry(&remote);
@@ -313,7 +336,12 @@ impl PackageManager {
                 .await?;
             self.materialize_commit(&mirror, &remote, &store).await?;
         }
-        read_manifest(&store).map_err(|error| err(format!("package `{alias}`: {error}")))?;
+        read_manifest(&store).map_err(|error| {
+            err(format!(
+                "package `{alias}` store is invalid: {error}; {}",
+                store_recovery_guidance(alias)
+            ))
+        })?;
         let mut registry = self.registry.clone();
         let Some(target) = registry.git.get_mut(alias) else {
             return Err(err(format!("package not found: {alias}")));
@@ -510,6 +538,26 @@ fn set_read_only(path: &Path, executable: bool, relative: &Path) -> Result<()> {
     let mode = if executable { 0o555 } else { 0o444 };
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
         .context(|| format!("mark package file read-only: {}", relative.display()))
+}
+
+fn store_recovery_guidance(alias: &str) -> String {
+    format!(
+        "run `/reset` if scripts are loaded, `/packages remove {alias}`, then reinstall the package"
+    )
+}
+
+fn remove_store_entry(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_dir() => fs::remove_dir_all(path)
+            .context(|| format!("remove invalid package store entry {}", path.display())),
+        Ok(_) => fs::remove_file(path)
+            .context(|| format!("remove invalid package store entry {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(err(format!(
+            "inspect package store entry {}: {error}",
+            path.display()
+        ))),
+    }
 }
 
 fn expand_tilde(path: &Path) -> PathBuf {
