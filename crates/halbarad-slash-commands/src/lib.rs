@@ -183,28 +183,7 @@ impl PackageCommand {
                 Ok(Self::Add { source, alias })
             }
             "add-local" => {
-                let (path, alias) = match rest.rsplit_once(" as ") {
-                    Some((path, alias)) => {
-                        let alias = alias.trim();
-                        if path.trim().is_empty()
-                            || alias.is_empty()
-                            || alias.chars().any(char::is_whitespace)
-                        {
-                            return Err(());
-                        }
-                        (path.trim(), Some(alias.to_owned()))
-                    }
-                    None => {
-                        if rest.is_empty() {
-                            return Err(());
-                        }
-                        (rest, None)
-                    }
-                };
-                Ok(Self::AddLocal {
-                    path: PathBuf::from(path),
-                    alias,
-                })
+                parse_add_local(rest).map(|(path, alias)| Self::AddLocal { path, alias })
             }
             "remove" => single_alias(rest).map(Self::Remove),
             "load" => single_alias(rest).map(Self::Load),
@@ -223,6 +202,47 @@ impl PackageCommand {
             _ => Err(()),
         }
     }
+}
+
+fn parse_add_local(rest: &str) -> Result<(PathBuf, Option<String>), ()> {
+    if let Some(quote) = rest
+        .chars()
+        .next()
+        .filter(|quote| matches!(quote, '"' | '\''))
+    {
+        let inner = &rest[1..];
+        let end = inner.find(quote).ok_or(())?;
+        let path = &inner[..end];
+        if path.is_empty() {
+            return Err(());
+        }
+        let trailing = inner[end + 1..].trim_start();
+        if trailing.is_empty() {
+            return Ok((PathBuf::from(path), None));
+        }
+        let alias = trailing.strip_prefix("as ").ok_or(())?.trim();
+        if alias.is_empty() || alias.chars().any(char::is_whitespace) {
+            return Err(());
+        }
+        return Ok((PathBuf::from(path), Some(alias.to_owned())));
+    }
+    let (path, alias) = match rest.rsplit_once(" as ") {
+        Some((path, alias)) => {
+            let alias = alias.trim();
+            if path.trim().is_empty() || alias.is_empty() || alias.chars().any(char::is_whitespace)
+            {
+                return Err(());
+            }
+            (path.trim(), Some(alias.to_owned()))
+        }
+        None => {
+            if rest.is_empty() {
+                return Err(());
+            }
+            (rest, None)
+        }
+    };
+    Ok((PathBuf::from(path), alias))
 }
 
 fn single_alias(rest: &str) -> Result<String, ()> {
@@ -328,6 +348,21 @@ mod tests {
                 alias: Some("tools".to_owned())
             })
         );
+        assert_eq!(
+            PackageCommand::parse(r#"add-local "/a as b""#),
+            Ok(PackageCommand::AddLocal {
+                path: PathBuf::from("/a as b"),
+                alias: None
+            })
+        );
+        assert_eq!(
+            PackageCommand::parse(r#"add-local "/a as b" as tools"#),
+            Ok(PackageCommand::AddLocal {
+                path: PathBuf::from("/a as b"),
+                alias: Some("tools".to_owned())
+            })
+        );
+        assert!(PackageCommand::parse(r#"add-local "/a/b" extra"#).is_err());
         assert_eq!(
             PackageCommand::parse("update --all"),
             Ok(PackageCommand::Update(UpdateTarget::All))

@@ -402,19 +402,21 @@ fn load(
     loaded_packages: &mut PackageRuntimeState,
     alias: &str,
 ) -> Vec<EngineAction> {
-    let package = match manager.resolve(alias) {
-        Ok(package) => package,
-        Err(error) => {
-            let reason = error.to_string();
-            loaded_packages.mark_failed(alias.to_owned(), reason.clone());
-            return vec![EngineAction::Error(format!("load failed: {reason}"))];
-        }
-    };
     if loaded_packages.is_loaded(alias) {
         return vec![EngineAction::Warning(format!(
             "package already loaded: {alias}"
         ))];
     }
+    let package = match manager.resolve(alias) {
+        Ok(package) => package,
+        Err(error) => {
+            let reason = error.to_string();
+            if manager.has_alias(alias) {
+                loaded_packages.mark_failed(alias.to_owned(), reason.clone());
+            }
+            return vec![EngineAction::Error(format!("load failed: {reason}"))];
+        }
+    };
     if let Some(conflict) = first_loaded_conflict(session, &package, &[]) {
         let reason = conflict_reason(&conflict, loaded_packages);
         loaded_packages.mark_failed(alias.to_owned(), reason.clone());
@@ -1001,6 +1003,57 @@ mod tests {
             actions.as_slice(),
             [EngineAction::Warning(text)] if text.contains("/reset")
         ));
+    }
+
+    #[tokio::test]
+    async fn load_preserves_loaded_state_on_resolve_failure_and_ignores_missing_alias() {
+        let home = tempfile::tempdir().unwrap();
+        let package = local_package("marker = 1");
+        let mut manager = Some(
+            PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new())).unwrap(),
+        );
+        let mut session = session();
+        let mut loaded = PackageRuntimeState::default();
+        execute(
+            PackageCommand::AddLocal {
+                path: package.path().to_path_buf(),
+                alias: Some("dev".to_owned()),
+            },
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(loaded.is_loaded("dev"));
+        assert_eq!(session.engine().scripts().len(), 1);
+
+        std::fs::remove_file(package.path().join("halbarad-package.toml")).unwrap();
+        let actions = execute(
+            PackageCommand::Load("dev".to_owned()),
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Warning(text)] if text.contains("package already loaded: dev")
+        ));
+        assert!(loaded.is_loaded("dev"));
+        assert_eq!(session.engine().scripts().len(), 1);
+
+        let actions = execute(
+            PackageCommand::Load("missing".to_owned()),
+            &mut manager,
+            &mut session,
+            &mut loaded,
+        )
+        .await;
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Error(text)] if text.contains("package not found")
+        ));
+        assert_eq!(loaded.state("missing"), PackageLoadState::NotLoaded);
     }
 
     #[tokio::test]

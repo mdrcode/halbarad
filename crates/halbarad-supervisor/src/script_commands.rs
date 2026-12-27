@@ -90,17 +90,19 @@ fn reload_command(
     }
 }
 
-pub(super) fn reset_scripts(session: &mut SessionLifecycle) -> Vec<EngineAction> {
+pub(super) fn reset_scripts(
+    session: &mut SessionLifecycle,
+) -> Result<Vec<EngineAction>, EngineAction> {
     let reset = match session.begin_vm_reset() {
         Ok(reset) => reset,
         Err(error) => {
             tracing::error!(%error, "script VM reset failed");
-            return vec![EngineAction::Error(format!("reset failed: {error:#}"))];
+            return Err(EngineAction::Error(format!("reset failed: {error:#}")));
         }
     };
     let mut actions = session.finish_vm_reset(reset, Vec::new());
     actions.push(EngineAction::Notice("Reset: script VM cleared".to_owned()));
-    actions
+    Ok(actions)
 }
 
 fn globals_command(engine: &mut ScriptedEngine<TelnetEngine>, args: &str) -> Vec<EngineAction> {
@@ -573,10 +575,10 @@ mod tests {
 
         assert_eq!(
             reset_scripts(&mut engine),
-            [
+            Ok(vec![
                 EngineAction::ClearCharacter,
                 EngineAction::Notice("Reset: script VM cleared".to_owned())
-            ]
+            ])
         );
         assert!(engine.engine().scripts().is_empty());
         assert_eq!(

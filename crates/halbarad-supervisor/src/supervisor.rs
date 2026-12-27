@@ -467,10 +467,14 @@ impl Supervisor {
                         )));
                     }
                     ShellOutcome::Reset => {
-                        let actions = script_commands::reset_scripts(&mut self.session);
-                        self.loaded_packages.clear_all();
-                        self.pending_actions.extend(actions);
-                        self.repoll_shell_vars(&mut ui);
+                        match script_commands::reset_scripts(&mut self.session) {
+                            Ok(actions) => {
+                                self.loaded_packages.clear_all();
+                                self.pending_actions.extend(actions);
+                                self.repoll_shell_vars(&mut ui);
+                            }
+                            Err(action) => self.pending_actions.push(action),
+                        }
                     }
                 }
             }
@@ -794,7 +798,7 @@ mod tests {
                 if text.contains("state: load failed: script already loaded:")
         )));
 
-        let _ = script_commands::reset_scripts(&mut supervisor.session);
+        script_commands::reset_scripts(&mut supervisor.session).unwrap();
         supervisor.loaded_packages.clear_all();
         let actions = package_commands::execute(
             PackageCommand::Load("dev-tools".to_owned()),

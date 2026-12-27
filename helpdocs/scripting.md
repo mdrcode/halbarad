@@ -67,7 +67,8 @@ do not have a module system or `require`.
 - Halbarad does not store Git credentials or prompt for them. Configure your
   Git credential helper for private HTTPS repositories.
 - If unable to add, you can try cloning the repo externally and referencing it
-  via `/packages add-local <path>`.
+  via `/packages add-local <path>`. Quote paths containing ` as `:
+  `/packages add-local "/path/as backup"`.
 - Local packages load directly from their checkout. After editing, reload
   explicitly with `/packages reload <alias>`.
 - `/packages remove <alias>` requires a clean VM; run `/reset` first.

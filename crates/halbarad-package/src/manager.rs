@@ -357,25 +357,28 @@ impl PackageManager {
         &mut self,
         prepared: PreparedAddLocal,
     ) -> Result<ResolvedPackage> {
+        let PreparedAddLocal { alias, path } = prepared;
         let _lock = self.begin_mutation()?;
-        if self.registry.contains_alias(&prepared.alias) {
+        if self.registry.contains_alias(&alias) {
             return Err(err(format!(
-                "name conflicts; supply a distinct alias with as <alias>: {}",
-                prepared.alias
+                "name conflicts; supply a distinct alias with as <alias>: {alias}"
             )));
         }
-        read_manifest(&prepared.path)
-            .map_err(|error| err(format!("package `{}`: {error}", prepared.alias)))?;
+        let (manifest, scripts) =
+            read_manifest(&path).map_err(|error| err(format!("package `{alias}`: {error}")))?;
         let mut registry = self.registry.clone();
-        registry.local.insert(
-            prepared.alias.clone(),
-            LocalEntry {
-                path: prepared.path,
-            },
-        );
+        registry
+            .local
+            .insert(alias.clone(), LocalEntry { path: path.clone() });
         registry.save_atomic(&self.paths.registry_path())?;
         self.registry = registry;
-        self.resolve(&prepared.alias)
+        Ok(ResolvedPackage {
+            alias,
+            kind: PackageKind::Local { path: path.clone() },
+            root: path,
+            scripts,
+            manifest,
+        })
     }
 
     pub fn remove(&mut self, alias: &str) -> Result<()> {
