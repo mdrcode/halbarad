@@ -7,5 +7,4 @@ pub(super) enum ShellOutcome {
     Connect(String),
     Disconnect,
     ConnectionLost,
-    Reset,
 }

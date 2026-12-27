@@ -411,17 +411,6 @@ impl Supervisor {
                         self.pending_notices
                             .push(Notice::warning("connection lost"));
                     }
-                    ShellOutcome::Reset => match self.session.reset_script_vm() {
-                        Ok(actions) => {
-                            self.pending_actions.extend(actions);
-                            self.repoll_shell_vars(&mut ui);
-                        }
-                        Err(error) => {
-                            tracing::error!(%error, "script VM reset failed");
-                            self.pending_actions
-                                .push(EngineAction::Error(format!("reset failed: {error:#}")));
-                        }
-                    },
                 }
             }
         }
@@ -474,7 +463,7 @@ mod tests {
     use std::time::Instant;
 
     use halbarad_engine::{Engine, EngineEvent};
-    use halbarad_input::{InputLine, InputLineFragment};
+    use halbarad_input::{InputLine, InputLineFragment, InputSyntax};
     use halbarad_package::{PackageManager, SystemGit};
     use halbarad_protocol::{ProtocolEvent, TerminalSize};
     use halbarad_script::{PackageLoadState, PackageOperation};
@@ -489,6 +478,7 @@ mod tests {
     struct Recorder {
         events: Mutex<Vec<String>>,
         inputs: Mutex<VecDeque<String>>,
+        finish_submits: Mutex<Vec<bool>>,
     }
 
     impl Recorder {
@@ -498,6 +488,10 @@ mod tests {
 
         fn events(&self) -> Vec<String> {
             self.events.lock().unwrap().clone()
+        }
+
+        fn finish_submits(&self) -> Vec<bool> {
+            self.finish_submits.lock().unwrap().clone()
         }
     }
 
@@ -588,14 +582,19 @@ mod tests {
             event: Self::InputEvent,
             _transcript: &mut halbarad_transcript::Transcript,
         ) -> Result<ShellInput, halbarad_shell::ShellError> {
+            let fragments = InputSyntax::new(';')
+                .split_commands(&event)
+                .into_iter()
+                .map(|fragment| InputLineFragment {
+                    fragment,
+                    repeat_count: 1,
+                })
+                .collect();
             Ok(ShellInput::Line(InputLine {
-                raw_input: event.clone(),
+                raw_input: event,
                 recalled_history: false,
                 repeat_count: 1,
-                fragments: vec![InputLineFragment {
-                    fragment: event,
-                    repeat_count: 1,
-                }],
+                fragments,
             }))
         }
 
@@ -621,7 +620,13 @@ mod tests {
             false
         }
 
-        fn finish_submit(&mut self, _input_submitted: bool) {}
+        fn finish_submit(&mut self, input_submitted: bool) {
+            self.recorder
+                .finish_submits
+                .lock()
+                .unwrap()
+                .push(input_submitted);
+        }
     }
 
     #[tokio::test]
@@ -813,10 +818,10 @@ mod tests {
         }
     }
 
-    fn run_with_inputs<S: Shell>(
+    fn run_with_inputs_and_recorder<S: Shell>(
         inputs: impl IntoIterator<Item = String>,
         loader: impl Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync + 'static,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Arc<Recorder>) {
         let recorder = install_recorder(inputs);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -833,7 +838,15 @@ mod tests {
                 .unwrap();
         });
         TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
-        recorder.events()
+        let events = recorder.events();
+        (events, recorder)
+    }
+
+    fn run_with_inputs<S: Shell>(
+        inputs: impl IntoIterator<Item = String>,
+        loader: impl Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync + 'static,
+    ) -> Vec<String> {
+        run_with_inputs_and_recorder::<S>(inputs, loader).0
     }
 
     #[test]
@@ -873,6 +886,83 @@ mod tests {
                 "finish".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn reset_runs_inline_and_finalizes_local_submission() {
+        let (events, recorder) = run_with_inputs_and_recorder::<RecordingShell>(
+            ["/reset".to_owned(), "/quit".to_owned()],
+            |_| panic!("config loader must not run for /reset"),
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event == "notice:Reset: script VM cleared"),
+            "{events:?}"
+        );
+        assert_eq!(recorder.finish_submits(), [false, false]);
+    }
+
+    #[tokio::test]
+    async fn lifecycle_outcome_flushes_prior_fragments_and_finalizes_submit() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0u8; 256];
+            let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
+            while tokio::time::Instant::now() < deadline {
+                match tokio::time::timeout(
+                    tokio::time::Duration::from_millis(100),
+                    stream.read(&mut buffer),
+                )
+                .await
+                {
+                    Ok(Ok(0)) => break,
+                    Ok(Ok(read)) => {
+                        bytes.extend_from_slice(&buffer[..read]);
+                        if bytes
+                            .windows(b"look\r\n".len())
+                            .any(|window| window == b"look\r\n")
+                        {
+                            break;
+                        }
+                    }
+                    Ok(Err(_)) => break,
+                    Err(_) => {}
+                }
+            }
+            bytes
+        });
+        let recorder = install_recorder(["look;/config".to_owned(), "/quit".to_owned()]);
+        let config = SupervisorConfig {
+            endpoint: Some(endpoint),
+            ..SupervisorConfig::default()
+        };
+        Supervisor::builder(config)
+            .build()
+            .await
+            .unwrap()
+            .run::<RecordingShell>()
+            .await
+            .unwrap();
+        TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
+        let bytes = server.await.unwrap();
+        let received = String::from_utf8_lossy(&bytes);
+        assert!(
+            received.contains("look\r\n"),
+            "prior fragment was not flushed: {received:?}"
+        );
+        let events = recorder.events();
+        assert!(
+            events
+                .iter()
+                .any(|event| event == "notice:no config loaded"),
+            "{events:?}"
+        );
+        assert_eq!(recorder.finish_submits(), [true, false]);
     }
 
     #[test]

@@ -2216,6 +2216,29 @@ fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<(
 }
 
 #[test]
+fn reset_restores_live_server_prompt() -> termlens::Result<()> {
+    let endpoint = common::prompt_endpoint().to_string();
+    let mut terminal = plain_builder_with_home(&fresh_home_dir())
+        .arg(endpoint)
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("look")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.row_text(19).contains("prompt>"))?;
+
+    terminal.send_str("/reset")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Reset: script VM cleared"))?;
+    terminal.wait_until(|screen| screen.row_text(19).contains("prompt>"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
     let active = common::echo_endpoint().to_string();
     let dir = tempfile::tempdir().unwrap();

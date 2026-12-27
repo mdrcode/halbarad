@@ -70,7 +70,9 @@ title = "${mume_app_title}"
 
 - `banner` — startup transcript text template.
 - `compound_delimiter` — single character used to split compound input;
-  default `;`.
+  default `;`. Fragments run in order. A lifecycle command that exits the
+  session loop (`/config`, `/connect`, `/disconnect`, `/quit`) stops remaining
+  fragments after output already queued by earlier fragments is sent.
 - `transcript_lines` — maximum retained logical transcript lines before
   terminal-width wrapping; default `10000`. Individual lines longer than
   10,000 bytes are truncated. Transcript retention requires at least one line.

@@ -35,12 +35,6 @@ fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
     }
 }
 
-pub(super) fn discard_unflushed_expansions(submitted_line: &mut SubmittedLine) {
-    for fragment in &mut submitted_line.fragments {
-        fragment.expansions.clear();
-    }
-}
-
 pub(super) fn handle_submit<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
@@ -128,7 +122,23 @@ pub(super) fn handle_submit<S: Shell>(
                 }
                 Command::Reset => {
                     if args.is_empty() {
-                        return Ok((Some(ShellOutcome::Reset), submitted_line));
+                        let actions = match session.reset_script_vm() {
+                            Ok(actions) => actions,
+                            Err(error) => {
+                                tracing::error!(%error, "script VM reset failed");
+                                vec![EngineAction::Error(format!("reset failed: {error:#}"))]
+                            }
+                        };
+                        apply_submitted_actions(
+                            actions,
+                            &mut submitted_line,
+                            index,
+                            ui,
+                            context,
+                            outbound,
+                            transcript,
+                        )?;
+                        continue;
                     }
                     apply_notice(ui, usage_notice(Command::Reset), transcript)?;
                     continue;
@@ -174,56 +184,6 @@ fn apply_submitted_actions<S: Shell>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unflushed_submitted_line_keeps_fragments_and_discards_expansions() {
-        let mut submitted_line = SubmittedLine {
-            raw_input: "n;shoot".to_owned(),
-            recalled_history: true,
-            repeat_count: 2,
-            fragments: vec![
-                SubmittedLineFragment {
-                    fragment: "n".to_owned(),
-                    repeat_count: 1,
-                    expansions: vec![SubmittedLineExpansion {
-                        expanded_input: "n".to_owned(),
-                    }],
-                },
-                SubmittedLineFragment {
-                    fragment: "shoot".to_owned(),
-                    repeat_count: 2,
-                    expansions: vec![
-                        SubmittedLineExpansion {
-                            expanded_input: "shoot bear".to_owned(),
-                        },
-                        SubmittedLineExpansion {
-                            expanded_input: "look".to_owned(),
-                        },
-                    ],
-                },
-            ],
-        };
-
-        discard_unflushed_expansions(&mut submitted_line);
-
-        assert_eq!(submitted_line.raw_input, "n;shoot");
-        assert!(submitted_line.recalled_history);
-        assert_eq!(submitted_line.repeat_count, 2);
-        assert_eq!(
-            submitted_line
-                .fragments
-                .iter()
-                .map(|fragment| (fragment.fragment.as_str(), fragment.repeat_count))
-                .collect::<Vec<_>>(),
-            [("n", 1), ("shoot", 2)]
-        );
-        assert!(
-            submitted_line
-                .fragments
-                .iter()
-                .all(|fragment| fragment.expansions.is_empty())
-        );
-    }
 
     #[test]
     fn app_commands_parse_from_the_shared_registry() {

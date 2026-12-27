@@ -11,7 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::actions::{Outbound, apply_engine_action};
 use super::boxed_error;
-use super::commands::{discard_unflushed_expansions, handle_submit};
+use super::commands::handle_submit;
 use super::connection::ConnectionSlot;
 use super::history::HistoryCoordinator;
 use super::latency::LatencyProbe;
@@ -206,32 +206,23 @@ pub(super) async fn run<S: Shell>(
                     ShellInput::Line(input_line) => {
                         let submission_context = context.current().clone();
                         probe.begin_submit();
-                        match handle_submit(
+                        let (next_outcome, submitted_line) = handle_submit(
                             ui,
                             context,
                             session,
                             input_line,
                             &mut outbound,
                             transcript,
-                        )? {
-                            (Some(next_outcome), mut submitted_line) => {
-                                if history.sync(ui, context.current()) {
-                                    dirty = true;
-                                }
-                                discard_unflushed_expansions(&mut submitted_line);
-                                history.record(submission_context, submitted_line);
-                                probe.cancel_submit();
-                                outcome = next_outcome;
-                                running = false;
-                            }
-                            (None, submitted_line) => {
-                                if history.sync(ui, context.current()) {
-                                    dirty = true;
-                                }
-                                let input_submitted = !outbound.inputs.is_empty();
-                                ui.finish_submit(input_submitted);
-                                pending_submitted_line = Some((submission_context, submitted_line));
-                            }
+                        )?;
+                        if history.sync(ui, context.current()) {
+                            dirty = true;
+                        }
+                        let input_submitted = !outbound.inputs.is_empty();
+                        ui.finish_submit(input_submitted);
+                        pending_submitted_line = Some((submission_context, submitted_line));
+                        if let Some(next_outcome) = next_outcome {
+                            outcome = next_outcome;
+                            running = false;
                         }
                     }
                 }
@@ -239,11 +230,21 @@ pub(super) async fn run<S: Shell>(
                 if history.sync(ui, context.current()) {
                     dirty = true;
                 }
-                if !running {
+                if !running && pending_submitted_line.is_none() {
                     probe.cancel_submit();
                     break;
                 }
-                let line_count = connection_try!(flush_outbound(&mut outbound, session).await);
+                let line_count = match flush_outbound(&mut outbound, session).await {
+                    Ok(line_count) => line_count,
+                    Err(error) => {
+                        tracing::warn!(%error, "connection write failed");
+                        probe.cancel_submit();
+                        if running {
+                            outcome = ShellOutcome::ConnectionLost;
+                        }
+                        break;
+                    }
+                };
                 if secret_input || line_count > 0 {
                     probe.finish_submit(line_count, secret_input);
                 } else {
@@ -251,6 +252,9 @@ pub(super) async fn run<S: Shell>(
                 }
                 if let Some((submission_context, submitted_line)) = pending_submitted_line {
                     history.record(submission_context, submitted_line);
+                }
+                if !running {
+                    break;
                 }
             }
             Wake::Input(Some(Err(error))) => return Err(error.into()),
