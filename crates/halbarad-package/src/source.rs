@@ -72,9 +72,9 @@ pub fn validate_alias(alias: &str) -> Result<()> {
 
 pub fn derive_alias_from_source(source: &str) -> Result<String> {
     let url = Url::parse(source).map_err(|error| err(format!("invalid source URL: {error}")))?;
-    let segments = url
-        .path()
-        .trim_matches('/')
+    let path = url.path().trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let segments = path
         .split('/')
         .filter(|segment| !segment.is_empty())
         .collect::<Vec<_>>();
@@ -124,5 +124,22 @@ pub fn validate_commit(commit: &str) -> Result<()> {
         Err(err(format!(
             "invalid commit SHA (expected a full lowercase 40- or 64-character hex ID): {commit}"
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derives_alias_without_git_suffix() {
+        assert_eq!(
+            derive_alias_from_source("https://github.com/acme/mume-tools.git").unwrap(),
+            "acme/mume-tools"
+        );
+        assert_eq!(
+            derive_alias_from_source("https://github.com/acme/mume-tools.git/").unwrap(),
+            "acme/mume-tools"
+        );
     }
 }

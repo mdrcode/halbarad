@@ -92,7 +92,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         command: Command::Packages,
         owner: CommandOwner::App,
         name: "/packages",
-        args: "[info <alias>|add <url> [as <alias>]|add-local <path> [as <alias>]|remove <alias>|check [alias]|update [alias|--all]|load <alias>|reload <alias>]",
+        args: "[info <alias>|add <https-git-url> [as <alias>]|add-local <path> [as <alias>]|remove <alias>|check [alias]|update [alias|--all]|load <alias>|reload <alias>]",
         description: "list or manage installed packages",
     },
     CommandSpec {
@@ -236,7 +236,7 @@ fn parse_add_local(rest: &str) -> Result<(PathBuf, Option<String>), ()> {
             (path.trim(), Some(alias.to_owned()))
         }
         None => {
-            if rest.is_empty() {
+            if rest.is_empty() || rest.ends_with(" as") {
                 return Err(());
             }
             (rest, None)
@@ -363,6 +363,7 @@ mod tests {
             })
         );
         assert!(PackageCommand::parse(r#"add-local "/a/b" extra"#).is_err());
+        assert!(PackageCommand::parse("add-local /a/b as").is_err());
         assert_eq!(
             PackageCommand::parse("update --all"),
             Ok(PackageCommand::Update(UpdateTarget::All))
@@ -401,7 +402,7 @@ mod tests {
         );
         assert_eq!(
             Command::Packages.usage(),
-            "/packages [info <alias>|add <url> [as <alias>]|add-local <path> [as <alias>]|remove <alias>|check [alias]|update [alias|--all]|load <alias>|reload <alias>]"
+            "/packages [info <alias>|add <https-git-url> [as <alias>]|add-local <path> [as <alias>]|remove <alias>|check [alias]|update [alias|--all]|load <alias>|reload <alias>]"
         );
         assert_eq!(Command::Reset.usage(), "/reset");
     }
