@@ -21,15 +21,10 @@ fn command_help_lines(spec: &CommandSpec) -> Vec<String> {
     if spec.args.is_empty() {
         return vec![format!("{:<16}{}", spec.name, spec.description)];
     }
-    let line = format!("{:<16}{:<20}{}", spec.name, spec.args, spec.description);
-    if line.chars().count() <= 80 {
-        vec![line]
-    } else {
-        vec![
-            format!("{:<16}{}", spec.name, spec.description),
-            format!("{:<16}{}", "", spec.args),
-        ]
-    }
+    vec![format!(
+        "{:<16}{:<20}{}",
+        spec.name, spec.args, spec.description
+    )]
 }
 
 #[cfg(test)]
@@ -85,29 +80,6 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("/config"))
         );
-    }
-
-    #[test]
-    fn long_command_usage_moves_to_a_continuation_line() {
-        let packages = COMMANDS
-            .iter()
-            .find(|spec| spec.name == "/packages")
-            .expect("missing /packages spec");
-        let lines = command_help_lines(packages);
-        assert_eq!(lines.len(), 2);
-        assert_eq!(
-            lines[0],
-            format!("{:<16}{}", packages.name, packages.description)
-        );
-        assert_eq!(lines[1].trim_start(), packages.args);
-        assert!(lines[0].chars().count() <= 80);
-        assert!(lines[1].chars().count() > 80);
-
-        let config = COMMANDS
-            .iter()
-            .find(|spec| spec.name == "/config")
-            .expect("missing /config spec");
-        assert_eq!(command_help_lines(config).len(), 1);
     }
 
     #[test]
