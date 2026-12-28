@@ -13,7 +13,7 @@ pub struct ScriptLoadOutcome {
     pub banner: Option<String>,
 }
 
-/// One script-set change applied atomically with its sibling changes.
+/// One sequential script-set change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScriptChange {
     pub(crate) old_path: Option<PathBuf>,

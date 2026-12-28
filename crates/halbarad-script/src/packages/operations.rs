@@ -345,7 +345,7 @@ pub(crate) fn load_all_prepared(
             &alias,
             "Loaded",
             &package,
-            Some(&sources),
+            &sources,
             &[],
             session,
             loaded_packages,
@@ -414,15 +414,13 @@ fn apply_package_changes(
     verb: &str,
     package: &ResolvedPackage,
     changes: Vec<ScriptChange>,
-    sources: Option<&BTreeMap<PathBuf, String>>,
+    sources: &BTreeMap<PathBuf, String>,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
 ) -> Result<Vec<EngineAction>, PackageApplyError> {
-    let outcome = match sources {
-        Some(sources) => session.apply_prepared_script_changes(&changes, sources),
-        None => session.apply_script_changes(&changes),
-    }
-    .map_err(|error| PackageApplyError::Apply(format!("{error:#}")))?;
+    let outcome = session
+        .apply_prepared_script_changes(&changes, sources)
+        .map_err(|error| PackageApplyError::Apply(format!("{error:#}")))?;
     loaded_packages.mark_loaded(alias.to_owned(), package_loaded_scripts(package));
     let mut actions = Vec::new();
     extend_outcome_actions(alias, verb, outcome, &mut actions);
@@ -433,7 +431,7 @@ fn apply_package_script_set(
     alias: &str,
     verb: &str,
     package: &ResolvedPackage,
-    sources: Option<&Result<BTreeMap<PathBuf, String>, String>>,
+    sources: &Result<BTreeMap<PathBuf, String>, String>,
     old_scripts: &[LoadedScript],
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
@@ -445,11 +443,9 @@ fn apply_package_script_set(
     if let Some(conflict) = first_loaded_conflict(session, package, &old_paths) {
         return Err(PackageApplyError::Conflict(conflict));
     }
-    let sources = match sources {
-        Some(Ok(sources)) => Some(sources),
-        Some(Err(error)) => return Err(PackageApplyError::Apply(error.clone())),
-        None => None,
-    };
+    let sources = sources
+        .as_ref()
+        .map_err(|error| PackageApplyError::Apply(error.clone()))?;
     apply_package_changes(
         alias,
         verb,
@@ -577,7 +573,7 @@ fn finish_add(
         &alias,
         "Loaded",
         &package,
-        Some(&sources),
+        &sources,
         &[],
         session,
         loaded_packages,
@@ -621,7 +617,7 @@ fn apply_load(
         alias,
         "Loaded",
         &package,
-        Some(&sources),
+        &sources,
         &[],
         session,
         loaded_packages,
@@ -660,7 +656,7 @@ fn apply_reload(
         alias,
         "Reloaded",
         &package,
-        Some(&sources),
+        &sources,
         &old_scripts,
         session,
         loaded_packages,
@@ -821,7 +817,7 @@ fn apply_update_outcome(
         &alias,
         "Updated",
         &update_outcome.package,
-        Some(sources),
+        sources,
         &old_scripts,
         session,
         loaded_packages,
@@ -1568,7 +1564,7 @@ mod tests {
                 generation: 1,
             },
         )));
-        assert!(hello.contains(&EngineAction::ScriptOutput("new-main".to_owned())));
+        assert!(hello.contains(&EngineAction::ScriptOutput("failed-main".to_owned())));
         let world = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
             ServerLine {
                 text: "world".to_owned(),
@@ -1620,7 +1616,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn multi_script_package_load_failure_rolls_back_scripts_and_marks_package_failed() {
+    async fn multi_script_package_load_failure_keeps_earlier_script_and_marks_package_failed() {
         let home = tempfile::tempdir().unwrap();
         let package = local_multi_package(&[
             ("main.luau", "loaded_marker = true"),
@@ -1646,7 +1642,11 @@ mod tests {
             engine.package_state("broken"),
             PackageLoadState::Failed(_)
         ));
-        assert!(engine.scripts().is_empty());
+        let root = package.path().canonicalize().unwrap();
+        assert_eq!(
+            engine.loaded_script_paths_in_order(),
+            [root.join("main.luau")]
+        );
     }
 
     #[tokio::test]

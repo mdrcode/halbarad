@@ -208,8 +208,6 @@ supervisor extends `pending_actions` without a separate load-time action filter.
   hooks.
 - Package manifest/registry/store schema changes.
 - Changing `/packages` or `/scripts` user-facing command syntax.
-- Rewriting `ScriptHost` batch transaction internals (separate maintainability
-  cleanup).
 
 ## Verification
 

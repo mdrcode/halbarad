@@ -35,9 +35,9 @@ This was a static architecture review; no code was changed.
   `plan/script-runtime.md`.
 - **Slash-command parser is a pure leaf.** `halbarad-slash-commands` owns
   command vocabulary and parsing without workspace dependencies.
-- **Transactional and cancellation seams hold up.** Script-set batches remain
-  transactional in `host/changes.rs`; package jobs reject stale results by
+- **Cancellation seams hold up.** Package jobs reject stale results by
   generation in `packages/job.rs`; config loading returns ordered actions.
+  `host/changes.rs` was later simplified to sequential script-set changes.
 
 ## Significant smells
 
@@ -151,8 +151,9 @@ reload, conflict, and failure paths (`packages/operations.rs`,
 `host/changes.rs`).
 
 Conflict checks query both the host and package state; failed apply paths
-update package state while host transactions preserve or remove generations;
-config reload resets both. The invariant is procedural rather than structural.
+update package state while sequential host changes leave earlier script changes
+applied; config reload resets both. The invariant is procedural rather than
+structural.
 
 **Impact:** drift risk on error/config lifecycle paths; much of
 `operations.rs` complexity comes from reconciling two views of loaded scripts.

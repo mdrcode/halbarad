@@ -81,10 +81,11 @@ implemented behavior yet; it captures the intended user experience.
 5. **Applying an update explicitly.** `/packages update mume-tools` re-resolves
    the remote default branch at that moment, fetches and validates the new
    commit, and shows user-visible changes. If future capability-bearing APIs
-   declare expanded permissions, it asks for approval again. Failure leaves the
-   previous locked commit active and reports why. Success atomically switches
-   lock/store state and reloads the package. There is no automatic update or
-   forwarding.
+   declare expanded permissions, it asks for approval again. Failure before the
+   storage commit leaves the previous locked commit active and reports why.
+   Success atomically switches lock/store state and reloads the package; if
+   script loading then fails, the new commit remains locked and the failure is
+   reported. There is no automatic update or forwarding.
 
 6. **Adding a private repository.** Halbarad delegates HTTPS authentication to
    the user's installed and configured Git: a private URL may work when that
@@ -120,8 +121,9 @@ implemented behavior yet; it captures the intended user experience.
    ```
 
    The package list marks it `local`. Explicit reload revalidates the working
-   tree and atomically replaces the package's script units; failure preserves the
-   last-good loaded registrations. Once capability-bearing APIs exist,
+   tree and applies the package's script units sequentially in manifest order; a
+   failed unit stops processing and leaves earlier changes applied. Once
+   capability-bearing APIs exist,
    capability expansion requires re-approval. Local code is never committed or
    pushed automatically. Local overrides of published packages are deferred in
    v1; to replace one, the user runs `/reset`, then `/packages remove <alias>`,
@@ -269,9 +271,9 @@ Accepted direction as of 2026-12-26:
     mutations take one installation-wide advisory lock with try-lock semantics
     and fail immediately if another Halbarad process holds it; mutations
     reload the registry under the lock and fail if it changed outside this
-    process. Startup, resolve, and check paths stay lock-free. A failed
-    explicit update still restores the previous commit as transaction abort; if
-    that restoration fails, both errors are reported without further recovery.
+    process. Startup, resolve, and check paths stay lock-free. Failed
+    explicit updates report the error and leave committed storage in place; there
+    is no automatic rollback.
 
 ## Research findings
 
@@ -459,10 +461,11 @@ Takeaways shared by mature package managers and Fish plugin managers:
 - Low friction matters: a tiny human-editable package list, one-line add/remove
   operations, explicit update, and concise per-package results.
 - Check and apply must be separate. Check is read-only, cheap, async, and
-  offline-tolerant. Apply is explicit, atomic, reviewable, and reversible.
-- Updates should skip unchanged commits, keep the old commit active on
-  per-package failure, continue other packages, and report failures per package
-  with the underlying error.
+  offline-tolerant. Apply is explicit and reviewable; storage commits are atomic,
+  while failed multi-script loads leave earlier unit changes in place.
+- Updates should skip unchanged commits, continue other packages, and report
+  failures per package with the underlying error; committed storage is not
+  automatically rolled back on script-load failure.
 - Ownership and collisions still matter even without copying files into user
   config: package IDs, namespaces, script globals, completions, and capabilities
   can collide. Track ownership; display aliases are not identity.
@@ -501,11 +504,12 @@ Pitfalls and footguns the design must avoid:
 - **Local reload footguns:** auto-reloading on every file save can execute partial
   writes or broken code; capability expansion in an edited local manifest must
   re-approve. Start with explicit reload; make file watching opt-in with
-  debounce/atomic-write handling and keep the last good loaded version on failure.
+  debounce/atomic-write handling and stop on the first failed unit while leaving
+  earlier changes in place.
 - **Pit-of-success regressions:** exposing raw Git errors, branch/tag/commit
   choices, detached HEADs, lockfile editing, conflicts, or cleanup chores in the
   normal UI turns a package install into Git maintenance. Hide mechanics by
-  default, preserve last-good state, and map failures to plain-language actions.
+  default, avoid corrupt state, and map failures to plain-language actions.
 - **Lockfile drift/contamination:** ignoring a lockfile causes fresh machines
   to re-resolve default branches; hand-editing or non-atomic writes corrupt state;
   storing credentials, absolute store paths, or OS-specific paths makes it
@@ -740,9 +744,10 @@ local development checkouts:
   vice versa).
 - A missing local path or invalid manifest fails visibly with a clear diagnosis.
 - Explicit reload is the baseline workflow: validate the new manifest/code and
-  atomically replace the package script units; a syntax/load failure reports
-  the error and preserves the last-good loaded registrations. Once
-  capability-bearing APIs exist, expansion requires re-approval.
+  apply the package script units sequentially in manifest order; a syntax/load
+  failure stops processing, reports the error, and leaves earlier changes and
+  unaffected old units in place. Once capability-bearing APIs exist, expansion
+  requires re-approval.
 - No file watching or automatic reload in v1: local edits take effect on
   explicit `/packages reload <alias>` or at the next process invocation/startup.
   Existing `/packages` commands cover local UX; no extra local commands.
@@ -944,9 +949,10 @@ Loading and ownership:
 - Each unit has generation-owned registrations (triggers, aliases, timers,
   GMCP/connection callbacks). Reload loads the new source and swaps registrations
   atomically; failure preserves previous registrations. Multi-script package
-  load/reload/update stages all new script generations before removing old
-  generations, so a failure preserves the previous package set. Unload removes
-  registrations; package removal uses clean-VM removal instead.
+  load/reload/update applies units sequentially in manifest order; a failure
+  stops remaining changes, leaving earlier changes applied and later/unchanged
+  old units active. Unload removes registrations; package removal uses clean-VM
+  removal instead.
 - Shared VM means globals/tables are not isolated between config scripts and
   packages; reload/unload cannot erase globals, and failed loads can leave
   globals defined before the error. Packages should be self-contained; aliases
@@ -1033,17 +1039,17 @@ Normal package interactions assume no Git knowledge:
   default branch once, locks the commit, validates, and loads. Users never
   choose a branch, tag, commit, or checkout directory.
 - Package UI speaks in outcomes, not Git internals: `installed`, `up to date`,
-  `update available`, `update failed — still using previous package`, `local`.
+  `update available`, `update failed`, `local`.
   Technical source/commit details are available in `info`, not required to act.
-- Update check never mutates state; update is explicit, one-step, atomic, and
-  validates/rolls back on failure. There are no merge/rebase conflicts, detached
-  HEADs, pull failures, submodule traps, or manual lockfile repair because
-  Halbarad always materializes isolated immutable revisions and never treats
-  user worktrees as install targets.
-- Failures always preserve the last-good package and suggest the next action in
-  plain language (network offline, auth not satisfied by configured Git → clone
-  locally and add as a local package, source moved/deleted, invalid package
-  manifest), with raw Git output available in details/diagnostics rather than
+- Update check never mutates state; update is explicit, one-step, and validates
+  failures. There are no merge/rebase conflicts, detached HEADs, pull failures,
+  submodule traps, or manual lockfile repair because Halbarad always materializes
+  isolated immutable revisions and never treats user worktrees as install
+  targets.
+- Failures report the error and suggest the next action in plain language
+  (network offline, auth not satisfied by configured Git → clone locally and add
+  as a local package, source moved/deleted, invalid package manifest), with raw
+  Git output available in details/diagnostics rather than
   as the only message.
 - Missing or too-old Git is detected early with actionable guidance, and auth
   failures name the local-clone path. System Git remains the backend; an
@@ -1140,9 +1146,9 @@ Rules:
 | `/packages add-local <path> [as <alias>]` | Register a local checkout and load all manifest scripts; never fetched or locked |
 | `/packages remove <alias>` | Succeeds only on a clean VM; otherwise directs user to `/reset`; then removes its registry entry |
 | `/packages check [alias]` | Read-only remote update check; never mutates state or reloads |
-| `/packages update [alias\|--all]` | Re-resolve/fetch/validate/update; atomically reload a loaded package's script set with last-good failure behavior |
+| `/packages update [alias\|--all]` | Re-resolve/fetch/validate/update; reload a loaded package's script set sequentially and stop on first failure |
 | `/packages load <alias>` | Attach an installed, not-currently-loaded package's scripts to the VM; refuses if any manifest script is already loaded outside the package (use `/reset`) |
-| `/packages reload <alias>` | Revalidate and atomically replace that package's loaded script set; failure preserves previous registrations and state |
+| `/packages reload <alias>` | Revalidate and apply that package's script set sequentially; failure stops remaining changes and leaves earlier changes in place |
 
 Package scripts = one ordered set of script units. Updates/reloads re-register
 the package's script units at the end of temporal registration order in
@@ -1242,8 +1248,8 @@ First candidates after the v1 core lands:
 - **Multi-script packages (implemented in manifest schema 1):** ordered manifest
   script list, package ownership of multiple script units, one shared script
   identity, explicit runtime load/failure states, deterministic load order,
-  transactional script-set load/reload/update with rollback of failed
-  script-registration batches, and B-114 startup conflict policy.
+  sequential script-set load/reload/update that stops on first failure, and
+  B-114 startup conflict policy.
   Module/`require`-style sibling resolution remains deferred.
 
 Deferred beyond v1: transitive dependencies and dependency graph, per-package

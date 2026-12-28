@@ -308,8 +308,8 @@ a no-op.
   config/package lifecycle transitions. `host.rs` owns VM/host
   state, script loading, callback timeouts, actions, globals, and shell-variable
   reads; `host/api.rs` installs the Lua API tables and rules/timers, including
-  `context.set_character`/`clear_character`; `host/changes.rs` owns transactional
-  script-set batches; `host/gmcp.rs` owns GMCP baseline/desired specs, cache
+  `context.set_character`/`clear_character`; `host/changes.rs` owns sequential
+  script-set changes; `host/gmcp.rs` owns GMCP baseline/desired specs, cache
   seeding, ready transitions, and `Core.Supports.Set` emission; `host/json.rs`
   owns budgeted Lua/JSON conversion; `engine/config_load.rs` owns config/package
   load transitions and reports effect origins; `outcome.rs` owns script-load
