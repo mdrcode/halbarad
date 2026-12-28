@@ -22,14 +22,6 @@ pub(crate) fn handle_script_command<E>(
     }
 }
 
-pub(crate) struct PreparedGlobalsOperation {
-    actions: Vec<EngineAction>,
-}
-
-pub(crate) fn apply_globals_preparation(prepared: PreparedGlobalsOperation) -> Vec<EngineAction> {
-    prepared.actions
-}
-
 enum ScriptsRequest {
     List,
     Load(String),
@@ -164,16 +156,15 @@ fn start_globals_job(
     }
 }
 
-fn prepare_globals(operation: GlobalsOperation) -> PreparedGlobalsOperation {
-    let actions = match operation {
+fn prepare_globals(operation: GlobalsOperation) -> Vec<EngineAction> {
+    match operation {
         GlobalsOperation::Show { name, snapshot } => globals_show(&name, &snapshot),
         GlobalsOperation::Export {
             name,
             path,
             snapshot,
         } => globals_export(&name, &path, &snapshot),
-    };
-    PreparedGlobalsOperation { actions }
+    }
 }
 
 fn globals_list<E>(host: &ScriptedEngine<E>) -> Vec<EngineAction> {
@@ -196,6 +187,7 @@ fn globals_show(name: &str, snapshot: &GlobalSnapshot) -> Vec<EngineAction> {
         }
     };
     let bytes = json.len();
+    let byte_suffix = if bytes == 1 { "" } else { "s" };
     let lines = json.lines().collect::<Vec<_>>();
     let total_lines = lines.len();
     let shown = total_lines.min(GLOBALS_SHOW_MAX_LINES);
@@ -211,25 +203,24 @@ fn globals_show(name: &str, snapshot: &GlobalSnapshot) -> Vec<EngineAction> {
         output.push_str(line);
     }
     output.push('\n');
-    let line_suffix = if total_lines == 1 { "" } else { "s" };
     if shown < total_lines {
+        output.push_str(&format!(
+            "... truncated: showing {shown} of {total_lines} lines ({bytes} byte{byte_suffix} JSON"
+        ));
         if snapshot.truncated {
-            output.push_str(&format!(
-                "... truncated: showing {shown} of {total_lines} partial lines; {bytes} bytes JSON (serialization budget reached)"
-            ));
+            output.push_str("; serialization budget reached");
         } else {
-            output.push_str(&format!(
-                "... truncated: showing {shown} of {total_lines} lines; {bytes} bytes JSON total"
-            ));
+            output.push_str(" total");
         }
-    } else if snapshot.truncated {
-        output.push_str(&format!(
-            "{name}: {bytes} bytes JSON, {total_lines} line{line_suffix}; serialization budget reached"
-        ));
+        output.push(')');
     } else {
+        let line_suffix = if total_lines == 1 { "" } else { "s" };
         output.push_str(&format!(
-            "{name}: {bytes} bytes JSON, {total_lines} line{line_suffix}"
+            "{name}: {bytes} byte{byte_suffix} JSON, {total_lines} line{line_suffix}"
         ));
+        if snapshot.truncated {
+            output.push_str(" (serialization budget reached)");
+        }
     }
     let mut actions = vec![EngineAction::Notice(output)];
     if snapshot.key_collision {
@@ -286,8 +277,9 @@ fn globals_export(name: &str, path: &str, snapshot: &GlobalSnapshot) -> Vec<Engi
         }
         return vec![EngineAction::Error(format!("export failed: {error}"))];
     }
+    let byte_suffix = if bytes == 1 { "" } else { "s" };
     let mut actions = vec![EngineAction::Notice(format!(
-        "Exported {name} to {path} ({bytes} bytes)"
+        "Exported {name} to {path} ({bytes} byte{byte_suffix})"
     ))];
     if snapshot.key_collision {
         actions.push(lossy_json_warning(name));
@@ -360,9 +352,7 @@ mod tests {
                 .block_on(jobs.completion())
                 .expect("background command failed");
             match completion {
-                CommandCompletion::Globals(prepared) => {
-                    actions.extend(apply_globals_preparation(prepared));
-                }
+                CommandCompletion::Globals(completed) => actions.extend(completed),
                 _ => panic!("unexpected completion"),
             }
         }
@@ -812,8 +802,8 @@ mod tests {
         let [EngineAction::Notice(text)] = actions.as_slice() else {
             panic!("expected one notice, got {actions:?}");
         };
-        assert!(text.contains("partial lines"));
-        assert!(text.contains("serialization budget reached"));
+        assert!(text.contains("... truncated: showing 20 of "));
+        assert!(text.contains("bytes JSON; serialization budget reached"));
 
         let export = dir.path().join("huge.json");
         let actions = run(
@@ -876,10 +866,7 @@ mod tests {
         assert!(jobs.is_busy());
         assert_eq!(jobs.active_label(), Some("globals operation"));
         let completion = runtime.block_on(jobs.completion()).unwrap();
-        let CommandCompletion::Globals(prepared) = completion else {
-            panic!("expected globals completion");
-        };
-        let actions = apply_globals_preparation(prepared);
+        let actions = crate::commands::apply_job_completion(completion, &mut engine);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("Exported marker to ")
@@ -908,10 +895,7 @@ mod tests {
             .build()
             .unwrap();
         let completion = runtime.block_on(jobs.completion()).unwrap();
-        let CommandCompletion::Globals(prepared) = completion else {
-            panic!("expected globals completion");
-        };
-        let actions = apply_globals_preparation(prepared);
+        let actions = crate::commands::apply_job_completion(completion, &mut engine);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.contains("snapshot_value = 9")

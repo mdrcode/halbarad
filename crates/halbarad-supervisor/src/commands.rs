@@ -20,7 +20,7 @@ use super::session::SessionLifecycle;
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum CommandCompletion {
     Packages(PreparedPackageOperation),
-    Globals(crate::script_commands::PreparedGlobalsOperation),
+    Globals(Vec<EngineAction>),
     Config(crate::config_commands::PreparedConfigLoadCommand),
 }
 
@@ -32,9 +32,7 @@ pub(crate) fn apply_job_completion<E>(
         CommandCompletion::Packages(prepared) => {
             crate::package_commands::apply_package_completion(prepared, engine)
         }
-        CommandCompletion::Globals(prepared) => {
-            crate::script_commands::apply_globals_preparation(prepared)
-        }
+        CommandCompletion::Globals(actions) => actions,
         CommandCompletion::Config(_) => {
             unreachable!("config completions are applied by the supervisor")
         }
