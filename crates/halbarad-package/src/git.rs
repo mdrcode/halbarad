@@ -14,6 +14,14 @@ use crate::source::{is_full_commit, validate_commit};
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_ERROR_STDERR: usize = 4096;
 const MAX_CAPTURED_OUTPUT: usize = 64 * 1024;
+const GIT_REPOSITORY_ENV_VARS: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+];
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -80,19 +88,7 @@ impl SystemGit {
             timeout_ms = self.timeout.as_millis() as u64,
             "starting git command"
         );
-        let mut command = tokio::process::Command::new("git");
-        command.args(&args);
-        if let Some(cwd) = cwd {
-            command.current_dir(cwd);
-        }
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .envs(self.env.iter().map(|(key, value)| (key, value)))
-            .kill_on_drop(true);
-        let mut child = match command.spawn() {
+        let mut child = match self.build_command(&args, cwd).spawn() {
             Ok(child) => child,
             Err(error) => {
                 let message = if error.kind() == std::io::ErrorKind::NotFound {
@@ -222,6 +218,25 @@ impl SystemGit {
         Ok(output)
     }
 
+    fn build_command(&self, args: &[OsString], cwd: Option<&Path>) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new("git");
+        for key in GIT_REPOSITORY_ENV_VARS {
+            command.env_remove(key);
+        }
+        command.args(args);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .envs(self.env.iter().map(|(key, value)| (key, value)))
+            .kill_on_drop(true);
+        command
+    }
+
     async fn run_checked(
         &self,
         args: Vec<OsString>,
@@ -341,6 +356,7 @@ impl GitBackend for SystemGit {
                     vec![
                         OsString::from("ls-remote"),
                         OsString::from("--symref"),
+                        OsString::from("--"),
                         OsString::from(source),
                         OsString::from("HEAD"),
                     ],
@@ -484,6 +500,7 @@ impl GitBackend for SystemGit {
                     OsString::from("--quiet"),
                     OsString::from("--no-tags"),
                     OsString::from("--no-recurse-submodules"),
+                    OsString::from("--"),
                     OsString::from(source),
                     OsString::from(commit),
                 ],
@@ -533,6 +550,7 @@ impl GitBackend for SystemGit {
                     OsString::from("--no-checkout"),
                     OsString::from("--no-recurse-submodules"),
                     OsString::from("--template="),
+                    OsString::from("--"),
                     mirror.as_os_str().to_os_string(),
                     destination.as_os_str().to_os_string(),
                 ],
@@ -569,6 +587,8 @@ impl GitBackend for SystemGit {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
 
     #[test]
@@ -584,6 +604,38 @@ mod tests {
         let mut detail = "short error".to_owned();
         truncate_detail(&mut detail);
         assert_eq!(detail, "short error");
+    }
+
+    #[test]
+    fn child_git_clears_repository_environment_and_preserves_config() {
+        let git = SystemGit::new()
+            .with_env("GIT_CONFIG_NOSYSTEM", "1")
+            .with_env("GIT_CONFIG_GLOBAL", "/tmp/gitconfig");
+        let command = git.build_command(&[OsString::from("--version")], None);
+        let envs: std::collections::HashMap<OsString, Option<OsString>> = command
+            .as_std()
+            .get_envs()
+            .map(|(key, value)| (key.to_os_string(), value.map(OsStr::to_os_string)))
+            .collect();
+        for key in GIT_REPOSITORY_ENV_VARS {
+            assert_eq!(
+                envs.get(OsStr::new(key)),
+                Some(&None),
+                "{key} must be removed from inherited child environment"
+            );
+        }
+        assert_eq!(
+            envs.get(OsStr::new("GIT_CONFIG_NOSYSTEM")),
+            Some(&Some(OsString::from("1")))
+        );
+        assert_eq!(
+            envs.get(OsStr::new("GIT_CONFIG_GLOBAL")),
+            Some(&Some(OsString::from("/tmp/gitconfig")))
+        );
+        assert_eq!(
+            envs.get(OsStr::new("GIT_TERMINAL_PROMPT")),
+            Some(&Some(OsString::from("0")))
+        );
     }
 
     #[tokio::test]
