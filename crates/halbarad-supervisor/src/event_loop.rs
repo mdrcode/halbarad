@@ -11,21 +11,20 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::actions::{Outbound, apply_engine_action};
 use super::boxed_error;
-use super::commands::handle_submit;
+use super::commands::{CommandCompletion, apply_job_completion, handle_submit};
 use super::connection::ConnectionSlot;
 use super::history::HistoryCoordinator;
+use super::job::JobSlot;
 use super::latency::LatencyProbe;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
-use super::package_output::format_package_outcomes;
 use super::session::SessionLifecycle;
-use halbarad_script::PackageJobResult;
 
 enum Wake<Input> {
     History(Option<Vec<String>>),
     Tick,
     Connection(Option<ProtocolEvent>),
-    Package(PackageJobResult),
+    Job(Result<CommandCompletion, String>),
     Input(Option<io::Result<Input>>),
 }
 
@@ -43,6 +42,7 @@ pub(super) async fn run<S: Shell>(
     let mut running = true;
     let mut outcome = ShellOutcome::Quit;
     let mut reported_size = None;
+    let mut jobs = JobSlot::<CommandCompletion>::new();
     let mut ticker = interval(Duration::from_millis(25));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
@@ -84,13 +84,13 @@ pub(super) async fn run<S: Shell>(
         }
 
         let wake = {
-            let (connection, engine) = session.connection_and_engine_mut();
+            let connection = session.connection_mut();
             tokio::select! {
                 loaded = history.wait_loaded() => Wake::History(loaded),
                 event = ui.next_input() => Wake::Input(event),
                 _ = ticker.tick() => Wake::Tick,
                 event = connection.next_event() => Wake::Connection(event),
-                result = engine.wait_package_job() => Wake::Package(result),
+                result = jobs.completion() => Wake::Job(result),
             }
         };
 
@@ -123,9 +123,15 @@ pub(super) async fn run<S: Shell>(
                 outcome = ShellOutcome::ConnectionLost;
                 running = false;
             }
-            Wake::Package(result) => {
-                let actions =
-                    format_package_outcomes(session.engine_mut().finish_package_job(result));
+            Wake::Job(result) => {
+                let actions = match result {
+                    Ok(completion) => apply_job_completion(completion, session.engine_mut()),
+                    Err(error) => {
+                        vec![EngineAction::Error(format!(
+                            "background command failed: {error}"
+                        ))]
+                    }
+                };
                 apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;
                 if history.sync(ui, context.current()) {
                     dirty = true;
@@ -210,6 +216,7 @@ pub(super) async fn run<S: Shell>(
                             ui,
                             context,
                             session,
+                            &mut jobs,
                             input_line,
                             &mut outbound,
                             transcript,

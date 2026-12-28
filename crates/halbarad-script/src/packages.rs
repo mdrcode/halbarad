@@ -3,17 +3,15 @@
 use std::path::PathBuf;
 
 use halbarad_engine::EngineAction;
+use halbarad_package::PackageManager;
 
-mod job;
 pub(crate) mod operations;
 mod result;
 mod state;
 
-pub use job::PackageJobResult;
 pub use result::{PackageHint, PackageOutcome};
 pub use state::{LoadedScript, PackageLoadState};
 
-pub(crate) use job::PackageJob;
 pub(crate) use state::{PackageLoadStates, script_identity};
 
 /// A package operation expressed without slash-command syntax.
@@ -36,12 +34,34 @@ pub enum PackageOperation {
     Reload(String),
 }
 
-impl PackageOperation {
-    pub(crate) fn is_background(&self) -> bool {
-        matches!(
-            self,
-            Self::Add { .. } | Self::AddLocal { .. } | Self::Check(_) | Self::Update(_)
-        )
+/// Owned input for a background-capable package preparation.
+pub struct PackagePreparationInput {
+    operation: PackageOperation,
+    manager: Option<PackageManager>,
+}
+
+impl PackagePreparationInput {
+    pub(crate) fn new(operation: PackageOperation, manager: Option<PackageManager>) -> Self {
+        Self { operation, manager }
+    }
+
+    pub async fn prepare(self) -> PreparedPackageOperation {
+        PreparedPackageOperation::new(operations::prepare(self.operation, self.manager).await)
+    }
+}
+
+/// Prepared package work waiting for on-loop application.
+pub struct PreparedPackageOperation {
+    inner: operations::PackagePreparation,
+}
+
+impl PreparedPackageOperation {
+    pub(crate) fn new(inner: operations::PackagePreparation) -> Self {
+        Self { inner }
+    }
+
+    pub(crate) fn into_inner(self) -> operations::PackagePreparation {
+        self.inner
     }
 }
 

@@ -1,7 +1,8 @@
 # Architecture Review — Iteration 5
 
-**Status:** active audit; no remediation implemented. Finding 1 is tracked as
-`B-120`; remaining findings need design and prioritization.
+**Status:** active audit; Phase 1 of finding 1 (`B-120`) is implemented per
+`plan/supervisor-async-job.md`; remaining phases and findings need design and
+prioritization.
 **Baseline:** review `c25b654` on `feat/package-management`
 **Related:** `plan/architecture.md`, `plan/archive/architecture-iter4.md`,
 `plan/script-runtime.md`, `plan/package-management.md`, `plan/backlog.md`
@@ -61,6 +62,14 @@ calls synchronous command handlers (`commands.rs:44`):
   `Supervisor::handle_load_config` (`supervisor.rs:196-312`,
   `session.rs:148-180`), including host filesystem reads and Lua/package
   loading.
+
+**Phase 1 update:** `halbarad-script` no longer owns `PackageJob` or job
+generations; the supervisor owns the job slot, busy refusal, worker thread, and
+completion wakeup. `Add`, `AddLocal`, `Check`, and `Update` now run through
+`PackagePreparationInput::prepare` on the supervisor worker; `List`, `Info`,
+`Remove`, `Load`, and `Reload` remain synchronous for Phase 2. `/reset` and
+`/config` are refused while busy, and compound lines containing a background
+command are rejected before execution.
 
 **Documentation drift:** `B-117` says every `/packages` command prepares off
 the event loop (`plan/backlog.md:142`), but the current code has two distinct
@@ -166,10 +175,10 @@ semantic remediation kinds rather than drive command text.
 **Severity:** Medium.
 
 `ScriptedEngine` owns the wrapped engine, `ScriptHost`, `PackageManager`, load
-states, package job, config lifecycle, GMCP bridge, script lifecycle, and
-package command entrypoints (`engine.rs:26-32`). That ownership is intentional
-and documented, but the public surface is wide and exposes scheduling
-mechanics:
+states, config lifecycle, GMCP bridge, script lifecycle, and package command
+entrypoints (`engine.rs:26-32`). That ownership is intentional and documented;
+Phase 1 removed package job ownership from the facade, though the public surface
+remains wide:
 
 - `execute_package_operation`, `wait_package_job`, and `finish_package_job` are
   three separate lifecycle steps (`engine.rs:141`, `:165`, `:169`).
@@ -177,6 +186,12 @@ mechanics:
   branch (`event_loop.rs:22-28`, `:93`, `:126-135`).
 - The operation implementation has separate `execute_sync`, `prepare`/`apply`,
   and `load_all` flows (`packages/operations.rs:29`, `:98`, `:136`).
+
+**Phase 1 update:** the three package-job lifecycle methods were replaced by
+ordinary `package_preparation_input`, `apply_package_preparation`, and inline
+methods. The event loop now uses generic `Wake::Job`; `PackageJobResult` is
+gone. The operation implementation still has separate sync, prepare/apply, and
+`load_all` flows until Phase 2 unifies them.
 
 The prior recommendation to move package runtime out of `halbarad-script` is
 not the right fix; keeping package storage in `halbarad-package` and runtime

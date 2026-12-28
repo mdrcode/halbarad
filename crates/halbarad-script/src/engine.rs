@@ -8,8 +8,8 @@ use crate::line::{LineOutcome, StyledLine};
 use crate::outcome::ScriptLoadOutcome;
 use crate::packages::operations;
 use crate::packages::{
-    PackageJob, PackageJobResult, PackageLoadState, PackageLoadStates, PackageOperation,
-    PackageOutcome, script_identity,
+    PackageLoadState, PackageLoadStates, PackageOperation, PackageOutcome, PackagePreparationInput,
+    PreparedPackageOperation, script_identity,
 };
 use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -20,15 +20,12 @@ mod config_load;
 
 pub use self::config_load::{ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome};
 
-const BUSY_ERROR: &str = "another package operation is in progress; wait for it to finish";
-
 /// Engine decorator that owns the script VM/host and package state.
 pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
     package_manager: Option<PackageManager>,
     package_states: PackageLoadStates,
-    package_job: PackageJob,
 }
 
 impl<E> ScriptedEngine<E> {
@@ -93,7 +90,6 @@ impl<E> ScriptedEngine<E> {
             host: ScriptHost::new(0).map_err(|error| boxed_error(error.to_string()))?,
             package_manager: None,
             package_states: PackageLoadStates::default(),
-            package_job: PackageJob::new(),
         })
     }
 
@@ -104,7 +100,6 @@ impl<E> ScriptedEngine<E> {
         git: Arc<dyn GitBackend>,
     ) -> crate::Result<()> {
         let manager = PackageManager::open(home, git)?;
-        self.invalidate_package_job();
         self.package_manager = Some(manager);
         self.package_states = PackageLoadStates::default();
         Ok(())
@@ -132,62 +127,35 @@ impl<E> ScriptedEngine<E> {
             .map(|(alias, _)| alias)
     }
 
-    pub(crate) fn invalidate_package_job(&mut self) {
-        self.package_job.invalidate();
-    }
-
-    /// Execute synchronous package operations inline and start one background
-    /// job for network/validation operations. Returns immediate actions.
-    pub fn execute_package_operation(
-        &mut self,
+    /// Owned input for a background-capable package preparation.
+    pub fn package_preparation_input(
+        &self,
         operation: PackageOperation,
+    ) -> PackagePreparationInput {
+        PackagePreparationInput::new(operation, self.package_manager.clone())
+    }
+
+    /// Apply a prepared package operation on the event loop.
+    pub fn apply_package_preparation(
+        &mut self,
+        prepared: PreparedPackageOperation,
     ) -> Vec<PackageOutcome> {
-        if self.package_job.is_busy() {
-            return vec![PackageOutcome::error(BUSY_ERROR)];
-        }
-        if operation.is_background() {
-            let Some(manager) = self.package_manager.clone() else {
-                return vec![operations::storage_unavailable_action()];
-            };
-            self.package_job.start(operation, manager);
-            Vec::new()
-        } else {
-            operations::execute_sync(
-                operation,
-                self.package_manager.as_mut(),
-                &mut self.host,
-                &mut self.package_states,
-            )
-        }
+        operations::apply(
+            prepared.into_inner(),
+            &mut self.package_manager,
+            &mut self.host,
+            &mut self.package_states,
+        )
     }
 
-    /// Wait for the active background package operation. Stays pending while idle.
-    pub async fn wait_package_job(&mut self) -> PackageJobResult {
-        self.package_job.wait().await
-    }
-
-    pub fn finish_package_job(&mut self, result: PackageJobResult) -> Vec<PackageOutcome> {
-        let Some(result) = self.package_job.accept(result) else {
-            return vec![PackageOutcome::warning(
-                "package operation cancelled: script VM changed",
-            )];
-        };
-        match result {
-            Ok(prepared) => operations::apply(
-                prepared,
-                &mut self.package_manager,
-                &mut self.host,
-                &mut self.package_states,
-            ),
-            Err(reason) => vec![PackageOutcome::error(format!(
-                "package operation failed: {reason}"
-            ))],
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn package_is_busy(&self) -> bool {
-        self.package_job.is_busy()
+    /// Execute package operations that are still handled inline.
+    pub fn execute_package_inline(&mut self, operation: PackageOperation) -> Vec<PackageOutcome> {
+        operations::execute_sync(
+            operation,
+            self.package_manager.as_mut(),
+            &mut self.host,
+            &mut self.package_states,
+        )
     }
 
     #[cfg(test)]
@@ -256,7 +224,6 @@ impl<E> ScriptedEngine<E> {
         host.seed_gmcp_cache(&snapshot.raw);
         host.set_connection_connected(connected);
         self.host = host;
-        self.invalidate_package_job();
         self.package_states.clear_all();
         Ok(snapshot.ready)
     }
@@ -423,37 +390,7 @@ pub(crate) fn map_action(action: ScriptAction) -> EngineAction {
 mod tests {
     use super::*;
     use halbarad_engine::TelnetEngine;
-    use halbarad_package::SystemGit;
     use halbarad_protocol::ServerLine;
-
-    fn package_engine() -> (
-        ScriptedEngine<TelnetEngine>,
-        tempfile::TempDir,
-        tempfile::TempDir,
-    ) {
-        let home = tempfile::tempdir().unwrap();
-        let package = tempfile::tempdir().unwrap();
-        std::fs::write(
-            package.path().join("halbarad-package.toml"),
-            "schema = 1\nscripts = [\"main.luau\"]\n",
-        )
-        .unwrap();
-        std::fs::write(package.path().join("main.luau"), "marker = 1").unwrap();
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine
-            .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
-            .unwrap();
-        (engine, home, package)
-    }
-
-    fn start_local_add(engine: &mut ScriptedEngine<TelnetEngine>, package: &std::path::Path) {
-        let actions = engine.execute_package_operation(PackageOperation::AddLocal {
-            path: package.to_path_buf(),
-            alias: Some("dev".to_owned()),
-        });
-        assert!(actions.is_empty());
-        assert!(engine.package_is_busy());
-    }
 
     fn gmcp_ready() -> ProtocolEvent {
         ProtocolEvent::GmcpReady {
@@ -470,66 +407,6 @@ mod tests {
 
     fn server_event(text: impl Into<String>) -> EngineEvent {
         EngineEvent::Connection(ProtocolEvent::ServerLine(server_line(text)))
-    }
-
-    #[tokio::test]
-    async fn reset_vm_cancels_in_flight_package_job() {
-        let (mut engine, _home, package) = package_engine();
-        start_local_add(&mut engine, package.path());
-
-        engine.reset_vm().unwrap();
-        assert!(engine.package_is_busy());
-        let result = engine.wait_package_job().await;
-        let actions = engine.finish_package_job(result);
-        assert_eq!(
-            actions,
-            [PackageOutcome::warning(
-                "package operation cancelled: script VM changed"
-            )]
-        );
-        assert!(!engine.package_is_busy());
-        assert!(matches!(
-            engine.package_state("dev"),
-            PackageLoadState::NotLoaded
-        ));
-    }
-
-    #[tokio::test]
-    async fn config_reload_cancels_in_flight_package_job() {
-        let (mut engine, _home, package) = package_engine();
-        start_local_add(&mut engine, package.path());
-
-        engine.reload_config_disconnected(None, &[], None).unwrap();
-        assert!(engine.package_is_busy());
-        let result = engine.wait_package_job().await;
-        let actions = engine.finish_package_job(result);
-        assert_eq!(
-            actions,
-            [PackageOutcome::warning(
-                "package operation cancelled: script VM changed"
-            )]
-        );
-        assert!(!engine.package_is_busy());
-    }
-
-    #[tokio::test]
-    async fn stale_package_result_is_rejected_after_reset() {
-        let (mut engine, _home, package) = package_engine();
-        start_local_add(&mut engine, package.path());
-        let result = engine.wait_package_job().await;
-
-        engine.reset_vm().unwrap();
-        let actions = engine.finish_package_job(result);
-        assert_eq!(
-            actions,
-            [PackageOutcome::warning(
-                "package operation cancelled: script VM changed"
-            )]
-        );
-        assert!(matches!(
-            engine.package_state("dev"),
-            PackageLoadState::NotLoaded
-        ));
     }
 
     #[test]

@@ -1,16 +1,52 @@
 use halbarad_engine::EngineAction;
-use halbarad_script::{PackageOperation, ScriptedEngine};
+use halbarad_script::{PackageOperation, PreparedPackageOperation, ScriptedEngine};
 use halbarad_slash_commands::{Command, PackageCommand, UpdateTarget};
 
-use crate::commands::usage_action;
+use crate::commands::{CommandCompletion, usage_action};
+use crate::job::JobSlot;
 use crate::package_output::format_package_outcomes;
 
-pub fn handle_packages<E>(args: &str, host: &mut ScriptedEngine<E>) -> Vec<EngineAction> {
+pub(crate) fn is_background_command(args: &str) -> bool {
+    matches!(PackageCommand::parse(args), Ok(command) if package_command_is_background(&command))
+}
+
+fn package_command_is_background(command: &PackageCommand) -> bool {
+    matches!(
+        command,
+        PackageCommand::Add { .. }
+            | PackageCommand::AddLocal { .. }
+            | PackageCommand::Check(_)
+            | PackageCommand::Update(_)
+    )
+}
+
+pub(crate) fn handle_packages<E>(
+    args: &str,
+    host: &mut ScriptedEngine<E>,
+    jobs: &mut JobSlot<CommandCompletion>,
+) -> Vec<EngineAction> {
     let command = match PackageCommand::parse(args) {
         Ok(command) => command,
         Err(_) => return vec![usage_action(Command::Packages)],
     };
-    format_package_outcomes(host.execute_package_operation(operation(command)))
+    let background = package_command_is_background(&command);
+    let operation = operation(command);
+    if !background {
+        return format_package_outcomes(host.execute_package_inline(operation));
+    }
+    let input = host.package_preparation_input(operation);
+    let work = async move { Ok::<_, String>(CommandCompletion::Packages(input.prepare().await)) };
+    match jobs.try_start("package operation", work) {
+        Ok(()) => Vec::new(),
+        Err(error) => vec![EngineAction::Error(error.into_message())],
+    }
+}
+
+pub(crate) fn apply_package_completion<E>(
+    prepared: PreparedPackageOperation,
+    host: &mut ScriptedEngine<E>,
+) -> Vec<EngineAction> {
+    format_package_outcomes(host.apply_package_preparation(prepared))
 }
 
 fn operation(command: PackageCommand) -> PackageOperation {
@@ -37,6 +73,8 @@ mod tests {
     use halbarad_script::ScriptedEngine;
 
     use super::*;
+    use crate::commands::CommandCompletion;
+    use crate::job::JobSlot;
 
     #[tokio::test]
     async fn parses_dispatches_and_lists_package_commands() {
@@ -53,9 +91,10 @@ mod tests {
         engine
             .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
             .unwrap();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
 
         assert_eq!(
-            handle_packages("bogus", &mut engine),
+            handle_packages("bogus", &mut engine, &mut jobs),
             [EngineAction::Warning(format!(
                 "usage: {}",
                 Command::Packages.usage()
@@ -65,17 +104,20 @@ mod tests {
         let actions = handle_packages(
             &format!("add-local {} as dev", package.path().display()),
             &mut engine,
+            &mut jobs,
         );
         assert!(actions.is_empty());
-        let result = engine.wait_package_job().await;
-        let actions = format_package_outcomes(engine.finish_package_job(result));
+        assert!(jobs.is_busy());
+        let completion = jobs.completion().await.unwrap();
+        let CommandCompletion::Packages(prepared) = completion;
+        let actions = format_package_outcomes(engine.apply_package_preparation(prepared));
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
         )));
         assert!(engine.package_is_loaded("dev"));
 
-        let actions = handle_packages("", &mut engine);
+        let actions = handle_packages("", &mut engine, &mut jobs);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && text.contains("(loaded)")

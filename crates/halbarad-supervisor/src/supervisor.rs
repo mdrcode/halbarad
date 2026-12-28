@@ -728,7 +728,7 @@ mod tests {
             supervisor
                 .session
                 .engine_mut()
-                .execute_package_operation(PackageOperation::List),
+                .execute_package_inline(PackageOperation::List),
         );
         assert!(actions.iter().any(|action| matches!(
             action,
@@ -738,7 +738,7 @@ mod tests {
             supervisor
                 .session
                 .engine_mut()
-                .execute_package_operation(PackageOperation::Info("dev-tools".to_owned())),
+                .execute_package_inline(PackageOperation::Info("dev-tools".to_owned())),
         );
         assert!(actions.iter().any(|action| matches!(
             action,
@@ -751,7 +751,7 @@ mod tests {
             supervisor
                 .session
                 .engine_mut()
-                .execute_package_operation(PackageOperation::Load("dev-tools".to_owned())),
+                .execute_package_inline(PackageOperation::Load("dev-tools".to_owned())),
         );
         assert!(actions.iter().any(|action| matches!(
             action,

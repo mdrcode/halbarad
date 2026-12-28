@@ -781,26 +781,30 @@ never mutates state or auto-applies.
 
 `/packages` is parsed in `halbarad-slash-commands` and dispatched by the
 supervisor to the `ScriptedEngine` VM facade, which directly owns the
-`PackageManager`, package load state, and background job.
+`PackageManager` and package load state.
 
-Only validation/Git/network operations (`add`, `add-local`, `check`, `update`)
-run through the single-flight background `PackageJob`. Synchronous requests
-(`list`, `info`, `remove`, `load`, `reload`) execute inline on the supervisor
-event loop through `operations::execute_sync`, including manifest/script
-filesystem reads and registry mutations. For background operations, registry
-commits and VM/script application run on the event loop against the current
-loaded state when the job completes. One package job is in flight per runtime;
-any further `/packages` command fails immediately while busy. `/quit` or
-supervisor shutdown drops the runtime and aborts the job, dropping Git child
-processes and releasing the package lock.
+Phase 1 of B-120 moves background scheduling into the supervisor's singleton
+`JobSlot`: validation/Git/network operations (`add`, `add-local`, `check`,
+`update`) run a normal `PackagePreparationInput::prepare` method on a dedicated
+worker thread with its own local Tokio runtime. The supervisor applies the
+prepared result on the event loop through
+`ScriptedEngine::apply_package_preparation`, preserving VM/script application
+and registry commit sequencing against the current loaded state. Package
+preparation self-enforces a 60s overall deadline.
 
-This is not a general package-I/O offload: the app uses a current-thread Tokio
-runtime, so `tokio::spawn` tasks still run on the event-loop thread and
-synchronous filesystem work in package preparation/application can block it.
-General package/config/script I/O offload is tracked by `B-120`. There is no
-automatic startup/periodic check, no auto-update/auto-forward policy, and no
-persistent check cache in v1. Automatic checks/notices and caching can be added
-later without changing the lock model.
+While a job is active, application slash commands other than `/quit` are
+refused immediately; there is no queue or `/cancel`. `/reset` and `/config` are
+also refused while busy, so no stale-result generation is needed. Dropping the
+supervisor or quitting the process detaches the worker; Git children use
+`kill_on_drop` and package preparation owns its timeout.
+
+`list`, `info`, `remove`, `load`, and `reload` still execute inline on the
+supervisor event loop through `operations::execute_sync`, including
+manifest/script filesystem reads and registry mutations. Moving those
+operations, and package commit/rollback I/O, off the loop is Phase 2 of
+`plan/supervisor-async-job.md`. General config/script I/O offload remains
+tracked by `B-120`. There is no automatic startup/periodic check, no
+auto-update/auto-forward policy, and no persistent check cache in v1.
 
 ### Storage and materialization
 

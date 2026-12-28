@@ -304,8 +304,8 @@ a no-op.
 - `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, and the embedded
   package runtime: triggers, aliases, timers, GMCP callbacks and
   desired-module registry, connection, user-context, completion Lua APIs, rule
-  matching, output mutation, package commands/jobs, config/package lifecycle
-  transitions, and package-job generation handling. `host.rs` owns VM/host
+  matching, output mutation, package command prepare/apply boundaries, and
+  config/package lifecycle transitions. `host.rs` owns VM/host
   state, script loading, callback timeouts, actions, globals, and shell-variable
   reads; `host/api.rs` installs the Lua API tables and rules/timers, including
   `context.set_character`/`clear_character`; `host/changes.rs` owns transactional
@@ -314,11 +314,12 @@ a no-op.
   owns budgeted Lua/JSON conversion; `engine/config_load.rs` owns config/package
   load transitions and reports effect origins; `outcome.rs` owns script-load
   outcomes and batch change inputs, while `engine.rs` owns action mapping;
-  `packages/job.rs` owns the background package job and stale-result handling,
-  while `packages/operations.rs`, `packages/result.rs`, and `packages/state.rs`
-  hold execution, structured outcome, and load-state helpers, and
-  `ScriptedEngine` owns the package manager and runtime load state. The
-  supervisor composes `ScriptedEngine<TelnetEngine>`.
+  `packages.rs` exposes opaque package preparation/apply inputs, while
+  `packages/operations.rs`, `packages/result.rs`, and `packages/state.rs` hold
+  execution, structured outcome, and load-state helpers, and `ScriptedEngine`
+  owns the package manager and runtime load state. The supervisor composes
+  `ScriptedEngine<TelnetEngine>` and owns the singleton background job slot and
+  completion wakeups.
 - `halbarad-user-state` owns the user-state SQLite/SeaORM database, migrations,
   `UserStateService`/`UserStateHandle` async runtime, `UserContext`/
   `ContextTracker`, and durable context-keyed (endpoint/character) input

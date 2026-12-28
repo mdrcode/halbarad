@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use halbarad_package::{
     PackageKind, PackageManager, PreparedAddGit, PreparedAddLocal, PreparedUpdate, ResolvedPackage,
@@ -13,6 +14,8 @@ use crate::engine::map_action;
 use crate::host::ScriptHost;
 use crate::host::changes::HostScriptChangeOutcome;
 use crate::outcome::ScriptChange;
+
+const PACKAGE_PREPARATION_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) enum PackagePreparation {
     Actions(Vec<PackageOutcome>),
@@ -57,6 +60,26 @@ pub(crate) fn execute_sync(
 }
 
 pub(crate) async fn prepare(
+    request: PackageOperation,
+    manager: Option<PackageManager>,
+) -> PackagePreparation {
+    prepare_with_timeout(request, manager, PACKAGE_PREPARATION_TIMEOUT).await
+}
+
+async fn prepare_with_timeout(
+    request: PackageOperation,
+    manager: Option<PackageManager>,
+    timeout: Duration,
+) -> PackagePreparation {
+    match tokio::time::timeout(timeout, prepare_inner(request, manager)).await {
+        Ok(prepared) => prepared,
+        Err(_) => PackagePreparation::Actions(vec![PackageOutcome::error(format!(
+            "package operation timed out after {timeout:?}"
+        ))]),
+    }
+}
+
+async fn prepare_inner(
     request: PackageOperation,
     manager: Option<PackageManager>,
 ) -> PackagePreparation {
@@ -123,10 +146,6 @@ pub(crate) fn apply(
             apply_update_items(manager, session, loaded_packages, items)
         }
     }
-}
-
-pub(crate) fn storage_unavailable_action() -> PackageOutcome {
-    package_storage_unavailable()
 }
 
 fn package_storage_unavailable() -> PackageOutcome {
@@ -732,7 +751,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use crate::{PackageLoadState, PackageOperation, ScriptedEngine};
+    use crate::{PackageLoadState, PackageOperation, PreparedPackageOperation, ScriptedEngine};
     use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
     use halbarad_package::{GitBackend, PackageManager, Result as PackageResult, SystemGit};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
@@ -793,12 +812,19 @@ mod tests {
         request: PackageOperation,
         engine: &mut ScriptedEngine<TelnetEngine>,
     ) -> Vec<EngineAction> {
-        let mut actions = format_outcomes(engine.execute_package_operation(request));
-        if engine.package_is_busy() {
-            let result = engine.wait_package_job().await;
-            actions.extend(format_outcomes(engine.finish_package_job(result)));
-        }
-        actions
+        let outcomes = if matches!(
+            &request,
+            PackageOperation::Add { .. }
+                | PackageOperation::AddLocal { .. }
+                | PackageOperation::Check(_)
+                | PackageOperation::Update(_)
+        ) {
+            let prepared = engine.package_preparation_input(request).prepare().await;
+            engine.apply_package_preparation(prepared)
+        } else {
+            engine.execute_package_inline(request)
+        };
+        format_outcomes(outcomes)
     }
 
     const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1165,12 +1191,13 @@ mod tests {
         let git = Arc::new(FakeGit::new(COMMIT_A, "print('a')"));
         let mut engine = test_engine(home.path(), git);
 
-        let actions = engine.execute_package_operation(PackageOperation::Add {
-            source: "https://example.test/acme/tools".to_owned(),
-            alias: Some("tools".to_owned()),
-        });
-        assert!(actions.is_empty());
-        assert!(engine.package_is_busy());
+        let prepared = engine
+            .package_preparation_input(PackageOperation::Add {
+                source: "https://example.test/acme/tools".to_owned(),
+                alias: Some("tools".to_owned()),
+            })
+            .prepare()
+            .await;
         assert!(engine.package_manager().unwrap().aliases().is_empty());
         assert!(
             PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new()))
@@ -1179,9 +1206,8 @@ mod tests {
                 .is_empty()
         );
 
-        let result = engine.wait_package_job().await;
         assert!(engine.package_manager().unwrap().aliases().is_empty());
-        let actions = format_outcomes(engine.finish_package_job(result));
+        let actions = format_outcomes(engine.apply_package_preparation(prepared));
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: tools (")
@@ -1214,10 +1240,10 @@ mod tests {
         assert!(engine.package_is_loaded("tools"));
 
         git.set(COMMIT_B, "print('new')");
-        let actions =
-            engine.execute_package_operation(PackageOperation::Update(Some("tools".to_owned())));
-        assert!(actions.is_empty());
-        let result = engine.wait_package_job().await;
+        let prepared = engine
+            .package_preparation_input(PackageOperation::Update(Some("tools".to_owned())))
+            .prepare()
+            .await;
         assert_eq!(
             git_commit(engine.package_manager().unwrap(), "tools"),
             COMMIT_A
@@ -1231,7 +1257,7 @@ mod tests {
             COMMIT_A
         );
 
-        let actions = format_outcomes(engine.finish_package_job(result));
+        let actions = format_outcomes(engine.apply_package_preparation(prepared));
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Updated: tools (")
@@ -1558,98 +1584,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reset_keeps_job_busy_until_cancelled_lock_is_reaped() {
+    async fn prepare_times_out_hanging_git_operation() {
         let home = tempfile::tempdir().unwrap();
         let git = Arc::new(BlockingGit {
             commit: COMMIT_A.to_owned(),
             started: tokio::sync::Notify::new(),
         });
-        let mut engine = test_engine(home.path(), git.clone());
+        let mut engine = test_engine(home.path(), git);
 
-        let actions = engine.execute_package_operation(PackageOperation::Add {
-            source: "https://example.test/acme/tools".to_owned(),
-            alias: None,
-        });
-        assert!(actions.is_empty());
-        tokio::time::timeout(Duration::from_secs(1), git.started.notified())
-            .await
-            .unwrap();
-
-        engine.reset_vm().unwrap();
-        assert!(engine.package_is_busy());
-        let actions = format_outcomes(engine.execute_package_operation(PackageOperation::List));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Error(text)]
-                if text.contains("another package operation is in progress")
-        ));
-
-        let result = engine.wait_package_job().await;
-        let actions = format_outcomes(engine.finish_package_job(result));
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Warning(text)] if text.contains("package operation cancelled")
-        ));
-        assert!(!engine.package_is_busy());
-
-        let package = local_package("marker = 1");
-        let actions = execute(
-            PackageOperation::AddLocal {
-                path: package.path().to_path_buf(),
-                alias: Some("dev".to_owned()),
+        let manager = engine.package_manager().unwrap().clone();
+        let prepared = prepare_with_timeout(
+            PackageOperation::Add {
+                source: "https://example.test/acme/tools".to_owned(),
+                alias: Some("tools".to_owned()),
             },
-            &mut engine,
+            Some(manager),
+            Duration::from_millis(50),
         )
         .await;
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
-        )));
-    }
-
-    #[tokio::test]
-    async fn busy_engine_rejects_commands_and_drop_aborts_job_lock() {
-        let home = tempfile::tempdir().unwrap();
-        let git = Arc::new(BlockingGit {
-            commit: COMMIT_A.to_owned(),
-            started: tokio::sync::Notify::new(),
-        });
-        let mut engine = test_engine(home.path(), git.clone());
-
-        let actions = engine.execute_package_operation(PackageOperation::Add {
-            source: "https://example.test/acme/tools".to_owned(),
-            alias: None,
-        });
-        assert!(actions.is_empty());
-        tokio::time::timeout(Duration::from_secs(1), git.started.notified())
-            .await
-            .unwrap();
-
-        let actions = format_outcomes(engine.execute_package_operation(PackageOperation::List));
+        let actions = format_outcomes(
+            engine.apply_package_preparation(PreparedPackageOperation::new(prepared)),
+        );
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Error(text)]
-                if text.contains("another package operation is in progress")
+            [EngineAction::Error(text)] if text.contains("package operation timed out")
         ));
-
-        drop(engine);
-        let lock_path = home.path().join("packages").join(".lock");
-        let mut released = false;
-        for _ in 0..100 {
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&lock_path)
-                .unwrap();
-            if file.try_lock().is_ok() {
-                released = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        assert!(released, "package lock remained held after engine drop");
+        assert!(engine.package_manager().unwrap().aliases().is_empty());
     }
 
     #[tokio::test]

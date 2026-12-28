@@ -74,7 +74,6 @@ impl<E> ScriptedEngine<E> {
     {
         let now_ms = self.host.now_ms();
         self.host = ScriptHost::new(now_ms).map_err(|error| boxed_error(error.to_string()))?;
-        self.invalidate_package_job();
         self.set_gmcp_baseline(gmcp_modules);
         self.engine.reset_connection();
         self.package_states.clear_all();

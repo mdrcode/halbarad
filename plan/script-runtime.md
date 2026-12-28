@@ -1,13 +1,12 @@
 # Script Runtime Ownership
 
 **Status:** implemented on `feat/package-management`; `ScriptedEngine` directly
-owns package manager/state/job fields, config/package lifecycle, and
-package-job generation handling  
+owns package manager/state and config/package lifecycle, while the supervisor
+owns background package preparation and apply scheduling
 **Branch:** `feat/package-management`  
 **Last updated:** 2026-12-27  
 **Related:** `plan/architecture.md`, `plan/package-management.md`,
-`plan/backlog.md` B-058/B-114/B-117,
-`plan/anticipated-blast-radius-template.md`
+`plan/supervisor-async-job.md`, `plan/backlog.md` B-058/B-114/B-117/B-120
 
 ## Goal
 
@@ -25,18 +24,20 @@ flowchart TB
   Engine --> Host[ScriptHost / Luau VM]
   Engine --> Manager[Option&lt;PackageManager&gt; / Git / registry / store]
   Engine --> State[PackageLoadStates]
-  Engine --> Job[PackageJob / handle + generation]
+  Supervisor --> JobSlot[Supervisor JobSlot / worker thread]
+  JobSlot -. prepare .-> Manager
+  JobSlot -. apply on loop .-> Engine
 ```
 
 `halbarad-script` owns `ScriptedEngine`, `ScriptHost`, shared outcome types
 (`outcome.rs`), and the script/package helper modules (`engine/config_load.rs`,
 `host/changes.rs`, `packages.rs`, and
-`packages/{job,operations,result,state}.rs`). `ScriptedEngine` owns
-`Option<PackageManager>` and `PackageLoadStates`; `packages/job.rs` owns the
-single background package job, generation, cancellation, and stale-result
-rejection. Package operations return structured outcomes and hints;
-`halbarad-slash-commands` formats them into `EngineAction` values. There is no
-separate package runtime object in the supervisor or script crate.
+`packages/{operations,result,state}.rs`). `ScriptedEngine` owns
+`Option<PackageManager>` and `PackageLoadStates`; it has no background-job,
+busy, generation, or cancellation state. Package operations expose ordinary
+prepare/apply methods and return structured outcomes and hints;
+`halbarad-slash-commands` parses vocabulary, and the supervisor owns background
+job scheduling and package outcome formatting.
 
 `halbarad-package` is storage/domain only:
 
@@ -60,12 +61,17 @@ halbarad-script -> halbarad-package -> halbarad-environment
   package load/reload/update/remove, ad-hoc `/scripts` load/reload, `/reset`,
   `/config` reload, and GMCP reset/activation.
 - `ScriptedEngine` owns package storage configuration, package load/failure
-  state, the single in-flight package job, and package-script reconciliation
-  directly; package command helpers operate on `ScriptHost` and engine-owned
-  state without an intermediate runtime trait or object.
-- Package jobs carry a generation owned by `ScriptedEngine`. Reset and config
-  reload increment the generation, cancel the active job, and clear package
-  load state; stale results are rejected instead of applying to a new VM.
+  state, and package-script reconciliation directly; package command helpers
+  operate on `ScriptHost` and engine-owned state without an intermediate
+  runtime trait or object.
+- Package preparation uses an owned `PackagePreparationInput` and returns an
+  opaque `PreparedPackageOperation`. `PackagePreparationInput::prepare` owns its
+  bounded total timeout (60s); `ScriptedEngine::apply_package_preparation`
+  applies the result on the event loop.
+- The supervisor owns the singleton background job slot, busy refusal, worker
+  thread, and completion wakeup. While a job is active, application slash
+  commands other than `/quit` are refused; `/reset` and `/config` cannot change
+  the VM mid-job, so no result generation is needed.
 - `SessionLifecycle` owns endpoint, connection, journal, start clock, and the
   `ScriptedEngine`; connection-facing GMCP sync and config-load action routing
   stay in the supervisor.
@@ -93,10 +99,19 @@ impl<E> ScriptedEngine<E> {
     pub fn script_identity(&self, path: &Path) -> String;
     pub fn package_for_script(&self, path: &Path) -> Option<&str>;
 
-    // Package commands and background completion
-    pub fn execute_package_operation(&mut self, operation: PackageOperation) -> Vec<PackageOutcome>;
-    pub async fn wait_package_job(&mut self) -> PackageJobResult;
-    pub fn finish_package_job(&mut self, result: PackageJobResult) -> Vec<PackageOutcome>;
+    // Package commands and prepare/apply boundary
+    pub fn package_preparation_input(
+        &self,
+        operation: PackageOperation,
+    ) -> PackagePreparationInput;
+    pub fn apply_package_preparation(
+        &mut self,
+        prepared: PreparedPackageOperation,
+    ) -> Vec<PackageOutcome>;
+    pub fn execute_package_inline(
+        &mut self,
+        operation: PackageOperation,
+    ) -> Vec<PackageOutcome>;
 
     // Config/package lifecycle
     pub fn load_startup(
@@ -133,17 +148,18 @@ supervisor routes script/callback actions and formats package outcomes in
   packages; the supervisor routes returned actions.
 - **`/config` reload:** `SessionLifecycle` delegates to
   `ScriptedEngine::reload_config_connected` or `reload_config_disconnected`,
-  which reset/invalidate package state, load config scripts, load packages,
-  and return ordered actions. The supervisor syncs GMCP modules and routes
-  actions.
+  which reset package load state, load config scripts, load packages, and return
+  ordered actions. The supervisor syncs GMCP modules and routes actions, and
+  refuses `/config` while a background job is active.
 - **`/reset`:** `SessionLifecycle::reset_script_vm` calls `engine.reset_vm()`
-  (cancelling package jobs and clearing package load state), emits clear
-  character / GMCP activation / reset notice actions, and syncs GMCP modules.
-- **`/packages`:** supervisor parsing produces `PackageOperation`;
-  `ScriptedEngine` executes sync requests inline or starts the single
-  background job. The event loop waits on `engine.wait_package_job()` and
-  applies completion through `engine.finish_package_job()`, then formats
-  `PackageOutcome` values.
+  (clearing package load state), emits clear character / GMCP activation /
+  reset notice actions, and syncs GMCP modules. The supervisor refuses `/reset`
+  while a background job is active.
+- **`/packages`:** supervisor parsing produces `PackageOperation`.
+  `add`/`add-local`/`check`/`update` start the supervisor's singleton worker job
+  via `PackagePreparationInput::prepare`; completion is applied on the event
+  loop through `apply_package_preparation` and formatted as `PackageOutcome`
+  values. `list`/`info`/`remove`/`load`/`reload` remain inline in Phase 1.
 - **`/scripts` and `/globals`:** supervisor handlers call `ScriptedEngine`
   methods directly.
 
@@ -160,5 +176,6 @@ supervisor routes script/callback actions and formats package outcomes in
 
 - `cargo check --workspace --all-targets`
 - `cargo test -p halbarad-script -p halbarad-supervisor -p halbarad-slash-commands -p halbarad-package`
-- Reset/config reload package-job cancellation and stale-result tests live on
-  `ScriptedEngine`.
+- Supervisor job-slot tests cover completion, busy refusal, errors, and worker
+  execution; script package tests cover prepare/apply and the preparation
+  timeout.

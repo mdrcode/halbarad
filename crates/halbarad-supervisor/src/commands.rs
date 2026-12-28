@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_shell::{PromptEchoPolicy, Shell};
+use halbarad_script::{PreparedPackageOperation, ScriptedEngine};
+use halbarad_shell::{Notice, PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{
@@ -10,9 +11,29 @@ use halbarad_user_state::{
 };
 
 use super::actions::{Outbound, apply_engine_action};
+use super::job::{JobSlot, busy_message};
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
+
+pub(crate) enum CommandCompletion {
+    Packages(PreparedPackageOperation),
+}
+
+pub(crate) fn apply_job_completion<E>(
+    completion: CommandCompletion,
+    engine: &mut ScriptedEngine<E>,
+) -> Vec<EngineAction> {
+    match completion {
+        CommandCompletion::Packages(prepared) => {
+            crate::package_commands::apply_package_completion(prepared, engine)
+        }
+    }
+}
+
+fn is_background_command(command: Command, args: &str) -> bool {
+    matches!(command, Command::Packages) && crate::package_commands::is_background_command(args)
+}
 
 pub(crate) fn usage_action(command: Command) -> EngineAction {
     EngineAction::Warning(format!("usage: {}", command.usage()))
@@ -39,14 +60,35 @@ pub(super) fn handle_submit<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     session: &mut SessionLifecycle,
+    jobs: &mut JobSlot<CommandCompletion>,
     input_line: InputLine,
     outbound: &mut Outbound,
     transcript: &mut Transcript,
 ) -> anyhow::Result<(Option<ShellOutcome>, SubmittedLine)> {
     let mut submitted_line = submitted_line_from_input_line(input_line);
+    if submitted_line.fragments.len() > 1
+        && submitted_line.fragments.iter().any(|fragment| {
+            Command::parse_for(CommandOwner::App, &fragment.fragment)
+                .is_some_and(|(command, args)| is_background_command(command, args))
+        })
+    {
+        apply_notice(
+            ui,
+            Notice::error(
+                "background commands cannot be combined with other fragments in one line",
+            ),
+            transcript,
+        )?;
+        return Ok((None, submitted_line));
+    }
     for index in 0..submitted_line.fragments.len() {
         let line = submitted_line.fragments[index].fragment.clone();
         if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
+            if jobs.is_busy() && !matches!(command, Command::Quit) {
+                let active = jobs.active_label().unwrap_or("background command");
+                apply_notice(ui, Notice::error(busy_message(active)), transcript)?;
+                continue;
+            }
             match command {
                 Command::Config => {
                     if args.is_empty() {
@@ -108,7 +150,7 @@ pub(super) fn handle_submit<S: Shell>(
                 }
                 Command::Packages => {
                     let actions =
-                        crate::package_commands::handle_packages(args, session.engine_mut());
+                        crate::package_commands::handle_packages(args, session.engine_mut(), jobs);
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,
@@ -145,6 +187,10 @@ pub(super) fn handle_submit<S: Shell>(
                 }
                 Command::Password => unreachable!("parse_for filters app commands"),
             }
+        } else if jobs.is_busy() && Command::parse_for(CommandOwner::Engine, &line).is_some() {
+            let active = jobs.active_label().unwrap_or("background command");
+            apply_notice(ui, Notice::error(busy_message(active)), transcript)?;
+            continue;
         }
         apply_submitted_actions(
             session.engine_mut().apply(EngineEvent::Input(line)),
@@ -183,7 +229,142 @@ fn apply_submitted_actions<S: Shell>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::io;
+
+    use halbarad_engine::TelnetEngine;
+    use halbarad_input::InputLineFragment;
+    use halbarad_protocol::TerminalSize;
+    use halbarad_shell::{ShellAction, ShellConfig, ShellError, ShellInput};
+
     use super::*;
+
+    struct RecordingShell {
+        notices: Vec<String>,
+    }
+
+    impl Shell for RecordingShell {
+        type InputEvent = String;
+
+        fn open(
+            _endpoint: &str,
+            _config: ShellConfig,
+            _transcript: &mut Transcript,
+        ) -> Result<Self, ShellError> {
+            unreachable!("tests drive handle_submit directly")
+        }
+
+        fn apply_config(&mut self, _config: ShellConfig) -> Result<(), ShellError> {
+            Ok(())
+        }
+
+        fn reset_session(
+            &mut self,
+            _endpoint: &str,
+            _transcript: &mut Transcript,
+        ) -> Result<(), ShellError> {
+            Ok(())
+        }
+
+        fn clear_history(&mut self) {}
+
+        fn restore_history(&mut self, _entries: Vec<String>) {}
+
+        async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
+            std::future::pending().await
+        }
+
+        fn apply_action(
+            &mut self,
+            action: ShellAction,
+            _transcript: &mut Transcript,
+        ) -> Result<(), ShellError> {
+            if let ShellAction::Notice(notice) = action {
+                self.notices.push(notice.text);
+            }
+            Ok(())
+        }
+
+        fn render(
+            &mut self,
+            _transcript: &mut Transcript,
+        ) -> Result<(usize, TerminalSize), ShellError> {
+            Ok((0, TerminalSize { cols: 80, rows: 24 }))
+        }
+
+        fn handle_input(
+            &mut self,
+            _event: Self::InputEvent,
+            _transcript: &mut Transcript,
+        ) -> Result<ShellInput, ShellError> {
+            unreachable!("tests construct InputLine directly")
+        }
+
+        fn finish(&mut self, _transcript: &mut Transcript) -> Result<(), ShellError> {
+            Ok(())
+        }
+
+        fn set_prompt_echo(&mut self, _policy: PromptEchoPolicy) {}
+
+        fn shell_var_names(&self) -> &[String] {
+            &[]
+        }
+
+        fn set_shell_vars(&mut self, _values: BTreeMap<String, String>) -> bool {
+            false
+        }
+
+        fn tick_busy(&mut self) -> bool {
+            false
+        }
+
+        fn finish_submit(&mut self, _input_submitted: bool) {}
+    }
+
+    fn test_environment() -> (
+        RecordingShell,
+        ContextTracker,
+        SessionLifecycle,
+        Outbound,
+        Transcript,
+    ) {
+        let engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        (
+            RecordingShell {
+                notices: Vec::new(),
+            },
+            ContextTracker::disconnected(),
+            SessionLifecycle::new(engine, None),
+            Outbound::default(),
+            Transcript::default(),
+        )
+    }
+
+    fn input_line(fragments: &[&str]) -> InputLine {
+        InputLine {
+            raw_input: fragments.join("; "),
+            recalled_history: false,
+            repeat_count: 1,
+            fragments: fragments
+                .iter()
+                .map(|fragment| InputLineFragment {
+                    fragment: (*fragment).to_owned(),
+                    repeat_count: 1,
+                })
+                .collect(),
+        }
+    }
+
+    fn busy_jobs() -> (JobSlot<CommandCompletion>, tokio::sync::oneshot::Sender<()>) {
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+        jobs.try_start("package operation", async move {
+            let _ = release_rx.await;
+            Err::<CommandCompletion, String>("released".to_owned())
+        })
+        .unwrap();
+        (jobs, release_tx)
+    }
 
     #[test]
     fn app_commands_parse_from_the_shared_registry() {
@@ -216,5 +397,89 @@ mod tests {
             Some((Command::Quit, ""))
         );
         assert_eq!(Command::parse_for(CommandOwner::Engine, "/quit"), None);
+    }
+
+    #[tokio::test]
+    async fn busy_job_refuses_commands_except_quit() {
+        let (mut shell, mut context, mut session, mut outbound, mut transcript) =
+            test_environment();
+        let (mut jobs, release) = busy_jobs();
+
+        for line in [
+            "/packages list",
+            "/scripts list",
+            "/reset",
+            "/config",
+            "/connect host:1",
+            "/password",
+        ] {
+            let (outcome, _) = handle_submit(
+                &mut shell,
+                &mut context,
+                &mut session,
+                &mut jobs,
+                input_line(&[line]),
+                &mut outbound,
+                &mut transcript,
+            )
+            .unwrap();
+            assert!(outcome.is_none());
+        }
+        assert_eq!(shell.notices.len(), 6);
+        assert!(shell.notices.iter().all(|notice| {
+            notice == "package operation is still running; wait for it to finish"
+        }));
+
+        let (outcome, _) = handle_submit(
+            &mut shell,
+            &mut context,
+            &mut session,
+            &mut jobs,
+            input_line(&["/quit"]),
+            &mut outbound,
+            &mut transcript,
+        )
+        .unwrap();
+        assert!(matches!(outcome, Some(ShellOutcome::Quit)));
+
+        release.send(()).unwrap();
+        assert!(jobs.completion().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn compound_line_with_background_command_is_rejected_before_execution() {
+        let (mut shell, mut context, mut session, mut outbound, mut transcript) =
+            test_environment();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+
+        let (outcome, _) = handle_submit(
+            &mut shell,
+            &mut context,
+            &mut session,
+            &mut jobs,
+            input_line(&["marker", "/packages add-local /tmp/pkg"]),
+            &mut outbound,
+            &mut transcript,
+        )
+        .unwrap();
+        assert!(outcome.is_none());
+        assert!(!jobs.is_busy());
+        assert_eq!(shell.notices.len(), 1);
+        assert!(shell.notices[0].contains("cannot be combined"));
+
+        let (outcome, _) = handle_submit(
+            &mut shell,
+            &mut context,
+            &mut session,
+            &mut jobs,
+            input_line(&["/packages add-local /tmp/pkg", "/quit"]),
+            &mut outbound,
+            &mut transcript,
+        )
+        .unwrap();
+        assert!(outcome.is_none());
+        assert!(!jobs.is_busy());
+        assert_eq!(shell.notices.len(), 2);
+        assert!(shell.notices[1].contains("cannot be combined"));
     }
 }

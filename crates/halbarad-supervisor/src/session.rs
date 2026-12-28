@@ -100,12 +100,6 @@ impl SessionLifecycle {
         &mut self.connection
     }
 
-    pub(super) fn connection_and_engine_mut(
-        &mut self,
-    ) -> (&mut ConnectionSlot, &mut ScriptedEngine<TelnetEngine>) {
-        (&mut self.connection, &mut self.engine)
-    }
-
     /// Open the transport, preserving the current VM and advertising its
     /// effective GMCP modules. Connect hooks run only after transport success.
     pub(super) async fn connect(&mut self, endpoint: &str) -> io::Result<Vec<EngineAction>> {
