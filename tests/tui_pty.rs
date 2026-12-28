@@ -3048,6 +3048,40 @@ fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
 }
 
 #[test]
+fn packages_add_local_renders_runtime_state() -> termlens::Result<()> {
+    let package = tempfile::tempdir().unwrap();
+    std::fs::write(
+        package.path().join("halbarad-package.toml"),
+        "schema = 1\nscripts = [\"main.luau\"]\n",
+    )
+    .unwrap();
+    std::fs::write(package.path().join("main.luau"), "pkg_marker = 1").unwrap();
+
+    let mut terminal =
+        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+
+    terminal.send_str(&format!(
+        "/packages add-local {} as dev",
+        package.path().display()
+    ))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Loaded: dev"))?;
+
+    terminal.send_str("/packages")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| {
+        let text = screen.full_text().replace(['\n', '\r'], "");
+        text.contains("dev local") && text.contains("(loaded)")
+    })?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn persistence_open_failure_warns_without_breaking_shell() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let blocking_home = dir.path().join("not-a-directory");

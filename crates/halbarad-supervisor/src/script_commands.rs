@@ -327,10 +327,12 @@ fn split_whitespace_token(args: &str) -> (&str, &str) {
 mod tests {
     use super::*;
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
+    use halbarad_package::{PackageManager, SystemGit};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
     use halbarad_script::ScriptedEngine;
     use halbarad_slash_commands::CommandOwner;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use tempfile::TempDir;
 
     fn engine() -> ScriptedEngine<TelnetEngine> {
@@ -567,6 +569,54 @@ mod tests {
             actions.as_slice(),
             [EngineAction::Error(text)] if text.starts_with("load failed:")
         ));
+    }
+
+    #[test]
+    fn package_managed_scripts_are_protected_from_raw_script_commands() {
+        let home = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 1\nscripts = [\"main.luau\"]\n",
+        )
+        .unwrap();
+        std::fs::write(package.path().join("main.luau"), "marker = 1").unwrap();
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager.add_local(package.path(), Some("dev")).unwrap();
+        drop(manager);
+
+        let mut engine = engine();
+        engine
+            .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
+            .unwrap();
+        let actions = engine.load_startup(&[], None);
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
+        )));
+        assert!(engine.package_is_loaded("dev"));
+
+        let script = package.path().canonicalize().unwrap().join("main.luau");
+        let identity = format!("dev ({})", script.display());
+        let actions = run(&mut engine, "/scripts");
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.contains(&identity)
+        )));
+
+        for verb in ["load", "reload"] {
+            let actions = run(
+                &mut engine,
+                &format!("/scripts {verb} {}", script.display()),
+            );
+            assert!(matches!(
+                actions.as_slice(),
+                [EngineAction::Warning(text)]
+                    if text.contains("package-managed script:")
+                        && text.contains(&identity)
+                        && text.contains("use /packages reload dev")
+            ));
+        }
     }
 
     fn load_globals(engine: &mut ScriptedEngine<TelnetEngine>, source: &str) {

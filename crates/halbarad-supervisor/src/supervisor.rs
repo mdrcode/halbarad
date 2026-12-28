@@ -492,6 +492,17 @@ mod tests {
         engine.apply_package_preparation(prepared)
     }
 
+    fn local_package(script: &str) -> tempfile::TempDir {
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 1\nscripts = [\"main.luau\"]\n",
+        )
+        .unwrap();
+        std::fs::write(package.path().join("main.luau"), script).unwrap();
+        package
+    }
+
     #[derive(Default)]
     struct Recorder {
         events: Mutex<Vec<String>>,
@@ -731,6 +742,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startup_package_failure_does_not_block_other_packages() {
+        let home = tempfile::tempdir().unwrap();
+        let good = local_package("good_marker = true");
+        let broken = local_package("function (");
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager.add_local(good.path(), Some("good")).unwrap();
+        manager.add_local(broken.path(), Some("broken")).unwrap();
+        drop(manager);
+
+        let config = SupervisorConfig {
+            package_home: Some(home.path().to_path_buf()),
+            ..SupervisorConfig::default()
+        };
+        let supervisor = Supervisor::builder(config).build().await.unwrap();
+        assert!(supervisor.session.engine().package_is_loaded("good"));
+        assert!(!supervisor.session.engine().package_is_loaded("broken"));
+        assert_eq!(
+            supervisor
+                .session
+                .engine()
+                .global_json("good_marker")
+                .unwrap()
+                .unwrap()
+                .value,
+            serde_json::json!(true)
+        );
+        assert!(supervisor.pending_actions.iter().any(|action| {
+            matches!(
+                action,
+                EngineAction::Error(text) if text.contains("package broken failed:")
+            )
+        }));
+        supervisor.user_state.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn startup_conflict_warns_and_skips_package() {
         let home = tempfile::tempdir().unwrap();
         let package = tempfile::tempdir().unwrap();
@@ -803,6 +850,41 @@ mod tests {
             EngineAction::Notice(text) if text.starts_with("Loaded: dev-tools (")
         )));
         assert_eq!(supervisor.session.engine().scripts().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn reset_clears_package_ownership_and_load_restores_it() {
+        let home = tempfile::tempdir().unwrap();
+        let package = local_package("pkg_marker = 1");
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager.add_local(package.path(), Some("dev")).unwrap();
+        drop(manager);
+
+        let config = SupervisorConfig {
+            package_home: Some(home.path().to_path_buf()),
+            ..SupervisorConfig::default()
+        };
+        let mut supervisor = Supervisor::builder(config).build().await.unwrap();
+        assert!(supervisor.session.engine().package_is_loaded("dev"));
+        assert_eq!(supervisor.session.engine().scripts().len(), 1);
+
+        supervisor.session.reset_script_vm().unwrap();
+        assert!(!supervisor.session.engine().package_is_loaded("dev"));
+        assert!(supervisor.session.engine().scripts().is_empty());
+        assert!(supervisor.session.engine().package_is_configured());
+
+        let actions = execute_package_operation(
+            supervisor.session.engine_mut(),
+            PackageOperation::Load("dev".to_owned()),
+        )
+        .await;
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
+        )));
+        assert!(supervisor.session.engine().package_is_loaded("dev"));
+        assert_eq!(supervisor.session.engine().scripts().len(), 1);
+        supervisor.user_state.shutdown().await;
     }
 
     #[tokio::test]
@@ -1404,6 +1486,100 @@ mod tests {
             .session
             .close_transport(SessionEndDetail::Closed)
             .await;
+        supervisor.user_state.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn connected_config_reload_reloads_packages_without_reconnecting() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let package = local_package("pkg_marker = 1");
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager.add_local(package.path(), Some("dev")).unwrap();
+        drop(manager);
+        let config_path = dir.path().join("profile.toml");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 64];
+            while stream.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
+        });
+        let loader_config = config_path.clone();
+        let loader = move |requested: &Path| {
+            assert_eq!(requested, loader_config.as_path());
+            Ok(test_config(
+                &loader_config,
+                None,
+                "RELOADED",
+                Vec::new(),
+                None,
+            ))
+        };
+        let config = SupervisorConfig {
+            endpoint: Some(endpoint.clone()),
+            package_home: Some(home.path().to_path_buf()),
+            ..SupervisorConfig::default()
+        };
+        let mut supervisor = Supervisor::builder(config)
+            .with_config_loader(loader)
+            .build()
+            .await
+            .unwrap();
+        assert!(supervisor.session.is_connected());
+        assert!(supervisor.session.engine().package_is_loaded("dev"));
+        assert_eq!(
+            supervisor
+                .session
+                .engine()
+                .global_json("pkg_marker")
+                .unwrap()
+                .unwrap()
+                .value,
+            serde_json::json!(1)
+        );
+
+        std::fs::write(package.path().join("main.luau"), "pkg_marker = 2").unwrap();
+        let mut shell = RecordingShell {
+            recorder: Arc::new(Recorder::default()),
+            wait_for_config_apply: false,
+            wait_for_connection: false,
+            connected: true,
+        };
+        let prepared = supervisor
+            .config_preparation_input(config_path)
+            .prepare()
+            .await;
+        supervisor
+            .apply_loaded_config(&mut shell, prepared)
+            .unwrap();
+        assert!(supervisor.session.is_connected());
+        assert_eq!(supervisor.session.endpoint(), endpoint);
+        assert!(supervisor.session.engine().package_is_loaded("dev"));
+        assert_eq!(
+            supervisor
+                .session
+                .engine()
+                .global_json("pkg_marker")
+                .unwrap()
+                .unwrap()
+                .value,
+            serde_json::json!(2)
+        );
+        assert!(
+            supervisor
+                .pending_notices
+                .iter()
+                .any(|notice| { notice.text.starts_with("Reloaded: ") })
+        );
+        supervisor
+            .session
+            .close_transport(SessionEndDetail::Closed)
+            .await
+            .unwrap();
+        server.abort();
         supervisor.user_state.shutdown().await;
     }
 
