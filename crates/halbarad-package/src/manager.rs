@@ -492,28 +492,6 @@ impl PackageManager {
         Ok(outcome)
     }
 
-    pub fn rollback_git_update(&mut self, alias: &str, old_commit: &str) -> Result<()> {
-        let _lock = self.begin_mutation()?;
-        validate_commit(old_commit)?;
-        let Some(entry) = self.registry.git.get(alias) else {
-            return Err(err(format!("package not found: {alias}")));
-        };
-        let root = self.paths.store_entry(old_commit);
-        read_manifest(&root).map_err(|error| err(format!("package `{alias}`: {error}")))?;
-        if entry.commit == old_commit {
-            return Ok(());
-        }
-        let mut registry = self.registry.clone();
-        registry
-            .git
-            .get_mut(alias)
-            .expect("checked git entry")
-            .commit = old_commit.to_owned();
-        registry.save_atomic(&self.paths.registry_path())?;
-        self.registry = registry;
-        Ok(())
-    }
-
     async fn ensure_store_entry(
         &self,
         alias: &str,

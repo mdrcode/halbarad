@@ -117,10 +117,6 @@ impl<E> ScriptedEngine<E> {
     pub fn apply_package_preparation(
         &mut self,
         prepared: PreparedPackageOperation,
-    ) -> PackageApplyResult;
-    pub fn apply_package_rollback(
-        &mut self,
-        prepared: PreparedPackageRollback,
     ) -> Vec<PackageOutcome>;
 
     // Script lifecycle prepare/apply boundary
@@ -193,8 +189,10 @@ converted to actions by `From<PackageOutcome>`, and the supervisor extends
   package script source reads, and storage commits); completion is applied on
   the event loop through `apply_package_preparation` (Lua/script compilation
   and load from prepared sources, load-state reconciliation, and
-  `PackageOutcome` formatting). Failed `add`/`update` applies start a follow-up
-  background rollback job before the slot clears.
+  `PackageOutcome` formatting). Failed `add`/`update` applies report the error
+  and leave committed storage in place; failed adds remain registered as
+  load-failed, and failed updates leave the new commit locked while old loaded
+  scripts remain active until reload, reset, or removal.
 - **`/scripts`:** `list` stays inline against `ScriptHost`. Valid `load` and
   `reload` commands use `ScriptPreparationInput::prepare` on the worker to
   canonicalize the path, check package ownership, and read the script source;

@@ -270,15 +270,15 @@ script crate boundary are the primary deliverable.
 ### Phase 2 — remaining package I/O
 
 Migrate the rest of `/packages` (`list`, `info`, `remove`, `load`, `reload`),
-plus storage commit/rollback work currently reached from `operations::apply`:
+plus storage commit work currently reached from `operations::apply`:
 
 - package registry/manifest/store filesystem work moves into a background
   prepare phase;
 - Lua/script load, load-state reconciliation, and effect/outcome routing stay
   on the loop;
-- where on-loop VM loading can fail after a storage mutation (add/update
-  rollback), design the storage transaction or follow-up rollback phase before
-  claiming the I/O path is fully off-loop;
+- where on-loop VM loading can fail after a storage mutation (add/update),
+  report the error and leave committed storage in place rather than adding
+  rollback machinery;
 - remove the `execute_sync`/background split once all package operations have
   one path.
 
@@ -291,9 +291,9 @@ job slot and one prepare/apply lifecycle; `operations::execute_sync` and
 Git work, and add/update/remove storage commits run in the worker prepare
 phase. Lua/script loading, load-state reconciliation, and outcome routing run
 on-loop. When an add/update apply fails after a storage commit, the supervisor
-starts a follow-up background rollback job (keeping the slot busy) and applies
-the rolled-back manager state on-loop. `plan/package-management.md` and
-`plan/script-runtime.md` were updated.
+reports the error and leaves committed storage in place; automatic rollback was
+later removed to keep the job slot to one prepare/apply cycle.
+`plan/package-management.md` and `plan/script-runtime.md` were updated.
 
 ### Phase 3 — scripts, globals, and config I/O
 

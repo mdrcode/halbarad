@@ -137,7 +137,7 @@ pub(super) async fn run<S: Shell>(
                     Ok(CommandCompletion::Config(prepared)) => {
                         return Ok(ShellOutcome::ConfigLoaded(prepared));
                     }
-                    Ok(completion) => apply_job_completion(completion, session.engine_mut(), jobs),
+                    Ok(completion) => apply_job_completion(completion, session.engine_mut()),
                     Err(error) => {
                         vec![EngineAction::Error(format!(
                             "background command failed: {error}"

@@ -555,12 +555,11 @@ mod tests {
         operation: PackageOperation,
     ) -> Vec<EngineAction> {
         let prepared = engine.package_preparation_input(operation).prepare().await;
-        let (mut outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
-        if let Some(rollback) = rollback {
-            let prepared = rollback.prepare().await;
-            outcomes.extend(engine.apply_package_rollback(prepared));
-        }
-        outcomes.into_iter().map(EngineAction::from).collect()
+        engine
+            .apply_package_preparation(prepared)
+            .into_iter()
+            .map(EngineAction::from)
+            .collect()
     }
 
     #[derive(Default)]

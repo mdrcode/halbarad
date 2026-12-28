@@ -197,12 +197,14 @@ Accepted direction as of 2026-12-26:
 6. **Pit of success for users who do not know Git.** Normal add/update/remove
    workflows must never require Git concepts, commands, or manual file/state
    maintenance. Halbarad handles URL normalization, default ref resolution,
-   fetching, commit pinning, lockfile maintenance, validation, atomic switching,
-   and rollback; the user sees package names, sources, states, and plain-language
-   next actions. No merge/rebase conflicts, detached-HEAD states, worktree
-   management, or hand-edited lockfiles. Safe defaults always preserve the
-   last-good package; technical details remain available on demand, and missing
-   Git/auth setup produces actionable guidance.
+   fetching, commit pinning, lockfile maintenance, validation, and atomic
+   registry switching; the user sees package names, sources, states, and
+   plain-language next actions. No merge/rebase conflicts, detached-HEAD states,
+   worktree management, or hand-edited lockfiles. Failed script loads are
+   reported without automatic storage rollback; the committed registration is
+   left in place for explicit retry or removal. Technical details remain
+   available on demand, and missing Git/auth setup produces actionable
+   guidance.
 7. **v1 packages live at the source root.** No subdirectory/monorepo package
   selector: no `?subdir=`/`subdir` field in references, manifest, lockfile, or
   store keys. The manifest must exist at the repository/checkout root;
@@ -764,14 +766,15 @@ Separate three operations:
   persistent check cache. Network failure leaves installed packages usable
   offline. Results are advisory snapshots; the remote may move before the user
   acts.
-- **Update:** explicit user action only. Fetch the chosen commit into the Git
-  object cache, materialize it in the content store, validate
-  manifest/entrypoints, update the lockfile atomically, then reload affected
-  packages. Re-resolve at apply time and report the actual old → new commit.
-  Skip unchanged commits, process independent packages sequentially, continue
-  past per-package failures, and leave the previous locked commit active on
-  failure. Report one concise line
-  per package with old → new commit.
+ - **Update:** explicit user action only. Fetch the chosen commit into the Git
+   object cache, materialize it in the content store, validate
+   manifest/entrypoints, update the lockfile atomically, then reload affected
+   packages. Re-resolve at apply time and report the actual old → new commit.
+   Skip unchanged commits, process independent packages sequentially, and
+   continue past per-package failures. If the updated scripts fail to load, the
+   new commit remains locked and the failure is reported; previously loaded
+   scripts remain active until a later reload, reset, or removal. Report one
+   concise line per package with old → new commit.
 - **Restore/install:** materialize exactly what the lockfile says; never
   silently advance a branch.
 
@@ -794,11 +797,12 @@ load from prepared sources, load-state reconciliation, and outcome routing
 on-loop. Package preparation self-enforces a 60s overall deadline.
 
 If on-loop script loading fails after an `add` or `update` storage commit,
-`apply_package_preparation` returns a `PackageRollbackInput`; the supervisor
-starts a follow-up background rollback job before clearing the slot, and the
-rolled-back manager state is applied on-loop when it completes. Rollback
-failures are reported as package outcomes. There is no inline
-`execute_sync` package path.
+`apply_package_preparation` reports the error and leaves the committed storage
+entry in place; there is no automatic rollback job. Failed `add`/`add-local`
+entries remain registered with `PackageLoadState::Failed`; failed updates leave
+the new commit locked while previously loaded scripts remain active until a
+later reload, reset, or removal. There is no inline `execute_sync` package
+path.
 
 While a job is active, application slash commands other than `/quit` are
 refused immediately; there is no queue or `/cancel`. `/reset` and `/config` are
@@ -837,7 +841,7 @@ shared commits and couple cleanup/provenance to global aliases.
   store entry is missing required files or fails validation, fail with the
   validation error and store path instead of deleting, repairing, or
   rematerializing it. Leftover temporary directories are ignored, not cleaned.
-- Package mutations (`add`, `update`, `remove`, rollback) acquire one
+- Package mutations (`add`, `add-local`, `update`, `remove`) acquire one
   installation-wide OS advisory lock with try-lock semantics and fail
   immediately when another Halbarad process holds it. No wait loops, retries,
   stale-lock cleanup, or merge logic. Lock release is automatic on process
@@ -1218,8 +1222,8 @@ Potential delight features after the core works:
    `/scripts` list/load/reload, top-level `/reset`, clean-VM removal; no
    permission prompt until capability-bearing APIs are introduced.
 3. **Manual checks, explicit updates, reproducibility:** manual `/packages check`
-   (`ls-remote`), explicit update/rollback, offline restore, lockfile diffs and
-   exact lockfile tests.
+   (`ls-remote`), explicit update, offline restore, lockfile diffs and exact
+   lockfile tests.
 4. **Capabilities and security hardening:** introduce capability-bearing APIs
    and permission declarations/runtime enforcement from B-119, input
    validation and Git checkout materialization tests, manifest/entry path
@@ -1238,9 +1242,9 @@ First candidates after the v1 core lands:
 - **Multi-script packages (implemented in manifest schema 1):** ordered manifest
   script list, package ownership of multiple script units, one shared script
   identity, explicit runtime load/failure states, deterministic load order,
-  transactional load/reload/update with failure rollback to the previous
-  registrations, and B-114 startup conflict policy. Module/`require`-style
-  sibling resolution remains deferred.
+  transactional script-set load/reload/update with rollback of failed
+  script-registration batches, and B-114 startup conflict policy.
+  Module/`require`-style sibling resolution remains deferred.
 
 Deferred beyond v1: transitive dependencies and dependency graph, per-package
 VM/isolation, lifecycle hooks, automatic update checks/notices and persistent
@@ -1262,10 +1266,9 @@ the audit fixes; these are the remaining gaps:
   `ls-remote` output, fetch/clone/checkout failure, and fixture Git-config
   isolation.
 - **PKG-T02 — Store lifecycle:** valid existing store reuse, unchanged update,
-  rollback with a missing/corrupt old store, temporary-directory cleanup on
-  materialization failures, and edge cases around the remove/reinstall
-  recovery flow. Basic missing/corrupt store guidance and reinstall cache
-  replacement are covered.
+  temporary-directory cleanup on materialization failures, and edge cases
+  around the remove/reinstall recovery flow. Basic missing/corrupt store
+  guidance and reinstall cache replacement are covered.
 - **PKG-T03 — Path and manifest edge cases:** manifest script symlink escape
   from a local package root, script pointing at a directory, checkout paths on
   Windows, case-colliding checkout paths on case-insensitive filesystems, and
@@ -1284,8 +1287,7 @@ the audit fixes; these are the remaining gaps:
 - **PKG-T06 — Direct script replacement tests:** temporal registration order
   after replacing an earlier script with later scripts present, rejecting
   replacement onto an already-loaded path, and preserving old registrations on
-  failure. The deleted-old-script-path case is covered; update rollback is
-  covered indirectly through supervisor tests.
+  failure. The deleted-old-script-path case is covered.
 
 ## Open questions
 

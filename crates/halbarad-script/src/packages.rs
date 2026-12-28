@@ -68,60 +68,6 @@ impl PreparedPackageOperation {
     }
 }
 
-/// Result of applying prepared package work on the event loop.
-pub struct PackageApplyResult {
-    outcomes: Vec<PackageOutcome>,
-    rollback: Option<PackageRollbackInput>,
-}
-
-impl PackageApplyResult {
-    pub(crate) fn new(
-        outcomes: Vec<PackageOutcome>,
-        rollback: Option<PackageRollbackInput>,
-    ) -> Self {
-        Self { outcomes, rollback }
-    }
-
-    pub fn into_parts(self) -> (Vec<PackageOutcome>, Option<PackageRollbackInput>) {
-        (self.outcomes, self.rollback)
-    }
-}
-
-/// Owned storage rollback work for a failed add or update apply.
-pub struct PackageRollbackInput {
-    inner: operations::PackageRollback,
-}
-
-impl PackageRollbackInput {
-    pub(crate) fn new(
-        manager: Option<PackageManager>,
-        requests: Vec<operations::PackageRollbackRequest>,
-    ) -> Self {
-        Self {
-            inner: operations::PackageRollback { manager, requests },
-        }
-    }
-
-    pub async fn prepare(self) -> PreparedPackageRollback {
-        PreparedPackageRollback::new(operations::prepare_rollback(self.inner).await)
-    }
-}
-
-/// Prepared storage rollback waiting for on-loop manager-state application.
-pub struct PreparedPackageRollback {
-    inner: operations::RollbackPreparation,
-}
-
-impl PreparedPackageRollback {
-    pub(crate) fn new(inner: operations::RollbackPreparation) -> Self {
-        Self { inner }
-    }
-
-    pub(crate) fn into_inner(self) -> operations::RollbackPreparation {
-        self.inner
-    }
-}
-
 pub fn lifecycle_notice(verb: &str, path: &str, banner: Option<&str>) -> EngineAction {
     let mut text = format!("{verb}: {path}");
     if let Some(banner) = banner.filter(|banner| !banner.is_empty()) {

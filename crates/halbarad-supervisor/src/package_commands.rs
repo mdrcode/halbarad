@@ -1,7 +1,5 @@
 use halbarad_engine::EngineAction;
-use halbarad_script::{
-    PackageOperation, PreparedPackageOperation, PreparedPackageRollback, ScriptedEngine,
-};
+use halbarad_script::{PackageOperation, PreparedPackageOperation, ScriptedEngine};
 use halbarad_slash_commands::{Command, PackageCommand, UpdateTarget};
 
 use crate::commands::{CommandCompletion, usage_action};
@@ -31,26 +29,8 @@ pub(crate) fn handle_packages<E>(
 pub(crate) fn apply_package_completion<E>(
     prepared: PreparedPackageOperation,
     host: &mut ScriptedEngine<E>,
-    jobs: &mut JobSlot<CommandCompletion>,
 ) -> Vec<EngineAction> {
-    let (outcomes, rollback) = host.apply_package_preparation(prepared).into_parts();
-    let mut actions: Vec<EngineAction> = outcomes.into_iter().map(EngineAction::from).collect();
-    if let Some(rollback) = rollback {
-        let work = async move {
-            Ok::<_, String>(CommandCompletion::PackageRollback(rollback.prepare().await))
-        };
-        if let Err(error) = jobs.try_start("package rollback", work) {
-            actions.push(EngineAction::Error(error.into_message()));
-        }
-    }
-    actions
-}
-
-pub(crate) fn apply_package_rollback<E>(
-    prepared: PreparedPackageRollback,
-    host: &mut ScriptedEngine<E>,
-) -> Vec<EngineAction> {
-    host.apply_package_rollback(prepared)
+    host.apply_package_preparation(prepared)
         .into_iter()
         .map(EngineAction::from)
         .collect()
@@ -77,7 +57,7 @@ mod tests {
 
     use halbarad_engine::TelnetEngine;
     use halbarad_package::{PackageManager, SystemGit};
-    use halbarad_script::ScriptedEngine;
+    use halbarad_script::{PackageLoadState, ScriptedEngine};
 
     use super::*;
     use crate::commands::CommandCompletion;
@@ -119,7 +99,7 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = apply_package_completion(prepared, &mut engine, &mut jobs);
+        let actions = apply_package_completion(prepared, &mut engine);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
@@ -134,7 +114,7 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = apply_package_completion(prepared, &mut engine, &mut jobs);
+        let actions = apply_package_completion(prepared, &mut engine);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && text.contains("(loaded)")
@@ -143,7 +123,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_add_local_schedules_background_rollback() {
+    async fn failed_add_local_leaves_registered_failed_package() {
         let home = tempfile::tempdir().unwrap();
         let package = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -169,26 +149,21 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = apply_package_completion(prepared, &mut engine, &mut jobs);
+        let actions = apply_package_completion(prepared, &mut engine);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Error(text) if text.contains("load failed for broken")
         )));
-        assert!(jobs.is_busy());
-        assert_eq!(jobs.active_label(), Some("package rollback"));
-
-        let completion = jobs.completion().await.unwrap();
-        let CommandCompletion::PackageRollback(prepared) = completion else {
-            panic!("expected rollback completion");
-        };
-        assert!(apply_package_rollback(prepared, &mut engine).is_empty());
         assert!(!jobs.is_busy());
         assert!(!engine.package_is_loaded("broken"));
+        assert!(matches!(
+            engine.package_state("broken"),
+            PackageLoadState::Failed(_)
+        ));
         assert!(
             PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new()))
                 .unwrap()
-                .aliases()
-                .is_empty()
+                .has_alias("broken")
         );
     }
 
@@ -221,7 +196,7 @@ mod tests {
             panic!("expected package completion");
         };
         std::fs::remove_file(&script).unwrap();
-        let actions = apply_package_completion(prepared, &mut engine, &mut jobs);
+        let actions = apply_package_completion(prepared, &mut engine);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: prepared (")

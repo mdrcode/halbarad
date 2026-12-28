@@ -2,9 +2,7 @@ use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_script::{
-    PreparedPackageOperation, PreparedPackageRollback, PreparedScriptOperation, ScriptedEngine,
-};
+use halbarad_script::{PreparedPackageOperation, PreparedScriptOperation, ScriptedEngine};
 use halbarad_shell::{Notice, PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner};
 use halbarad_transcript::Transcript;
@@ -21,7 +19,6 @@ use super::session::SessionLifecycle;
 
 pub(crate) enum CommandCompletion {
     Packages(PreparedPackageOperation),
-    PackageRollback(PreparedPackageRollback),
     Scripts(PreparedScriptOperation),
     Globals(crate::script_commands::PreparedGlobalsOperation),
     Config(crate::config_commands::PreparedConfigLoadCommand),
@@ -30,14 +27,10 @@ pub(crate) enum CommandCompletion {
 pub(crate) fn apply_job_completion<E>(
     completion: CommandCompletion,
     engine: &mut ScriptedEngine<E>,
-    jobs: &mut JobSlot<CommandCompletion>,
 ) -> Vec<EngineAction> {
     match completion {
         CommandCompletion::Packages(prepared) => {
-            crate::package_commands::apply_package_completion(prepared, engine, jobs)
-        }
-        CommandCompletion::PackageRollback(prepared) => {
-            crate::package_commands::apply_package_rollback(prepared, engine)
+            crate::package_commands::apply_package_completion(prepared, engine)
         }
         CommandCompletion::Scripts(prepared) => {
             crate::script_commands::apply_scripts_preparation(engine, prepared)

@@ -76,9 +76,10 @@ command are rejected before execution.
 supervisor job slot; `operations::execute_sync` and `execute_package_inline`
 are removed. Registry/manifest/store reads and add/update/remove storage commits
 run in prepare; Lua/script loading, load-state reconciliation, and outcomes run
-on-loop. Add/update VM failures schedule a follow-up background rollback job
-before the slot clears. The documentation drift between `B-117` and the
-two-path implementation is resolved.
+on-loop. Add/update VM failures report the error and leave committed storage in
+place; automatic rollback was later removed as unnecessary complexity. The
+documentation drift between `B-117` and the two-path implementation is
+resolved.
 
 **Phase 3 update:** `/scripts load|reload` prepare path resolution, ownership
 checks, and script reads on the worker; `/globals show|export` capture snapshots
@@ -146,14 +147,14 @@ queue uniformly.
 (`packages/state.rs:30`), while `ScriptHost` independently stores loaded
 canonical paths, load order, and generation records (`host.rs` `loaded` /
 `load_order`). Package operations manually keep them in sync across load,
-reload, conflict, failure, and rollback paths (`packages/operations.rs`,
+reload, conflict, and failure paths (`packages/operations.rs`,
 `host/changes.rs`).
 
-Conflict checks query both the host and package state; rollback paths clear
-package state while host transactions remove generations; config reload resets
-both. The invariant is procedural rather than structural.
+Conflict checks query both the host and package state; failed apply paths
+update package state while host transactions preserve or remove generations;
+config reload resets both. The invariant is procedural rather than structural.
 
-**Impact:** drift risk on error/rollback/config lifecycle paths; much of
+**Impact:** drift risk on error/config lifecycle paths; much of
 `operations.rs` complexity comes from reconciling two views of loaded scripts.
 
 **Action:** make one owner authoritative for loaded script records. Keep package
@@ -215,9 +216,9 @@ methods. The event loop now uses generic `Wake::Job`; `PackageJobResult` is
 gone.
 
 **Phase 2 update:** the inline package branch is removed. All package commands
-share one prepare/apply lifecycle, with `PackageApplyResult` and
-`PackageRollbackInput` handling follow-up rollback for failed add/update
-applies. Startup `load_all` remains the separate startup loading path.
+share one prepare/apply lifecycle; failed add/update applies leave committed
+storage in place rather than running a follow-up rollback job. Startup
+`load_all` remains the separate startup loading path.
 
 **Phase 3 update:** the facade adds prepared script lifecycle and prepared
 config reload APIs, and package operations carry prepared script sources. The

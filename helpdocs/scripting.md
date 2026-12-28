@@ -52,7 +52,7 @@ Installed scripts can also be managed as packages:
 | `/packages add-local <path> [as <alias>]` | Register and load a local checkout |
 | `/packages remove <alias>` | Remove a package when the VM is clean (`/reset` first) |
 | `/packages check [alias]` | Check for remote updates without changing state |
-| `/packages update [alias\|--all]` | Update packages and reload loaded entries with rollback on failure |
+| `/packages update [alias\|--all]` | Update packages and reload loaded entries; failed loads are reported without automatic rollback |
 | `/packages load <alias>` | Load an installed package entry |
 | `/packages reload <alias>` | Reload a loaded package entry |
 

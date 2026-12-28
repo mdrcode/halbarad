@@ -8,9 +8,8 @@ use crate::line::{LineOutcome, StyledLine};
 use crate::outcome::ScriptLoadOutcome;
 use crate::packages::operations;
 use crate::packages::{
-    PackageApplyResult, PackageLoadState, PackageLoadStates, PackageOperation, PackageOutcome,
-    PackagePreparationInput, PreparedPackageOperation, PreparedPackageRollback, lifecycle_notice,
-    script_identity,
+    PackageLoadState, PackageLoadStates, PackageOperation, PackageOutcome, PackagePreparationInput,
+    PreparedPackageOperation, lifecycle_notice, script_identity,
 };
 use crate::script_lifecycle::{
     PreparedScriptOperation, PreparedScriptPlan, ScriptOperation, ScriptPreparationInput,
@@ -238,21 +237,13 @@ impl<E> ScriptedEngine<E> {
     pub fn apply_package_preparation(
         &mut self,
         prepared: PreparedPackageOperation,
-    ) -> PackageApplyResult {
+    ) -> Vec<PackageOutcome> {
         operations::apply(
             prepared.into_inner(),
             &mut self.package_manager,
             &mut self.host,
             &mut self.package_states,
         )
-    }
-
-    /// Apply a prepared package storage rollback on the event loop.
-    pub fn apply_package_rollback(
-        &mut self,
-        prepared: PreparedPackageRollback,
-    ) -> Vec<PackageOutcome> {
-        operations::apply_rollback(prepared.into_inner(), &mut self.package_manager)
     }
 
     #[cfg(test)]

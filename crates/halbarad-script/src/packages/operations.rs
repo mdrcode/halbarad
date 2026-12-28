@@ -11,10 +11,7 @@ use halbarad_package::{
 use super::state::{
     LoadedScript, PackageLoadState, PackageLoadStates, package_identity, script_identity,
 };
-use super::{
-    PackageApplyResult, PackageHint, PackageOperation, PackageOutcome, PackageRollbackInput,
-    lifecycle_notice,
-};
+use super::{PackageHint, PackageOperation, PackageOutcome, lifecycle_notice};
 use crate::engine::map_action;
 use crate::host::ScriptHost;
 use crate::host::changes::HostScriptChangeOutcome;
@@ -26,21 +23,6 @@ pub(crate) enum PackagePreparationPlan {
     Operation(PackageOperation),
     RemoveBlocked { alias: String },
     LoadAlreadyLoaded { alias: String },
-}
-
-pub(crate) enum PackageRollbackRequest {
-    RemoveAlias { alias: String },
-    RestoreGitCommit { alias: String, old_commit: String },
-}
-
-pub(crate) struct PackageRollback {
-    pub(crate) manager: Option<PackageManager>,
-    pub(crate) requests: Vec<PackageRollbackRequest>,
-}
-
-pub(crate) struct RollbackPreparation {
-    manager: Option<PackageManager>,
-    outcomes: Vec<PackageOutcome>,
 }
 
 pub(crate) enum PackageListEntry {
@@ -306,9 +288,8 @@ pub(crate) fn apply(
     manager: &mut Option<PackageManager>,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
-) -> PackageApplyResult {
-    let mut rollback_requests = Vec::new();
-    let outcomes = match prepared {
+) -> Vec<PackageOutcome> {
+    match prepared {
         PackagePreparation::Actions(actions) => actions,
         PackagePreparation::List(entries) => apply_list(entries, loaded_packages),
         PackagePreparation::Info(package) => apply_info(&package, loaded_packages),
@@ -317,7 +298,7 @@ pub(crate) fn apply(
             prepared,
         } => {
             *manager = Some(new_manager);
-            finish_add(session, loaded_packages, prepared, &mut rollback_requests)
+            finish_add(session, loaded_packages, prepared)
         }
         PackagePreparation::Remove {
             alias,
@@ -340,86 +321,9 @@ pub(crate) fn apply(
             items,
         } => {
             *manager = Some(new_manager);
-            apply_update_items(session, loaded_packages, items, &mut rollback_requests)
-        }
-    };
-    let rollback = if rollback_requests.is_empty() {
-        None
-    } else {
-        Some(PackageRollbackInput::new(
-            manager.clone(),
-            rollback_requests,
-        ))
-    };
-    PackageApplyResult::new(outcomes, rollback)
-}
-
-pub(crate) async fn prepare_rollback(rollback: PackageRollback) -> RollbackPreparation {
-    prepare_rollback_with_timeout(rollback, PACKAGE_PREPARATION_TIMEOUT).await
-}
-
-async fn prepare_rollback_with_timeout(
-    rollback: PackageRollback,
-    timeout: Duration,
-) -> RollbackPreparation {
-    let PackageRollback {
-        mut manager,
-        requests,
-    } = rollback;
-    let mut outcomes = Vec::new();
-    let result = tokio::time::timeout(
-        timeout,
-        rollback_inner(&mut manager, &requests, &mut outcomes),
-    )
-    .await;
-    if result.is_err() {
-        outcomes.push(PackageOutcome::error(format!(
-            "package rollback timed out after {timeout:?}"
-        )));
-    }
-    RollbackPreparation { manager, outcomes }
-}
-
-async fn rollback_inner(
-    manager: &mut Option<PackageManager>,
-    requests: &[PackageRollbackRequest],
-    outcomes: &mut Vec<PackageOutcome>,
-) {
-    for request in requests {
-        tokio::task::yield_now().await;
-        let Some(manager) = manager.as_mut() else {
-            outcomes.push(PackageOutcome::error(
-                "rollback failed: package storage is not configured",
-            ));
-            continue;
-        };
-        match request {
-            PackageRollbackRequest::RemoveAlias { alias } => {
-                if let Err(error) = manager.remove(alias) {
-                    outcomes.push(PackageOutcome::error(format!(
-                        "rollback failed for {alias}: {error}"
-                    )));
-                }
-            }
-            PackageRollbackRequest::RestoreGitCommit { alias, old_commit } => {
-                if let Err(error) = manager.rollback_git_update(alias, old_commit) {
-                    outcomes.push(PackageOutcome::error(format!(
-                        "rollback failed for {alias}: {error}"
-                    )));
-                }
-            }
+            apply_update_items(session, loaded_packages, items)
         }
     }
-}
-
-pub(crate) fn apply_rollback(
-    prepared: RollbackPreparation,
-    manager: &mut Option<PackageManager>,
-) -> Vec<PackageOutcome> {
-    if let Some(prepared_manager) = prepared.manager {
-        *manager = Some(prepared_manager);
-    }
-    prepared.outcomes
 }
 
 fn package_storage_unavailable() -> PackageOutcome {
@@ -694,11 +598,10 @@ fn finish_add(
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
     prepared: PreparedPackage,
-    rollback_requests: &mut Vec<PackageRollbackRequest>,
 ) -> Vec<PackageOutcome> {
     let PreparedPackage { package, sources } = prepared;
     let alias = package.alias.clone();
-    let actions = match apply_package_script_set(
+    match apply_package_script_set(
         &alias,
         "Loaded",
         &package,
@@ -707,21 +610,26 @@ fn finish_add(
         session,
         loaded_packages,
     ) {
-        Ok(actions) => return actions,
-        Err(PackageApplyError::Conflict(conflict)) => vec![PackageOutcome::error_with_hint(
-            format!(
+        Ok(actions) => actions,
+        Err(PackageApplyError::Conflict(conflict)) => {
+            let reason = conflict_reason(&conflict, loaded_packages);
+            let message = format!(
                 "load failed for {alias}: {}",
                 conflict_message(&alias, &conflict, loaded_packages)
-            ),
-            Some(PackageHint::ResetVm),
-        )],
-        Err(PackageApplyError::Apply(error)) => vec![PackageOutcome::error(format!(
-            "load failed for {alias}: {error}"
-        ))],
-    };
-    loaded_packages.clear(&alias);
-    rollback_requests.push(PackageRollbackRequest::RemoveAlias { alias });
-    actions
+            );
+            loaded_packages.mark_failed(alias, reason);
+            vec![PackageOutcome::error_with_hint(
+                message,
+                Some(PackageHint::ResetVm),
+            )]
+        }
+        Err(PackageApplyError::Apply(error)) => {
+            loaded_packages.mark_failed(alias.clone(), error.clone());
+            vec![PackageOutcome::error(format!(
+                "load failed for {alias}: {error}"
+            ))]
+        }
+    }
 }
 
 fn apply_load(
@@ -923,20 +831,14 @@ fn apply_update_items(
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
     items: Vec<PreparedUpdateItem>,
-    rollback_requests: &mut Vec<PackageRollbackRequest>,
 ) -> Vec<PackageOutcome> {
     let mut actions = Vec::new();
     for item in items {
         match item {
             PreparedUpdateItem::Action(action) => actions.push(action),
-            PreparedUpdateItem::Outcome { outcome, sources } => apply_update_outcome(
-                session,
-                loaded_packages,
-                outcome,
-                &sources,
-                &mut actions,
-                rollback_requests,
-            ),
+            PreparedUpdateItem::Outcome { outcome, sources } => {
+                apply_update_outcome(session, loaded_packages, outcome, &sources, &mut actions)
+            }
         }
     }
     actions
@@ -948,7 +850,6 @@ fn apply_update_outcome(
     update_outcome: UpdateOutcome,
     sources: &Result<BTreeMap<PathBuf, String>, String>,
     actions: &mut Vec<PackageOutcome>,
-    rollback_requests: &mut Vec<PackageRollbackRequest>,
 ) {
     let alias = update_outcome.alias.clone();
     let transition = format!(
@@ -990,19 +891,11 @@ fn apply_update_outcome(
                 ),
                 Some(PackageHint::ResetVm),
             ));
-            rollback_requests.push(PackageRollbackRequest::RestoreGitCommit {
-                alias,
-                old_commit: update_outcome.old_commit,
-            });
         }
         Err(PackageApplyError::Apply(error)) => {
             actions.push(PackageOutcome::error(format!(
                 "update failed for {alias}: {error}"
             )));
-            rollback_requests.push(PackageRollbackRequest::RestoreGitCommit {
-                alias,
-                old_commit: update_outcome.old_commit,
-            });
         }
     }
 }
@@ -1046,12 +939,11 @@ mod tests {
         engine: &mut ScriptedEngine<TelnetEngine>,
     ) -> Vec<EngineAction> {
         let prepared = engine.package_preparation_input(request).prepare().await;
-        let (mut outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
-        if let Some(rollback) = rollback {
-            let prepared = rollback.prepare().await;
-            outcomes.extend(engine.apply_package_rollback(prepared));
-        }
-        outcomes.into_iter().map(EngineAction::from).collect()
+        engine
+            .apply_package_preparation(prepared)
+            .into_iter()
+            .map(EngineAction::from)
+            .collect()
     }
 
     const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1391,7 +1283,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_local_rolls_back_registration_when_script_fails_to_load() {
+    async fn add_local_failed_load_leaves_registered_failed_package() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package("function (");
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
@@ -1407,8 +1299,12 @@ mod tests {
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("load failed for broken")
         ));
-        assert!(engine.package_manager().unwrap().aliases().is_empty());
+        assert!(engine.package_manager().unwrap().has_alias("broken"));
         assert!(!engine.package_is_loaded("broken"));
+        assert!(matches!(
+            engine.package_state("broken"),
+            PackageLoadState::Failed(reason) if !reason.is_empty()
+        ));
         assert!(engine.scripts().is_empty());
     }
 
@@ -1433,8 +1329,7 @@ mod tests {
         );
         assert!(!engine.package_is_loaded("tools"));
 
-        let (outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
-        assert!(rollback.is_none());
+        let outcomes = engine.apply_package_preparation(prepared);
         let actions: Vec<EngineAction> = outcomes.into_iter().map(EngineAction::from).collect();
         assert!(actions.iter().any(|action| matches!(
             action,
@@ -1485,8 +1380,7 @@ mod tests {
             COMMIT_B
         );
 
-        let (outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
-        assert!(rollback.is_none());
+        let outcomes = engine.apply_package_preparation(prepared);
         let actions: Vec<EngineAction> = outcomes.into_iter().map(EngineAction::from).collect();
         assert!(actions.iter().any(|action| matches!(
             action,
@@ -1505,7 +1399,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_replaces_loaded_script_and_rolls_back_on_load_failure() {
+    async fn update_failed_load_keeps_new_commit_and_old_scripts() {
         let home = tempfile::tempdir().unwrap();
         let git = Arc::new(FakeGit::new(
             COMMIT_A,
@@ -1552,7 +1446,7 @@ mod tests {
                 .kind,
             PackageKind::Git {
                 source: "https://example.test/acme/tools".to_owned(),
-                commit: COMMIT_A.to_owned()
+                commit: COMMIT_B.to_owned()
             }
         );
         let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
@@ -1788,7 +1682,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn multi_script_package_load_failure_rolls_back_earlier_scripts() {
+    async fn multi_script_package_load_failure_rolls_back_scripts_and_marks_package_failed() {
         let home = tempfile::tempdir().unwrap();
         let package = local_multi_package(&[
             ("main.luau", "loaded_marker = true"),
@@ -1808,8 +1702,12 @@ mod tests {
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("load failed for broken")
         ));
-        assert!(engine.package_manager().unwrap().aliases().is_empty());
+        assert!(engine.package_manager().unwrap().has_alias("broken"));
         assert!(!engine.package_is_loaded("broken"));
+        assert!(matches!(
+            engine.package_state("broken"),
+            PackageLoadState::Failed(_)
+        ));
         assert!(engine.scripts().is_empty());
     }
 
@@ -1832,10 +1730,7 @@ mod tests {
             Duration::from_millis(50),
         )
         .await;
-        let (outcomes, rollback) = engine
-            .apply_package_preparation(PreparedPackageOperation::new(prepared))
-            .into_parts();
-        assert!(rollback.is_none());
+        let outcomes = engine.apply_package_preparation(PreparedPackageOperation::new(prepared));
         let actions: Vec<EngineAction> = outcomes.into_iter().map(EngineAction::from).collect();
         assert!(matches!(
             actions.as_slice(),
@@ -1872,6 +1767,11 @@ mod tests {
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains(&expected)
         ));
-        assert!(!engine.package_manager().unwrap().has_alias("second"));
+        assert!(engine.package_manager().unwrap().has_alias("second"));
+        assert!(!engine.package_is_loaded("second"));
+        assert!(matches!(
+            engine.package_state("second"),
+            PackageLoadState::Failed(reason) if reason.contains(&expected)
+        ));
     }
 }

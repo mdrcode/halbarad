@@ -32,7 +32,9 @@
   5,000 logical lines) bounds how much is replayed.
 - Package management: `/packages` can add HTTPS Git or local packages, list and
   inspect installed entries, check for upstream default-branch commits, update
-  with rollback on failure, and load or reload package-owned script units.
+  and reload loaded package scripts, and load or reload package-owned script
+  units. Failed add/update script loads are reported without automatic storage
+  rollback.
   Packages use an installation-global `packages.toml`, an immutable commit
   store, write-once entries, fail-fast multi-process locking, manifest schema 1
   with ordered scripts, and system Git 2.30+ from `PATH`.
