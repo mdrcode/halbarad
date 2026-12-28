@@ -2,8 +2,9 @@
 
 **Status:** active audit; Phases 1–3 of finding 1 (`B-120`) and runtime
 connection lifecycle transitions are implemented per
-`plan/supervisor-async-job.md`; remaining startup preparation, config-time
-connection, other findings, and cleanup need prioritization.
+`plan/supervisor-async-job.md`; startup preparation and config-time connection
+are deferred pending a config/startup scheme review; other findings and cleanup
+need prioritization.
 **Baseline:** review `c25b654` on `feat/package-management`
 **Related:** `plan/architecture.md`, `plan/archive/architecture-iter4.md`,
 `plan/script-runtime.md`, `plan/package-management.md`, `plan/backlog.md`

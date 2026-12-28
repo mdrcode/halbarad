@@ -350,8 +350,10 @@ command job slot and run on the event-loop runtime:
   pending future.
 - A config reload job that completes while a lifecycle transition is pending is
   held until the transition applies, preserving session state ordering.
-- Startup config/package preparation and `/config` reload's endpoint connect
-  remain outside this transition path for now.
+- Deferred pending a config/startup scheme review: startup config/package/script
+  preparation still runs synchronously on the main thread, and startup plus
+  `/config` reload endpoint connection still await `SessionLifecycle::connect`
+  inline rather than using `LifecycleSlot`.
 
 ## Acceptance criteria
 

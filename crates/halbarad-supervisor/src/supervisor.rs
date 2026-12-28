@@ -173,21 +173,6 @@ impl Supervisor {
         ui.set_shell_vars(values);
     }
 
-    #[cfg(test)]
-    async fn connect_endpoint(&mut self, new_endpoint: &str) -> Result<(), Notice> {
-        if self.session.is_connected() {
-            return Err(already_connected_notice(self.session.endpoint()));
-        }
-        match self.session.connect(new_endpoint).await {
-            Ok(actions) => {
-                self.pending_actions.extend(actions);
-                self.context.reset(Some(new_endpoint));
-                Ok(())
-            }
-            Err(error) => Err(Notice::error(format!("connect failed: {error}"))),
-        }
-    }
-
     fn start_connect_transition(&mut self, lifecycle: &mut LifecycleSlot, endpoint: String) {
         if lifecycle.is_busy() {
             self.pending_notices.push(Notice::error(
@@ -1306,7 +1291,7 @@ mod tests {
             user_state: UserStateService::spawn(),
         };
 
-        assert!(supervisor.connect_endpoint(&unreachable).await.is_err());
+        assert!(supervisor.session.connect(&unreachable).await.is_err());
         assert_eq!(supervisor.session.started_at(), old_epoch);
         assert!(!supervisor.session.is_connected());
         assert_eq!(supervisor.session.endpoint(), "disconnected");
@@ -1320,7 +1305,9 @@ mod tests {
             Some("kept")
         );
 
-        supervisor.connect_endpoint(&first_endpoint).await.unwrap();
+        let actions = supervisor.session.connect(&first_endpoint).await.unwrap();
+        supervisor.pending_actions.extend(actions);
+        supervisor.context.reset(Some(&first_endpoint));
         assert!(supervisor.session.is_connected());
         assert_eq!(supervisor.session.started_at(), old_epoch);
         assert_eq!(supervisor.session.endpoint(), first_endpoint);
@@ -1334,14 +1321,10 @@ mod tests {
             Some("kept")
         );
 
-        let rejected = supervisor
-            .connect_endpoint(&second_endpoint)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            rejected.text,
-            format!("already connected to {first_endpoint}; disconnect first")
-        );
+        assert!(matches!(
+            supervisor.session.prepare_connect(&second_endpoint),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists
+        ));
 
         let close_result = supervisor
             .session
@@ -1350,7 +1333,9 @@ mod tests {
         supervisor.session.apply_disconnected(close_result);
         supervisor.context.reset(None);
 
-        supervisor.connect_endpoint(&second_endpoint).await.unwrap();
+        let actions = supervisor.session.connect(&second_endpoint).await.unwrap();
+        supervisor.pending_actions.extend(actions);
+        supervisor.context.reset(Some(&second_endpoint));
         assert_eq!(supervisor.session.started_at(), old_epoch);
         assert_eq!(supervisor.session.endpoint(), second_endpoint);
         assert_eq!(
@@ -1429,7 +1414,7 @@ mod tests {
             user_state: UserStateService::spawn(),
         };
 
-        supervisor.connect_endpoint(&endpoint).await.unwrap();
+        supervisor.session.connect(&endpoint).await.unwrap();
         let _ = tokio::time::timeout(
             tokio::time::Duration::from_secs(2),
             supervisor.session.connection_mut().next_event(),
@@ -1503,7 +1488,7 @@ mod tests {
             transcript: Transcript::default(),
             user_state: UserStateService::spawn(),
         };
-        supervisor.connect_endpoint(&endpoint).await.unwrap();
+        supervisor.session.connect(&endpoint).await.unwrap();
         let _ = tokio::time::timeout(
             tokio::time::Duration::from_secs(2),
             supervisor.session.connection_mut().next_event(),
@@ -1750,7 +1735,7 @@ mod tests {
             user_state: UserStateService::spawn(),
         };
 
-        supervisor.connect_endpoint(&endpoint).await.unwrap();
+        supervisor.session.connect(&endpoint).await.unwrap();
 
         assert!(supervisor.session.is_connected());
         assert_eq!(supervisor.session.started_at(), old_epoch);
