@@ -1,11 +1,12 @@
 # Supervisor Async Jobs
 
-**Status:** Phases 1–3 and runtime connection lifecycle transitions implemented;
-startup preparation and config-time connection remain open
+**Status:** Phases 1–4 and runtime connection lifecycle transitions implemented;
+startup preparation and config-time connection remain deferred pending a
+config/startup scheme review
 **Branch:** `feat/package-management`  
-**Last updated:** 2026-12-27  
+**Last updated:** 2026-12-28
 **Baseline:** `a7d3817` on `feat/package-management`  
-**Related:** `plan/architecture-iter5.md`, `plan/script-runtime.md`,
+**Related:** `plan/archive/architecture-iter5.md`, `plan/script-runtime.md`,
 `plan/package-management.md`, `plan/backlog.md` B-120
 
 ## Goal
@@ -393,11 +394,11 @@ command job slot and run on the event-loop runtime:
 - No automatic/periodic package checks or background update jobs.
 - No change to package manifest/registry formats or Git semantics.
 
-## Documentation follow-ups after implementation
+## Documentation follow-ups after implementation (completed 2026-12-28)
 
 - Update `plan/script-runtime.md` to remove `PackageJob`, generation, and
   wait/finish ownership from `ScriptedEngine`.
 - Update `plan/package-management.md` to describe supervisor-owned background
   package execution.
-- Update `plan/architecture-iter5.md` finding 1/5 status and `plan/backlog.md`
+- Update `plan/archive/architecture-iter5.md` finding 1/5 status and `plan/backlog.md`
   B-120 links/status.

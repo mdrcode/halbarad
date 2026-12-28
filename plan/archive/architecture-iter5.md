@@ -1,10 +1,17 @@
 # Architecture Review — Iteration 5
 
-**Status:** active audit; Phases 1–3 of finding 1 (`B-120`) and runtime
-connection lifecycle transitions are implemented per
-`plan/supervisor-async-job.md`; startup preparation and config-time connection
-are deferred pending a config/startup scheme review; other findings and cleanup
-need prioritization.
+**Status:** archived 2026-12-28; findings are retained as rationale and open
+work is tracked in `plan/backlog.md`.
+
+- Finding 1 (`B-120`): Phases 1–4 and runtime connection lifecycle transitions implemented per `plan/supervisor-async-job.md`; startup preparation and config-time connection deferred pending a config/startup scheme review.
+- Finding 2: `B-124`
+- Finding 3: resolved (see finding)
+- Finding 4: `B-125` (package outcome/hint and `package_output` cleanup landed; wording ownership remains)
+- Finding 5: `B-126`
+- Finding 6: `B-127`
+- Finding 7: `B-128`
+- Finding 8: `B-129`
+
 **Baseline:** review `c25b654` on `feat/package-management`
 **Related:** `plan/architecture.md`, `plan/archive/architecture-iter4.md`,
 `plan/script-runtime.md`, `plan/package-management.md`, `plan/backlog.md`
@@ -31,13 +38,15 @@ This was a static architecture review; no code was changed.
   on `halbarad-engine` or `halbarad-script`. Package runtime orchestration lives
   in `halbarad-script`.
 - **Package runtime ownership is explicit.** `ScriptedEngine` owns the package
-  manager, load state, background job, and generation handling as documented in
+  manager, load state, and config/script/package lifecycle; the supervisor owns
+  background job scheduling and command execution as documented in
   `plan/script-runtime.md`.
 - **Slash-command parser is a pure leaf.** `halbarad-slash-commands` owns
   command vocabulary and parsing without workspace dependencies.
-- **Cancellation seams hold up.** Package jobs reject stale results by
-  generation in `packages/job.rs`; config loading returns ordered actions.
-  `host/changes.rs` was later simplified to sequential script-set changes.
+- **Command job ownership is centralized.** The supervisor owns one singleton
+  worker job slot, busy refusal, and completion wakeup; `ScriptedEngine` no
+  longer owns package jobs or generation state. Config loading and package
+  preparation return prepared operations applied on-loop.
 - **Loaded-script ownership is unified.** `ScriptHost` script records carry
   package alias/name ownership metadata, and host queries derive loaded-package
   script views and identities. Package failures are reported immediately
@@ -108,13 +117,14 @@ runtime. Command-path I/O is now off-loop, and runtime connect/disconnect
 transitions no longer await transport futures inline; startup preparation and
 startup endpoint connection remain.
 
-**Action (Phases 1–3 and runtime lifecycle implemented):** the supervisor now
-runs package, script, globals export, and config reload preparation on its
-singleton worker, polls connection lifecycle transitions on the event loop, and
-applies all results on-loop. Lua/VM application stays on the loop. Remaining
-startup/config-path lifecycle I/O is tracked by `B-120`.
+**Action (Phases 1–4 implemented):** the supervisor now runs package, script,
+globals export, and config reload preparation on its singleton worker, polls
+connection lifecycle transitions on the event loop, and applies all results
+on-loop. Lua/VM application stays on the loop. Remaining startup
+config/package/script preparation and startup endpoint connection are tracked
+by `B-120`.
 
-### 2. Command dispatch has two incompatible control models
+### 2. Command dispatch has two incompatible control models — B-124
 
 **Severity:** High/Medium.
 
@@ -175,70 +185,55 @@ package loads while leaving underlying scripts loaded; persistent failure state
 and pre-worker package guards were later removed, so failures report immediately
 and package status is loaded or not loaded.
 
-### 4. Package command and presentation vocabulary is split across three crates
+### 4. Package command and presentation vocabulary is split across three crates — B-125
 
 **Severity:** Medium.
 
 - `halbarad-slash-commands` owns `PackageCommand` and usage text
-  (`slash-commands/src/lib.rs:139`).
-- `halbarad-script` owns `PackageOperation`, lifecycle notices, and package
-  message strings including inline slash-command remediation hints such as
-  `/reset` and `/packages load` (`packages/operations.rs`). `PackageOutcome`,
-  `PackageHint`, and `package_output.rs` were later removed in favor of direct
-  `EngineAction` values.
-- `halbarad-supervisor` maps `PackageCommand` → `PackageOperation`
-  (`package_commands.rs:18`).
+  (`crates/halbarad-slash-commands/src/lib.rs`).
+- `halbarad-script` owns `PackageOperation`, lifecycle notices, and runtime
+  error/remediation text including slash-command hints such as `/reset`,
+  `/packages load`, and `/packages reload`
+  (`crates/halbarad-script/src/packages/operations.rs`,
+  `crates/halbarad-script/src/engine.rs`).
+- `halbarad-supervisor` maps `PackageCommand` to `PackageOperation` and formats
+  `EngineAction` output (`crates/halbarad-supervisor/src/package_commands.rs`).
+  `PackageOutcome`, `PackageHint`, and `package_output.rs` are gone.
 
-Two issues follow:
+Two issues remain:
 
 1. The runtime crate emits inline hints whose meaning is tied to application
    command syntax, while the supervisor owns command dispatch and other
    slash-command wording.
 2. `lifecycle_notice` lives in `halbarad-script` and is used by config/package
-   loading, while `/scripts` constructs equivalent notices separately in
-   `script_commands.rs`; wording can drift.
+   loading, while `/scripts` constructs equivalent notices in
+   `crates/halbarad-supervisor/src/script_commands.rs`; wording can still drift.
 
-`plan/script-runtime.md:38` also says `halbarad-slash-commands` formats outcomes
-into `EngineAction`, but actual formatting lives in supervisor
-`package_output.rs`. That documentation should be corrected.
+`plan/script-runtime.md` now documents the actual parser/formatting split.
 
 **Action:** keep runtime outcomes structured and presentation-neutral; choose
 one owner for slash-command syntax and user-facing remediation wording. The
 supervisor is the natural owner of CLI/UX wording; runtime should return
 semantic remediation kinds rather than drive command text.
 
-### 5. `ScriptedEngine` is a wide multi-role facade, and package scheduling leaks into the supervisor
+### 5. `ScriptedEngine` is a wide multi-role facade — B-126
 
 **Severity:** Medium.
 
 `ScriptedEngine` owns the wrapped engine, `ScriptHost`, `PackageManager`, load
-states, config lifecycle, GMCP bridge, script lifecycle, and package command
-entrypoints (`engine.rs:26-32`). That ownership is intentional and documented;
-Phase 1 removed package job ownership from the facade, though the public surface
+state, config lifecycle, GMCP bridge, script lifecycle, and package command
+entrypoints (`crates/halbarad-script/src/engine.rs`). That ownership is
+intentional and documented in `plan/script-runtime.md`; Phase 1–3 updates moved
+package job ownership to the supervisor, removed the synchronous package
+execution path, and kept `/scripts load|reload` inline. The public surface
 remains wide:
 
-- `execute_package_operation`, `wait_package_job`, and `finish_package_job` are
-  three separate lifecycle steps (`engine.rs:141`, `:165`, `:169`).
-- The event loop imports `PackageJobResult` directly and adds a `Wake::Package`
-  branch (`event_loop.rs:22-28`, `:93`, `:126-135`).
-- The operation implementation has separate `execute_sync`, `prepare`/`apply`,
-  and `load_all` flows (`packages/operations.rs:29`, `:98`, `:136`).
-
-**Phase 1 update:** the three package-job lifecycle methods were replaced by
-ordinary `package_preparation_input`, `apply_package_preparation`, and inline
-methods. The event loop now uses generic `Wake::Job`; `PackageJobResult` is
-gone.
-
-**Phase 2 update:** the inline package branch is removed. All package commands
-share one prepare/apply lifecycle; failed add/update applies leave committed
-storage in place rather than running a follow-up rollback job. Startup
-`load_all` remains the separate startup loading path.
-
-**Phase 3 update:** the facade adds prepared config reload APIs, and package
-operations carry prepared script sources. `/scripts load|reload` later moved
-back to inline engine commands; the supervisor job path handles package, globals,
-and config commands. Startup `load_startup` remains the separate lifecycle
-loading path.
+- package operations expose `package_preparation_input` and
+  `apply_package_preparation` alongside inline script commands and startup
+  `load_startup`;
+- config/package/script lifecycle APIs expose separate preparation and apply
+  entrypoints (`engine.rs`, `engine/config_load.rs`, `packages/operations.rs`);
+  startup `load_startup` remains a separate path from prepared reloads.
 
 The prior recommendation to move package runtime out of `halbarad-script` is
 not the right fix; keeping package storage in `halbarad-package` and runtime
@@ -246,11 +241,10 @@ orchestration in `halbarad-script` is coherent. The remaining issue is internal
 componentization and a uniform operation contract.
 
 **Action:** keep `ScriptedEngine` as the owner, but narrow its public surface and
-hide job phases behind one command-operation service inside `halbarad-script` or
-`SessionLifecycle`. Prefer one operation lifecycle — immediate result or
-background result — rather than sync-inline vs background-job branches.
+prefer one operation lifecycle — immediate result or background result — rather
+than separate startup/config/package paths.
 
-### 6. Canonical script identity is scattered across layers
+### 6. Canonical script identity is scattered across layers — B-127
 
 **Severity:** Medium/Low.
 
@@ -258,13 +252,14 @@ Filesystem normalization is repeated in several places:
 
 - `ScriptedEngine::run_script_command` canonicalizes a path to query package
   ownership and then calls host load/reload methods that canonicalize again
-  (`engine.rs`).
-- `ScriptHost::load`, `load_if_needed`, `banner_for`, and `reload` canonicalize
-  paths independently (`host.rs:348-399`).
+  (`crates/halbarad-script/src/engine.rs:70`).
+- `ScriptHost::load`, `load_prepared`, `banner_for`, and `reload` canonicalize
+  paths independently (`crates/halbarad-script/src/host.rs:317-373`).
 - Package manifests canonicalize and validate script paths
-  (`package/manifest.rs:84`, `:128`).
-- `PackageLoadStates::owner_for_path` compares raw `PathBuf` equality
-  (`packages/state.rs:75`).
+  (`crates/halbarad-package/src/manifest.rs:60`, `:104`).
+- Loaded-script ownership no longer keeps a second path map; `packages/state.rs`
+  is now identity helpers and `LoadedScript` records, but callers still rely on
+  canonical paths for ownership queries.
 
 Callers must know that package ownership queries require an already-canonical
 path; passing a relative or non-normalized path silently returns no owner.
@@ -274,53 +269,49 @@ path; passing a relative or non-normalized path silently returns no owner.
 and receiving resolved identities. Avoid requiring the supervisor command layer
 to pre-canonicalize paths.
 
-### 7. Config reload remains a large multi-concern block in `Supervisor`
+### 7. Config reload remains a large multi-concern block in `Supervisor` — B-128
 
 **Severity:** Low/Medium.
 
-`handle_load_config` (`supervisor.rs:196-312`) simultaneously invokes the config
-loader, validates/mutates shell/help/transcript config, preserves package home,
-handles connected vs disconnected VM reset and script/package reload, applies
-UI config and transcript limits, builds notices/actions, and connects
-endpoints/resets history/context.
+Config reload is staged across background `ConfigPreparationInput::prepare`
+(loader/validation/script and package preparation, `config_commands.rs`) and
+on-loop `Supervisor::apply_loaded_config` (`supervisor.rs`), while
+`Supervisor::run_loop` handles `LoadConfig`/`ConfigLoaded` outcomes.
+`apply_loaded_config` still combines connected vs disconnected VM reload,
+config replacement, transcript limits, shell config application, notices/actions,
+and shell-var repolling; tests construct `Supervisor` with private fields to
+exercise branches.
 
-The composition root is expected to orchestrate these pieces, but this method
-is a change-coupling hotspot, and tests construct `Supervisor` with private
-fields to exercise branches (`supervisor.rs:989`, `:1112`, `:1187`, `:1306`,
-`:1424`).
+**Action:** preserve the prepare/apply split and break `apply_loaded_config`
+into smaller explicit stages with focused tests.
 
-**Action:** Phase 3 staged config loading across background prepare
-(loader/validation/file discovery) and on-loop apply (shell/transcript config,
-VM reset/load, effects, connect). Remaining cleanup is splitting the on-loop
-apply into smaller explicit stages.
-
-### 8. Error-boundary and protocol-helper drift
+### 8. Error-boundary and protocol-helper drift — B-129
 
 **Severity:** Low.
 
 - `AGENTS.md` says workspace crates return `Box<dyn Error + Send + Sync>` at
   boundaries and only the CLI (`main.rs`) uses `anyhow::Result`.
   `halbarad-supervisor`'s public `build`/`run` and `ConfigLoader` use
-  `anyhow::Result` (`supervisor.rs:76`, `:156`), with `boxed_error` converting
-  back in `lib.rs:21`. Either supervisor needs the same boxed-error boundary,
-  or the repository convention needs an explicit composition-root exception in
-  `AGENTS.md`.
+  `anyhow::Result` (`supervisor.rs:80`, `:155`, `config_commands.rs:9`), with
+  `boxed_error` converting errors back in `lib.rs:22`. Either supervisor needs
+  the same boxed-error boundary, or the repository convention needs an explicit
+  composition-root exception in `AGENTS.md`.
 - `halbarad-script` directly imports `halbarad_telnet::gmcp` for
-  `Core.Supports.Set` formatting and GMCP JSON parsing (`host/gmcp.rs:3`, `:81`,
-  `:277`). The architecture document says transport-free GMCP payload decoding
-  belongs to `halbarad-protocol`. Move shared GMCP helpers behind
-  `halbarad-protocol`, or document telnet as the intended wire vocabulary
-  dependency.
+  `Core.Supports.Set` formatting and GMCP JSON parsing (`host/gmcp.rs:3`). The
+  architecture document says transport-free GMCP payload decoding belongs to
+  `halbarad-protocol`. Move shared GMCP helpers behind `halbarad-protocol`, or
+  document telnet as the intended wire vocabulary dependency.
 
 ## Suggested order
 
-1. **Design and implement `B-120`** around a uniform command continuation model;
-   this also resolves the sync/background package split and config-reload loop
-   stall.
-2. Unify `/packages` execution and narrow `ScriptedEngine`’s operation/job API.
-3. Collapse loaded-script ownership to one authoritative state.
-4. Centralize package/script presentation wording and slash-command syntax
-   ownership; fix `plan/script-runtime.md` and `B-117` drift.
-5. Move canonical path identity resolution behind one boundary.
+1. Finish the remaining `B-120` startup preparation/connection deferral after
+   the config/startup scheme review; align it with `B-124`'s uniform command
+   continuation boundary.
+2. Narrow `ScriptedEngine`’s operation surface and unify startup/config/package
+   operation contracts (`B-126`).
+3. Centralize package/script presentation wording and slash-command syntax
+   ownership (`B-125`).
+4. Move canonical path identity resolution behind one boundary (`B-127`).
+5. Split config reload on-loop apply into explicit stages (`B-128`).
 6. Clean up supervisor error-boundary convention and the direct GMCP protocol
-   dependency.
+   dependency (`B-129`).

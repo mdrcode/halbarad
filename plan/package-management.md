@@ -1,9 +1,9 @@
 # Package Management
 
-**Status:** v1 multi-script package support implemented (manifest schema 1); runtime states and B-114 conflict policy landed
+**Status:** v1 multi-script package support implemented (manifest schema 1); runtime states and B-114 conflict policy landed; PKG-T05 supervisor/PTY/config lifecycle coverage landed; remaining test coverage tracked by B-122
 **Branch:** `feat/package-management`  
 **Crates:** `halbarad-package` (storage/Git/registry); `halbarad-script` (`ScriptedEngine` owns the embedded package runtime)
-**Related:** `plan/backlog.md` B-058, B-119, `plan/user-state.md`,
+**Related:** `plan/backlog.md` B-058, B-119, B-122, `plan/user-state.md`,
 `plan/architecture.md`, `helpdocs/scripting.md`,
 `plan/archive/scripting-design-v1.md`,
 `plan/archive/scripting-ecosystem-compat.md`
@@ -1266,9 +1266,9 @@ release; discovery stays outside the client as shared documentation/URLs.
 
 ## Deferred test coverage follow-ups
 
-Recorded from the package implementation audit (PKG-T01–PKG-T06); handle
-after the active v1 package work. Some cases gained partial coverage during
-the audit fixes; these are the remaining gaps:
+Recorded from the package implementation audit (PKG-T01–PKG-T06); see backlog
+B-122. PKG-T05 supervisor/PTY/config lifecycle coverage landed on 2026-12-28;
+the remaining gaps are:
 
 - **PKG-T01 — Git backend failure paths:** missing Git executable, too-old
   version, non-zero exits, timeouts/kill behavior, malformed or empty
@@ -1286,13 +1286,14 @@ the audit fixes; these are the remaining gaps:
   relative local paths, abbreviated or uppercase commits, missing required
   fields, invalid aliases, save failure and temporary-file cleanup; overwrite
   replacement is covered. Verify Windows replacement behavior in Windows CI.
-- **PKG-T05 — Supervisor/PTY/config lifecycle:** end-to-end `/packages`
-  commands through the event loop and PTY, connected `/config` reload with
-  packages, one failing package not blocking startup of others, duplicate
-  config/package entry paths, `/packages update --all` with mixed outcomes,
-  `/packages check` with mixed local/Git/errors, `/reset` clearing package
-  ownership before `/packages load`, and package-path protection across
-  `/scripts load`/listing.
+- **PKG-T05 — Supervisor/PTY/config lifecycle (remaining):** mixed
+  `/packages update --all` outcomes and mixed `/packages check` local/Git/errors.
+  Covered: event-loop and PTY `/packages add-local`/listing, busy rejection,
+  connected `/config` reload with packages, one failing package not blocking
+  startup of others, duplicate config/package entry paths, `/reset` clearing
+  package ownership before `/packages load`, and package-path protection/identity
+  across `/scripts load`/listing. There is no supervisor cancellation protocol
+  (`plan/supervisor-async-job.md`); `/quit` drops pending jobs.
 - **PKG-T06 — Direct script replacement tests:** temporal registration order
   after replacing an earlier script with later scripts present, rejecting
   replacement onto an already-loaded path, and preserving old registrations on
