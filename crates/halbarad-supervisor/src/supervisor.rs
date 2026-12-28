@@ -493,7 +493,7 @@ mod tests {
     use halbarad_input::{InputLine, InputLineFragment, InputSyntax};
     use halbarad_package::{PackageManager, SystemGit};
     use halbarad_protocol::{ProtocolEvent, TerminalSize};
-    use halbarad_script::{PackageLoadState, PackageOperation};
+    use halbarad_script::PackageOperation;
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 
@@ -747,7 +747,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_conflict_warns_skips_package_and_records_load_failure() {
+    async fn startup_conflict_warns_and_skips_package() {
         let home = tempfile::tempdir().unwrap();
         let package = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -789,16 +789,14 @@ mod tests {
                         && text.contains("/reset then /packages load dev-tools")
             )
         }));
-        assert!(matches!(
-            supervisor.session.engine().package_state("dev-tools"),
-            PackageLoadState::Failed(reason) if reason.contains("script already loaded:")
-        ));
+        assert!(!supervisor.session.engine().package_is_loaded("dev-tools"));
         let actions =
             execute_package_operation(supervisor.session.engine_mut(), PackageOperation::List)
                 .await;
         assert!(actions.iter().any(|action| matches!(
             action,
-            EngineAction::Notice(text) if text.contains("(load failed)")
+            EngineAction::Notice(text) if text.starts_with("dev-tools local ")
+                && !text.contains("(loaded)")
         )));
         let actions = execute_package_operation(
             supervisor.session.engine_mut(),
@@ -807,8 +805,7 @@ mod tests {
         .await;
         assert!(actions.iter().any(|action| matches!(
             action,
-            EngineAction::Notice(text)
-                if text.contains("state: load failed: script already loaded:")
+            EngineAction::Notice(text) if text.contains("state: not loaded")
         )));
 
         supervisor.session.reset_script_vm().unwrap();
@@ -856,10 +853,7 @@ mod tests {
                         && text.contains(&expected)
             )
         }));
-        assert!(matches!(
-            supervisor.session.engine().package_state("beta"),
-            PackageLoadState::Failed(reason) if reason.contains(&expected)
-        ));
+        assert!(!supervisor.session.engine().package_is_loaded("beta"));
     }
 
     fn test_config(

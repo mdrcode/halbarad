@@ -1,4 +1,4 @@
-//! Package requests, operation orchestration, and package load state.
+//! Package requests and operation orchestration.
 
 use std::path::PathBuf;
 
@@ -8,9 +8,7 @@ use halbarad_package::PackageManager;
 pub(crate) mod operations;
 mod state;
 
-pub use state::PackageLoadState;
-
-pub(crate) use state::{LoadedScript, PackageLoadStates, package_identity, script_identity};
+pub(crate) use state::{LoadedScript, package_identity, script_identity};
 
 /// A package operation expressed without slash-command syntax.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,20 +32,17 @@ pub enum PackageOperation {
 
 /// Owned input for a background package preparation.
 pub struct PackagePreparationInput {
-    plan: operations::PackagePreparationPlan,
+    operation: PackageOperation,
     manager: Option<PackageManager>,
 }
 
 impl PackagePreparationInput {
-    pub(crate) fn new(
-        plan: operations::PackagePreparationPlan,
-        manager: Option<PackageManager>,
-    ) -> Self {
-        Self { plan, manager }
+    pub(crate) fn new(operation: PackageOperation, manager: Option<PackageManager>) -> Self {
+        Self { operation, manager }
     }
 
     pub async fn prepare(self) -> PreparedPackageOperation {
-        PreparedPackageOperation::new(operations::prepare(self.plan, self.manager).await)
+        PreparedPackageOperation::new(operations::prepare(self.operation, self.manager).await)
     }
 }
 

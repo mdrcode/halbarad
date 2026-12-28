@@ -39,8 +39,9 @@ This was a static architecture review; no code was changed.
   generation in `packages/job.rs`; config loading returns ordered actions.
   `host/changes.rs` was later simplified to sequential script-set changes.
 - **Loaded-script ownership is unified.** `ScriptHost` script records carry
-  package alias/name ownership metadata; `PackageLoadStates` stores only failure
-  reasons, and host queries derive loaded-package script views and identities.
+  package alias/name ownership metadata, and host queries derive loaded-package
+  script views and identities. Package failures are reported immediately
+  instead of being stored.
 
 ## Significant smells
 
@@ -169,9 +170,10 @@ structural.
 
 **Resolution:** `ScriptHost` script records own `ScriptOwner { alias, name }`;
 `package_is_loaded`, `package_loaded_scripts`, and `package_for_path` derive
-views from host records. `PackageLoadStates` now stores only failure reasons,
-and package operations detach alias metadata on failed package loads while
-leaving underlying scripts loaded.
+views from host records. Package operations detach alias metadata on failed
+package loads while leaving underlying scripts loaded; persistent failure state
+and pre-worker package guards were later removed, so failures report immediately
+and package status is loaded or not loaded.
 
 ### 4. Package command and presentation vocabulary is split across three crates
 

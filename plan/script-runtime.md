@@ -25,7 +25,6 @@ flowchart TB
   Session --> Engine[ScriptedEngine&lt;TelnetEngine&gt;]
   Engine --> Host[ScriptHost / Luau VM]
   Engine --> Manager[Option&lt;PackageManager&gt; / Git / registry / store]
-  Engine --> State[PackageLoadStates]
   Supervisor --> JobSlot[Supervisor JobSlot / worker thread]
   JobSlot -. prepare .-> Manager
   JobSlot -. apply on loop .-> Engine
@@ -34,8 +33,8 @@ flowchart TB
 `halbarad-script` owns `ScriptedEngine`, `ScriptHost`, shared outcome types
 (`outcome.rs`), and the script/package helper modules (`engine/config_load.rs`,
 `host/changes.rs`, `packages.rs`, and `packages/{operations,state}.rs`).
-`ScriptedEngine` owns `Option<PackageManager>` and `PackageLoadStates`; it has
-no background-job, busy, generation, or cancellation state. Package operations
+`ScriptedEngine` owns `Option<PackageManager>`; it has no background-job, busy,
+generation, or cancellation state. Package operations
 expose ordinary prepare/apply methods and return `EngineAction` values directly;
 `halbarad-slash-commands` parses vocabulary, and the supervisor owns background
 job scheduling plus package/script/globals/config command policy and formatting.
@@ -61,10 +60,9 @@ halbarad-script -> halbarad-package -> halbarad-environment
 - All script and VM mutations go through `ScriptedEngine`: config scripts,
   package load/reload/update/remove, ad-hoc `/scripts` load/reload, `/reset`,
   `/config` reload, and GMCP reset/activation.
-- `ScriptedEngine` owns package storage configuration, package load/failure
-  state, and package-script reconciliation directly; package command helpers
-  operate on `ScriptHost` and engine-owned state without an intermediate
-  runtime trait or object.
+- `ScriptedEngine` owns package storage configuration and package-script
+  reconciliation directly; package command helpers operate on `ScriptHost` and
+  engine-owned state without an intermediate runtime trait or object.
 - Package preparation uses an owned `PackagePreparationInput` and returns an
   opaque `PreparedPackageOperation`. `PackagePreparationInput::prepare` owns its
   bounded total timeout (60s); `ScriptedEngine::apply_package_preparation`
@@ -90,9 +88,8 @@ halbarad-script -> halbarad-package -> halbarad-environment
   only. The supervisor owns `/scripts`, `/globals`, and `/packages` handlers and
   package outcome formatting; handlers take `&mut ScriptedEngine<E>` directly.
 - `ScriptHost` owns loaded script paths and their package alias/name metadata;
-  `PackageLoadStates` stores only package failure reasons. Package status,
-  script identity, and redirect lookup derive from those two sources through
-  `ScriptedEngine`.
+  package loaded state, script identity, and redirect lookup derive from host
+  records through `ScriptedEngine`. Failures are reported immediately.
 
 ## ScriptedEngine API
 
@@ -106,7 +103,6 @@ impl<E> ScriptedEngine<E> {
         home: impl Into<PathBuf>,
         git: Arc<dyn GitBackend>,
     ) -> crate::Result<()>;
-    pub fn package_state(&self, alias: &str) -> PackageLoadState<'_>;
     pub fn package_is_loaded(&self, alias: &str) -> bool;
     pub fn package_is_configured(&self) -> bool;
     pub fn script_identity(&self, path: &Path) -> String;

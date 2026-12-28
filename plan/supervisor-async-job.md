@@ -212,8 +212,8 @@ Remove the package-owned scheduling layer from `ScriptedEngine`:
   background is supervisor policy.
 - Remove `tokio` runtime/task dependencies from `halbarad-script` production
   code where they exist only for `PackageJob`.
-- Keep `ScriptedEngine` as the owner of `PackageManager`, `PackageLoadStates`,
-  `ScriptHost`, and all VM/script mutations.
+- Keep `ScriptedEngine` as the owner of `PackageManager`, `ScriptHost`, and all
+  VM/script mutations.
 
 Expose ordinary package domain operations instead:
 
@@ -221,8 +221,7 @@ Expose ordinary package domain operations instead:
   `PackageManager` (or equivalent owned preparation input) and returning a
   prepared result without touching the VM;
 - an on-loop apply method taking that prepared result and updating
-  `PackageManager`/`ScriptHost`/`PackageLoadStates` and returning
-  `EngineAction`s;
+  `PackageManager`/`ScriptHost` and returning `EngineAction`s;
 - existing synchronous package methods remain normal methods for inline
   operations until their filesystem work is migrated.
 

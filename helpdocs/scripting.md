@@ -49,7 +49,7 @@ Installed scripts can also be managed as packages:
 | `/packages info <alias>` | Show source, commit, scripts, and local path/load state |
 | `/packages add <https-git-url> [as <alias>]` | Fetch, validate, register, and load a Git package |
 | `/packages add-local <path> [as <alias>]` | Register and load a local checkout |
-| `/packages remove <alias>` | Remove a package when the VM is clean (`/reset` first) |
+| `/packages remove <alias>` | Remove the package from the registry; loaded scripts remain until `/reset` |
 | `/packages check [alias]` | Check for remote updates without changing state |
 | `/packages update [alias\|--all]` | Update packages and reload loaded entries; failed loads are reported without automatic rollback |
 | `/packages load <alias>` | Load an installed package entry |
@@ -70,7 +70,8 @@ do not have a module system or `require`.
   `/packages add-local "/path/as backup"`.
 - Local packages load directly from their checkout. After editing, reload
   explicitly with `/packages reload <alias>`.
-- `/packages remove <alias>` requires a clean VM; run `/reset` first.
+- `/packages remove <alias>` detaches the package identity from loaded scripts;
+  run `/reset` to unload them.
 - Failed remote operations preserve Git's bounded diagnostic output. Halbarad
   does not rewrite Git configuration or repair repositories automatically.
 

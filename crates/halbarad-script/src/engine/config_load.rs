@@ -110,7 +110,6 @@ impl<E> ScriptedEngine<E> {
         self.host = ScriptHost::new(now_ms).map_err(|error| boxed_error(error.to_string()))?;
         self.set_gmcp_baseline(gmcp_modules);
         self.engine.reset_connection();
-        self.package_states.clear_all();
         Ok(self.load_config_and_packages_prepared(prepared))
     }
 
@@ -147,7 +146,6 @@ impl<E> ScriptedEngine<E> {
         }
         actions.extend(operations::load_all_prepared(
             prepared.packages,
-            &mut self.package_states,
             &mut self.host,
         ));
         actions

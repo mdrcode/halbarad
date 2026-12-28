@@ -11,8 +11,8 @@ use crate::line::{LineOutcome, StyledLine};
 use crate::outcome::ScriptLoadOutcome;
 use crate::packages::operations;
 use crate::packages::{
-    PackageLoadState, PackageLoadStates, PackageOperation, PackagePreparationInput,
-    PreparedPackageOperation, lifecycle_notice, package_identity, script_identity,
+    PackageOperation, PackagePreparationInput, PreparedPackageOperation, lifecycle_notice,
+    package_identity, script_identity,
 };
 use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -23,12 +23,11 @@ mod config_load;
 
 pub use self::config_load::{ConfigPreparationInput, PreparedConfigLoad};
 
-/// Engine decorator that owns the script VM/host and package state.
+/// Engine decorator that owns the script VM/host and package manager.
 pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
     package_manager: Option<PackageManager>,
-    package_states: PackageLoadStates,
 }
 
 impl<E> ScriptedEngine<E> {
@@ -183,7 +182,6 @@ impl<E> ScriptedEngine<E> {
             engine,
             host: ScriptHost::new(0).map_err(|error| boxed_error(error.to_string()))?,
             package_manager: None,
-            package_states: PackageLoadStates::default(),
         })
     }
 
@@ -195,17 +193,11 @@ impl<E> ScriptedEngine<E> {
     ) -> crate::Result<()> {
         let manager = PackageManager::open(home, git)?;
         self.package_manager = Some(manager);
-        self.package_states = PackageLoadStates::default();
         Ok(())
     }
 
-    pub fn package_state(&self, alias: &str) -> PackageLoadState<'_> {
-        self.package_states
-            .state(alias, self.host.package_is_loaded(alias))
-    }
-
     pub fn package_is_loaded(&self, alias: &str) -> bool {
-        matches!(self.package_state(alias), PackageLoadState::Loaded)
+        self.host.package_is_loaded(alias)
     }
 
     #[cfg(test)]
@@ -235,7 +227,7 @@ impl<E> ScriptedEngine<E> {
         &self,
         operation: PackageOperation,
     ) -> PackagePreparationInput {
-        operations::preparation_input(operation, self.package_manager.clone(), &self.host)
+        PackagePreparationInput::new(operation, self.package_manager.clone())
     }
 
     /// Apply a prepared package operation on the event loop.
@@ -247,7 +239,6 @@ impl<E> ScriptedEngine<E> {
             prepared.into_inner(),
             &mut self.package_manager,
             &mut self.host,
-            &mut self.package_states,
         )
     }
 
@@ -312,7 +303,6 @@ impl<E> ScriptedEngine<E> {
         host.seed_gmcp_cache(&snapshot.raw);
         host.set_connection_connected(connected);
         self.host = host;
-        self.package_states.clear_all();
         Ok(snapshot.ready)
     }
 

@@ -54,7 +54,7 @@ mod tests {
 
     use halbarad_engine::TelnetEngine;
     use halbarad_package::{PackageManager, SystemGit};
-    use halbarad_script::{PackageLoadState, ScriptedEngine};
+    use halbarad_script::ScriptedEngine;
 
     use super::*;
     use crate::commands::CommandCompletion;
@@ -120,7 +120,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_add_local_leaves_registered_failed_package() {
+    async fn failed_add_local_leaves_registered_unloaded_package() {
         let home = tempfile::tempdir().unwrap();
         let package = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -153,10 +153,6 @@ mod tests {
         )));
         assert!(!jobs.is_busy());
         assert!(!engine.package_is_loaded("broken"));
-        assert!(matches!(
-            engine.package_state("broken"),
-            PackageLoadState::Failed(_)
-        ));
         assert!(
             PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new()))
                 .unwrap()

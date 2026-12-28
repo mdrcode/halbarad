@@ -7,9 +7,7 @@ use anyhow::Context;
 use halbarad_engine::EngineAction;
 use halbarad_package::{PackageKind, PackageManager, ResolvedPackage, UpdateOutcome};
 
-use super::state::{
-    LoadedScript, PackageLoadState, PackageLoadStates, package_identity, script_identity,
-};
+use super::state::{LoadedScript, package_identity, script_identity};
 use super::{PackageOperation, lifecycle_notice};
 use crate::engine::map_action;
 use crate::host::ScriptHost;
@@ -18,12 +16,6 @@ use crate::outcome::{ScriptChange, ScriptOwner};
 
 const PACKAGE_PREPARATION_TIMEOUT: Duration = Duration::from_secs(60);
 const ADD_LOCAL_HINT: &str = "If unable to add, you can try cloning the repo externally and referencing it via /packages add-local <path>";
-
-pub(crate) enum PackagePreparationPlan {
-    Operation(PackageOperation),
-    RemoveBlocked { alias: String },
-    LoadAlreadyLoaded { alias: String },
-}
 
 pub(crate) enum PackageListEntry {
     Resolved(ResolvedPackage),
@@ -101,7 +93,6 @@ pub(crate) enum PackagePreparation {
     Load {
         alias: String,
         resolved: Result<PreparedPackage, String>,
-        has_alias: bool,
     },
     Reload {
         alias: String,
@@ -121,63 +112,23 @@ pub(crate) enum PreparedUpdateItem {
     },
 }
 
-pub(crate) fn preparation_input(
+pub(crate) async fn prepare(
     operation: PackageOperation,
     manager: Option<PackageManager>,
-    session: &ScriptHost,
-) -> super::PackagePreparationInput {
-    let plan = match &operation {
-        PackageOperation::Remove(alias) if manager.is_some() && !session.scripts().is_empty() => {
-            PackagePreparationPlan::RemoveBlocked {
-                alias: alias.clone(),
-            }
-        }
-        PackageOperation::Load(alias) if manager.is_some() && session.package_is_loaded(alias) => {
-            PackagePreparationPlan::LoadAlreadyLoaded {
-                alias: alias.clone(),
-            }
-        }
-        _ => PackagePreparationPlan::Operation(operation),
-    };
-    super::PackagePreparationInput::new(plan, manager)
-}
-
-pub(crate) async fn prepare(
-    plan: PackagePreparationPlan,
-    manager: Option<PackageManager>,
 ) -> PackagePreparation {
-    prepare_with_timeout(plan, manager, PACKAGE_PREPARATION_TIMEOUT).await
+    prepare_with_timeout(operation, manager, PACKAGE_PREPARATION_TIMEOUT).await
 }
 
 async fn prepare_with_timeout(
-    plan: PackagePreparationPlan,
+    operation: PackageOperation,
     manager: Option<PackageManager>,
     timeout: Duration,
 ) -> PackagePreparation {
-    match tokio::time::timeout(timeout, prepare_inner(plan, manager)).await {
+    match tokio::time::timeout(timeout, prepare_operation(operation, manager)).await {
         Ok(prepared) => prepared,
         Err(_) => PackagePreparation::Actions(vec![EngineAction::Error(format!(
             "package operation timed out after {timeout:?}"
         ))]),
-    }
-}
-
-async fn prepare_inner(
-    plan: PackagePreparationPlan,
-    manager: Option<PackageManager>,
-) -> PackagePreparation {
-    match plan {
-        PackagePreparationPlan::RemoveBlocked { alias } => {
-            PackagePreparation::Actions(vec![EngineAction::Warning(format!(
-                "scripts loaded; run /reset before removing {alias}"
-            ))])
-        }
-        PackagePreparationPlan::LoadAlreadyLoaded { alias } => {
-            PackagePreparation::Actions(vec![EngineAction::Warning(format!(
-                "package already loaded: {alias}"
-            ))])
-        }
-        PackagePreparationPlan::Operation(request) => prepare_operation(request, manager).await,
     }
 }
 
@@ -229,12 +180,7 @@ async fn prepare_operation(
                 .resolve(&alias)
                 .map(PreparedPackage::prepare)
                 .map_err(|error| error.to_string());
-            let has_alias = resolved.is_ok() || manager.has_alias(&alias);
-            PackagePreparation::Load {
-                alias,
-                resolved,
-                has_alias,
-            }
+            PackagePreparation::Load { alias, resolved }
         }
         PackageOperation::Reload(alias) => {
             let resolved = manager
@@ -276,42 +222,34 @@ pub(crate) fn apply(
     prepared: PackagePreparation,
     manager: &mut Option<PackageManager>,
     session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
 ) -> Vec<EngineAction> {
     match prepared {
         PackagePreparation::Actions(actions) => actions,
-        PackagePreparation::List(entries) => apply_list(entries, session, loaded_packages),
-        PackagePreparation::Info(package) => apply_info(&package, session, loaded_packages),
+        PackagePreparation::List(entries) => apply_list(entries, session),
+        PackagePreparation::Info(package) => apply_info(&package, session),
         PackagePreparation::Add {
             manager: new_manager,
             prepared,
         } => {
             *manager = Some(new_manager);
-            finish_add(session, loaded_packages, prepared)
+            finish_add(session, prepared)
         }
         PackagePreparation::Remove {
             alias,
             manager: new_manager,
         } => {
             *manager = Some(new_manager);
-            loaded_packages.clear(&alias);
             session.clear_package_metadata(&alias);
             vec![EngineAction::Notice(format!("Removed: {alias}"))]
         }
-        PackagePreparation::Load {
-            alias,
-            resolved,
-            has_alias,
-        } => apply_load(&alias, resolved, has_alias, session, loaded_packages),
-        PackagePreparation::Reload { alias, resolved } => {
-            apply_reload(&alias, resolved, session, loaded_packages)
-        }
+        PackagePreparation::Load { alias, resolved } => apply_load(&alias, resolved, session),
+        PackagePreparation::Reload { alias, resolved } => apply_reload(&alias, resolved, session),
         PackagePreparation::Update {
             manager: new_manager,
             items,
         } => {
             *manager = Some(new_manager);
-            apply_update_items(session, loaded_packages, items)
+            apply_update_items(session, items)
         }
     }
 }
@@ -322,15 +260,12 @@ fn package_storage_unavailable() -> EngineAction {
 
 pub(crate) fn load_all_prepared(
     items: Vec<PreparedPackageLoad>,
-    loaded_packages: &mut PackageLoadStates,
     session: &mut ScriptHost,
 ) -> Vec<EngineAction> {
-    loaded_packages.clear_all();
     let mut actions = Vec::new();
     for item in items {
         let (alias, package, sources) = match item {
             PreparedPackageLoad::Failed { alias, reason } => {
-                fail_package(&alias, reason.clone(), session, loaded_packages);
                 actions.push(EngineAction::Error(format!(
                     "package {alias} failed: {reason}"
                 )));
@@ -341,25 +276,17 @@ pub(crate) fn load_all_prepared(
                 (alias, package, sources)
             }
         };
-        match apply_package_script_set(
-            &alias,
-            "Loaded",
-            &package,
-            &sources,
-            &[],
-            session,
-            loaded_packages,
-        ) {
+        match apply_package_script_set(&alias, "Loaded", &package, &sources, &[], session) {
             Ok(mut applied) => actions.append(&mut applied),
             Err(PackageApplyError::Conflict(conflict)) => {
                 let reason = conflict_reason(&conflict, session);
-                fail_package(&alias, reason.clone(), session, loaded_packages);
+                session.clear_package_metadata(&alias);
                 actions.push(EngineAction::Warning(format!(
                     "package {alias} not loaded: {reason}; run /reset then /packages load {alias}"
                 )));
             }
             Err(PackageApplyError::Apply(error)) => {
-                fail_package(&alias, error.clone(), session, loaded_packages);
+                session.clear_package_metadata(&alias);
                 actions.push(EngineAction::Error(format!(
                     "package {alias} failed: {error}"
                 )));
@@ -367,16 +294,6 @@ pub(crate) fn load_all_prepared(
         }
     }
     actions
-}
-
-fn fail_package(
-    alias: &str,
-    reason: impl Into<String>,
-    session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
-) {
-    session.clear_package_metadata(alias);
-    loaded_packages.mark_failed(alias.to_owned(), reason);
 }
 
 pub fn first_loaded_conflict(
@@ -417,12 +334,10 @@ fn apply_package_changes(
     changes: Vec<ScriptChange>,
     sources: &BTreeMap<PathBuf, String>,
     session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
 ) -> Result<Vec<EngineAction>, PackageApplyError> {
     let outcome = session
         .apply_prepared_script_changes(&changes, sources)
         .map_err(|error| PackageApplyError::Apply(format!("{error:#}")))?;
-    loaded_packages.clear(alias);
     let mut actions = Vec::new();
     extend_outcome_actions(alias, verb, outcome, &mut actions);
     Ok(actions)
@@ -435,7 +350,6 @@ fn apply_package_script_set(
     sources: &Result<BTreeMap<PathBuf, String>, String>,
     old_scripts: &[LoadedScript],
     session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
 ) -> Result<Vec<EngineAction>, PackageApplyError> {
     let old_paths = old_scripts
         .iter()
@@ -453,7 +367,6 @@ fn apply_package_script_set(
         build_script_changes(alias, old_scripts, package),
         sources,
         session,
-        loaded_packages,
     )
 }
 
@@ -512,25 +425,13 @@ fn extend_outcome_actions(
     actions.extend(outcome.trailing_actions.into_iter().map(map_action));
 }
 
-fn package_state<'a>(
-    alias: &str,
-    session: &ScriptHost,
-    loaded_packages: &'a PackageLoadStates,
-) -> PackageLoadState<'a> {
-    loaded_packages.state(alias, session.package_is_loaded(alias))
-}
-
-fn apply_list(
-    entries: Vec<PackageListEntry>,
-    session: &ScriptHost,
-    loaded_packages: &PackageLoadStates,
-) -> Vec<EngineAction> {
+fn apply_list(entries: Vec<PackageListEntry>, session: &ScriptHost) -> Vec<EngineAction> {
     entries
         .into_iter()
         .map(|entry| match entry {
             PackageListEntry::Resolved(package) => {
-                let state = package_state(&package.alias, session, loaded_packages);
-                list_line(&package, state)
+                let loaded = session.package_is_loaded(&package.alias);
+                list_line(&package, loaded)
             }
             PackageListEntry::Error { alias, message } => {
                 EngineAction::Error(format!("package `{alias}`: {message}"))
@@ -539,12 +440,8 @@ fn apply_list(
         .collect()
 }
 
-fn list_line(package: &ResolvedPackage, state: PackageLoadState<'_>) -> EngineAction {
-    let suffix = match state {
-        PackageLoadState::Loaded => " (loaded)",
-        PackageLoadState::Failed(_) => " (load failed)",
-        PackageLoadState::NotLoaded => "",
-    };
+fn list_line(package: &ResolvedPackage, loaded: bool) -> EngineAction {
+    let suffix = if loaded { " (loaded)" } else { "" };
     match &package.kind {
         PackageKind::Git { source, commit } => EngineAction::Notice(format!(
             "{} installed {} {}{}",
@@ -562,11 +459,7 @@ fn list_line(package: &ResolvedPackage, state: PackageLoadState<'_>) -> EngineAc
     }
 }
 
-fn apply_info(
-    package: &ResolvedPackage,
-    session: &ScriptHost,
-    loaded_packages: &PackageLoadStates,
-) -> Vec<EngineAction> {
+fn apply_info(package: &ResolvedPackage, session: &ScriptHost) -> Vec<EngineAction> {
     let mut lines = vec![format!("alias: {}", package.alias)];
     match &package.kind {
         PackageKind::Git { source, commit } => {
@@ -578,43 +471,30 @@ fn apply_info(
         }
     }
     lines.push(format!("scripts: {}", package.manifest.scripts.join(", ")));
-    let state = match package_state(&package.alias, session, loaded_packages) {
-        PackageLoadState::NotLoaded => "not loaded".to_owned(),
-        PackageLoadState::Loaded => "loaded".to_owned(),
-        PackageLoadState::Failed(reason) => format!("load failed: {reason}"),
+    let state = if session.package_is_loaded(&package.alias) {
+        "loaded"
+    } else {
+        "not loaded"
     };
     lines.push(format!("state: {state}"));
     vec![EngineAction::Notice(lines.join("\n"))]
 }
 
-fn finish_add(
-    session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
-    prepared: PreparedPackage,
-) -> Vec<EngineAction> {
+fn finish_add(session: &mut ScriptHost, prepared: PreparedPackage) -> Vec<EngineAction> {
     let PreparedPackage { package, sources } = prepared;
     let alias = package.alias.clone();
-    match apply_package_script_set(
-        &alias,
-        "Loaded",
-        &package,
-        &sources,
-        &[],
-        session,
-        loaded_packages,
-    ) {
+    match apply_package_script_set(&alias, "Loaded", &package, &sources, &[], session) {
         Ok(actions) => actions,
         Err(PackageApplyError::Conflict(conflict)) => {
-            let reason = conflict_reason(&conflict, session);
             let message = format!(
                 "load failed for {alias}: {}",
                 conflict_message(&alias, &conflict, session)
             );
-            fail_package(&alias, reason, session, loaded_packages);
+            session.clear_package_metadata(&alias);
             vec![EngineAction::Error(format!("{message}; run /reset first"))]
         }
         Err(PackageApplyError::Apply(error)) => {
-            fail_package(&alias, error.clone(), session, loaded_packages);
+            session.clear_package_metadata(&alias);
             vec![EngineAction::Error(format!(
                 "load failed for {alias}: {error}"
             ))]
@@ -625,38 +505,28 @@ fn finish_add(
 fn apply_load(
     alias: &str,
     resolved: Result<PreparedPackage, String>,
-    has_alias: bool,
     session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
 ) -> Vec<EngineAction> {
+    if session.package_is_loaded(alias) {
+        return vec![EngineAction::Warning(format!(
+            "package already loaded: {alias}"
+        ))];
+    }
     let PreparedPackage { package, sources } = match resolved {
         Ok(prepared) => prepared,
-        Err(reason) => {
-            if has_alias {
-                fail_package(alias, reason.clone(), session, loaded_packages);
-            }
-            return vec![EngineAction::Error(format!("load failed: {reason}"))];
-        }
+        Err(reason) => return vec![EngineAction::Error(format!("load failed: {reason}"))],
     };
-    match apply_package_script_set(
-        alias,
-        "Loaded",
-        &package,
-        &sources,
-        &[],
-        session,
-        loaded_packages,
-    ) {
+    match apply_package_script_set(alias, "Loaded", &package, &sources, &[], session) {
         Ok(actions) => actions,
         Err(PackageApplyError::Conflict(conflict)) => {
             let reason = conflict_reason(&conflict, session);
-            fail_package(alias, reason.clone(), session, loaded_packages);
+            session.clear_package_metadata(alias);
             vec![EngineAction::Error(format!(
                 "load failed: cannot load package {alias}: {reason}; run /reset first"
             ))]
         }
         Err(PackageApplyError::Apply(error)) => {
-            fail_package(alias, error.clone(), session, loaded_packages);
+            session.clear_package_metadata(alias);
             vec![EngineAction::Error(format!("load failed: {error}"))]
         }
     }
@@ -666,7 +536,6 @@ fn apply_reload(
     alias: &str,
     resolved: Result<PreparedPackage, String>,
     session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
 ) -> Vec<EngineAction> {
     let PreparedPackage { package, sources } = match resolved {
         Ok(prepared) => prepared,
@@ -678,15 +547,7 @@ fn apply_reload(
             "package not loaded: {alias}; run /packages load {alias}"
         ))];
     }
-    match apply_package_script_set(
-        alias,
-        "Reloaded",
-        &package,
-        &sources,
-        &old_scripts,
-        session,
-        loaded_packages,
-    ) {
+    match apply_package_script_set(alias, "Reloaded", &package, &sources, &old_scripts, session) {
         Ok(actions) => actions,
         Err(PackageApplyError::Conflict(conflict)) => vec![EngineAction::Error(format!(
             "reload failed: {}; run /reset first",
@@ -798,7 +659,6 @@ async fn prepare_update_command(
 
 fn apply_update_items(
     session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
     items: Vec<PreparedUpdateItem>,
 ) -> Vec<EngineAction> {
     let mut actions = Vec::new();
@@ -806,7 +666,7 @@ fn apply_update_items(
         match item {
             PreparedUpdateItem::Action(action) => actions.push(action),
             PreparedUpdateItem::Outcome { outcome, sources } => {
-                apply_update_outcome(session, loaded_packages, *outcome, &sources, &mut actions)
+                apply_update_outcome(session, *outcome, &sources, &mut actions)
             }
         }
     }
@@ -815,7 +675,6 @@ fn apply_update_items(
 
 fn apply_update_outcome(
     session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
     update_outcome: UpdateOutcome,
     sources: &Result<BTreeMap<PathBuf, String>, String>,
     actions: &mut Vec<EngineAction>,
@@ -846,7 +705,6 @@ fn apply_update_outcome(
         sources,
         &old_scripts,
         session,
-        loaded_packages,
     ) {
         Ok(mut applied) => {
             actions.append(&mut applied);
@@ -878,7 +736,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use crate::{PackageLoadState, PackageOperation, PreparedPackageOperation, ScriptedEngine};
+    use crate::{PackageOperation, PreparedPackageOperation, ScriptedEngine};
     use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
     use halbarad_package::{GitBackend, PackageManager, Result as PackageResult, SystemGit};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
@@ -1108,15 +966,12 @@ mod tests {
         assert!(actions.contains(&EngineAction::ScriptOutput("new".to_owned())));
 
         let actions = execute(PackageOperation::Remove("dev".to_owned()), &mut engine).await;
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Warning(text)] if text.contains("/reset")
-        ));
-
-        let _ = engine.reset_vm().unwrap();
-        let actions = execute(PackageOperation::Remove("dev".to_owned()), &mut engine).await;
         assert_eq!(actions, [EngineAction::Notice("Removed: dev".to_owned())]);
         assert!(engine.package_manager().unwrap().aliases().is_empty());
+        assert_eq!(engine.scripts().len(), 1);
+
+        let _ = engine.reset_vm().unwrap();
+        assert!(engine.scripts().is_empty());
     }
 
     #[tokio::test]
@@ -1146,29 +1001,22 @@ mod tests {
                 if text.contains("script already loaded") && text.contains("/reset")
         ));
         assert!(!engine.package_is_loaded("dev"));
-        assert!(matches!(
-            engine.package_state("dev"),
-            PackageLoadState::Failed(reason) if reason.contains("script already loaded")
-        ));
         assert!(engine.package_manager().unwrap().has_alias("dev"));
 
         let actions = execute(PackageOperation::List, &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Notice(text)] if text.contains("(load failed)")
+            [EngineAction::Notice(text)]
+                if text.starts_with("dev local ") && !text.contains("(loaded)")
         ));
         let actions = execute(PackageOperation::Info("dev".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Notice(text)]
-                if text.contains("state: load failed: script already loaded:")
+            [EngineAction::Notice(text)] if text.contains("state: not loaded")
         ));
 
         let actions = execute(PackageOperation::Remove("dev".to_owned()), &mut engine).await;
-        assert!(matches!(
-            actions.as_slice(),
-            [EngineAction::Warning(text)] if text.contains("/reset")
-        ));
+        assert_eq!(actions, [EngineAction::Notice("Removed: dev".to_owned())]);
     }
 
     #[tokio::test]
@@ -1201,7 +1049,7 @@ mod tests {
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("package not found")
         ));
-        assert_eq!(engine.package_state("missing"), PackageLoadState::NotLoaded);
+        assert!(!engine.package_is_loaded("missing"));
     }
 
     #[tokio::test]
@@ -1245,7 +1093,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_local_failed_load_leaves_registered_failed_package() {
+    async fn add_local_failed_load_leaves_registered_unloaded_package() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package("function (");
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
@@ -1263,10 +1111,6 @@ mod tests {
         ));
         assert!(engine.package_manager().unwrap().has_alias("broken"));
         assert!(!engine.package_is_loaded("broken"));
-        assert!(matches!(
-            engine.package_state("broken"),
-            PackageLoadState::Failed(reason) if !reason.is_empty()
-        ));
         assert!(engine.scripts().is_empty());
     }
 
@@ -1630,7 +1474,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn multi_script_package_load_failure_keeps_earlier_script_and_marks_package_failed() {
+    async fn multi_script_package_load_failure_keeps_earlier_script_unloaded() {
         let home = tempfile::tempdir().unwrap();
         let package = local_multi_package(&[
             ("main.luau", "loaded_marker = true"),
@@ -1652,10 +1496,6 @@ mod tests {
         ));
         assert!(engine.package_manager().unwrap().has_alias("broken"));
         assert!(!engine.package_is_loaded("broken"));
-        assert!(matches!(
-            engine.package_state("broken"),
-            PackageLoadState::Failed(_)
-        ));
         let root = package.path().canonicalize().unwrap();
         assert_eq!(
             engine.loaded_script_paths_in_order(),
@@ -1674,10 +1514,10 @@ mod tests {
 
         let manager = engine.package_manager().unwrap().clone();
         let prepared = prepare_with_timeout(
-            PackagePreparationPlan::Operation(PackageOperation::Add {
+            PackageOperation::Add {
                 source: "https://example.test/acme/tools".to_owned(),
                 alias: Some("tools".to_owned()),
-            }),
+            },
             Some(manager),
             Duration::from_millis(50),
         )
@@ -1720,9 +1560,5 @@ mod tests {
         ));
         assert!(engine.package_manager().unwrap().has_alias("second"));
         assert!(!engine.package_is_loaded("second"));
-        assert!(matches!(
-            engine.package_state("second"),
-            PackageLoadState::Failed(reason) if reason.contains(&expected)
-        ));
     }
 }

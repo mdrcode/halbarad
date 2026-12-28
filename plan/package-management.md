@@ -217,8 +217,10 @@ Accepted direction as of 2026-12-26:
    individual script unit in the shared VM. Script reloads are atomic at
    registration level. `/scripts` is list/load/
    reload only; `/reset` is the top-level VM clear preserving connection;
-   `/packages remove` requires a clean VM. `/scripts rebuild`, `/scripts reset`,
-   `/packages restore`, and `/packages dev` overrides are not in v1.
+   `/packages remove` removes the registry entry and detaches package identity
+   from loaded scripts while leaving them loaded until `/reset`. `/scripts rebuild`,
+   `/scripts reset`, `/packages restore`, and `/packages dev` overrides are not
+   in v1.
 9. **v1 scope stays minimal.** Packages are self-contained by default in v1:
    no transitive dependency resolution or dependency graph in the lockfile.
    One shared script runtime/VM is used; no per-package VM or module loader.
@@ -804,10 +806,10 @@ on-loop. Package preparation self-enforces a 60s overall deadline.
 If on-loop script loading fails after an `add` or `update` storage commit,
 `apply_package_preparation` reports the error and leaves the committed storage
 entry in place; there is no automatic rollback job. Failed `add`/`add-local`
-entries remain registered with `PackageLoadState::Failed`; failed updates leave
-the new commit locked while previously loaded scripts remain active until a
-later reload, reset, or removal. There is no inline `execute_sync` package
-path.
+entries remain registered but unloaded; failures are reported immediately
+rather than stored. Failed updates leave the new commit locked while previously
+loaded scripts remain active until a later reload, reset, or removal. There is
+no inline `execute_sync` package path.
 
 While a job is active, application slash commands other than `/quit` are
 refused immediately; there is no queue or `/cancel`. `/reset` and `/config` are
@@ -962,17 +964,17 @@ Loading and ownership:
   calls from package callbacks can check that package's approved capabilities.
   Config scripts remain user-local trusted scripts.
 - Package runtime state is separate from registry membership: `ScriptHost`
-  records own loaded script paths plus package alias/name metadata, while
-  `PackageLoadStates` stores failure reasons; status derives as `NotLoaded`,
-  `Loaded`, or `LoadFailed { reason }`. Installed packages remain listed in
-  `/packages` even when loading fails; `/packages` shows `(loaded)` or
-  `(load failed)`, `/packages info` shows the reason, and `/reset` clears
-  runtime state back to `NotLoaded` without touching the registry.
+  records own loaded script paths plus package alias/name metadata. Installed
+  packages remain listed in `/packages` after a load failure and show
+  `(loaded)` only while their scripts are active; `/packages info` shows
+  loaded/not loaded, and failures are reported by the failing command rather
+  than persisted. `/reset` clears loaded script state without touching the
+  registry.
 - Startup and `/config` reload check every manifest script path before loading
   a package. If any path is already loaded, emit a warning with its script
-  identity, skip the entire package, never adopt ownership, and record
-  `LoadFailed`. `/packages load` keeps an explicit conflict error. This avoids
-  partial package loads and keeps config/ad-hoc scripts user-owned.
+  identity and skip the entire package without adopting ownership.
+  `/packages load` keeps an explicit conflict error. Retry with `/packages load`
+  after `/reset`; no failure state is stored.
 
 Commands and VM lifecycle:
 
@@ -1142,10 +1144,10 @@ Rules:
 | Command | Effect |
 |---|---|
 | `/packages` | List installed packages, aliases, sources, local status, and load state |
-| `/packages info <alias>` | Show source, commit, manifest scripts, local path, load/failure state, and declared capabilities when supported |
+| `/packages info <alias>` | Show source, commit, manifest scripts, local path, loaded state, and declared capabilities when supported |
 | `/packages add <https-git-url> [as <alias>]` | Fetch/validate/lock, register, and load all manifest scripts |
 | `/packages add-local <path> [as <alias>]` | Register a local checkout and load all manifest scripts; never fetched or locked |
-| `/packages remove <alias>` | Succeeds only on a clean VM; otherwise directs user to `/reset`; then removes its registry entry |
+| `/packages remove <alias>` | Remove the package's registry entry and detach package identity from any loaded scripts; scripts remain loaded until `/reset` |
 | `/packages check [alias]` | Read-only remote update check; never mutates state or reloads |
 | `/packages update [alias\|--all]` | Re-resolve/fetch/validate/update; reload a loaded package's script set sequentially and stop on first failure |
 | `/packages load <alias>` | Attach an installed, not-currently-loaded package's scripts to the VM; refuses if any manifest script is already loaded outside the package (use `/reset`) |
@@ -1248,9 +1250,9 @@ First candidates after the v1 core lands:
 
 - **Multi-script packages (implemented in manifest schema 1):** ordered manifest
   script list, package ownership of multiple script units, one shared script
-  identity, explicit runtime load/failure states, deterministic load order,
-  sequential script-set load/reload/update that stops on first failure, and
-  B-114 startup conflict policy.
+  identity, explicit runtime loaded state, deterministic load order, sequential
+  script-set load/reload/update that stops on first failure, and B-114 startup
+  conflict policy.
   Module/`require`-style sibling resolution remains deferred.
 
 Deferred beyond v1: transitive dependencies and dependency graph, per-package
