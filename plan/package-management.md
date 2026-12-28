@@ -236,7 +236,7 @@ Accepted direction as of 2026-12-26:
     credential helpers are delegated to the installed Git (decision 14).
     Private or unusual sources can use `add-local` after the user clones them
     with their own tools.
-11. **V1 Git backend is system Git CLI (2.30+).** Use a narrow `GitBackend`
+11. **V1 Git backend is system Git CLI.** Use a narrow `GitBackend`
     boundary with strict argv, no shell, bounded async timeouts, captured stderr,
     and non-interactive process behavior (no TTY, closed stdin,
     `GIT_TERMINAL_PROMPT=0`). Validate input URLs and let the installed Git own
@@ -1067,9 +1067,9 @@ Normal package interactions assume no Git knowledge:
 ### Git backend
 
 V1 shells out to the system `git` binary through a narrow `GitBackend`
-abstraction and requires Git 2.30+. Resolve `git`/`git.exe` from PATH and fail
-early with an actionable diagnostic when missing or too old. No embedded
-`gix`/`git2` backend or fallback in v1.
+abstraction. Resolve `git`/`git.exe` from PATH and report command failures
+directly, including an actionable diagnostic when the executable is missing.
+No embedded `gix`/`git2` backend or fallback in v1.
 
 Implementation lives in `crates/halbarad-package` as its `git` submodule;
 extract a separate Git crate only if another consumer or independent transport

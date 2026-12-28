@@ -790,12 +790,6 @@ mod tests {
     }
 
     impl GitBackend for FakeGit {
-        fn check_version<'a>(
-            &'a self,
-        ) -> Pin<Box<dyn Future<Output = PackageResult<()>> + Send + 'a>> {
-            Box::pin(async { Ok(()) })
-        }
-
         fn ls_remote_default_commit<'a>(
             &'a self,
             _source: &'a str,
@@ -837,12 +831,6 @@ mod tests {
     }
 
     impl GitBackend for BlockingGit {
-        fn check_version<'a>(
-            &'a self,
-        ) -> Pin<Box<dyn Future<Output = PackageResult<()>> + Send + 'a>> {
-            Box::pin(async { Ok(()) })
-        }
-
         fn ls_remote_default_commit<'a>(
             &'a self,
             _source: &'a str,

@@ -41,14 +41,6 @@ impl FakeGit {
 }
 
 impl GitBackend for FakeGit {
-    fn check_version<'a>(
-        &'a self,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = halbarad_package::Result<()>> + Send + 'a>,
-    > {
-        Box::pin(async { Ok(()) })
-    }
-
     fn ls_remote_default_commit<'a>(
         &'a self,
         _source: &'a str,
@@ -581,9 +573,6 @@ async fn system_git_backend_fetches_and_checks_out_a_local_repository() {
     let git = SystemGit::with_timeout(Duration::from_secs(10))
         .with_env("GIT_CONFIG_NOSYSTEM", "1")
         .with_env("GIT_CONFIG_GLOBAL", git_config.into_os_string());
-    git.check_version()
-        .await
-        .expect("system Git 2.30+ is required for package backend tests");
     assert_eq!(git.ls_remote_default_commit(&source).await.unwrap(), commit);
     let mirror = dir.path().join("mirror.git");
     git.fetch_commit(&source, &mirror, &commit).await.unwrap();

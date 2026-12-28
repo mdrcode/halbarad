@@ -61,8 +61,8 @@ do not have a module system or `require`.
 
 ### Package troubleshooting
 
-- Halbarad uses the system `git` executable (2.30+) from `PATH`; install or
-  upgrade Git there if package commands report it is missing or too old.
+- Halbarad uses the system `git` executable from `PATH`; install Git there if
+  package commands report it is missing.
 - Halbarad does not store Git credentials or prompt for them. Configure your
   Git credential helper for private HTTPS repositories.
 - If unable to add, you can try cloning the repo externally and referencing it

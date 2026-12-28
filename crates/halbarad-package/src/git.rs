@@ -26,7 +26,6 @@ const GIT_REPOSITORY_ENV_VARS: [&str; 6] = [
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub trait GitBackend: Send + Sync {
-    fn check_version<'a>(&'a self) -> BoxFuture<'a, Result<()>>;
     fn ls_remote_default_commit<'a>(&'a self, source: &'a str) -> BoxFuture<'a, Result<String>>;
     fn fetch_commit<'a>(
         &'a self,
@@ -92,7 +91,7 @@ impl SystemGit {
             Ok(child) => child,
             Err(error) => {
                 let message = if error.kind() == std::io::ErrorKind::NotFound {
-                    "system Git executable was not found; install Git 2.30+ and ensure it is on PATH"
+                    "system Git executable was not found; install Git and ensure it is on PATH"
                         .to_owned()
                 } else {
                     format!("spawn git for {operation}: {error}")
@@ -303,50 +302,6 @@ fn truncate_detail(detail: &mut String) {
 }
 
 impl GitBackend for SystemGit {
-    fn check_version<'a>(&'a self) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            tracing::debug!("checking system git version");
-            let output = self
-                .run_raw(vec![OsString::from("--version")], None, "git --version")
-                .await?;
-            if !output.status.success() {
-                tracing::warn!(status = ?output.status, "git --version failed");
-                return Err(err("git --version failed"));
-            }
-            let text = String::from_utf8_lossy(&output.stdout);
-            let version = text
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().nth(2))
-                .unwrap_or("");
-            let mut parts = version.split('.');
-            let major = parts.next().and_then(|part| part.parse::<u32>().ok());
-            let minor = parts.next().and_then(|part| part.parse::<u32>().ok());
-            match (major, minor) {
-                (Some(major), Some(minor)) if major > 2 || (major == 2 && minor >= 30) => {
-                    tracing::debug!(version = version, "system git version accepted");
-                    Ok(())
-                }
-                (Some(_), Some(_)) => {
-                    tracing::warn!(version = version, "system git version is too old");
-                    Err(err(format!(
-                        "Git 2.30+ is required (found {version}); upgrade Git or adjust PATH"
-                    )))
-                }
-                _ => {
-                    tracing::warn!(
-                        version = version,
-                        raw = %text.trim(),
-                        "could not determine system git version"
-                    );
-                    Err(err(format!(
-                        "could not determine Git version from `{text}`; Git 2.30+ is required"
-                    )))
-                }
-            }
-        })
-    }
-
     fn ls_remote_default_commit<'a>(&'a self, source: &'a str) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
             let started = Instant::now();
@@ -383,15 +338,6 @@ impl GitBackend for SystemGit {
                     continue;
                 };
                 if is_full_commit(candidate) {
-                    if let Err(error) = validate_commit(candidate) {
-                        tracing::warn!(
-                            source = source,
-                            commit = candidate,
-                            error = %error,
-                            "git ls-remote returned an invalid commit"
-                        );
-                        return Err(error);
-                    }
                     let commit = candidate.to_owned();
                     tracing::debug!(
                         source = source,

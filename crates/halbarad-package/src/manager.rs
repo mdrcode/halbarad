@@ -238,7 +238,6 @@ impl PackageManager {
         if self.registry.contains_alias(&alias) {
             return Err(err(format!("package alias already exists: {alias}")));
         }
-        self.git.check_version().await?;
         let commit = self.git.ls_remote_default_commit(&source).await?;
         validate_commit(&commit)?;
         let store = self.paths.store_entry(&commit);
@@ -331,7 +330,6 @@ impl PackageManager {
             }
             return Err(err(format!("package not found: {alias}")));
         };
-        self.git.check_version().await?;
         let latest = self.git.ls_remote_default_commit(&entry.source).await?;
         validate_commit(&latest)?;
         Ok(UpdateCheck {
@@ -353,7 +351,6 @@ impl PackageManager {
             return Err(err(format!("package not found: {alias}")));
         };
         let current = self.resolve(alias)?;
-        self.git.check_version().await?;
         let remote = self.git.ls_remote_default_commit(&entry.source).await?;
         validate_commit(&remote)?;
         if remote == entry.commit {

@@ -37,7 +37,7 @@
   rollback.
   Packages use an installation-global `packages.toml`, an immutable commit
   store, write-once entries, fail-fast multi-process locking, manifest schema 1
-  with ordered scripts, and system Git 2.30+ from `PATH`.
+  with ordered scripts, and system Git from `PATH`.
 
 ### Fixed
 
