@@ -45,7 +45,7 @@ job scheduling plus package/script/globals/config command policy and formatting.
 - registry parsing and atomic writes
 - manifest validation
 - Git backend abstraction and immutable store materialization
-- package manager resolution and prepare/commit operations
+- package manager resolution and mutations
 
 It no longer depends on `halbarad-engine` or `halbarad-script`, and it does
 not own VM-side package state or background jobs.

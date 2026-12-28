@@ -298,9 +298,9 @@ a no-op.
   `halbarad-protocol`.
 - `halbarad-package` owns package storage and domain logic: registry parsing,
   manifest validation, Git fetching, immutable store materialization, and
-  package manager prepare/commit operations. It does not depend on the script
-  engine or own runtime script state; storage/Git layers report domain errors
-  without slash-command UX strings.
+  package manager mutations. It does not depend on the script engine or own
+  runtime script state; storage/Git layers report domain errors without
+  slash-command UX strings.
 - `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, and the embedded
   package runtime: triggers, aliases, timers, GMCP callbacks and
   desired-module registry, connection, user-context, completion Lua APIs, rule

@@ -12,10 +12,7 @@ mod source;
 
 pub use error::{BoxError, ContextExt, Result};
 pub use git::{GitBackend, SystemGit};
-pub use manager::{
-    PackageKind, PackageManager, PreparedAddGit, PreparedAddLocal, PreparedUpdate, ResolvedPackage,
-    UpdateCheck, UpdateOutcome,
-};
+pub use manager::{PackageKind, PackageManager, ResolvedPackage, UpdateCheck, UpdateOutcome};
 pub use manifest::{MANIFEST_FILE, PackageManifest, PackageScript, parse_manifest, read_manifest};
 pub use path::validate_relative_path;
 pub use source::{

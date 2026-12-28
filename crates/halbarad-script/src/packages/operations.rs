@@ -4,9 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context;
-use halbarad_package::{
-    PackageKind, PackageManager, PreparedUpdate, ResolvedPackage, UpdateOutcome,
-};
+use halbarad_package::{PackageKind, PackageManager, ResolvedPackage, UpdateOutcome};
 
 use super::state::{
     LoadedScript, PackageLoadState, PackageLoadStates, package_identity, script_identity,
@@ -244,15 +242,10 @@ async fn prepare_operation(
             PackagePreparation::Reload { alias, resolved }
         }
         PackageOperation::Add { source, alias } => {
-            match manager.prepare_add_git(&source, alias.as_deref()).await {
-                Ok(prepared) => match manager.commit_add_git(prepared) {
-                    Ok(package) => PackagePreparation::Add {
-                        manager,
-                        prepared: PreparedPackage::prepare(package),
-                    },
-                    Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(
-                        format!("add failed: {error}"),
-                    )]),
+            match manager.add_git(&source, alias.as_deref()).await {
+                Ok(package) => PackagePreparation::Add {
+                    manager,
+                    prepared: PreparedPackage::prepare(package),
                 },
                 Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error_with_hint(
                     format!("add failed: {error}"),
@@ -261,15 +254,10 @@ async fn prepare_operation(
             }
         }
         PackageOperation::AddLocal { path, alias } => {
-            match manager.prepare_add_local(&path, alias.as_deref()) {
-                Ok(prepared) => match manager.commit_add_local(prepared) {
-                    Ok(package) => PackagePreparation::Add {
-                        manager,
-                        prepared: PreparedPackage::prepare(package),
-                    },
-                    Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(
-                        format!("add-local failed: {error}"),
-                    )]),
+            match manager.add_local(&path, alias.as_deref()) {
+                Ok(package) => PackagePreparation::Add {
+                    manager,
+                    prepared: PreparedPackage::prepare(package),
                 },
                 Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(format!(
                     "add-local failed: {error}"
@@ -771,11 +759,6 @@ async fn check(manager: &PackageManager, alias: Option<&str>) -> Vec<PackageOutc
     actions
 }
 
-enum PendingUpdateItem {
-    Action(PackageOutcome),
-    Prepared(PreparedUpdate),
-}
-
 async fn prepare_update_command(
     mut manager: PackageManager,
     target: Option<String>,
@@ -787,41 +770,26 @@ async fn prepare_update_command(
     if targets.is_empty() {
         return PackagePreparation::Actions(vec![PackageOutcome::notice("no packages to update")]);
     }
-    let mut drafts = Vec::new();
+    let mut items = Vec::with_capacity(targets.len());
     for alias in targets {
         if manager.is_local(&alias) {
-            drafts.push(PendingUpdateItem::Action(PackageOutcome::warning(format!(
-                "local packages do not update from a remote: {alias}"
-            ))));
+            items.push(PreparedUpdateItem::Action(PackageOutcome::warning(
+                format!("local packages do not update from a remote: {alias}"),
+            )));
             continue;
         }
-        match manager.prepare_update(&alias).await {
-            Ok(prepared) => drafts.push(PendingUpdateItem::Prepared(prepared)),
-            Err(error) => drafts.push(PendingUpdateItem::Action(PackageOutcome::error(format!(
+        match manager.update(&alias).await {
+            Ok(outcome) => {
+                let sources = if outcome.changed {
+                    read_package_sources(&outcome.package)
+                } else {
+                    Ok(BTreeMap::new())
+                };
+                items.push(PreparedUpdateItem::Outcome { outcome, sources });
+            }
+            Err(error) => items.push(PreparedUpdateItem::Action(PackageOutcome::error(format!(
                 "update failed for {alias}: {error}"
             )))),
-        }
-    }
-    let mut items = Vec::with_capacity(drafts.len());
-    for draft in drafts {
-        match draft {
-            PendingUpdateItem::Action(action) => items.push(PreparedUpdateItem::Action(action)),
-            PendingUpdateItem::Prepared(prepared) => {
-                let alias = prepared.alias().to_owned();
-                match manager.commit_update(prepared) {
-                    Ok(outcome) => {
-                        let sources = if outcome.changed {
-                            read_package_sources(&outcome.package)
-                        } else {
-                            Ok(BTreeMap::new())
-                        };
-                        items.push(PreparedUpdateItem::Outcome { outcome, sources });
-                    }
-                    Err(error) => items.push(PreparedUpdateItem::Action(PackageOutcome::error(
-                        format!("update failed for {alias}: {error}"),
-                    ))),
-                }
-            }
         }
     }
     PackagePreparation::Update { manager, items }
