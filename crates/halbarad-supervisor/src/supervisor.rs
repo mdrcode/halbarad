@@ -474,6 +474,19 @@ mod tests {
     use crate::connection::ConnectionSlot;
     use crate::package_output::format_package_outcomes;
 
+    async fn execute_package_operation(
+        engine: &mut halbarad_script::ScriptedEngine<halbarad_engine::TelnetEngine>,
+        operation: PackageOperation,
+    ) -> Vec<EngineAction> {
+        let prepared = engine.package_preparation_input(operation).prepare().await;
+        let (mut outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
+        if let Some(rollback) = rollback {
+            let prepared = rollback.prepare().await;
+            outcomes.extend(engine.apply_package_rollback(prepared));
+        }
+        format_package_outcomes(outcomes)
+    }
+
     #[derive(Default)]
     struct Recorder {
         events: Mutex<Vec<String>>,
@@ -724,22 +737,18 @@ mod tests {
             supervisor.session.engine().package_state("dev-tools"),
             PackageLoadState::Failed(reason) if reason.contains("script already loaded:")
         ));
-        let actions = format_package_outcomes(
-            supervisor
-                .session
-                .engine_mut()
-                .execute_package_inline(PackageOperation::List),
-        );
+        let actions =
+            execute_package_operation(supervisor.session.engine_mut(), PackageOperation::List)
+                .await;
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.contains("(load failed)")
         )));
-        let actions = format_package_outcomes(
-            supervisor
-                .session
-                .engine_mut()
-                .execute_package_inline(PackageOperation::Info("dev-tools".to_owned())),
-        );
+        let actions = execute_package_operation(
+            supervisor.session.engine_mut(),
+            PackageOperation::Info("dev-tools".to_owned()),
+        )
+        .await;
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text)
@@ -747,12 +756,11 @@ mod tests {
         )));
 
         supervisor.session.reset_script_vm().unwrap();
-        let actions = format_package_outcomes(
-            supervisor
-                .session
-                .engine_mut()
-                .execute_package_inline(PackageOperation::Load("dev-tools".to_owned())),
-        );
+        let actions = execute_package_operation(
+            supervisor.session.engine_mut(),
+            PackageOperation::Load("dev-tools".to_owned()),
+        )
+        .await;
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev-tools (")

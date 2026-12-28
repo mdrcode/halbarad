@@ -8,8 +8,8 @@ use crate::line::{LineOutcome, StyledLine};
 use crate::outcome::ScriptLoadOutcome;
 use crate::packages::operations;
 use crate::packages::{
-    PackageLoadState, PackageLoadStates, PackageOperation, PackageOutcome, PackagePreparationInput,
-    PreparedPackageOperation, script_identity,
+    PackageApplyResult, PackageLoadState, PackageLoadStates, PackageOperation, PackageOutcome,
+    PackagePreparationInput, PreparedPackageOperation, PreparedPackageRollback, script_identity,
 };
 use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -127,19 +127,24 @@ impl<E> ScriptedEngine<E> {
             .map(|(alias, _)| alias)
     }
 
-    /// Owned input for a background-capable package preparation.
+    /// Owned input for a background package preparation.
     pub fn package_preparation_input(
         &self,
         operation: PackageOperation,
     ) -> PackagePreparationInput {
-        PackagePreparationInput::new(operation, self.package_manager.clone())
+        operations::preparation_input(
+            operation,
+            self.package_manager.clone(),
+            &self.host,
+            &self.package_states,
+        )
     }
 
     /// Apply a prepared package operation on the event loop.
     pub fn apply_package_preparation(
         &mut self,
         prepared: PreparedPackageOperation,
-    ) -> Vec<PackageOutcome> {
+    ) -> PackageApplyResult {
         operations::apply(
             prepared.into_inner(),
             &mut self.package_manager,
@@ -148,14 +153,12 @@ impl<E> ScriptedEngine<E> {
         )
     }
 
-    /// Execute package operations that are still handled inline.
-    pub fn execute_package_inline(&mut self, operation: PackageOperation) -> Vec<PackageOutcome> {
-        operations::execute_sync(
-            operation,
-            self.package_manager.as_mut(),
-            &mut self.host,
-            &mut self.package_states,
-        )
+    /// Apply a prepared package storage rollback on the event loop.
+    pub fn apply_package_rollback(
+        &mut self,
+        prepared: PreparedPackageRollback,
+    ) -> Vec<PackageOutcome> {
+        operations::apply_rollback(prepared.into_inner(), &mut self.package_manager)
     }
 
     #[cfg(test)]

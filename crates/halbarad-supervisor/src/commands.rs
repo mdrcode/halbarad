@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_script::{PreparedPackageOperation, ScriptedEngine};
+use halbarad_script::{PreparedPackageOperation, PreparedPackageRollback, ScriptedEngine};
 use halbarad_shell::{Notice, PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner};
 use halbarad_transcript::Transcript;
@@ -18,15 +18,20 @@ use super::session::SessionLifecycle;
 
 pub(crate) enum CommandCompletion {
     Packages(PreparedPackageOperation),
+    PackageRollback(PreparedPackageRollback),
 }
 
 pub(crate) fn apply_job_completion<E>(
     completion: CommandCompletion,
     engine: &mut ScriptedEngine<E>,
+    jobs: &mut JobSlot<CommandCompletion>,
 ) -> Vec<EngineAction> {
     match completion {
         CommandCompletion::Packages(prepared) => {
-            crate::package_commands::apply_package_completion(prepared, engine)
+            crate::package_commands::apply_package_completion(prepared, engine, jobs)
+        }
+        CommandCompletion::PackageRollback(prepared) => {
+            crate::package_commands::apply_package_rollback(prepared, engine)
         }
     }
 }
@@ -481,5 +486,20 @@ mod tests {
         assert!(!jobs.is_busy());
         assert_eq!(shell.notices.len(), 2);
         assert!(shell.notices[1].contains("cannot be combined"));
+
+        let (outcome, _) = handle_submit(
+            &mut shell,
+            &mut context,
+            &mut session,
+            &mut jobs,
+            input_line(&["marker", "/packages info dev"]),
+            &mut outbound,
+            &mut transcript,
+        )
+        .unwrap();
+        assert!(outcome.is_none());
+        assert!(!jobs.is_busy());
+        assert_eq!(shell.notices.len(), 3);
+        assert!(shell.notices[2].contains("cannot be combined"));
     }
 }

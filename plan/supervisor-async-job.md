@@ -1,6 +1,6 @@
 # Supervisor Async Jobs
 
-**Status:** Phase 1 implemented; Phases 2–3 pending  
+**Status:** Phases 1–2 implemented; Phase 3 pending
 **Branch:** `feat/package-management`  
 **Last updated:** 2026-12-27  
 **Baseline:** `a7d3817` on `feat/package-management`  
@@ -283,6 +283,16 @@ plus storage commit/rollback work currently reached from `operations::apply`:
 
 `plan/package-management.md` must be updated when this changes package job
 ownership.
+
+**Phase 2 implemented:** all valid `/packages` commands now use the supervisor
+job slot and one prepare/apply lifecycle; `operations::execute_sync` and
+`execute_package_inline` are removed. Package registry/manifest/store reads,
+Git work, and add/update/remove storage commits run in the worker prepare
+phase. Lua/script loading, load-state reconciliation, and outcome routing run
+on-loop. When an add/update apply fails after a storage commit, the supervisor
+starts a follow-up background rollback job (keeping the slot busy) and applies
+the rolled-back manager state on-loop. `plan/package-management.md` and
+`plan/script-runtime.md` were updated.
 
 ### Phase 3 — scripts, globals, and config I/O
 

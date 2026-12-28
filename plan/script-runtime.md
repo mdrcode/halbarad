@@ -155,11 +155,13 @@ supervisor routes script/callback actions and formats package outcomes in
   (clearing package load state), emits clear character / GMCP activation /
   reset notice actions, and syncs GMCP modules. The supervisor refuses `/reset`
   while a background job is active.
-- **`/packages`:** supervisor parsing produces `PackageOperation`.
-  `add`/`add-local`/`check`/`update` start the supervisor's singleton worker job
-  via `PackagePreparationInput::prepare`; completion is applied on the event
-  loop through `apply_package_preparation` and formatted as `PackageOutcome`
-  values. `list`/`info`/`remove`/`load`/`reload` remain inline in Phase 1.
+- **`/packages`:** supervisor parsing produces `PackageOperation`. Every valid
+  package operation starts the supervisor's singleton worker job via
+  `PackagePreparationInput::prepare` (registry/manifest/store I/O, Git work,
+  and storage commits); completion is applied on the event loop through
+  `apply_package_preparation` (Lua/script loading, load-state reconciliation,
+  and `PackageOutcome` formatting). Failed `add`/`update` applies start a
+  follow-up background rollback job before the slot clears.
 - **`/scripts` and `/globals`:** supervisor handlers call `ScriptedEngine`
   methods directly.
 

@@ -1,6 +1,6 @@
 # Architecture Review — Iteration 5
 
-**Status:** active audit; Phase 1 of finding 1 (`B-120`) is implemented per
+**Status:** active audit; Phases 1–2 of finding 1 (`B-120`) are implemented per
 `plan/supervisor-async-job.md`; remaining phases and findings need design and
 prioritization.
 **Baseline:** review `c25b654` on `feat/package-management`
@@ -71,11 +71,13 @@ completion wakeup. `Add`, `AddLocal`, `Check`, and `Update` now run through
 `/config` are refused while busy, and compound lines containing a background
 command are rejected before execution.
 
-**Documentation drift:** `B-117` says every `/packages` command prepares off
-the event loop (`plan/backlog.md:142`), but the current code has two distinct
-paths: synchronous inline operations and background job operations. `B-120`
-should account for the package operation split rather than assume a uniform
-pipeline already exists.
+**Phase 2 update:** every valid `/packages` command now runs through the
+supervisor job slot; `operations::execute_sync` and `execute_package_inline`
+are removed. Registry/manifest/store reads and add/update/remove storage commits
+run in prepare; Lua/script loading, load-state reconciliation, and outcomes run
+on-loop. Add/update VM failures schedule a follow-up background rollback job
+before the slot clears. The documentation drift between `B-117` and the
+two-path implementation is resolved.
 
 **Impact:** input, connection events, ticks, and UI updates pause for the
 duration of command/config I/O despite the single-threaded runtime.
@@ -190,8 +192,12 @@ remains wide:
 **Phase 1 update:** the three package-job lifecycle methods were replaced by
 ordinary `package_preparation_input`, `apply_package_preparation`, and inline
 methods. The event loop now uses generic `Wake::Job`; `PackageJobResult` is
-gone. The operation implementation still has separate sync, prepare/apply, and
-`load_all` flows until Phase 2 unifies them.
+gone.
+
+**Phase 2 update:** the inline package branch is removed. All package commands
+share one prepare/apply lifecycle, with `PackageApplyResult` and
+`PackageRollbackInput` handling follow-up rollback for failed add/update
+applies. Startup `load_all` remains the separate startup loading path.
 
 The prior recommendation to move package runtime out of `halbarad-script` is
 not the right fix; keeping package storage in `halbarad-package` and runtime

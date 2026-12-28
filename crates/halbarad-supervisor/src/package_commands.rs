@@ -1,5 +1,7 @@
 use halbarad_engine::EngineAction;
-use halbarad_script::{PackageOperation, PreparedPackageOperation, ScriptedEngine};
+use halbarad_script::{
+    PackageOperation, PreparedPackageOperation, PreparedPackageRollback, ScriptedEngine,
+};
 use halbarad_slash_commands::{Command, PackageCommand, UpdateTarget};
 
 use crate::commands::{CommandCompletion, usage_action};
@@ -7,17 +9,7 @@ use crate::job::JobSlot;
 use crate::package_output::format_package_outcomes;
 
 pub(crate) fn is_background_command(args: &str) -> bool {
-    matches!(PackageCommand::parse(args), Ok(command) if package_command_is_background(&command))
-}
-
-fn package_command_is_background(command: &PackageCommand) -> bool {
-    matches!(
-        command,
-        PackageCommand::Add { .. }
-            | PackageCommand::AddLocal { .. }
-            | PackageCommand::Check(_)
-            | PackageCommand::Update(_)
-    )
+    PackageCommand::parse(args).is_ok()
 }
 
 pub(crate) fn handle_packages<E>(
@@ -29,12 +21,7 @@ pub(crate) fn handle_packages<E>(
         Ok(command) => command,
         Err(_) => return vec![usage_action(Command::Packages)],
     };
-    let background = package_command_is_background(&command);
-    let operation = operation(command);
-    if !background {
-        return format_package_outcomes(host.execute_package_inline(operation));
-    }
-    let input = host.package_preparation_input(operation);
+    let input = host.package_preparation_input(operation(command));
     let work = async move { Ok::<_, String>(CommandCompletion::Packages(input.prepare().await)) };
     match jobs.try_start("package operation", work) {
         Ok(()) => Vec::new(),
@@ -45,8 +32,26 @@ pub(crate) fn handle_packages<E>(
 pub(crate) fn apply_package_completion<E>(
     prepared: PreparedPackageOperation,
     host: &mut ScriptedEngine<E>,
+    jobs: &mut JobSlot<CommandCompletion>,
 ) -> Vec<EngineAction> {
-    format_package_outcomes(host.apply_package_preparation(prepared))
+    let (outcomes, rollback) = host.apply_package_preparation(prepared).into_parts();
+    let mut actions = format_package_outcomes(outcomes);
+    if let Some(rollback) = rollback {
+        let work = async move {
+            Ok::<_, String>(CommandCompletion::PackageRollback(rollback.prepare().await))
+        };
+        if let Err(error) = jobs.try_start("package rollback", work) {
+            actions.push(EngineAction::Error(error.into_message()));
+        }
+    }
+    actions
+}
+
+pub(crate) fn apply_package_rollback<E>(
+    prepared: PreparedPackageRollback,
+    host: &mut ScriptedEngine<E>,
+) -> Vec<EngineAction> {
+    format_package_outcomes(host.apply_package_rollback(prepared))
 }
 
 fn operation(command: PackageCommand) -> PackageOperation {
@@ -69,7 +74,7 @@ mod tests {
     use std::sync::Arc;
 
     use halbarad_engine::TelnetEngine;
-    use halbarad_package::SystemGit;
+    use halbarad_package::{PackageManager, SystemGit};
     use halbarad_script::ScriptedEngine;
 
     use super::*;
@@ -109,18 +114,79 @@ mod tests {
         assert!(actions.is_empty());
         assert!(jobs.is_busy());
         let completion = jobs.completion().await.unwrap();
-        let CommandCompletion::Packages(prepared) = completion;
-        let actions = format_package_outcomes(engine.apply_package_preparation(prepared));
+        let CommandCompletion::Packages(prepared) = completion else {
+            panic!("expected package completion");
+        };
+        let actions = apply_package_completion(prepared, &mut engine, &mut jobs);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
         )));
+        assert!(!jobs.is_busy());
         assert!(engine.package_is_loaded("dev"));
 
         let actions = handle_packages("", &mut engine, &mut jobs);
+        assert!(actions.is_empty());
+        assert!(jobs.is_busy());
+        let completion = jobs.completion().await.unwrap();
+        let CommandCompletion::Packages(prepared) = completion else {
+            panic!("expected package completion");
+        };
+        let actions = apply_package_completion(prepared, &mut engine, &mut jobs);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && text.contains("(loaded)")
         ));
+        assert!(!jobs.is_busy());
+    }
+
+    #[tokio::test]
+    async fn failed_add_local_schedules_background_rollback() {
+        let home = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 1\nscripts = [\"main.luau\"]\n",
+        )
+        .unwrap();
+        std::fs::write(package.path().join("main.luau"), "function (").unwrap();
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
+            .unwrap();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+
+        let actions = handle_packages(
+            &format!("add-local {} as broken", package.path().display()),
+            &mut engine,
+            &mut jobs,
+        );
+        assert!(actions.is_empty());
+        let completion = jobs.completion().await.unwrap();
+        let CommandCompletion::Packages(prepared) = completion else {
+            panic!("expected package completion");
+        };
+        let actions = apply_package_completion(prepared, &mut engine, &mut jobs);
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Error(text) if text.contains("load failed for broken")
+        )));
+        assert!(jobs.is_busy());
+        assert_eq!(jobs.active_label(), Some("package rollback"));
+
+        let completion = jobs.completion().await.unwrap();
+        let CommandCompletion::PackageRollback(prepared) = completion else {
+            panic!("expected rollback completion");
+        };
+        assert!(apply_package_rollback(prepared, &mut engine).is_empty());
+        assert!(!jobs.is_busy());
+        assert!(!engine.package_is_loaded("broken"));
+        assert!(
+            PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new()))
+                .unwrap()
+                .aliases()
+                .is_empty()
+        );
     }
 }

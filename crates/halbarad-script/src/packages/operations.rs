@@ -2,14 +2,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use halbarad_package::{
-    PackageKind, PackageManager, PreparedAddGit, PreparedAddLocal, PreparedUpdate, ResolvedPackage,
-    UpdateOutcome,
+    PackageKind, PackageManager, PreparedUpdate, ResolvedPackage, UpdateOutcome,
 };
 
 use super::state::{
     LoadedScript, PackageLoadState, PackageLoadStates, package_identity, script_identity,
 };
-use super::{PackageHint, PackageOperation, PackageOutcome, lifecycle_notice};
+use super::{
+    PackageApplyResult, PackageHint, PackageOperation, PackageOutcome, PackageRollbackInput,
+    lifecycle_notice,
+};
 use crate::engine::map_action;
 use crate::host::ScriptHost;
 use crate::host::changes::HostScriptChangeOutcome;
@@ -17,61 +19,99 @@ use crate::outcome::ScriptChange;
 
 const PACKAGE_PREPARATION_TIMEOUT: Duration = Duration::from_secs(60);
 
+pub(crate) enum PackagePreparationPlan {
+    Operation(PackageOperation),
+    RemoveBlocked { alias: String },
+    LoadAlreadyLoaded { alias: String },
+}
+
+pub(crate) enum PackageRollbackRequest {
+    RemoveAlias { alias: String },
+    RestoreGitCommit { alias: String, old_commit: String },
+}
+
+pub(crate) struct PackageRollback {
+    pub(crate) manager: Option<PackageManager>,
+    pub(crate) requests: Vec<PackageRollbackRequest>,
+}
+
+pub(crate) struct RollbackPreparation {
+    manager: Option<PackageManager>,
+    outcomes: Vec<PackageOutcome>,
+}
+
+pub(crate) enum PackageListEntry {
+    Resolved(ResolvedPackage),
+    Error { alias: String, message: String },
+}
+
 pub(crate) enum PackagePreparation {
     Actions(Vec<PackageOutcome>),
-    AddGit(PreparedAddGit),
-    AddLocal(PreparedAddLocal),
-    Update(Vec<PreparedUpdateItem>),
+    List(Vec<PackageListEntry>),
+    Info(ResolvedPackage),
+    Add {
+        manager: PackageManager,
+        package: ResolvedPackage,
+    },
+    Remove {
+        alias: String,
+        manager: PackageManager,
+    },
+    Load {
+        alias: String,
+        resolved: Result<ResolvedPackage, String>,
+        has_alias: bool,
+    },
+    Reload {
+        alias: String,
+        resolved: Result<ResolvedPackage, String>,
+    },
+    Update {
+        manager: PackageManager,
+        items: Vec<PreparedUpdateItem>,
+    },
 }
 
 pub(crate) enum PreparedUpdateItem {
     Action(PackageOutcome),
-    Prepared(PreparedUpdate),
+    Outcome(UpdateOutcome),
 }
 
-pub(crate) fn execute_sync(
-    request: PackageOperation,
-    manager: Option<&mut PackageManager>,
-    session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
-) -> Vec<PackageOutcome> {
-    match request {
-        PackageOperation::List => list(manager.as_deref(), loaded_packages),
-        PackageOperation::Info(alias) => info(manager.as_deref(), loaded_packages, &alias),
-        PackageOperation::Remove(alias) => match manager {
-            Some(manager) => remove(manager, session, loaded_packages, &alias),
-            None => vec![package_storage_unavailable()],
-        },
-        PackageOperation::Load(alias) => match manager {
-            Some(manager) => load(manager, session, loaded_packages, &alias),
-            None => vec![package_storage_unavailable()],
-        },
-        PackageOperation::Reload(alias) => match manager {
-            Some(manager) => reload(manager, session, loaded_packages, &alias),
-            None => vec![package_storage_unavailable()],
-        },
-        PackageOperation::Add { .. }
-        | PackageOperation::AddLocal { .. }
-        | PackageOperation::Check(_)
-        | PackageOperation::Update(_) => {
-            unreachable!("background package request routed to execute_sync")
+pub(crate) fn preparation_input(
+    operation: PackageOperation,
+    manager: Option<PackageManager>,
+    session: &ScriptHost,
+    loaded_packages: &PackageLoadStates,
+) -> super::PackagePreparationInput {
+    let plan = match &operation {
+        PackageOperation::Remove(alias) if manager.is_some() && !session.scripts().is_empty() => {
+            PackagePreparationPlan::RemoveBlocked {
+                alias: alias.clone(),
+            }
         }
-    }
+        PackageOperation::Load(alias) if manager.is_some() && loaded_packages.is_loaded(alias) => {
+            PackagePreparationPlan::LoadAlreadyLoaded {
+                alias: alias.clone(),
+            }
+        }
+        _ => PackagePreparationPlan::Operation(operation),
+    };
+    super::PackagePreparationInput::new(plan, manager)
 }
 
 pub(crate) async fn prepare(
-    request: PackageOperation,
+    plan: PackagePreparationPlan,
     manager: Option<PackageManager>,
 ) -> PackagePreparation {
-    prepare_with_timeout(request, manager, PACKAGE_PREPARATION_TIMEOUT).await
+    prepare_with_timeout(plan, manager, PACKAGE_PREPARATION_TIMEOUT).await
 }
 
 async fn prepare_with_timeout(
-    request: PackageOperation,
+    plan: PackagePreparationPlan,
     manager: Option<PackageManager>,
     timeout: Duration,
 ) -> PackagePreparation {
-    match tokio::time::timeout(timeout, prepare_inner(request, manager)).await {
+    match tokio::time::timeout(timeout, prepare_inner(plan, manager)).await {
         Ok(prepared) => prepared,
         Err(_) => PackagePreparation::Actions(vec![PackageOutcome::error(format!(
             "package operation timed out after {timeout:?}"
@@ -80,41 +120,110 @@ async fn prepare_with_timeout(
 }
 
 async fn prepare_inner(
+    plan: PackagePreparationPlan,
+    manager: Option<PackageManager>,
+) -> PackagePreparation {
+    match plan {
+        PackagePreparationPlan::RemoveBlocked { alias } => {
+            PackagePreparation::Actions(vec![PackageOutcome::warning_with_hint(
+                "scripts loaded",
+                Some(PackageHint::ResetVmBeforeRemove { alias }),
+            )])
+        }
+        PackagePreparationPlan::LoadAlreadyLoaded { alias } => {
+            PackagePreparation::Actions(vec![PackageOutcome::warning(format!(
+                "package already loaded: {alias}"
+            ))])
+        }
+        PackagePreparationPlan::Operation(request) => prepare_operation(request, manager).await,
+    }
+}
+
+async fn prepare_operation(
     request: PackageOperation,
     manager: Option<PackageManager>,
 ) -> PackagePreparation {
-    match (request, manager) {
-        (PackageOperation::Add { source, alias }, Some(mut manager)) => {
+    let Some(mut manager) = manager else {
+        return PackagePreparation::Actions(vec![match request {
+            PackageOperation::List => PackageOutcome::notice("no packages installed"),
+            _ => package_storage_unavailable(),
+        }]);
+    };
+    match request {
+        PackageOperation::List => {
+            let entries = manager
+                .resolve_all()
+                .into_iter()
+                .map(|(alias, result)| match result {
+                    Ok(package) => PackageListEntry::Resolved(package),
+                    Err(error) => PackageListEntry::Error {
+                        alias,
+                        message: error.to_string(),
+                    },
+                })
+                .collect::<Vec<_>>();
+            if entries.is_empty() {
+                PackagePreparation::Actions(vec![PackageOutcome::notice("no packages installed")])
+            } else {
+                PackagePreparation::List(entries)
+            }
+        }
+        PackageOperation::Info(alias) => match manager.resolve(&alias) {
+            Ok(package) => PackagePreparation::Info(package),
+            Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(format!(
+                "info failed: {error}"
+            ))]),
+        },
+        PackageOperation::Remove(alias) => match manager.remove(&alias) {
+            Ok(()) => PackagePreparation::Remove { alias, manager },
+            Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(format!(
+                "remove failed: {error}"
+            ))]),
+        },
+        PackageOperation::Load(alias) => {
+            let resolved = manager.resolve(&alias).map_err(|error| error.to_string());
+            let has_alias = resolved.is_ok() || manager.has_alias(&alias);
+            PackagePreparation::Load {
+                alias,
+                resolved,
+                has_alias,
+            }
+        }
+        PackageOperation::Reload(alias) => {
+            let resolved = manager.resolve(&alias).map_err(|error| error.to_string());
+            PackagePreparation::Reload { alias, resolved }
+        }
+        PackageOperation::Add { source, alias } => {
             match manager.prepare_add_git(&source, alias.as_deref()).await {
-                Ok(prepared) => PackagePreparation::AddGit(prepared),
+                Ok(prepared) => match manager.commit_add_git(prepared) {
+                    Ok(package) => PackagePreparation::Add { manager, package },
+                    Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(
+                        format!("add failed: {error}"),
+                    )]),
+                },
                 Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error_with_hint(
                     format!("add failed: {error}"),
                     Some(PackageHint::AddLocalFallback),
                 )]),
             }
         }
-        (PackageOperation::AddLocal { path, alias }, Some(manager)) => {
+        PackageOperation::AddLocal { path, alias } => {
             match manager.prepare_add_local(&path, alias.as_deref()) {
-                Ok(prepared) => PackagePreparation::AddLocal(prepared),
+                Ok(prepared) => match manager.commit_add_local(prepared) {
+                    Ok(package) => PackagePreparation::Add { manager, package },
+                    Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(
+                        format!("add-local failed: {error}"),
+                    )]),
+                },
                 Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(format!(
                     "add-local failed: {error}"
                 ))]),
             }
         }
-        (PackageOperation::Check(alias), Some(manager)) => {
+        PackageOperation::Check(alias) => {
             PackagePreparation::Actions(check(&manager, alias.as_deref()).await)
         }
-        (PackageOperation::Update(target), Some(mut manager)) => {
-            prepare_update_command(&mut manager, target).await
-        }
-        (
-            PackageOperation::Add { .. }
-            | PackageOperation::AddLocal { .. }
-            | PackageOperation::Check(_)
-            | PackageOperation::Update(_),
-            None,
-        ) => PackagePreparation::Actions(vec![package_storage_unavailable()]),
-        _ => unreachable!("synchronous package request routed to prepare"),
+        PackageOperation::Update(target) => prepare_update_command(manager, target).await,
     }
 }
 
@@ -123,29 +232,120 @@ pub(crate) fn apply(
     manager: &mut Option<PackageManager>,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
-) -> Vec<PackageOutcome> {
-    let Some(manager) = manager.as_mut() else {
-        return match prepared {
-            PackagePreparation::Actions(actions) => actions,
-            PackagePreparation::AddGit(_)
-            | PackagePreparation::AddLocal(_)
-            | PackagePreparation::Update(_) => vec![package_storage_unavailable()],
-        };
-    };
-    match prepared {
+) -> PackageApplyResult {
+    let mut rollback_requests = Vec::new();
+    let outcomes = match prepared {
         PackagePreparation::Actions(actions) => actions,
-        PackagePreparation::AddGit(prepared) => match manager.commit_add_git(prepared) {
-            Ok(package) => finish_add(manager, session, loaded_packages, package),
-            Err(error) => vec![PackageOutcome::error(format!("add failed: {error}"))],
-        },
-        PackagePreparation::AddLocal(prepared) => match manager.commit_add_local(prepared) {
-            Ok(package) => finish_add(manager, session, loaded_packages, package),
-            Err(error) => vec![PackageOutcome::error(format!("add-local failed: {error}"))],
-        },
-        PackagePreparation::Update(items) => {
-            apply_update_items(manager, session, loaded_packages, items)
+        PackagePreparation::List(entries) => apply_list(entries, loaded_packages),
+        PackagePreparation::Info(package) => apply_info(&package, loaded_packages),
+        PackagePreparation::Add {
+            manager: new_manager,
+            package,
+        } => {
+            *manager = Some(new_manager);
+            finish_add(session, loaded_packages, package, &mut rollback_requests)
+        }
+        PackagePreparation::Remove {
+            alias,
+            manager: new_manager,
+        } => {
+            *manager = Some(new_manager);
+            loaded_packages.clear(&alias);
+            vec![PackageOutcome::notice(format!("Removed: {alias}"))]
+        }
+        PackagePreparation::Load {
+            alias,
+            resolved,
+            has_alias,
+        } => apply_load(&alias, resolved, has_alias, session, loaded_packages),
+        PackagePreparation::Reload { alias, resolved } => {
+            apply_reload(&alias, resolved, session, loaded_packages)
+        }
+        PackagePreparation::Update {
+            manager: new_manager,
+            items,
+        } => {
+            *manager = Some(new_manager);
+            apply_update_items(session, loaded_packages, items, &mut rollback_requests)
+        }
+    };
+    let rollback = if rollback_requests.is_empty() {
+        None
+    } else {
+        Some(PackageRollbackInput::new(
+            manager.clone(),
+            rollback_requests,
+        ))
+    };
+    PackageApplyResult::new(outcomes, rollback)
+}
+
+pub(crate) async fn prepare_rollback(rollback: PackageRollback) -> RollbackPreparation {
+    prepare_rollback_with_timeout(rollback, PACKAGE_PREPARATION_TIMEOUT).await
+}
+
+async fn prepare_rollback_with_timeout(
+    rollback: PackageRollback,
+    timeout: Duration,
+) -> RollbackPreparation {
+    let PackageRollback {
+        mut manager,
+        requests,
+    } = rollback;
+    let mut outcomes = Vec::new();
+    let result = tokio::time::timeout(
+        timeout,
+        rollback_inner(&mut manager, &requests, &mut outcomes),
+    )
+    .await;
+    if result.is_err() {
+        outcomes.push(PackageOutcome::error(format!(
+            "package rollback timed out after {timeout:?}"
+        )));
+    }
+    RollbackPreparation { manager, outcomes }
+}
+
+async fn rollback_inner(
+    manager: &mut Option<PackageManager>,
+    requests: &[PackageRollbackRequest],
+    outcomes: &mut Vec<PackageOutcome>,
+) {
+    for request in requests {
+        tokio::task::yield_now().await;
+        let Some(manager) = manager.as_mut() else {
+            outcomes.push(PackageOutcome::error(
+                "rollback failed: package storage is not configured",
+            ));
+            continue;
+        };
+        match request {
+            PackageRollbackRequest::RemoveAlias { alias } => {
+                if let Err(error) = manager.remove(alias) {
+                    outcomes.push(PackageOutcome::error(format!(
+                        "rollback failed for {alias}: {error}"
+                    )));
+                }
+            }
+            PackageRollbackRequest::RestoreGitCommit { alias, old_commit } => {
+                if let Err(error) = manager.rollback_git_update(alias, old_commit) {
+                    outcomes.push(PackageOutcome::error(format!(
+                        "rollback failed for {alias}: {error}"
+                    )));
+                }
+            }
         }
     }
+}
+
+pub(crate) fn apply_rollback(
+    prepared: RollbackPreparation,
+    manager: &mut Option<PackageManager>,
+) -> Vec<PackageOutcome> {
+    if let Some(prepared_manager) = prepared.manager {
+        *manager = Some(prepared_manager);
+    }
+    prepared.outcomes
 }
 
 fn package_storage_unavailable() -> PackageOutcome {
@@ -341,22 +541,19 @@ fn extend_outcome_actions(
     );
 }
 
-fn list(
-    manager: Option<&PackageManager>,
+fn apply_list(
+    entries: Vec<PackageListEntry>,
     loaded_packages: &PackageLoadStates,
 ) -> Vec<PackageOutcome> {
-    let Some(manager) = manager else {
-        return vec![PackageOutcome::notice("no packages installed")];
-    };
-    let aliases = manager.aliases();
-    if aliases.is_empty() {
-        return vec![PackageOutcome::notice("no packages installed")];
-    }
-    aliases
+    entries
         .into_iter()
-        .map(|alias| match manager.resolve(&alias) {
-            Ok(package) => list_line(&package, loaded_packages.state(&alias)),
-            Err(error) => PackageOutcome::error(format!("package `{alias}`: {error}")),
+        .map(|entry| match entry {
+            PackageListEntry::Resolved(package) => {
+                list_line(&package, loaded_packages.state(&package.alias))
+            }
+            PackageListEntry::Error { alias, message } => {
+                PackageOutcome::error(format!("package `{alias}`: {message}"))
+            }
         })
         .collect()
 }
@@ -384,18 +581,10 @@ fn list_line(package: &ResolvedPackage, state: PackageLoadState<'_>) -> PackageO
     }
 }
 
-fn info(
-    manager: Option<&PackageManager>,
+fn apply_info(
+    package: &ResolvedPackage,
     loaded_packages: &PackageLoadStates,
-    alias: &str,
 ) -> Vec<PackageOutcome> {
-    let Some(manager) = manager else {
-        return vec![package_storage_unavailable()];
-    };
-    let package = match manager.resolve(alias) {
-        Ok(package) => package,
-        Err(error) => return vec![PackageOutcome::error(format!("info failed: {error}"))],
-    };
     let mut lines = vec![format!("alias: {}", package.alias)];
     match &package.kind {
         PackageKind::Git { source, commit } => {
@@ -407,7 +596,7 @@ fn info(
         }
     }
     lines.push(format!("scripts: {}", package.manifest.scripts.join(", ")));
-    let state = match loaded_packages.state(alias) {
+    let state = match loaded_packages.state(&package.alias) {
         PackageLoadState::NotLoaded => "not loaded".to_owned(),
         PackageLoadState::Loaded(_) => "loaded".to_owned(),
         PackageLoadState::Failed(reason) => format!("load failed: {reason}"),
@@ -417,13 +606,13 @@ fn info(
 }
 
 fn finish_add(
-    manager: &mut PackageManager,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
     package: ResolvedPackage,
+    rollback_requests: &mut Vec<PackageRollbackRequest>,
 ) -> Vec<PackageOutcome> {
     let alias = package.alias.clone();
-    let mut actions =
+    let actions =
         match apply_package_script_set(&alias, "Loaded", &package, &[], session, loaded_packages) {
             Ok(actions) => return actions,
             Err(PackageApplyError::Conflict(conflict)) => vec![PackageOutcome::error_with_hint(
@@ -437,54 +626,22 @@ fn finish_add(
                 "load failed for {alias}: {error}"
             ))],
         };
-    if let Err(rollback_error) = manager.remove(&alias) {
-        actions.push(PackageOutcome::error(format!(
-            "rollback failed for {alias}: {rollback_error}"
-        )));
-    }
     loaded_packages.clear(&alias);
+    rollback_requests.push(PackageRollbackRequest::RemoveAlias { alias });
     actions
 }
 
-fn remove(
-    manager: &mut PackageManager,
-    session: &ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
+fn apply_load(
     alias: &str,
-) -> Vec<PackageOutcome> {
-    if !session.scripts().is_empty() {
-        return vec![PackageOutcome::warning_with_hint(
-            "scripts loaded",
-            Some(PackageHint::ResetVmBeforeRemove {
-                alias: alias.to_owned(),
-            }),
-        )];
-    }
-    match manager.remove(alias) {
-        Ok(()) => {
-            loaded_packages.clear(alias);
-            vec![PackageOutcome::notice(format!("Removed: {alias}"))]
-        }
-        Err(error) => vec![PackageOutcome::error(format!("remove failed: {error}"))],
-    }
-}
-
-fn load(
-    manager: &PackageManager,
+    resolved: Result<ResolvedPackage, String>,
+    has_alias: bool,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
-    alias: &str,
 ) -> Vec<PackageOutcome> {
-    if loaded_packages.is_loaded(alias) {
-        return vec![PackageOutcome::warning(format!(
-            "package already loaded: {alias}"
-        ))];
-    }
-    let package = match manager.resolve(alias) {
+    let package = match resolved {
         Ok(package) => package,
-        Err(error) => {
-            let reason = error.to_string();
-            if manager.has_alias(alias) {
+        Err(reason) => {
+            if has_alias {
                 loaded_packages.mark_failed(alias.to_owned(), reason.clone());
             }
             return vec![PackageOutcome::error(format!("load failed: {reason}"))];
@@ -507,13 +664,13 @@ fn load(
     }
 }
 
-fn reload(
-    manager: &PackageManager,
+fn apply_reload(
+    alias: &str,
+    resolved: Result<ResolvedPackage, String>,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
-    alias: &str,
 ) -> Vec<PackageOutcome> {
-    let package = match manager.resolve(alias) {
+    let package = match resolved {
         Ok(package) => package,
         Err(error) => return vec![PackageOutcome::error(format!("reload failed: {error}"))],
     };
@@ -604,84 +761,83 @@ async fn check(manager: &PackageManager, alias: Option<&str>) -> Vec<PackageOutc
     actions
 }
 
+enum PendingUpdateItem {
+    Action(PackageOutcome),
+    Prepared(PreparedUpdate),
+}
+
 async fn prepare_update_command(
-    manager: &mut PackageManager,
+    mut manager: PackageManager,
     target: Option<String>,
 ) -> PackagePreparation {
-    let targets = match selected_package_aliases(manager, target) {
+    let targets = match selected_package_aliases(&manager, target) {
         Ok(targets) => targets,
         Err(action) => return PackagePreparation::Actions(vec![action]),
     };
     if targets.is_empty() {
         return PackagePreparation::Actions(vec![PackageOutcome::notice("no packages to update")]);
     }
-    let mut items = Vec::new();
+    let mut drafts = Vec::new();
     for alias in targets {
         if manager.is_local(&alias) {
-            items.push(PreparedUpdateItem::Action(PackageOutcome::warning(
-                format!("local packages do not update from a remote: {alias}"),
-            )));
+            drafts.push(PendingUpdateItem::Action(PackageOutcome::warning(format!(
+                "local packages do not update from a remote: {alias}"
+            ))));
             continue;
         }
         match manager.prepare_update(&alias).await {
-            Ok(prepared) => items.push(PreparedUpdateItem::Prepared(prepared)),
-            Err(error) => items.push(PreparedUpdateItem::Action(PackageOutcome::error(format!(
+            Ok(prepared) => drafts.push(PendingUpdateItem::Prepared(prepared)),
+            Err(error) => drafts.push(PendingUpdateItem::Action(PackageOutcome::error(format!(
                 "update failed for {alias}: {error}"
             )))),
         }
     }
-    PackagePreparation::Update(items)
-}
-
-fn apply_update_items(
-    manager: &mut PackageManager,
-    session: &mut ScriptHost,
-    loaded_packages: &mut PackageLoadStates,
-    items: Vec<PreparedUpdateItem>,
-) -> Vec<PackageOutcome> {
-    let mut actions = Vec::new();
-    for item in items {
-        match item {
-            PreparedUpdateItem::Action(action) => actions.push(action),
-            PreparedUpdateItem::Prepared(prepared) => {
+    let mut items = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        match draft {
+            PendingUpdateItem::Action(action) => items.push(PreparedUpdateItem::Action(action)),
+            PendingUpdateItem::Prepared(prepared) => {
                 let alias = prepared.alias().to_owned();
                 match manager.commit_update(prepared) {
-                    Ok(outcome) => apply_update_outcome(
-                        manager,
-                        session,
-                        loaded_packages,
-                        outcome,
-                        &mut actions,
-                    ),
-                    Err(error) => actions.push(PackageOutcome::error(format!(
-                        "update failed for {alias}: {error}"
+                    Ok(outcome) => items.push(PreparedUpdateItem::Outcome(outcome)),
+                    Err(error) => items.push(PreparedUpdateItem::Action(PackageOutcome::error(
+                        format!("update failed for {alias}: {error}"),
                     ))),
                 }
             }
         }
     }
+    PackagePreparation::Update { manager, items }
+}
+
+fn apply_update_items(
+    session: &mut ScriptHost,
+    loaded_packages: &mut PackageLoadStates,
+    items: Vec<PreparedUpdateItem>,
+    rollback_requests: &mut Vec<PackageRollbackRequest>,
+) -> Vec<PackageOutcome> {
+    let mut actions = Vec::new();
+    for item in items {
+        match item {
+            PreparedUpdateItem::Action(action) => actions.push(action),
+            PreparedUpdateItem::Outcome(outcome) => apply_update_outcome(
+                session,
+                loaded_packages,
+                outcome,
+                &mut actions,
+                rollback_requests,
+            ),
+        }
+    }
     actions
 }
 
-fn update_failure_action(
-    manager: &mut PackageManager,
-    alias: &str,
-    old_commit: &str,
-    mut message: String,
-    hint: Option<PackageHint>,
-) -> PackageOutcome {
-    if let Err(rollback_error) = manager.rollback_git_update(alias, old_commit) {
-        message.push_str(&format!("; rollback failed: {rollback_error}"));
-    }
-    PackageOutcome::error_with_hint(message, hint)
-}
-
 fn apply_update_outcome(
-    manager: &mut PackageManager,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
     update_outcome: UpdateOutcome,
     actions: &mut Vec<PackageOutcome>,
+    rollback_requests: &mut Vec<PackageRollbackRequest>,
 ) {
     let alias = update_outcome.alias.clone();
     let transition = format!(
@@ -715,26 +871,26 @@ fn apply_update_outcome(
             actions.push(PackageOutcome::notice(format!("Commit: {transition}")));
         }
         Err(PackageApplyError::Conflict(conflict)) => {
-            let message = format!(
-                "update failed for {alias}: {}",
-                conflict_message(&alias, &conflict, loaded_packages)
-            );
-            actions.push(update_failure_action(
-                manager,
-                &alias,
-                &update_outcome.old_commit,
-                message,
+            actions.push(PackageOutcome::error_with_hint(
+                format!(
+                    "update failed for {alias}: {}",
+                    conflict_message(&alias, &conflict, loaded_packages)
+                ),
                 Some(PackageHint::ResetVm),
             ));
+            rollback_requests.push(PackageRollbackRequest::RestoreGitCommit {
+                alias,
+                old_commit: update_outcome.old_commit,
+            });
         }
         Err(PackageApplyError::Apply(error)) => {
-            actions.push(update_failure_action(
-                manager,
-                &alias,
-                &update_outcome.old_commit,
-                format!("update failed for {alias}: {error}"),
-                None,
-            ));
+            actions.push(PackageOutcome::error(format!(
+                "update failed for {alias}: {error}"
+            )));
+            rollback_requests.push(PackageRollbackRequest::RestoreGitCommit {
+                alias,
+                old_commit: update_outcome.old_commit,
+            });
         }
     }
 }
@@ -812,18 +968,12 @@ mod tests {
         request: PackageOperation,
         engine: &mut ScriptedEngine<TelnetEngine>,
     ) -> Vec<EngineAction> {
-        let outcomes = if matches!(
-            &request,
-            PackageOperation::Add { .. }
-                | PackageOperation::AddLocal { .. }
-                | PackageOperation::Check(_)
-                | PackageOperation::Update(_)
-        ) {
-            let prepared = engine.package_preparation_input(request).prepare().await;
-            engine.apply_package_preparation(prepared)
-        } else {
-            engine.execute_package_inline(request)
-        };
+        let prepared = engine.package_preparation_input(request).prepare().await;
+        let (mut outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
+        if let Some(rollback) = rollback {
+            let prepared = rollback.prepare().await;
+            outcomes.extend(engine.apply_package_rollback(prepared));
+        }
         format_outcomes(outcomes)
     }
 
@@ -1186,7 +1336,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prepare_add_does_not_register_until_apply() {
+    async fn prepare_add_commits_storage_before_apply() {
         let home = tempfile::tempdir().unwrap();
         let git = Arc::new(FakeGit::new(COMMIT_A, "print('a')"));
         let mut engine = test_engine(home.path(), git);
@@ -1202,12 +1352,13 @@ mod tests {
         assert!(
             PackageManager::open(home.path().to_path_buf(), Arc::new(SystemGit::new()))
                 .unwrap()
-                .aliases()
-                .is_empty()
+                .has_alias("tools")
         );
+        assert!(!engine.package_is_loaded("tools"));
 
-        assert!(engine.package_manager().unwrap().aliases().is_empty());
-        let actions = format_outcomes(engine.apply_package_preparation(prepared));
+        let (outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
+        assert!(rollback.is_none());
+        let actions = format_outcomes(outcomes);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: tools (")
@@ -1224,7 +1375,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prepared_update_commits_only_on_finish() {
+    async fn prepare_update_commits_storage_before_apply() {
         let home = tempfile::tempdir().unwrap();
         let git = Arc::new(FakeGit::new(COMMIT_A, "print('old')"));
         let mut engine = test_engine(home.path(), git.clone());
@@ -1254,10 +1405,12 @@ mod tests {
                     .unwrap(),
                 "tools",
             ),
-            COMMIT_A
+            COMMIT_B
         );
 
-        let actions = format_outcomes(engine.apply_package_preparation(prepared));
+        let (outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
+        assert!(rollback.is_none());
+        let actions = format_outcomes(outcomes);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Updated: tools (")
@@ -1594,17 +1747,19 @@ mod tests {
 
         let manager = engine.package_manager().unwrap().clone();
         let prepared = prepare_with_timeout(
-            PackageOperation::Add {
+            PackagePreparationPlan::Operation(PackageOperation::Add {
                 source: "https://example.test/acme/tools".to_owned(),
                 alias: Some("tools".to_owned()),
-            },
+            }),
             Some(manager),
             Duration::from_millis(50),
         )
         .await;
-        let actions = format_outcomes(
-            engine.apply_package_preparation(PreparedPackageOperation::new(prepared)),
-        );
+        let (outcomes, rollback) = engine
+            .apply_package_preparation(PreparedPackageOperation::new(prepared))
+            .into_parts();
+        assert!(rollback.is_none());
+        let actions = format_outcomes(outcomes);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("package operation timed out")

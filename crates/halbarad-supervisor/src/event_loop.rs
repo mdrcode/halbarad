@@ -125,7 +125,9 @@ pub(super) async fn run<S: Shell>(
             }
             Wake::Job(result) => {
                 let actions = match result {
-                    Ok(completion) => apply_job_completion(completion, session.engine_mut()),
+                    Ok(completion) => {
+                        apply_job_completion(completion, session.engine_mut(), &mut jobs)
+                    }
                     Err(error) => {
                         vec![EngineAction::Error(format!(
                             "background command failed: {error}"

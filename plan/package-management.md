@@ -783,28 +783,29 @@ never mutates state or auto-applies.
 supervisor to the `ScriptedEngine` VM facade, which directly owns the
 `PackageManager` and package load state.
 
-Phase 1 of B-120 moves background scheduling into the supervisor's singleton
-`JobSlot`: validation/Git/network operations (`add`, `add-local`, `check`,
-`update`) run a normal `PackagePreparationInput::prepare` method on a dedicated
-worker thread with its own local Tokio runtime. The supervisor applies the
-prepared result on the event loop through
-`ScriptedEngine::apply_package_preparation`, preserving VM/script application
-and registry commit sequencing against the current loaded state. Package
-preparation self-enforces a 60s overall deadline.
+B-120 moved all `/packages` operations onto the supervisor's singleton
+`JobSlot`: validation/Git/network work, registry/manifest/store reads, and
+storage commits (`add`, `add-local`, `remove`, `update`) run through
+`PackagePreparationInput::prepare` on a dedicated worker thread with its own
+local Tokio runtime. The supervisor applies `PreparedPackageOperation` on the
+event loop through `ScriptedEngine::apply_package_preparation`, keeping
+Lua/script loading, load-state reconciliation, and outcome routing on-loop.
+Package preparation self-enforces a 60s overall deadline.
+
+If on-loop script loading fails after an `add` or `update` storage commit,
+`apply_package_preparation` returns a `PackageRollbackInput`; the supervisor
+starts a follow-up background rollback job before clearing the slot, and the
+rolled-back manager state is applied on-loop when it completes. Rollback
+failures are reported as package outcomes. There is no inline
+`execute_sync` package path.
 
 While a job is active, application slash commands other than `/quit` are
 refused immediately; there is no queue or `/cancel`. `/reset` and `/config` are
 also refused while busy, so no stale-result generation is needed. Dropping the
 supervisor or quitting the process detaches the worker; Git children use
-`kill_on_drop` and package preparation owns its timeout.
-
-`list`, `info`, `remove`, `load`, and `reload` still execute inline on the
-supervisor event loop through `operations::execute_sync`, including
-manifest/script filesystem reads and registry mutations. Moving those
-operations, and package commit/rollback I/O, off the loop is Phase 2 of
-`plan/supervisor-async-job.md`. General config/script I/O offload remains
-tracked by `B-120`. There is no automatic startup/periodic check, no
-auto-update/auto-forward policy, and no persistent check cache in v1.
+`kill_on_drop` and package preparation owns its timeout. General config/script
+I/O offload remains tracked by `B-120`. There is no automatic startup/periodic
+check, no auto-update/auto-forward policy, and no persistent check cache in v1.
 
 ### Storage and materialization
 
