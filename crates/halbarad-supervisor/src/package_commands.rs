@@ -31,9 +31,6 @@ pub(crate) fn apply_package_completion<E>(
     host: &mut ScriptedEngine<E>,
 ) -> Vec<EngineAction> {
     host.apply_package_preparation(prepared)
-        .into_iter()
-        .map(EngineAction::from)
-        .collect()
 }
 
 fn operation(command: PackageCommand) -> PackageOperation {

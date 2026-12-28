@@ -19,8 +19,8 @@ pub use error::{BoxError, Result};
 pub use host::{GlobalSnapshot, ScriptSummary};
 pub use outcome::ScriptLoadOutcome;
 pub use packages::{
-    LoadedScript, PackageHint, PackageLoadState, PackageOperation, PackageOutcome,
-    PackagePreparationInput, PreparedPackageOperation, lifecycle_notice,
+    LoadedScript, PackageLoadState, PackageOperation, PackagePreparationInput,
+    PreparedPackageOperation, lifecycle_notice,
 };
 pub use script_lifecycle::{PreparedScriptOperation, ScriptOperation, ScriptPreparationInput};
 

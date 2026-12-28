@@ -8,7 +8,7 @@ use crate::line::{LineOutcome, StyledLine};
 use crate::outcome::ScriptLoadOutcome;
 use crate::packages::operations;
 use crate::packages::{
-    PackageLoadState, PackageLoadStates, PackageOperation, PackageOutcome, PackagePreparationInput,
+    PackageLoadState, PackageLoadStates, PackageOperation, PackagePreparationInput,
     PreparedPackageOperation, lifecycle_notice, script_identity,
 };
 use crate::script_lifecycle::{
@@ -237,7 +237,7 @@ impl<E> ScriptedEngine<E> {
     pub fn apply_package_preparation(
         &mut self,
         prepared: PreparedPackageOperation,
-    ) -> Vec<PackageOutcome> {
+    ) -> Vec<EngineAction> {
         operations::apply(
             prepared.into_inner(),
             &mut self.package_manager,

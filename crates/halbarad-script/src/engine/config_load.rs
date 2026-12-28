@@ -145,15 +145,11 @@ impl<E> ScriptedEngine<E> {
                 }
             }
         }
-        actions.extend(
-            operations::load_all_prepared(
-                prepared.packages,
-                &mut self.package_states,
-                &mut self.host,
-            )
-            .into_iter()
-            .map(EngineAction::from),
-        );
+        actions.extend(operations::load_all_prepared(
+            prepared.packages,
+            &mut self.package_states,
+            &mut self.host,
+        ));
         actions
     }
 }

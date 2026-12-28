@@ -117,7 +117,7 @@ impl<E> ScriptedEngine<E> {
     pub fn apply_package_preparation(
         &mut self,
         prepared: PreparedPackageOperation,
-    ) -> Vec<PackageOutcome>;
+    ) -> Vec<EngineAction>;
 
     // Script lifecycle prepare/apply boundary
     pub fn script_preparation_input(
@@ -150,9 +150,8 @@ impl<E> ScriptedEngine<E> {
 }
 ```
 
-Config loading returns ordered `EngineAction`s directly. Package outcomes are
-converted to actions by `From<PackageOutcome>`, and the supervisor extends
-`pending_actions` without a separate load-time action filter.
+Config and package loading return ordered `EngineAction`s directly, and the
+supervisor extends `pending_actions` without a separate load-time action filter.
 
 ## Operation flows
 
@@ -187,9 +186,9 @@ converted to actions by `From<PackageOutcome>`, and the supervisor extends
   package operation starts the supervisor's singleton worker job via
   `PackagePreparationInput::prepare` (registry/manifest/store I/O, Git work,
   package script source reads, and storage commits); completion is applied on
-  the event loop through `apply_package_preparation` (Lua/script compilation
-  and load from prepared sources, load-state reconciliation, and
-  `PackageOutcome` formatting). Failed `add`/`update` applies report the error
+  the event loop through `apply_package_preparation` (Lua/script compilation,
+  load from prepared sources, load-state reconciliation, and direct
+  `EngineAction` output). Failed `add`/`update` applies report the error
   and leave committed storage in place; failed adds remain registered as
   load-failed, and failed updates leave the new commit locked while old loaded
   scripts remain active until reload, reset, or removal.

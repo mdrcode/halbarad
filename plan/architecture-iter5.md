@@ -168,18 +168,19 @@ metadata rather than a second path map.
 
 - `halbarad-slash-commands` owns `PackageCommand`, `UpdateTarget`, and usage text
   (`slash-commands/src/lib.rs:139`).
-- `halbarad-script` owns `PackageOperation`, `PackageOutcome`, `PackageHint`,
-  lifecycle notices, and user-facing package message strings
-  (`packages/result.rs:18`, `packages/operations.rs`).
+- `halbarad-script` owns `PackageOperation`, lifecycle notices, and package
+  message strings including inline slash-command remediation hints such as
+  `/reset` and `/packages load` (`packages/operations.rs`). `PackageOutcome`,
+  `PackageHint`, and `package_output.rs` were later removed in favor of direct
+  `EngineAction` values.
 - `halbarad-supervisor` maps `PackageCommand` → `PackageOperation`
-  (`package_commands.rs:18`) and formats hints into slash-command instructions
-  such as `/reset` and `/packages load` (`package_output.rs:23-36`).
+  (`package_commands.rs:18`).
 
 Two issues follow:
 
-1. The runtime crate emits presentation hints whose meaning is tied to
-   application command syntax, while the supervisor owns the literal command
-   wording.
+1. The runtime crate emits inline hints whose meaning is tied to application
+   command syntax, while the supervisor owns command dispatch and other
+   slash-command wording.
 2. `lifecycle_notice` lives in `halbarad-script` and is used by config/package
    loading, while `/scripts` constructs equivalent notices separately in
    `script_commands.rs`; wording can drift.

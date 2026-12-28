@@ -555,11 +555,7 @@ mod tests {
         operation: PackageOperation,
     ) -> Vec<EngineAction> {
         let prepared = engine.package_preparation_input(operation).prepare().await;
-        engine
-            .apply_package_preparation(prepared)
-            .into_iter()
-            .map(EngineAction::from)
-            .collect()
+        engine.apply_package_preparation(prepared)
     }
 
     #[derive(Default)]

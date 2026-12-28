@@ -6,10 +6,8 @@ use halbarad_engine::EngineAction;
 use halbarad_package::PackageManager;
 
 pub(crate) mod operations;
-mod result;
 mod state;
 
-pub use result::{PackageHint, PackageOutcome};
 pub use state::{LoadedScript, PackageLoadState};
 
 pub(crate) use state::{PackageLoadStates, package_identity, script_identity};

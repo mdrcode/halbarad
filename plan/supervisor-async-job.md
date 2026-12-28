@@ -222,7 +222,7 @@ Expose ordinary package domain operations instead:
   prepared result without touching the VM;
 - an on-loop apply method taking that prepared result and updating
   `PackageManager`/`ScriptHost`/`PackageLoadStates` and returning
-  `PackageOutcome`s;
+  `EngineAction`s;
 - existing synchronous package methods remain normal methods for inline
   operations until their filesystem work is migrated.
 
