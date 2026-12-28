@@ -5,7 +5,7 @@ use anyhow::bail;
 
 use super::{ScriptHost, ScriptRecord};
 use crate::ScriptAction;
-use crate::outcome::ScriptChange;
+use crate::outcome::{ScriptChange, ScriptOwner};
 
 #[derive(Debug)]
 pub(crate) struct HostAppliedScript {
@@ -33,12 +33,14 @@ impl ScriptHost {
         let mut applied = Vec::new();
         for change in changes {
             let banner = match (&change.old_path, &change.new_path) {
-                (None, Some(new_path)) => self.apply_script_load(new_path, sources)?,
+                (None, Some(new_path)) => {
+                    self.apply_script_load(new_path, sources, change.owner.clone())?
+                }
                 (Some(old_path), Some(new_path)) if old_path == new_path => {
-                    self.apply_script_reload(new_path, sources)?
+                    self.apply_script_reload(new_path, sources, change.owner.clone())?
                 }
                 (Some(old_path), Some(new_path)) => {
-                    self.apply_script_replace(old_path, new_path, sources)?
+                    self.apply_script_replace(old_path, new_path, sources, change.owner.clone())?
                 }
                 (Some(old_path), None) => {
                     self.apply_script_remove(old_path)?;
@@ -67,6 +69,7 @@ impl ScriptHost {
         &mut self,
         new_path: &Path,
         sources: &BTreeMap<PathBuf, String>,
+        owner: Option<ScriptOwner>,
     ) -> anyhow::Result<Option<String>> {
         self.ensure_not_loaded(new_path)?;
         let source = prepared_source(new_path, sources)?;
@@ -78,6 +81,7 @@ impl ScriptHost {
             ScriptRecord {
                 script_generation,
                 banner: banner.clone(),
+                owner,
             },
         );
         Ok(banner)
@@ -87,12 +91,14 @@ impl ScriptHost {
         &mut self,
         path: &Path,
         sources: &BTreeMap<PathBuf, String>,
+        owner: Option<ScriptOwner>,
     ) -> anyhow::Result<Option<String>> {
         let old = self
             .loaded
             .get(path)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", path.display()))?;
+        let owner = owner.or(old.owner);
         let source = prepared_source(path, sources)?;
         let script_generation = self.allocate_generation();
         let banner = self.load_source_inner(path, source, script_generation)?;
@@ -104,6 +110,7 @@ impl ScriptHost {
             ScriptRecord {
                 script_generation,
                 banner: banner.clone(),
+                owner,
             },
         );
         Ok(banner)
@@ -114,12 +121,14 @@ impl ScriptHost {
         old_path: &Path,
         new_path: &Path,
         sources: &BTreeMap<PathBuf, String>,
+        owner: Option<ScriptOwner>,
     ) -> anyhow::Result<Option<String>> {
         let old = self
             .loaded
             .get(old_path)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", old_path.display()))?;
+        let owner = owner.or(old.owner);
         self.ensure_not_loaded(new_path)?;
         let source = prepared_source(new_path, sources)?;
         let script_generation = self.allocate_generation();
@@ -133,6 +142,7 @@ impl ScriptHost {
             ScriptRecord {
                 script_generation,
                 banner: banner.clone(),
+                owner,
             },
         );
         Ok(banner)
@@ -198,6 +208,7 @@ mod tests {
             &[ScriptChange {
                 old_path: Some(a.clone()),
                 new_path: Some(a.clone()),
+                owner: None,
             }],
             &sources,
         )
@@ -242,10 +253,12 @@ mod tests {
                     ScriptChange {
                         old_path: Some(a.clone()),
                         new_path: Some(a.clone()),
+                        owner: None,
                     },
                     ScriptChange {
                         old_path: Some(b.clone()),
                         new_path: Some(b.clone()),
+                        owner: None,
                     },
                 ],
                 &sources,

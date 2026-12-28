@@ -18,8 +18,8 @@ pub use error::{BoxError, Result};
 pub use host::{GlobalSnapshot, ScriptSummary};
 pub use outcome::ScriptLoadOutcome;
 pub use packages::{
-    LoadedScript, PackageLoadState, PackageOperation, PackagePreparationInput,
-    PreparedPackageOperation, lifecycle_notice,
+    PackageLoadState, PackageOperation, PackagePreparationInput, PreparedPackageOperation,
+    lifecycle_notice,
 };
 
 /// Input to the script host.

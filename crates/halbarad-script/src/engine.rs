@@ -72,7 +72,7 @@ impl<E> ScriptedEngine<E> {
                 Ok(canonical) => canonical,
                 Err(error) => return script_command_error(verb, path, &format!("{error:#}")),
             };
-        if let Some((alias, _)) = self.package_states.owner_for_path(&canonical) {
+        if let Some(alias) = self.host.package_for_path(&canonical) {
             return vec![EngineAction::Warning(format!(
                 "package-managed script: {}; use /packages reload {alias}",
                 package_identity(alias, &canonical)
@@ -200,11 +200,17 @@ impl<E> ScriptedEngine<E> {
     }
 
     pub fn package_state(&self, alias: &str) -> PackageLoadState<'_> {
-        self.package_states.state(alias)
+        self.package_states
+            .state(alias, self.host.package_is_loaded(alias))
     }
 
     pub fn package_is_loaded(&self, alias: &str) -> bool {
-        self.package_states.is_loaded(alias)
+        matches!(self.package_state(alias), PackageLoadState::Loaded)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn package_loaded_scripts(&self, alias: &str) -> Vec<crate::packages::LoadedScript> {
+        self.host.package_loaded_scripts(alias)
     }
 
     pub fn package_is_configured(&self) -> bool {
@@ -217,13 +223,11 @@ impl<E> ScriptedEngine<E> {
     }
 
     pub fn script_identity(&self, path: &Path) -> String {
-        script_identity(path, &self.package_states)
+        script_identity(path, self.host.package_for_path(path))
     }
 
     pub fn package_for_script(&self, path: &Path) -> Option<&str> {
-        self.package_states
-            .owner_for_path(path)
-            .map(|(alias, _)| alias)
+        self.host.package_for_path(path)
     }
 
     /// Owned input for a background package preparation.
@@ -231,12 +235,7 @@ impl<E> ScriptedEngine<E> {
         &self,
         operation: PackageOperation,
     ) -> PackagePreparationInput {
-        operations::preparation_input(
-            operation,
-            self.package_manager.clone(),
-            &self.host,
-            &self.package_states,
-        )
+        operations::preparation_input(operation, self.package_manager.clone(), &self.host)
     }
 
     /// Apply a prepared package operation on the event loop.
@@ -260,11 +259,6 @@ impl<E> ScriptedEngine<E> {
     #[cfg(test)]
     pub(crate) fn package_manager_mut(&mut self) -> Option<&mut PackageManager> {
         self.package_manager.as_mut()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn package_states(&self) -> &PackageLoadStates {
-        &self.package_states
     }
 
     /// Loaded scripts, sorted by canonical path.

@@ -8,9 +8,9 @@ use halbarad_package::PackageManager;
 pub(crate) mod operations;
 mod state;
 
-pub use state::{LoadedScript, PackageLoadState};
+pub use state::PackageLoadState;
 
-pub(crate) use state::{PackageLoadStates, package_identity, script_identity};
+pub(crate) use state::{LoadedScript, PackageLoadStates, package_identity, script_identity};
 
 /// A package operation expressed without slash-command syntax.
 #[derive(Debug, Clone, PartialEq, Eq)]

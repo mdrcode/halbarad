@@ -14,6 +14,8 @@ use serde_json::Value as JsonValue;
 
 use crate::line::LineMutation;
 use crate::mutation_api::LineMutationHandle;
+use crate::outcome::ScriptOwner;
+use crate::packages::LoadedScript;
 use crate::rule::MatchRule;
 use crate::{ScriptAction, ScriptEvent};
 
@@ -135,6 +137,7 @@ pub struct GlobalSnapshot {
 struct ScriptRecord {
     script_generation: u64,
     banner: Option<String>,
+    owner: Option<ScriptOwner>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,6 +337,7 @@ impl ScriptHost {
             ScriptRecord {
                 script_generation,
                 banner: banner.clone(),
+                owner: None,
             },
         );
         self.flush_gmcp_supports();
@@ -396,6 +400,7 @@ impl ScriptHost {
             ScriptRecord {
                 script_generation,
                 banner: banner.clone(),
+                owner: old.owner,
             },
         );
         self.flush_gmcp_supports();
@@ -405,6 +410,47 @@ impl ScriptHost {
     /// Loaded canonical paths in current registration order.
     pub(crate) fn loaded_paths_in_order(&self) -> Vec<PathBuf> {
         self.load_order.clone()
+    }
+
+    pub(crate) fn package_for_path(&self, path: &Path) -> Option<&str> {
+        self.loaded
+            .get(path)
+            .and_then(|record| record.owner.as_ref())
+            .map(|owner| owner.alias.as_str())
+    }
+
+    pub(crate) fn package_is_loaded(&self, alias: &str) -> bool {
+        self.loaded.values().any(|record| {
+            record
+                .owner
+                .as_ref()
+                .is_some_and(|owner| owner.alias == alias)
+        })
+    }
+
+    pub(crate) fn package_loaded_scripts(&self, alias: &str) -> Vec<LoadedScript> {
+        self.load_order
+            .iter()
+            .filter_map(|path| {
+                let owner = self.loaded.get(path)?.owner.as_ref()?;
+                (owner.alias == alias).then(|| LoadedScript {
+                    name: owner.name.clone(),
+                    path: path.clone(),
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn clear_package_metadata(&mut self, alias: &str) {
+        for record in self.loaded.values_mut() {
+            if record
+                .owner
+                .as_ref()
+                .is_some_and(|owner| owner.alias == alias)
+            {
+                record.owner = None;
+            }
+        }
     }
 
     /// Loaded scripts, sorted by canonical path.
@@ -466,6 +512,7 @@ impl ScriptHost {
             ScriptRecord {
                 script_generation,
                 banner,
+                owner: None,
             },
         );
         self.flush_gmcp_supports();

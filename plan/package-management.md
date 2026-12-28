@@ -961,12 +961,13 @@ Loading and ownership:
 - Capability ownership attaches to the package script generation so host API
   calls from package callbacks can check that package's approved capabilities.
   Config scripts remain user-local trusted scripts.
-- Package runtime state is separate from registry membership:
-  `NotLoaded`, `Loaded { scripts }`, or `LoadFailed { reason }`. Installed
-  packages remain listed in `/packages` even when loading fails; `/packages`
-  shows `(loaded)` or `(load failed)`, `/packages info` shows the reason, and
-  `/reset` clears runtime state back to `NotLoaded` without touching the
-  registry.
+- Package runtime state is separate from registry membership: `ScriptHost`
+  records own loaded script paths plus package alias/name metadata, while
+  `PackageLoadStates` stores failure reasons; status derives as `NotLoaded`,
+  `Loaded`, or `LoadFailed { reason }`. Installed packages remain listed in
+  `/packages` even when loading fails; `/packages` shows `(loaded)` or
+  `(load failed)`, `/packages info` shows the reason, and `/reset` clears
+  runtime state back to `NotLoaded` without touching the registry.
 - Startup and `/config` reload check every manifest script path before loading
   a package. If any path is already loaded, emit a warning with its script
   identity, skip the entire package, never adopt ownership, and record

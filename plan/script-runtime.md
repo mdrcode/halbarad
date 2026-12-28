@@ -89,8 +89,10 @@ halbarad-script -> halbarad-package -> halbarad-environment
 - `halbarad-slash-commands` keeps slash-command vocabulary, parsing, and usage
   only. The supervisor owns `/scripts`, `/globals`, and `/packages` handlers and
   package outcome formatting; handlers take `&mut ScriptedEngine<E>` directly.
-- Package loaded-script ownership remains in `PackageLoadStates`; identity
-  and redirect lookup are exposed through `ScriptedEngine`.
+- `ScriptHost` owns loaded script paths and their package alias/name metadata;
+  `PackageLoadStates` stores only package failure reasons. Package status,
+  script identity, and redirect lookup derive from those two sources through
+  `ScriptedEngine`.
 
 ## ScriptedEngine API
 

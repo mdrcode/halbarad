@@ -13,9 +13,17 @@ pub struct ScriptLoadOutcome {
     pub banner: Option<String>,
 }
 
+/// Package ownership metadata attached to a loaded script record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ScriptOwner {
+    pub(crate) alias: String,
+    pub(crate) name: String,
+}
+
 /// One sequential script-set change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScriptChange {
     pub(crate) old_path: Option<PathBuf>,
     pub(crate) new_path: Option<PathBuf>,
+    pub(crate) owner: Option<ScriptOwner>,
 }
