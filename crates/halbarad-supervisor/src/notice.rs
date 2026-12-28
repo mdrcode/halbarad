@@ -25,3 +25,7 @@ pub(super) fn usage_notice(command: Command) -> Notice {
 pub(super) fn already_connected_notice(endpoint: &str) -> Notice {
     Notice::info(format!("already connected to {endpoint}; disconnect first"))
 }
+
+pub(super) fn busy_message(active: &str) -> String {
+    format!("{active} is still in progress; wait for it to finish")
+}

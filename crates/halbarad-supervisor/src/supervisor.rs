@@ -168,14 +168,6 @@ impl Supervisor {
     }
 
     fn start_connect_transition(&mut self, lifecycle: &mut LifecycleSlot, endpoint: String) {
-        if lifecycle.is_busy() {
-            self.pending_notices.push(Notice::error(
-                lifecycle
-                    .busy_message()
-                    .unwrap_or_else(|| "lifecycle transition is busy".to_owned()),
-            ));
-            return;
-        }
         match self.session.prepare_connect(&endpoint) {
             Ok(connection) => {
                 let label = format!("connecting to {endpoint}");
@@ -197,14 +189,6 @@ impl Supervisor {
         lifecycle: &mut LifecycleSlot,
         detail: SessionEndDetail,
     ) {
-        if lifecycle.is_busy() {
-            self.pending_notices.push(Notice::error(
-                lifecycle
-                    .busy_message()
-                    .unwrap_or_else(|| "lifecycle transition is busy".to_owned()),
-            ));
-            return;
-        }
         let closing = self.session.prepare_disconnect(detail);
         lifecycle.start("disconnecting", async move {
             ShellOutcome::DisconnectFinished {

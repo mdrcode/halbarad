@@ -11,9 +11,9 @@ use halbarad_user_state::{
 };
 
 use super::actions::{Outbound, apply_engine_action};
-use super::job::{JobSlot, busy_message};
+use super::job::JobSlot;
 use super::lifecycle::LifecycleSlot;
-use super::notice::{already_connected_notice, apply_notice, usage_notice};
+use super::notice::{already_connected_notice, apply_notice, busy_message, usage_notice};
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
 
@@ -62,17 +62,9 @@ fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
     }
 }
 
-fn active_busy_message(
-    jobs: &JobSlot<CommandCompletion>,
-    lifecycle: &LifecycleSlot,
-) -> Option<String> {
-    if jobs.is_busy() {
-        Some(busy_message(
-            jobs.active_label().unwrap_or("background command"),
-        ))
-    } else {
-        lifecycle.busy_message()
-    }
+fn job_busy_message(jobs: &JobSlot<CommandCompletion>) -> Option<String> {
+    jobs.is_busy()
+        .then(|| busy_message(jobs.active_label().unwrap_or("background command")))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -91,7 +83,13 @@ pub(super) fn handle_submit<S: Shell>(
         let line = submitted_line.fragments[index].fragment.clone();
         if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
             if !matches!(command, Command::Quit)
-                && let Some(message) = active_busy_message(jobs, lifecycle)
+                && let Some(message) = job_busy_message(jobs)
+            {
+                apply_notice(ui, Notice::error(message), transcript)?;
+                continue;
+            }
+            if matches!(command, Command::Connect | Command::Disconnect)
+                && let Some(message) = lifecycle.busy_message()
             {
                 apply_notice(ui, Notice::error(message), transcript)?;
                 continue;
@@ -196,7 +194,7 @@ pub(super) fn handle_submit<S: Shell>(
                 Command::Password => unreachable!("parse_for filters app commands"),
             }
         } else if Command::parse_for(CommandOwner::Engine, &line).is_some()
-            && let Some(message) = active_busy_message(jobs, lifecycle)
+            && let Some(message) = job_busy_message(jobs)
         {
             apply_notice(ui, Notice::error(message), transcript)?;
             continue;
@@ -444,7 +442,7 @@ mod tests {
         }
         assert_eq!(shell.notices.len(), 13);
         assert!(shell.notices.iter().all(|notice| {
-            notice == "package operation is still running; wait for it to finish"
+            notice == "package operation is still in progress; wait for it to finish"
         }));
 
         let (outcome, _) = handle_submit(
@@ -465,7 +463,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pending_lifecycle_refuses_commands_except_quit() {
+    async fn pending_lifecycle_gates_only_connect_and_disconnect() {
         let (mut shell, mut context, mut session, mut outbound, mut transcript) =
             test_environment();
         let mut jobs = JobSlot::<CommandCompletion>::new();
@@ -475,14 +473,7 @@ mod tests {
             std::future::pending::<ShellOutcome>(),
         );
 
-        for line in [
-            "/packages list",
-            "/scripts list",
-            "/config",
-            "/connect host:2",
-            "/disconnect",
-            "/password",
-        ] {
+        for line in ["/connect host:2", "/disconnect"] {
             let (outcome, _) = handle_submit(
                 &mut shell,
                 &mut context,
@@ -496,13 +487,43 @@ mod tests {
             .unwrap();
             assert!(outcome.is_none());
         }
-        assert_eq!(shell.notices.len(), 6);
-        assert!(
-            shell
-                .notices
-                .iter()
-                .all(|notice| { notice == "connecting to host:1; wait for it to finish" })
-        );
+        assert_eq!(shell.notices.len(), 2);
+        assert!(shell.notices.iter().all(|notice| {
+            notice == "connecting to host:1 is still in progress; wait for it to finish"
+        }));
+
+        for (line, expected) in [
+            ("/scripts", "no scripts loaded"),
+            ("/globals list", "no globals"),
+            ("/reset", "Reset: script VM cleared"),
+        ] {
+            let (outcome, _) = handle_submit(
+                &mut shell,
+                &mut context,
+                &mut session,
+                &mut jobs,
+                &lifecycle,
+                input_line(&[line]),
+                &mut outbound,
+                &mut transcript,
+            )
+            .unwrap();
+            assert!(outcome.is_none());
+            assert_eq!(shell.notices.last().map(String::as_str), Some(expected));
+        }
+
+        let (outcome, _) = handle_submit(
+            &mut shell,
+            &mut context,
+            &mut session,
+            &mut jobs,
+            &lifecycle,
+            input_line(&["/config"]),
+            &mut outbound,
+            &mut transcript,
+        )
+        .unwrap();
+        assert!(matches!(outcome, Some(ShellOutcome::ShowConfig)));
 
         let (outcome, _) = handle_submit(
             &mut shell,
@@ -557,7 +578,7 @@ mod tests {
         assert_eq!(shell.notices.len(), 1);
         assert_eq!(
             shell.notices[0],
-            "package operation is still running; wait for it to finish"
+            "package operation is still in progress; wait for it to finish"
         );
         assert!(jobs.completion().await.is_ok());
     }

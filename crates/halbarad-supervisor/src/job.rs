@@ -21,14 +21,10 @@ pub(crate) enum StartError {
 impl StartError {
     pub(crate) fn into_message(self) -> String {
         match self {
-            Self::Busy { active } => busy_message(&active),
+            Self::Busy { active } => super::notice::busy_message(&active),
             Self::Spawn(error) => format!("failed to start background job: {error}"),
         }
     }
-}
-
-pub(crate) fn busy_message(active: &str) -> String {
-    format!("{active} is still running; wait for it to finish")
 }
 
 impl<T> JobSlot<T> {

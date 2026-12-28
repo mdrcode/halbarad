@@ -348,10 +348,10 @@ command job slot and run on the event-loop runtime:
 - Transport futures stay on the event-loop Tokio runtime because
   `TelnetConnection` owns a Tokio `TcpStream` registered there; they are not
   moved to the worker thread.
-- While a lifecycle transition is pending, application slash commands other
-  than `/quit` are refused with a lifecycle busy message; normal MUD input,
-  ticks, history, rendering, and server events continue. `/quit` drops the
-  pending future.
+- While a lifecycle transition is pending, only `/connect` and `/disconnect`
+  are refused with the shared busy message; other application commands,
+  normal MUD input, ticks, history, rendering, and server events continue.
+  `/quit` drops the pending future.
 - A config reload job that completes while a lifecycle transition is pending
   is skipped with a warning notice.
 - Deferred pending a config/startup scheme review: startup config/package/script

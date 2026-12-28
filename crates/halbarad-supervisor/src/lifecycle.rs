@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use super::notice::busy_message;
 use super::outcome::ShellOutcome;
 
 pub(super) struct LifecycleSlot {
@@ -24,7 +25,7 @@ impl LifecycleSlot {
     pub(super) fn busy_message(&self) -> Option<String> {
         self.active
             .as_ref()
-            .map(|active| format!("{}; wait for it to finish", active.label))
+            .map(|active| busy_message(&active.label))
     }
 
     pub(super) fn start<F>(&mut self, label: impl Into<String>, work: F)

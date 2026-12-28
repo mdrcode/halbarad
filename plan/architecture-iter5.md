@@ -96,10 +96,11 @@ command paths perform I/O off-loop.
 **Phase 4 update (runtime lifecycle transitions):** `/connect`, `/disconnect`,
 and connection-loss cleanup run as `LifecycleSlot` futures polled by
 `event_loop::run`; completion applies through `SessionLifecycle`
-prepare/apply methods on-loop. Slash commands other than `/quit` are refused
-while a transition is pending, and normal input, ticks, history, rendering,
-and connection events continue. Startup config/package preparation and startup
-endpoint connect remain outside this transition path.
+prepare/apply methods on-loop. While a transition is pending, only `/connect`
+and `/disconnect` are refused with the shared busy message; other commands and
+normal input, ticks, history, rendering, and connection events continue.
+Startup config/package preparation and startup endpoint connect remain outside
+this transition path.
 
 **Impact:** before Phases 1–3, input, connection events, ticks, and UI updates
 paused for the duration of command/config I/O despite the single-threaded
