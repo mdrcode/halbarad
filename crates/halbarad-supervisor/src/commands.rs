@@ -14,6 +14,7 @@ use halbarad_user_state::{
 
 use super::actions::{Outbound, apply_engine_action};
 use super::job::{JobSlot, busy_message};
+use super::lifecycle::LifecycleSlot;
 use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
@@ -82,11 +83,26 @@ fn submitted_line_from_input_line(input_line: InputLine) -> SubmittedLine {
     }
 }
 
+fn active_busy_message(
+    jobs: &JobSlot<CommandCompletion>,
+    lifecycle: &LifecycleSlot,
+) -> Option<String> {
+    if jobs.is_busy() {
+        Some(busy_message(
+            jobs.active_label().unwrap_or("background command"),
+        ))
+    } else {
+        lifecycle.busy_message()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_submit<S: Shell>(
     ui: &mut S,
     context: &mut ContextTracker,
     session: &mut SessionLifecycle,
     jobs: &mut JobSlot<CommandCompletion>,
+    lifecycle: &LifecycleSlot,
     input_line: InputLine,
     outbound: &mut Outbound,
     transcript: &mut Transcript,
@@ -110,9 +126,10 @@ pub(super) fn handle_submit<S: Shell>(
     for index in 0..submitted_line.fragments.len() {
         let line = submitted_line.fragments[index].fragment.clone();
         if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
-            if jobs.is_busy() && !matches!(command, Command::Quit) {
-                let active = jobs.active_label().unwrap_or("background command");
-                apply_notice(ui, Notice::error(busy_message(active)), transcript)?;
+            if !matches!(command, Command::Quit)
+                && let Some(message) = active_busy_message(jobs, lifecycle)
+            {
+                apply_notice(ui, Notice::error(message), transcript)?;
                 continue;
             }
             match command {
@@ -214,9 +231,10 @@ pub(super) fn handle_submit<S: Shell>(
                 }
                 Command::Password => unreachable!("parse_for filters app commands"),
             }
-        } else if jobs.is_busy() && Command::parse_for(CommandOwner::Engine, &line).is_some() {
-            let active = jobs.active_label().unwrap_or("background command");
-            apply_notice(ui, Notice::error(busy_message(active)), transcript)?;
+        } else if Command::parse_for(CommandOwner::Engine, &line).is_some()
+            && let Some(message) = active_busy_message(jobs, lifecycle)
+        {
+            apply_notice(ui, Notice::error(message), transcript)?;
             continue;
         }
         apply_submitted_actions(
@@ -452,6 +470,7 @@ mod tests {
                 &mut context,
                 &mut session,
                 &mut jobs,
+                &LifecycleSlot::new(),
                 input_line(&[line]),
                 &mut outbound,
                 &mut transcript,
@@ -469,6 +488,7 @@ mod tests {
             &mut context,
             &mut session,
             &mut jobs,
+            &LifecycleSlot::new(),
             input_line(&["/quit"]),
             &mut outbound,
             &mut transcript,
@@ -478,6 +498,60 @@ mod tests {
 
         release.send(()).unwrap();
         assert!(jobs.completion().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn pending_lifecycle_refuses_commands_except_quit() {
+        let (mut shell, mut context, mut session, mut outbound, mut transcript) =
+            test_environment();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+        let mut lifecycle = LifecycleSlot::new();
+        lifecycle.start(
+            "connecting to host:1",
+            std::future::pending::<ShellOutcome>(),
+        );
+
+        for line in [
+            "/packages list",
+            "/scripts list",
+            "/config",
+            "/connect host:2",
+            "/disconnect",
+            "/password",
+        ] {
+            let (outcome, _) = handle_submit(
+                &mut shell,
+                &mut context,
+                &mut session,
+                &mut jobs,
+                &lifecycle,
+                input_line(&[line]),
+                &mut outbound,
+                &mut transcript,
+            )
+            .unwrap();
+            assert!(outcome.is_none());
+        }
+        assert_eq!(shell.notices.len(), 6);
+        assert!(
+            shell
+                .notices
+                .iter()
+                .all(|notice| { notice == "connecting to host:1; wait for it to finish" })
+        );
+
+        let (outcome, _) = handle_submit(
+            &mut shell,
+            &mut context,
+            &mut session,
+            &mut jobs,
+            &lifecycle,
+            input_line(&["/quit"]),
+            &mut outbound,
+            &mut transcript,
+        )
+        .unwrap();
+        assert!(matches!(outcome, Some(ShellOutcome::Quit)));
     }
 
     #[tokio::test]
@@ -491,6 +565,7 @@ mod tests {
             &mut context,
             &mut session,
             &mut jobs,
+            &LifecycleSlot::new(),
             input_line(&["marker", "/packages add-local /tmp/pkg"]),
             &mut outbound,
             &mut transcript,
@@ -506,6 +581,7 @@ mod tests {
             &mut context,
             &mut session,
             &mut jobs,
+            &LifecycleSlot::new(),
             input_line(&["/packages add-local /tmp/pkg", "/quit"]),
             &mut outbound,
             &mut transcript,
@@ -531,6 +607,7 @@ mod tests {
                 &mut context,
                 &mut session,
                 &mut jobs,
+                &LifecycleSlot::new(),
                 input_line(&["marker", line]),
                 &mut outbound,
                 &mut transcript,

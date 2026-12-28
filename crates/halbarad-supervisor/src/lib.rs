@@ -9,6 +9,7 @@ mod help;
 mod history;
 mod job;
 mod latency;
+mod lifecycle;
 mod notice;
 mod outcome;
 mod package_commands;

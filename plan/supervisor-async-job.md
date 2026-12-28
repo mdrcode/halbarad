@@ -1,6 +1,7 @@
 # Supervisor Async Jobs
 
-**Status:** Phases 1–3 implemented; lifecycle I/O remains open
+**Status:** Phases 1–3 and runtime connection lifecycle transitions implemented;
+startup preparation and config-time connection remain open
 **Branch:** `feat/package-management`  
 **Last updated:** 2026-12-27  
 **Baseline:** `a7d3817` on `feat/package-management`  
@@ -323,6 +324,34 @@ and transcript config, routes effects, and connects on-loop. Package `add`,
 `update`, `load`, `reload`, and config package loading also read script sources
 during prepare and apply them on-loop. `/config` show and `/reset` remain inline
 and busy-gated. Startup/lifecycle loading remains tracked under `B-120`.
+
+### Phase 4 — runtime connection lifecycle transitions (implemented)
+
+`/connect`, `/disconnect`, and connection-loss cleanup are separate from the
+command job slot and run on the event-loop runtime:
+
+- `LifecycleSlot` owns at most one pending connect or disconnect future.
+  `event_loop::run` polls it alongside history, input, ticks, connection
+  events, and the command job slot; completion returns
+  `ShellOutcome::ConnectFinished` or `ShellOutcome::DisconnectFinished`.
+- `SessionLifecycle::prepare_connect` checks the session is disconnected,
+  captures effective GMCP modules, resets connection-scoped engine state, and
+  returns an owned connection future. `apply_connected` installs the
+  connection, runs connect hooks, syncs GMCP modules, and sets the endpoint.
+- `SessionLifecycle::prepare_disconnect` takes the transport out of the slot
+  and returns a close future. `apply_disconnected` runs disconnect hooks and
+  returns to the disconnected endpoint.
+- Transport futures stay on the event-loop Tokio runtime because
+  `TelnetConnection` owns a Tokio `TcpStream` registered there; they are not
+  moved to the worker thread.
+- While a lifecycle transition is pending, application slash commands other
+  than `/quit` are refused with a lifecycle busy message; normal MUD input,
+  ticks, history, rendering, and server events continue. `/quit` drops the
+  pending future.
+- A config reload job that completes while a lifecycle transition is pending is
+  held until the transition applies, preserving session state ordering.
+- Startup config/package preparation and `/config` reload's endpoint connect
+  remain outside this transition path for now.
 
 ## Acceptance criteria
 

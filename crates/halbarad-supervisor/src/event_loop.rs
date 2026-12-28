@@ -16,6 +16,7 @@ use super::connection::ConnectionSlot;
 use super::history::HistoryCoordinator;
 use super::job::JobSlot;
 use super::latency::LatencyProbe;
+use super::lifecycle::LifecycleSlot;
 use super::notice::apply_notice;
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
@@ -25,15 +26,18 @@ enum Wake<Input> {
     Tick,
     Connection(Option<ProtocolEvent>),
     Job(Result<CommandCompletion, String>),
+    Lifecycle(ShellOutcome),
     Input(Option<io::Result<Input>>),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run<S: Shell>(
     ui: &mut S,
     session: &mut SessionLifecycle,
     context: &mut ContextTracker,
     history: &mut HistoryCoordinator,
     jobs: &mut JobSlot<CommandCompletion>,
+    lifecycle: &mut LifecycleSlot,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {
@@ -91,6 +95,7 @@ pub(super) async fn run<S: Shell>(
                 _ = ticker.tick() => Wake::Tick,
                 event = connection.next_event() => Wake::Connection(event),
                 result = jobs.completion() => Wake::Job(result),
+                result = lifecycle.completion() => Wake::Lifecycle(result),
             }
         };
 
@@ -121,6 +126,10 @@ pub(super) async fn run<S: Shell>(
             }
             Wake::Connection(None) => {
                 outcome = ShellOutcome::ConnectionLost;
+                running = false;
+            }
+            Wake::Lifecycle(result) => {
+                outcome = result;
                 running = false;
             }
             Wake::Job(result) => {
@@ -220,6 +229,7 @@ pub(super) async fn run<S: Shell>(
                             context,
                             session,
                             jobs,
+                            lifecycle,
                             input_line,
                             &mut outbound,
                             transcript,
@@ -324,7 +334,7 @@ async fn flush_gmcp(outbound: &mut Outbound, connection: &mut ConnectionSlot) ->
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use halbarad_engine::TelnetEngine;
@@ -344,6 +354,7 @@ mod tests {
     struct WaitForPackageShell {
         inputs: VecDeque<String>,
         loaded: Arc<Notify>,
+        handled: Arc<Mutex<Vec<String>>>,
     }
 
     impl Shell for WaitForPackageShell {
@@ -406,6 +417,7 @@ mod tests {
             event: Self::InputEvent,
             _transcript: &mut Transcript,
         ) -> Result<ShellInput, halbarad_shell::ShellError> {
+            self.handled.lock().unwrap().push(event.clone());
             Ok(ShellInput::Line(InputLine {
                 raw_input: event.clone(),
                 recalled_history: false,
@@ -468,9 +480,11 @@ mod tests {
                 package.path().display()
             )]),
             loaded: Arc::clone(&loaded),
+            handled: Arc::new(Mutex::new(Vec::new())),
         };
 
         let mut jobs = JobSlot::<CommandCompletion>::new();
+        let mut lifecycle = LifecycleSlot::new();
         let outcome = tokio::time::timeout(
             Duration::from_secs(1),
             run(
@@ -479,6 +493,7 @@ mod tests {
                 &mut context,
                 &mut history,
                 &mut jobs,
+                &mut lifecycle,
                 &mut actions,
                 &mut transcript,
             ),
@@ -489,6 +504,100 @@ mod tests {
         assert!(matches!(outcome, ShellOutcome::Quit));
         assert!(session.engine().package_is_loaded("dev"));
         assert_eq!(session.engine().scripts().len(), 1);
+        service.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pending_lifecycle_keeps_processing_input_and_exits_on_quit() {
+        let engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut session = SessionLifecycle::new(engine, None);
+        let service = UserStateService::spawn();
+        let mut history = HistoryCoordinator::new(service.handle());
+        let mut context = ContextTracker::disconnected();
+        let mut actions = Vec::new();
+        let mut transcript = Transcript::default();
+        let handled = Arc::new(Mutex::new(Vec::new()));
+        let mut shell = WaitForPackageShell {
+            inputs: VecDeque::from(["look".to_owned(), "/quit".to_owned()]),
+            loaded: Arc::new(Notify::new()),
+            handled: Arc::clone(&handled),
+        };
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+        let mut lifecycle = LifecycleSlot::new();
+        lifecycle.start(
+            "connecting to example:1",
+            std::future::pending::<ShellOutcome>(),
+        );
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            run(
+                &mut shell,
+                &mut session,
+                &mut context,
+                &mut history,
+                &mut jobs,
+                &mut lifecycle,
+                &mut actions,
+                &mut transcript,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(matches!(outcome, ShellOutcome::Quit));
+        assert_eq!(handled.lock().unwrap().as_slice(), ["look", "/quit"]);
+        assert!(lifecycle.is_busy());
+        service.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn completed_lifecycle_returns_to_supervisor() {
+        let engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        let mut session = SessionLifecycle::new(engine, None);
+        let service = UserStateService::spawn();
+        let mut history = HistoryCoordinator::new(service.handle());
+        let mut context = ContextTracker::disconnected();
+        let mut actions = Vec::new();
+        let mut transcript = Transcript::default();
+        let mut shell = WaitForPackageShell {
+            inputs: VecDeque::new(),
+            loaded: Arc::new(Notify::new()),
+            handled: Arc::new(Mutex::new(Vec::new())),
+        };
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+        let mut lifecycle = LifecycleSlot::new();
+        lifecycle.start("disconnecting", async {
+            ShellOutcome::DisconnectFinished {
+                detail: halbarad_protocol::SessionEndDetail::Disconnect,
+                result: Ok(()),
+            }
+        });
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            run(
+                &mut shell,
+                &mut session,
+                &mut context,
+                &mut history,
+                &mut jobs,
+                &mut lifecycle,
+                &mut actions,
+                &mut transcript,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            ShellOutcome::DisconnectFinished {
+                detail: halbarad_protocol::SessionEndDetail::Disconnect,
+                result: Ok(()),
+            }
+        ));
+        assert!(!lifecycle.is_busy());
         service.shutdown().await;
     }
 }

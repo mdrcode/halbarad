@@ -1,4 +1,6 @@
+use std::future::Future;
 use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -6,7 +8,7 @@ use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::{ConfigLoadOutcome, PreparedConfigLoad, ScriptedEngine};
 
-use super::connection::ConnectionSlot;
+use super::connection::{ConnectionSlot, connect_owned};
 
 /// Supervisor-owned connection, VM, and GMCP lifecycle state.
 pub(super) struct SessionLifecycle {
@@ -99,9 +101,12 @@ impl SessionLifecycle {
         &mut self.connection
     }
 
-    /// Open the transport, preserving the current VM and advertising its
-    /// effective GMCP modules. Connect hooks run only after transport success.
-    pub(super) async fn connect(&mut self, endpoint: &str) -> io::Result<Vec<EngineAction>> {
+    /// Begin opening the transport without mutating the transport slot until
+    /// the attempt completes on the event loop.
+    pub(super) fn prepare_connect(
+        &mut self,
+        endpoint: &str,
+    ) -> io::Result<Pin<Box<dyn Future<Output = io::Result<ConnectionSlot>>>>> {
         if self.is_connected() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -110,19 +115,45 @@ impl SessionLifecycle {
         }
         let gmcp_modules = self.engine.gmcp_modules();
         self.engine.reset_connection();
-        self.connection
-            .connect(endpoint, self.journal.as_ref(), Some(&gmcp_modules))
-            .await?;
-        let actions = self.engine.connection_connected();
-        self.sync_gmcp_modules();
-        self.endpoint = endpoint.to_owned();
-        Ok(actions)
+        Ok(Box::pin(connect_owned(
+            endpoint.to_owned(),
+            self.journal.clone(),
+            Some(gmcp_modules),
+        )))
     }
 
-    /// Close the transport, reset connection-scoped engine/script state, run
+    /// Install a successfully opened transport and run connect hooks.
+    pub(super) fn apply_connected(
+        &mut self,
+        endpoint: String,
+        connection: ConnectionSlot,
+    ) -> Vec<EngineAction> {
+        self.connection = connection;
+        let actions = self.engine.connection_connected();
+        self.sync_gmcp_modules();
+        self.endpoint = endpoint;
+        actions
+    }
+
+    /// Open the transport, preserving the current VM and advertising its
+    /// effective GMCP modules. Connect hooks run only after transport success.
+    pub(super) async fn connect(&mut self, endpoint: &str) -> io::Result<Vec<EngineAction>> {
+        let connection = self.prepare_connect(endpoint)?.await?;
+        Ok(self.apply_connected(endpoint.to_owned(), connection))
+    }
+
+    /// Begin closing the transport without running disconnect hooks yet.
+    pub(super) fn prepare_disconnect(
+        &mut self,
+        detail: SessionEndDetail,
+    ) -> Pin<Box<dyn Future<Output = io::Result<()>>>> {
+        let mut closing = self.connection.take();
+        Box::pin(async move { closing.close_with_detail(detail).await })
+    }
+
+    /// Complete a disconnect: reset connection-scoped engine/script state, run
     /// disconnect hooks once, and return to the disconnected endpoint.
-    pub(super) async fn disconnect(&mut self, detail: SessionEndDetail) -> DisconnectOutcome {
-        let close_result = self.connection.close_with_detail(detail).await;
+    pub(super) fn apply_disconnected(&mut self, close_result: io::Result<()>) -> DisconnectOutcome {
         let actions = self.engine.connection_disconnected();
         self.endpoint = "disconnected".to_owned();
         DisconnectOutcome {

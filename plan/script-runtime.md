@@ -73,6 +73,11 @@ halbarad-script -> halbarad-package -> halbarad-environment
   thread, and completion wakeup. While a job is active, application slash
   commands other than `/quit` are refused; `/reset` and `/config` cannot change
   the VM mid-job, so no result generation is needed.
+- Runtime connect, disconnect, and connection-loss cleanup use a separate
+  supervisor `LifecycleSlot` polled by the event loop. `SessionLifecycle`
+  exposes prepare/apply connection methods; a pending transition refuses
+  application slash commands except `/quit` while normal input, ticks, history,
+  rendering, and server events continue.
 - Prepared script and config values carry canonical sources and resolved
   package/script data, so on-loop apply performs only Lua VM and UI work. The
   supervisor worker performs all command-path package/config/script filesystem
@@ -168,7 +173,17 @@ supervisor routes script/callback actions and formats package outcomes in
   `ScriptedEngine::reload_config_connected_prepared` or
   `reload_config_disconnected_prepared`, applies prepared scripts/packages,
   updates shell/transcript config, routes ordered effects, and connects when
-  disconnected. `/config` is refused while another job is active.
+  disconnected. `/config` is refused while another job is active. If a config
+  completion arrives while a connection lifecycle transition is pending, the
+  supervisor defers applying it until the transition completes.
+- **`/connect` and `/disconnect`:** the supervisor starts one `LifecycleSlot`
+  transition on the event loop. `SessionLifecycle::prepare_connect` returns an
+  owned attempt future; `apply_connected` installs the transport and runs
+  connect hooks. `prepare_disconnect` returns a close future;
+  `apply_disconnected` runs disconnect hooks and resets the endpoint.
+  Connection-loss cleanup uses the same disconnect transition. Startup endpoint
+  connection and `/config` reload endpoint connection still await
+  `SessionLifecycle::connect` for now.
 - **`/reset`:** `SessionLifecycle::reset_script_vm` calls `engine.reset_vm()`
   (clearing package load state), emits clear character / GMCP activation /
   reset notice actions, and syncs GMCP modules. The supervisor refuses `/reset`

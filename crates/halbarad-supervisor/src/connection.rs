@@ -17,14 +17,10 @@ impl ConnectionSlot {
         self.connection.is_some()
     }
 
-    pub(crate) async fn connect(
-        &mut self,
-        endpoint: &str,
-        journal: Option<&Arc<dyn ProtocolJournal>>,
-        gmcp_modules: Option<&[String]>,
-    ) -> io::Result<()> {
-        *self = connect_transport(endpoint, journal, gmcp_modules).await?;
-        Ok(())
+    pub(crate) fn take(&mut self) -> Self {
+        Self {
+            connection: self.connection.take(),
+        }
     }
 }
 
@@ -99,19 +95,19 @@ pub(crate) fn normalize_endpoint(endpoint: &str) -> String {
         .to_owned()
 }
 
-async fn connect_transport(
-    endpoint: &str,
-    journal: Option<&Arc<dyn ProtocolJournal>>,
-    gmcp_modules: Option<&[String]>,
+pub(crate) async fn connect_owned(
+    endpoint: String,
+    journal: Option<Arc<dyn ProtocolJournal>>,
+    gmcp_modules: Option<Vec<String>>,
 ) -> io::Result<ConnectionSlot> {
     let mut connection = TelnetConnection::new();
     if let Some(modules) = gmcp_modules {
-        connection = connection.with_gmcp_modules(modules.to_vec());
+        connection = connection.with_gmcp_modules(modules);
     }
     if let Some(journal) = journal {
-        connection.set_protocol_journal(Some(Arc::clone(journal)));
+        connection.set_protocol_journal(Some(journal));
     }
-    connection.connect(endpoint).await?;
+    connection.connect(&endpoint).await?;
     Ok(ConnectionSlot {
         connection: Some(Box::new(connection)),
     })
@@ -134,8 +130,7 @@ mod tests {
             let _ = listener.accept().await;
         });
 
-        let mut slot = ConnectionSlot::disconnected();
-        slot.connect(&endpoint, None, None).await.unwrap();
+        let mut slot = connect_owned(endpoint, None, None).await.unwrap();
         assert!(slot.is_connected());
 
         slot.close().await.unwrap();

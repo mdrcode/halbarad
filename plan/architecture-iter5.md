@@ -1,8 +1,9 @@
 # Architecture Review — Iteration 5
 
-**Status:** active audit; Phases 1–3 of finding 1 (`B-120`) are implemented per
-`plan/supervisor-async-job.md`; remaining lifecycle I/O, other findings, and
-cleanup need prioritization.
+**Status:** active audit; Phases 1–3 of finding 1 (`B-120`) and runtime
+connection lifecycle transitions are implemented per
+`plan/supervisor-async-job.md`; remaining startup preparation, config-time
+connection, other findings, and cleanup need prioritization.
 **Baseline:** review `c25b654` on `feat/package-management`
 **Related:** `plan/architecture.md`, `plan/archive/architecture-iter4.md`,
 `plan/script-runtime.md`, `plan/package-management.md`, `plan/backlog.md`
@@ -85,18 +86,27 @@ on-loop and serialize/write files on the worker; `/config` reload prepares the
 loader, validation, config scripts, and packages on the worker, then resets the
 VM and applies shell/transcript/package effects on-loop. Package command script
 source reads also moved into prepare. No command path performs
-package/config/script filesystem or Git network I/O on the event-loop thread;
-startup/lifecycle I/O remains tracked by `B-120`.
+package/config/script filesystem or Git network I/O on the event-loop thread.
+
+**Phase 4 update (runtime lifecycle transitions):** `/connect`, `/disconnect`,
+and connection-loss cleanup run as `LifecycleSlot` futures polled by
+`event_loop::run`; completion applies through `SessionLifecycle`
+prepare/apply methods on-loop. Slash commands other than `/quit` are refused
+while a transition is pending, and normal input, ticks, history, rendering,
+and connection events continue. Startup config/package preparation and
+`/config` endpoint connect remain outside this transition path.
 
 **Impact:** before Phases 1–3, input, connection events, ticks, and UI updates
 paused for the duration of command/config I/O despite the single-threaded
-runtime. Command-path I/O is now off-loop; startup and lifecycle loading remain.
+runtime. Command-path I/O is now off-loop, and runtime connect/disconnect
+transitions no longer await transport futures inline; startup preparation and
+config-time endpoint connection remain.
 
-**Action (Phases 1–3 implemented):** the supervisor now runs package, script,
-globals export, and config reload preparation on its singleton worker and
-applies on the event loop; the event loop continues polling input,
-connection, ticks, and rendering while work is pending. Lua/VM application
-stays on the loop. Remaining startup/lifecycle I/O is tracked by `B-120`.
+**Action (Phases 1–3 and runtime lifecycle implemented):** the supervisor now
+runs package, script, globals export, and config reload preparation on its
+singleton worker, polls connection lifecycle transitions on the event loop, and
+applies all results on-loop. Lua/VM application stays on the loop. Remaining
+startup/config-path lifecycle I/O is tracked by `B-120`.
 
 ### 2. Command dispatch has two incompatible control models
 

@@ -1,3 +1,4 @@
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,11 +15,12 @@ use super::commands::CommandCompletion;
 use super::config_commands::{
     ConfigLoader, ConfigPreparationInput, PreparedConfigLoadCommand, PreparedConfigReady,
 };
-use super::connection::normalize_endpoint;
+use super::connection::{ConnectionSlot, normalize_endpoint};
 use super::event_loop;
 use super::help;
 use super::history::HistoryCoordinator;
 use super::job::JobSlot;
+use super::lifecycle::LifecycleSlot;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
 use super::scripts::apply_config_load_outcome;
@@ -171,6 +173,7 @@ impl Supervisor {
         ui.set_shell_vars(values);
     }
 
+    #[cfg(test)]
     async fn connect_endpoint(&mut self, new_endpoint: &str) -> Result<(), Notice> {
         if self.session.is_connected() {
             return Err(already_connected_notice(self.session.endpoint()));
@@ -183,6 +186,110 @@ impl Supervisor {
             }
             Err(error) => Err(Notice::error(format!("connect failed: {error}"))),
         }
+    }
+
+    fn start_connect_transition(&mut self, lifecycle: &mut LifecycleSlot, endpoint: String) {
+        if lifecycle.is_busy() {
+            self.pending_notices.push(Notice::error(
+                lifecycle
+                    .busy_message()
+                    .unwrap_or_else(|| "lifecycle transition is busy".to_owned()),
+            ));
+            return;
+        }
+        match self.session.prepare_connect(&endpoint) {
+            Ok(connection) => {
+                let label = format!("connecting to {endpoint}");
+                lifecycle.start(label, async move {
+                    ShellOutcome::ConnectFinished {
+                        endpoint,
+                        result: connection.await,
+                    }
+                });
+            }
+            Err(error) => self
+                .pending_notices
+                .push(Notice::error(format!("connect failed: {error}"))),
+        }
+    }
+
+    fn start_disconnect_transition(
+        &mut self,
+        lifecycle: &mut LifecycleSlot,
+        detail: SessionEndDetail,
+    ) {
+        if lifecycle.is_busy() {
+            self.pending_notices.push(Notice::error(
+                lifecycle
+                    .busy_message()
+                    .unwrap_or_else(|| "lifecycle transition is busy".to_owned()),
+            ));
+            return;
+        }
+        let closing = self.session.prepare_disconnect(detail);
+        lifecycle.start("disconnecting", async move {
+            ShellOutcome::DisconnectFinished {
+                detail,
+                result: closing.await,
+            }
+        });
+    }
+
+    fn apply_connect_finished<S: Shell>(
+        &mut self,
+        ui: &mut S,
+        endpoint: String,
+        result: io::Result<ConnectionSlot>,
+        history: &mut HistoryCoordinator,
+    ) -> anyhow::Result<()> {
+        match result {
+            Ok(connection) => {
+                let actions = self.session.apply_connected(endpoint.clone(), connection);
+                self.pending_actions.extend(actions);
+                self.context.reset(Some(endpoint.as_str()));
+                ui.reset_session(&endpoint, &mut self.transcript)
+                    .map_err(boxed_error)?;
+                history.sync(ui, self.context.current());
+                self.repoll_shell_vars(ui);
+            }
+            Err(error) => self
+                .pending_notices
+                .push(Notice::error(format!("connect failed: {error}"))),
+        }
+        Ok(())
+    }
+
+    fn apply_disconnect_finished<S: Shell>(
+        &mut self,
+        ui: &mut S,
+        detail: SessionEndDetail,
+        result: io::Result<()>,
+        history: &mut HistoryCoordinator,
+    ) -> anyhow::Result<()> {
+        let outcome = self.session.apply_disconnected(result);
+        match (detail, &outcome.close_result) {
+            (SessionEndDetail::Disconnect, Err(error)) => self
+                .pending_notices
+                .push(Notice::error(format!("disconnect failed: {error}"))),
+            (SessionEndDetail::Error, Err(error)) => {
+                tracing::warn!(
+                    %error,
+                    "connection close failed after server disconnect"
+                );
+            }
+            _ => {}
+        }
+        self.pending_actions.extend(outcome.actions);
+        self.context.reset(None);
+        ui.reset_session(self.session.endpoint(), &mut self.transcript)
+            .map_err(boxed_error)?;
+        history.sync(ui, self.context.current());
+        self.repoll_shell_vars(ui);
+        if detail == SessionEndDetail::Error {
+            self.pending_notices
+                .push(Notice::warning("connection lost"));
+        }
+        Ok(())
     }
 
     fn handle_show_config(&mut self) {
@@ -339,6 +446,8 @@ impl Supervisor {
             history.sync(&mut ui, self.context.current());
             self.repoll_shell_vars(&mut ui);
             let mut jobs = JobSlot::<CommandCompletion>::new();
+            let mut lifecycle = LifecycleSlot::new();
+            let mut pending_config = None;
             loop {
                 let notices = std::mem::take(&mut self.pending_notices);
                 for notice in notices {
@@ -350,6 +459,7 @@ impl Supervisor {
                     &mut self.context,
                     &mut history,
                     &mut jobs,
+                    &mut lifecycle,
                     &mut self.pending_actions,
                     &mut self.transcript,
                 )
@@ -370,8 +480,12 @@ impl Supervisor {
                         }
                     }
                     ShellOutcome::ConfigLoaded(prepared) => {
-                        self.apply_loaded_config(&mut ui, prepared, &mut history)
-                            .await?;
+                        if lifecycle.is_busy() {
+                            pending_config = Some(prepared);
+                        } else {
+                            self.apply_loaded_config(&mut ui, prepared, &mut history)
+                                .await?;
+                        }
                     }
                     ShellOutcome::Connect(new_endpoint) => {
                         let new_endpoint = normalize_endpoint(&new_endpoint);
@@ -379,51 +493,35 @@ impl Supervisor {
                             self.pending_notices
                                 .push(already_connected_notice(self.session.endpoint()));
                         } else {
-                            match self.connect_endpoint(&new_endpoint).await {
-                                Ok(()) => {
-                                    ui.reset_session(&new_endpoint, &mut self.transcript)
-                                        .map_err(boxed_error)?;
-                                    history.sync(&mut ui, self.context.current());
-                                    self.repoll_shell_vars(&mut ui);
-                                }
-                                Err(notice) => self.pending_notices.push(notice),
-                            }
+                            self.start_connect_transition(&mut lifecycle, new_endpoint);
                         }
                     }
                     ShellOutcome::Disconnect => {
                         if !self.session.is_connected() {
                             self.pending_notices.push(Notice::info("not connected"));
                         } else {
-                            let outcome =
-                                self.session.disconnect(SessionEndDetail::Disconnect).await;
-                            if let Err(error) = outcome.close_result {
-                                self.pending_notices
-                                    .push(Notice::error(format!("disconnect failed: {error}")));
-                            }
-                            self.pending_actions.extend(outcome.actions);
-                            self.context.reset(None);
-                            ui.reset_session(self.session.endpoint(), &mut self.transcript)
-                                .map_err(boxed_error)?;
-                            history.sync(&mut ui, self.context.current());
-                            self.repoll_shell_vars(&mut ui);
+                            self.start_disconnect_transition(
+                                &mut lifecycle,
+                                SessionEndDetail::Disconnect,
+                            );
                         }
                     }
                     ShellOutcome::ConnectionLost => {
-                        let outcome = self.session.disconnect(SessionEndDetail::Error).await;
-                        if let Err(error) = outcome.close_result {
-                            tracing::warn!(
-                                %error,
-                                "connection close failed after server disconnect"
-                            );
+                        self.start_disconnect_transition(&mut lifecycle, SessionEndDetail::Error);
+                    }
+                    ShellOutcome::ConnectFinished { endpoint, result } => {
+                        self.apply_connect_finished(&mut ui, endpoint, result, &mut history)?;
+                        if let Some(prepared) = pending_config.take() {
+                            self.apply_loaded_config(&mut ui, prepared, &mut history)
+                                .await?;
                         }
-                        self.pending_actions.extend(outcome.actions);
-                        self.context.reset(None);
-                        ui.reset_session(self.session.endpoint(), &mut self.transcript)
-                            .map_err(boxed_error)?;
-                        history.sync(&mut ui, self.context.current());
-                        self.repoll_shell_vars(&mut ui);
-                        self.pending_notices
-                            .push(Notice::warning("connection lost"));
+                    }
+                    ShellOutcome::DisconnectFinished { detail, result } => {
+                        self.apply_disconnect_finished(&mut ui, detail, result, &mut history)?;
+                        if let Some(prepared) = pending_config.take() {
+                            self.apply_loaded_config(&mut ui, prepared, &mut history)
+                                .await?;
+                        }
                     }
                 }
             }
@@ -485,7 +583,7 @@ mod tests {
     use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 
     use super::*;
-    use crate::connection::ConnectionSlot;
+    use crate::connection::connect_owned;
     use crate::package_output::format_package_outcomes;
 
     async fn execute_package_operation(
@@ -507,6 +605,7 @@ mod tests {
         inputs: Mutex<VecDeque<String>>,
         finish_submits: Mutex<Vec<bool>>,
         config_applied: tokio::sync::Notify,
+        connection_finished: tokio::sync::Notify,
     }
 
     impl Recorder {
@@ -537,6 +636,8 @@ mod tests {
     struct RecordingShell {
         recorder: Arc<Recorder>,
         wait_for_config_apply: bool,
+        wait_for_connection: bool,
+        connected: bool,
     }
 
     impl Shell for RecordingShell {
@@ -554,6 +655,8 @@ mod tests {
             Ok(Self {
                 recorder,
                 wait_for_config_apply: false,
+                wait_for_connection: false,
+                connected: endpoint != "disconnected",
             })
         }
 
@@ -570,6 +673,8 @@ mod tests {
             _transcript: &mut halbarad_transcript::Transcript,
         ) -> Result<(), halbarad_shell::ShellError> {
             self.recorder.push(format!("reset_session:{endpoint}"));
+            self.connected = endpoint != "disconnected";
+            self.recorder.connection_finished.notify_one();
             Ok(())
         }
 
@@ -584,10 +689,18 @@ mod tests {
                 self.recorder.config_applied.notified().await;
                 self.wait_for_config_apply = false;
             }
+            if self.wait_for_connection {
+                self.recorder.connection_finished.notified().await;
+                self.wait_for_connection = false;
+            }
             let input = self.recorder.inputs.lock().unwrap().pop_front()?;
             self.wait_for_config_apply = input
                 .strip_prefix("/config ")
                 .is_some_and(|path| !path.trim().is_empty());
+            self.wait_for_connection = input
+                .strip_prefix("/connect ")
+                .is_some_and(|endpoint| !endpoint.trim().is_empty())
+                || (input == "/disconnect" && self.connected);
             Some(Ok(input))
         }
 
@@ -598,7 +711,11 @@ mod tests {
         ) -> Result<(), halbarad_shell::ShellError> {
             match action {
                 ShellAction::Notice(notice) => {
-                    self.recorder.push(format!("notice:{}", notice.text))
+                    let text = format!("notice:{}", notice.text);
+                    if notice.text.starts_with("connect failed: ") {
+                        self.recorder.connection_finished.notify_one();
+                    }
+                    self.recorder.push(text)
                 }
                 ShellAction::ScriptOutput(chunk) => self
                     .recorder
@@ -924,6 +1041,72 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn supervisor_connects_and_disconnects_through_lifecycle_transitions() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 64];
+            while stream.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
+        });
+        let recorder = install_recorder([
+            format!("/connect {endpoint}"),
+            "/disconnect".to_owned(),
+            "/quit".to_owned(),
+        ]);
+        Supervisor::builder(SupervisorConfig::default())
+            .build()
+            .await
+            .unwrap()
+            .run::<RecordingShell>()
+            .await
+            .unwrap();
+        TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
+        let events = recorder.events();
+        assert_eq!(
+            events,
+            [
+                "open:disconnected".to_owned(),
+                "clear_history".to_owned(),
+                format!("reset_session:{endpoint}"),
+                "clear_history".to_owned(),
+                "reset_session:disconnected".to_owned(),
+                "clear_history".to_owned(),
+                "finish".to_owned(),
+            ]
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[test]
+    fn failed_connect_reports_notice_through_lifecycle_transition() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        let events = run_with_inputs::<RecordingShell>(
+            [format!("/connect {endpoint}"), "/quit".to_owned()],
+            |_| panic!("config loader must not run for /connect"),
+        );
+        assert_eq!(&events[..2], ["open:disconnected", "clear_history"]);
+        assert!(
+            events
+                .iter()
+                .any(|event| event.starts_with("notice:connect failed: ")),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.starts_with("reset_session:"))
+        );
+        assert_eq!(events.last().map(String::as_str), Some("finish"));
+    }
+
     #[test]
     fn reset_runs_inline_and_finalizes_local_submission() {
         let (events, recorder) = run_with_inputs_and_recorder::<RecordingShell>(
@@ -1160,11 +1343,11 @@ mod tests {
             format!("already connected to {first_endpoint}; disconnect first")
         );
 
-        let outcome = supervisor
+        let close_result = supervisor
             .session
-            .disconnect(SessionEndDetail::Closed)
+            .prepare_disconnect(SessionEndDetail::Closed)
             .await;
-        outcome.close_result.unwrap();
+        supervisor.session.apply_disconnected(close_result);
         supervisor.context.reset(None);
 
         supervisor.connect_endpoint(&second_endpoint).await.unwrap();
@@ -1397,9 +1580,7 @@ mod tests {
             bytes
         });
 
-        let mut connection = ConnectionSlot::disconnected();
-        connection
-            .connect(&endpoint, None, Some(&[]))
+        let mut connection = connect_owned(endpoint.clone(), None, Some(Vec::new()))
             .await
             .unwrap();
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
@@ -1448,6 +1629,8 @@ mod tests {
         let mut shell = RecordingShell {
             recorder: Arc::new(Recorder::default()),
             wait_for_config_apply: false,
+            wait_for_connection: false,
+            connected: false,
         };
 
         let mut history = HistoryCoordinator::new(supervisor.user_state.handle());
@@ -1508,12 +1691,14 @@ mod tests {
         );
 
         let mut jobs = JobSlot::<CommandCompletion>::new();
+        let mut lifecycle = LifecycleSlot::new();
         let outcome = event_loop::run(
             &mut shell,
             &mut supervisor.session,
             &mut supervisor.context,
             &mut history,
             &mut jobs,
+            &mut lifecycle,
             &mut supervisor.pending_actions,
             &mut supervisor.transcript,
         )
@@ -1697,6 +1882,8 @@ mod tests {
         let mut shell = RecordingShell {
             recorder: Arc::new(Recorder::default()),
             wait_for_config_apply: false,
+            wait_for_connection: false,
+            connected: false,
         };
         let mut history = HistoryCoordinator::new(supervisor.user_state.handle());
         let prepared = supervisor
