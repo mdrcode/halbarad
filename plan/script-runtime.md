@@ -1,8 +1,9 @@
 # Script Runtime Ownership
 
 **Status:** implemented on `feat/package-management`; `ScriptedEngine` directly
-owns package manager/state and config/package lifecycle, while the supervisor
-owns background package preparation and apply scheduling
+owns package manager/state and config/script/package lifecycle, while the
+supervisor owns background preparation and apply scheduling for packages,
+scripts, globals export, and config reload
 **Branch:** `feat/package-management`  
 **Last updated:** 2026-12-27  
 **Related:** `plan/architecture.md`, `plan/package-management.md`,
@@ -31,13 +32,13 @@ flowchart TB
 
 `halbarad-script` owns `ScriptedEngine`, `ScriptHost`, shared outcome types
 (`outcome.rs`), and the script/package helper modules (`engine/config_load.rs`,
-`host/changes.rs`, `packages.rs`, and
+`host/changes.rs`, `script_lifecycle.rs`, `packages.rs`, and
 `packages/{operations,result,state}.rs`). `ScriptedEngine` owns
 `Option<PackageManager>` and `PackageLoadStates`; it has no background-job,
 busy, generation, or cancellation state. Package operations expose ordinary
 prepare/apply methods and return structured outcomes and hints;
 `halbarad-slash-commands` parses vocabulary, and the supervisor owns background
-job scheduling and package outcome formatting.
+job scheduling plus package/script/globals/config command policy and formatting.
 
 `halbarad-package` is storage/domain only:
 
@@ -72,6 +73,10 @@ halbarad-script -> halbarad-package -> halbarad-environment
   thread, and completion wakeup. While a job is active, application slash
   commands other than `/quit` are refused; `/reset` and `/config` cannot change
   the VM mid-job, so no result generation is needed.
+- Prepared script and config values carry canonical sources and resolved
+  package/script data, so on-loop apply performs only Lua VM and UI work. The
+  supervisor worker performs all command-path package/config/script filesystem
+  and Git I/O.
 - `SessionLifecycle` owns endpoint, connection, journal, start clock, and the
   `ScriptedEngine`; connection-facing GMCP sync and config-load action routing
   stay in the supervisor.
@@ -107,29 +112,38 @@ impl<E> ScriptedEngine<E> {
     pub fn apply_package_preparation(
         &mut self,
         prepared: PreparedPackageOperation,
-    ) -> Vec<PackageOutcome>;
-    pub fn execute_package_inline(
+    ) -> PackageApplyResult;
+    pub fn apply_package_rollback(
         &mut self,
-        operation: PackageOperation,
+        prepared: PreparedPackageRollback,
     ) -> Vec<PackageOutcome>;
 
+    // Script lifecycle prepare/apply boundary
+    pub fn script_preparation_input(
+        &self,
+        operation: ScriptOperation,
+    ) -> ScriptPreparationInput;
+    pub fn apply_script_preparation(
+        &mut self,
+        prepared: PreparedScriptOperation,
+    ) -> Vec<EngineAction>;
+
     // Config/package lifecycle
+    pub fn config_preparation_input(&self) -> ConfigPreparationInput;
     pub fn load_startup(
         &mut self,
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
     ) -> ConfigLoadOutcome;
-    pub fn reload_config_connected(
+    pub fn reload_config_connected_prepared(
         &mut self,
         gmcp_modules: Option<&[String]>,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
+        prepared: PreparedConfigLoad,
     ) -> crate::Result<ConfigLoadOutcome>;
-    pub fn reload_config_disconnected(
+    pub fn reload_config_disconnected_prepared(
         &mut self,
         gmcp_modules: Option<&[String]>,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
+        prepared: PreparedConfigLoad,
     ) -> crate::Result<ConfigLoadOutcome>;
     pub fn reset_vm(&mut self) -> crate::Result<bool>;
 }
@@ -146,11 +160,15 @@ supervisor routes script/callback actions and formats package outcomes in
   storage through `open_package_runtime`, creates `SessionLifecycle`, then
   calls `engine.load_startup(config scripts)`. Config scripts load before
   packages; the supervisor routes returned actions.
-- **`/config` reload:** `SessionLifecycle` delegates to
-  `ScriptedEngine::reload_config_connected` or `reload_config_disconnected`,
-  which reset package load state, load config scripts, load packages, and return
-  ordered actions. The supervisor syncs GMCP modules and routes actions, and
-  refuses `/config` while a background job is active.
+- **`/config` reload:** the supervisor runs the config loader, validation,
+  endpoint normalization, config script reads, and package manifest/script
+  preparation in the worker via `ConfigPreparationInput::prepare`. On
+  completion, `Supervisor::apply_loaded_config` runs on the event loop;
+  `SessionLifecycle` delegates to
+  `ScriptedEngine::reload_config_connected_prepared` or
+  `reload_config_disconnected_prepared`, applies prepared scripts/packages,
+  updates shell/transcript config, routes ordered effects, and connects when
+  disconnected. `/config` is refused while another job is active.
 - **`/reset`:** `SessionLifecycle::reset_script_vm` calls `engine.reset_vm()`
   (clearing package load state), emits clear character / GMCP activation /
   reset notice actions, and syncs GMCP modules. The supervisor refuses `/reset`
@@ -158,12 +176,20 @@ supervisor routes script/callback actions and formats package outcomes in
 - **`/packages`:** supervisor parsing produces `PackageOperation`. Every valid
   package operation starts the supervisor's singleton worker job via
   `PackagePreparationInput::prepare` (registry/manifest/store I/O, Git work,
-  and storage commits); completion is applied on the event loop through
-  `apply_package_preparation` (Lua/script loading, load-state reconciliation,
-  and `PackageOutcome` formatting). Failed `add`/`update` applies start a
-  follow-up background rollback job before the slot clears.
-- **`/scripts` and `/globals`:** supervisor handlers call `ScriptedEngine`
-  methods directly.
+  package script source reads, and storage commits); completion is applied on
+  the event loop through `apply_package_preparation` (Lua/script compilation
+  and load from prepared sources, load-state reconciliation, and
+  `PackageOutcome` formatting). Failed `add`/`update` applies start a follow-up
+  background rollback job before the slot clears.
+- **`/scripts`:** `list` stays inline against `ScriptHost`. Valid `load` and
+  `reload` commands use `ScriptPreparationInput::prepare` on the worker to
+  canonicalize the path, check package ownership, and read the script source;
+  `apply_script_preparation` compiles/loads on the event loop and formats
+  lifecycle notices.
+- **`/globals`:** `list` and `clear` stay inline. `show` and `export` capture a
+  `GlobalSnapshot` on the event loop, then the worker serializes pretty JSON
+  and performs export file creation/write/cleanup; the prepared actions are
+  routed on-loop.
 
 ## Out of scope
 

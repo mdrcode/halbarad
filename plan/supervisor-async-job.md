@@ -1,6 +1,6 @@
 # Supervisor Async Jobs
 
-**Status:** Phases 1–2 implemented; Phase 3 pending
+**Status:** Phases 1–3 implemented; lifecycle I/O remains open
 **Branch:** `feat/package-management`  
 **Last updated:** 2026-12-27  
 **Baseline:** `a7d3817` on `feat/package-management`  
@@ -311,6 +311,18 @@ keeping VM and UI work on the loop:
 
 After Phase 3, no command path should perform package/config/script filesystem
 or Git network I/O on the event-loop thread.
+
+**Phase 3 implemented:** `/scripts load|reload` prepare canonical paths,
+package ownership checks, and script sources on the worker; `apply` compiles
+and loads on-loop. `/globals show|export` capture a `GlobalSnapshot` on-loop,
+then serialize and write/remove export files on the worker; `list`/`clear`
+remain inline. `/config` reload prepares the loader result, validation,
+endpoint normalization, config scripts, and package script sources on the
+worker; `Supervisor::apply_loaded_config` resets/reloads the VM, applies shell
+and transcript config, routes effects, and connects on-loop. Package `add`,
+`update`, `load`, `reload`, and config package loading also read script sources
+during prepare and apply them on-loop. `/config` show and `/reset` remain inline
+and busy-gated. Startup/lifecycle loading remains tracked under `B-120`.
 
 ## Acceptance criteria
 

@@ -33,6 +33,7 @@ pub(super) async fn run<S: Shell>(
     session: &mut SessionLifecycle,
     context: &mut ContextTracker,
     history: &mut HistoryCoordinator,
+    jobs: &mut JobSlot<CommandCompletion>,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
 ) -> anyhow::Result<ShellOutcome> {
@@ -42,7 +43,6 @@ pub(super) async fn run<S: Shell>(
     let mut running = true;
     let mut outcome = ShellOutcome::Quit;
     let mut reported_size = None;
-    let mut jobs = JobSlot::<CommandCompletion>::new();
     let mut ticker = interval(Duration::from_millis(25));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
@@ -125,9 +125,10 @@ pub(super) async fn run<S: Shell>(
             }
             Wake::Job(result) => {
                 let actions = match result {
-                    Ok(completion) => {
-                        apply_job_completion(completion, session.engine_mut(), &mut jobs)
+                    Ok(CommandCompletion::Config(prepared)) => {
+                        return Ok(ShellOutcome::ConfigLoaded(prepared));
                     }
+                    Ok(completion) => apply_job_completion(completion, session.engine_mut(), jobs),
                     Err(error) => {
                         vec![EngineAction::Error(format!(
                             "background command failed: {error}"
@@ -218,7 +219,7 @@ pub(super) async fn run<S: Shell>(
                             ui,
                             context,
                             session,
-                            &mut jobs,
+                            jobs,
                             input_line,
                             &mut outbound,
                             transcript,
@@ -469,6 +470,7 @@ mod tests {
             loaded: Arc::clone(&loaded),
         };
 
+        let mut jobs = JobSlot::<CommandCompletion>::new();
         let outcome = tokio::time::timeout(
             Duration::from_secs(1),
             run(
@@ -476,6 +478,7 @@ mod tests {
                 &mut session,
                 &mut context,
                 &mut history,
+                &mut jobs,
                 &mut actions,
                 &mut transcript,
             ),

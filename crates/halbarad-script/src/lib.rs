@@ -12,8 +12,12 @@ mod mutation_api;
 mod outcome;
 mod packages;
 mod rule;
+mod script_lifecycle;
 
-pub use engine::{ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome, ScriptedEngine};
+pub use engine::{
+    ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome, ConfigPreparationInput,
+    PreparedConfigLoad, ScriptedEngine,
+};
 pub use error::{BoxError, Result};
 pub use host::{GlobalSnapshot, ScriptSummary};
 pub use outcome::ScriptLoadOutcome;
@@ -22,6 +26,7 @@ pub use packages::{
     PackageOutcome, PackagePreparationInput, PackageRollbackInput, PreparedPackageOperation,
     PreparedPackageRollback, lifecycle_notice,
 };
+pub use script_lifecycle::{PreparedScriptOperation, ScriptOperation, ScriptPreparationInput};
 
 /// Input to the script host.
 #[derive(Clone, Debug, PartialEq, Eq)]

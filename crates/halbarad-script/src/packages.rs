@@ -12,7 +12,7 @@ mod state;
 pub use result::{PackageHint, PackageOutcome};
 pub use state::{LoadedScript, PackageLoadState};
 
-pub(crate) use state::{PackageLoadStates, script_identity};
+pub(crate) use state::{PackageLoadStates, package_identity, script_identity};
 
 /// A package operation expressed without slash-command syntax.
 #[derive(Debug, Clone, PartialEq, Eq)]

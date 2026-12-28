@@ -189,4 +189,48 @@ mod tests {
                 .is_empty()
         );
     }
+
+    #[tokio::test]
+    async fn package_prepare_reads_script_sources_before_apply() {
+        let home = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 1\nscripts = [\"main.luau\"]\n",
+        )
+        .unwrap();
+        let script = package.path().join("main.luau");
+        std::fs::write(&script, "package_prepared = 5").unwrap();
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
+            .unwrap();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+
+        let actions = handle_packages(
+            &format!("add-local {} as prepared", package.path().display()),
+            &mut engine,
+            &mut jobs,
+        );
+        assert!(actions.is_empty());
+        let completion = jobs.completion().await.unwrap();
+        let CommandCompletion::Packages(prepared) = completion else {
+            panic!("expected package completion");
+        };
+        std::fs::remove_file(&script).unwrap();
+        let actions = apply_package_completion(prepared, &mut engine, &mut jobs);
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: prepared (")
+        )));
+        assert_eq!(
+            engine
+                .global_json("package_prepared")
+                .unwrap()
+                .unwrap()
+                .value,
+            serde_json::json!(5)
+        );
+    }
 }

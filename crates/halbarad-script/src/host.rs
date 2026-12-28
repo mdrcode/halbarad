@@ -344,19 +344,31 @@ impl ScriptHost {
         }
     }
 
+    pub(crate) fn has_loaded_path(&self, canonical: &Path) -> bool {
+        self.loaded.contains_key(canonical)
+    }
+
     /// Load a script file. The same canonical path can only be loaded once.
     pub(crate) fn load(&mut self, path: impl AsRef<Path>) -> anyhow::Result<Option<String>> {
         let path = path.as_ref();
         let canonical = fs::canonicalize(path)
             .with_context(|| format!("resolve script path {}", path.display()))?;
-        self.ensure_not_loaded(&canonical)?;
         let source = fs::read_to_string(&canonical)
             .with_context(|| format!("read script {}", canonical.display()))?;
+        self.load_prepared(canonical, source)
+    }
+
+    pub(crate) fn load_prepared(
+        &mut self,
+        canonical: PathBuf,
+        source: String,
+    ) -> anyhow::Result<Option<String>> {
+        self.ensure_not_loaded(&canonical)?;
         let script_generation = self.allocate_generation();
         let banner = self.load_source_inner(&canonical, &source, script_generation)?;
         self.load_order.push(canonical.clone());
         self.loaded.insert(
-            canonical.clone(),
+            canonical,
             ScriptRecord {
                 script_generation,
                 banner: banner.clone(),
@@ -374,7 +386,9 @@ impl ScriptHost {
         if self.loaded.contains_key(&canonical) {
             return Ok(false);
         }
-        self.load(&canonical)?;
+        let source = fs::read_to_string(&canonical)
+            .with_context(|| format!("read script {}", canonical.display()))?;
+        self.load_prepared(canonical, source)?;
         Ok(true)
     }
 
@@ -392,13 +406,24 @@ impl ScriptHost {
         let path = path.as_ref();
         let canonical = fs::canonicalize(path)
             .with_context(|| format!("resolve script path {}", path.display()))?;
+        if !self.loaded.contains_key(&canonical) {
+            bail!("script not loaded: {}", canonical.display());
+        }
+        let source = fs::read_to_string(&canonical)
+            .with_context(|| format!("read script {}", canonical.display()))?;
+        self.reload_prepared(canonical, source)
+    }
+
+    pub(crate) fn reload_prepared(
+        &mut self,
+        canonical: PathBuf,
+        source: String,
+    ) -> anyhow::Result<Option<String>> {
         let old = self
             .loaded
             .get(&canonical)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("script not loaded: {}", canonical.display()))?;
-        let source = fs::read_to_string(&canonical)
-            .with_context(|| format!("read script {}", canonical.display()))?;
         let script_generation = self.allocate_generation();
         let banner = self.load_source_inner(&canonical, &source, script_generation)?;
         self.remove_script(old.script_generation);

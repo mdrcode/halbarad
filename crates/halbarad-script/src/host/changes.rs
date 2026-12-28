@@ -1,6 +1,7 @@
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 
@@ -46,6 +47,43 @@ impl ScriptHost {
         &mut self,
         changes: &[ScriptChange],
     ) -> anyhow::Result<HostScriptChangeOutcome> {
+        let resolved = self.resolve_script_changes(changes, |new| {
+            fs::canonicalize(new).with_context(|| format!("resolve script path {}", new.display()))
+        })?;
+        self.apply_resolved_script_changes(resolved, |path| {
+            fs::read_to_string(path)
+                .with_context(|| format!("read script {}", path.display()))
+                .map(Cow::Owned)
+        })
+    }
+
+    pub(crate) fn apply_prepared_script_changes(
+        &mut self,
+        changes: &[ScriptChange],
+        sources: &BTreeMap<PathBuf, String>,
+    ) -> anyhow::Result<HostScriptChangeOutcome> {
+        let resolved = self.resolve_script_changes(changes, |new| {
+            if sources.contains_key(new) {
+                Ok(new.to_path_buf())
+            } else {
+                bail!("prepared script source missing: {}", new.display())
+            }
+        })?;
+        self.apply_resolved_script_changes(resolved, |path| {
+            sources
+                .get(path)
+                .map(|source| Cow::Borrowed(source.as_str()))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("prepared script source missing: {}", path.display())
+                })
+        })
+    }
+
+    fn resolve_script_changes(
+        &self,
+        changes: &[ScriptChange],
+        mut resolve_new: impl FnMut(&Path) -> anyhow::Result<PathBuf>,
+    ) -> anyhow::Result<Vec<(Option<PathBuf>, Option<PathBuf>)>> {
         let mut resolved_changes = Vec::with_capacity(changes.len());
         let mut seen_old = HashSet::new();
         let mut old_paths = HashSet::new();
@@ -67,8 +105,7 @@ impl ScriptHost {
         for change in changes {
             let new = match &change.new_path {
                 Some(new) => {
-                    let canonical = fs::canonicalize(new)
-                        .with_context(|| format!("resolve script path {}", new.display()))?;
+                    let canonical = resolve_new(new)?;
                     if !seen_new.insert(canonical.clone()) {
                         bail!("script listed more than once: {}", canonical.display());
                     }
@@ -81,7 +118,18 @@ impl ScriptHost {
             };
             resolved_changes.push((change.old_path.clone(), new));
         }
+        Ok(resolved_changes)
+    }
 
+    fn apply_resolved_script_changes<'s>(
+        &mut self,
+        resolved_changes: Vec<(Option<PathBuf>, Option<PathBuf>)>,
+        mut source_for: impl FnMut(&Path) -> anyhow::Result<Cow<'s, str>>,
+    ) -> anyhow::Result<HostScriptChangeOutcome> {
+        let old_paths = resolved_changes
+            .iter()
+            .filter_map(|(old, _)| old.clone())
+            .collect::<HashSet<_>>();
         let initial_gmcp_dirty = self.state.borrow().gmcp_supports_dirty;
         let mut prepared = Vec::new();
         let prepare_result: anyhow::Result<()> = (|| {
@@ -89,8 +137,7 @@ impl ScriptHost {
                 let Some(path) = new else {
                     continue;
                 };
-                let source = fs::read_to_string(path)
-                    .with_context(|| format!("read script {}", path.display()))?;
+                let source = source_for(path)?;
                 let script_generation = self.allocate_generation();
                 let capture = self.capture_callback_actions();
                 let loaded = self.load_source_inner(path, &source, script_generation);

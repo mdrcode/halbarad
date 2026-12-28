@@ -1,117 +1,200 @@
 use std::io::Write;
-use std::path::PathBuf;
 
 use halbarad_engine::EngineAction;
-use halbarad_script::{ScriptedEngine, lifecycle_notice};
+use halbarad_script::{GlobalSnapshot, PreparedScriptOperation, ScriptOperation, ScriptedEngine};
 use halbarad_slash_commands::Command;
 
-use crate::commands::usage_action;
+use crate::commands::{CommandCompletion, usage_action};
+use crate::job::JobSlot;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
-pub fn handle_script_command<E>(
+pub(crate) fn is_background_command(command: Command, args: &str) -> bool {
+    match command {
+        Command::Scripts => matches!(
+            parse_scripts_request(args),
+            ScriptsRequest::Load(_) | ScriptsRequest::Reload(_)
+        ),
+        Command::Globals => matches!(
+            parse_globals_request(args),
+            GlobalsRequest::Show(_) | GlobalsRequest::Export { .. }
+        ),
+        _ => false,
+    }
+}
+
+pub(crate) fn handle_script_command<E>(
     host: &mut ScriptedEngine<E>,
     command: Command,
     args: &str,
+    jobs: &mut JobSlot<CommandCompletion>,
 ) -> Vec<EngineAction> {
     match command {
-        Command::Globals => globals_command(host, args),
-        Command::Scripts => scripts_command(host, args),
+        Command::Globals => globals_command(host, args, jobs),
+        Command::Scripts => scripts_command(host, args, jobs),
         _ => unreachable!("script command handler only receives /scripts and /globals"),
     }
 }
 
-fn package_for_path<E>(path: &str, host: &ScriptedEngine<E>) -> Option<(String, PathBuf)> {
-    let canonical = std::fs::canonicalize(path).ok()?;
-    let alias = host.package_for_script(&canonical)?;
-    Some((alias.to_owned(), canonical))
+pub(crate) fn apply_scripts_preparation<E>(
+    host: &mut ScriptedEngine<E>,
+    prepared: PreparedScriptOperation,
+) -> Vec<EngineAction> {
+    host.apply_script_preparation(prepared)
 }
 
-fn load_command<E>(host: &mut ScriptedEngine<E>, path: &str) -> Vec<EngineAction> {
-    if path.is_empty() {
-        return vec![usage_action(Command::Scripts)];
-    }
-    if let Some((alias, canonical)) = package_for_path(path, host) {
-        let identity = host.script_identity(&canonical);
-        return vec![EngineAction::Warning(format!(
-            "package-managed script: {identity}; use /packages reload {alias}"
-        ))];
-    }
-    match host.load_script_strict(path) {
-        Ok(outcome) => {
-            let mut actions = outcome.actions;
-            actions.push(lifecycle_notice("Loaded", path, outcome.banner.as_deref()));
-            actions.extend(outcome.callback_actions);
-            actions
-        }
-        Err(error) => {
-            tracing::error!(path = %path, %error, "script load failed");
-            vec![EngineAction::Error(format!("load failed: {error}"))]
-        }
-    }
+pub(crate) struct PreparedGlobalsOperation {
+    actions: Vec<EngineAction>,
 }
 
-fn reload_command<E>(host: &mut ScriptedEngine<E>, path: &str) -> Vec<EngineAction> {
-    if path.is_empty() {
-        return vec![usage_action(Command::Scripts)];
-    }
-    if let Some((alias, canonical)) = package_for_path(path, host) {
-        let identity = host.script_identity(&canonical);
-        return vec![EngineAction::Warning(format!(
-            "package-managed script: {identity}; use /packages reload {alias}"
-        ))];
-    }
-    match host.reload_script(path) {
-        Ok(outcome) => {
-            let mut actions = outcome.actions;
-            actions.push(lifecycle_notice(
-                "Reloaded",
-                path,
-                outcome.banner.as_deref(),
-            ));
-            actions.extend(outcome.callback_actions);
-            actions
-        }
-        Err(error) => {
-            tracing::error!(path = %path, %error, "script reload failed");
-            vec![EngineAction::Error(format!("reload failed: {error}"))]
-        }
-    }
+pub(crate) fn apply_globals_preparation(prepared: PreparedGlobalsOperation) -> Vec<EngineAction> {
+    prepared.actions
 }
 
-fn globals_command<E>(host: &mut ScriptedEngine<E>, args: &str) -> Vec<EngineAction> {
+enum ScriptsRequest {
+    List,
+    Load(String),
+    Reload(String),
+    Usage,
+}
+
+fn parse_scripts_request(args: &str) -> ScriptsRequest {
     if args.is_empty() {
-        return vec![usage_action(Command::Globals)];
+        return ScriptsRequest::List;
+    }
+    let (subcommand, rest) = args
+        .split_once(' ')
+        .map_or((args, ""), |(subcommand, rest)| (subcommand, rest.trim()));
+    match subcommand {
+        "load" if !rest.is_empty() => ScriptsRequest::Load(rest.to_owned()),
+        "reload" if !rest.is_empty() => ScriptsRequest::Reload(rest.to_owned()),
+        _ => ScriptsRequest::Usage,
+    }
+}
+
+enum GlobalsRequest {
+    List,
+    Show(String),
+    Export { name: String, path: String },
+    Clear(String),
+    Usage,
+}
+
+fn parse_globals_request(args: &str) -> GlobalsRequest {
+    if args.is_empty() {
+        return GlobalsRequest::Usage;
     }
     let (subcommand, rest) = split_whitespace_token(args);
     match subcommand {
-        "list" if rest.is_empty() => globals_list(host),
+        "list" if rest.is_empty() => GlobalsRequest::List,
         "show" => {
             let (name, extra) = split_whitespace_token(rest);
             if name.is_empty() || !extra.is_empty() {
-                vec![usage_action(Command::Globals)]
+                GlobalsRequest::Usage
             } else {
-                globals_show(host, name)
+                GlobalsRequest::Show(name.to_owned())
             }
         }
         "export" => {
             let (name, path) = split_whitespace_token(rest);
             if name.is_empty() || path.is_empty() {
-                vec![usage_action(Command::Globals)]
+                GlobalsRequest::Usage
             } else {
-                globals_export(host, name, path)
+                GlobalsRequest::Export {
+                    name: name.to_owned(),
+                    path: path.to_owned(),
+                }
             }
         }
         "clear" => {
             let (name, extra) = split_whitespace_token(rest);
             if name.is_empty() || !extra.is_empty() {
-                vec![usage_action(Command::Globals)]
+                GlobalsRequest::Usage
             } else {
-                globals_clear(host, name)
+                GlobalsRequest::Clear(name.to_owned())
             }
         }
-        _ => vec![usage_action(Command::Globals)],
+        _ => GlobalsRequest::Usage,
     }
+}
+
+fn globals_command<E>(
+    host: &mut ScriptedEngine<E>,
+    args: &str,
+    jobs: &mut JobSlot<CommandCompletion>,
+) -> Vec<EngineAction> {
+    match parse_globals_request(args) {
+        GlobalsRequest::Usage => vec![usage_action(Command::Globals)],
+        GlobalsRequest::List => globals_list(host),
+        GlobalsRequest::Clear(name) => globals_clear(host, &name),
+        GlobalsRequest::Show(name) => {
+            let snapshot = match host.global_json(&name) {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => {
+                    return vec![EngineAction::Error(format!("global not found: {name}"))];
+                }
+                Err(error) => {
+                    return vec![EngineAction::Error(format!("show failed: {error}"))];
+                }
+            };
+            start_globals_job(jobs, GlobalsOperation::Show { name, snapshot })
+        }
+        GlobalsRequest::Export { name, path } => {
+            let snapshot = match host.global_json(&name) {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => {
+                    return vec![EngineAction::Error(format!("global not found: {name}"))];
+                }
+                Err(error) => {
+                    return vec![EngineAction::Error(format!("export failed: {error}"))];
+                }
+            };
+            start_globals_job(
+                jobs,
+                GlobalsOperation::Export {
+                    name,
+                    path,
+                    snapshot,
+                },
+            )
+        }
+    }
+}
+
+enum GlobalsOperation {
+    Show {
+        name: String,
+        snapshot: GlobalSnapshot,
+    },
+    Export {
+        name: String,
+        path: String,
+        snapshot: GlobalSnapshot,
+    },
+}
+
+fn start_globals_job(
+    jobs: &mut JobSlot<CommandCompletion>,
+    operation: GlobalsOperation,
+) -> Vec<EngineAction> {
+    let work =
+        async move { Ok::<_, String>(CommandCompletion::Globals(prepare_globals(operation))) };
+    match jobs.try_start("globals operation", work) {
+        Ok(()) => Vec::new(),
+        Err(error) => vec![EngineAction::Error(error.into_message())],
+    }
+}
+
+fn prepare_globals(operation: GlobalsOperation) -> PreparedGlobalsOperation {
+    let actions = match operation {
+        GlobalsOperation::Show { name, snapshot } => globals_show(&name, &snapshot),
+        GlobalsOperation::Export {
+            name,
+            path,
+            snapshot,
+        } => globals_export(&name, &path, &snapshot),
+    };
+    PreparedGlobalsOperation { actions }
 }
 
 fn globals_list<E>(host: &ScriptedEngine<E>) -> Vec<EngineAction> {
@@ -126,16 +209,7 @@ fn globals_list<E>(host: &ScriptedEngine<E>) -> Vec<EngineAction> {
     }
 }
 
-fn globals_show<E>(host: &ScriptedEngine<E>, name: &str) -> Vec<EngineAction> {
-    let snapshot = match host.global_json(name) {
-        Ok(Some(snapshot)) => snapshot,
-        Ok(None) => {
-            return vec![EngineAction::Error(format!("global not found: {name}"))];
-        }
-        Err(error) => {
-            return vec![EngineAction::Error(format!("show failed: {error}"))];
-        }
-    };
+fn globals_show(name: &str, snapshot: &GlobalSnapshot) -> Vec<EngineAction> {
     let json = match serde_json::to_string_pretty(&snapshot.value) {
         Ok(json) => json,
         Err(error) => {
@@ -193,16 +267,7 @@ fn globals_clear<E>(host: &ScriptedEngine<E>, name: &str) -> Vec<EngineAction> {
     }
 }
 
-fn globals_export<E>(host: &ScriptedEngine<E>, name: &str, path: &str) -> Vec<EngineAction> {
-    let snapshot = match host.global_json(name) {
-        Ok(Some(snapshot)) => snapshot,
-        Ok(None) => {
-            return vec![EngineAction::Error(format!("global not found: {name}"))];
-        }
-        Err(error) => {
-            return vec![EngineAction::Error(format!("export failed: {error}"))];
-        }
-    };
+fn globals_export(name: &str, path: &str, snapshot: &GlobalSnapshot) -> Vec<EngineAction> {
     if snapshot.truncated {
         return vec![EngineAction::Error(
             "export failed: value exceeds JSON serialization budget".to_owned(),
@@ -251,17 +316,31 @@ fn globals_export<E>(host: &ScriptedEngine<E>, name: &str, path: &str) -> Vec<En
     actions
 }
 
-fn scripts_command<E>(host: &mut ScriptedEngine<E>, args: &str) -> Vec<EngineAction> {
-    if args.is_empty() {
-        return list_scripts(host);
+fn scripts_command<E>(
+    host: &mut ScriptedEngine<E>,
+    args: &str,
+    jobs: &mut JobSlot<CommandCompletion>,
+) -> Vec<EngineAction> {
+    match parse_scripts_request(args) {
+        ScriptsRequest::List => list_scripts(host),
+        ScriptsRequest::Usage => vec![usage_action(Command::Scripts)],
+        ScriptsRequest::Load(path) => start_scripts_job(host, jobs, ScriptOperation::Load { path }),
+        ScriptsRequest::Reload(path) => {
+            start_scripts_job(host, jobs, ScriptOperation::Reload { path })
+        }
     }
-    let (subcommand, rest) = args
-        .split_once(' ')
-        .map_or((args, ""), |(subcommand, rest)| (subcommand, rest.trim()));
-    match subcommand {
-        "load" => load_command(host, rest),
-        "reload" => reload_command(host, rest),
-        _ => vec![usage_action(Command::Scripts)],
+}
+
+fn start_scripts_job<E>(
+    host: &ScriptedEngine<E>,
+    jobs: &mut JobSlot<CommandCompletion>,
+    operation: ScriptOperation,
+) -> Vec<EngineAction> {
+    let input = host.script_preparation_input(operation);
+    let work = async move { Ok::<_, String>(CommandCompletion::Scripts(input.prepare().await)) };
+    match jobs.try_start("script operation", work) {
+        Ok(()) => Vec::new(),
+        Err(error) => vec![EngineAction::Error(error.into_message())],
     }
 }
 
@@ -311,7 +390,26 @@ mod tests {
 
     fn run(engine: &mut ScriptedEngine<TelnetEngine>, line: &str) -> Vec<EngineAction> {
         let (command, args) = Command::parse_for(CommandOwner::App, line).expect("known command");
-        handle_script_command(engine, command, args)
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+        let mut actions = handle_script_command(engine, command, args, &mut jobs);
+        if jobs.is_busy() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let completion = runtime
+                .block_on(jobs.completion())
+                .expect("background command failed");
+            match completion {
+                CommandCompletion::Scripts(prepared) => {
+                    actions.extend(engine.apply_script_preparation(prepared));
+                }
+                CommandCompletion::Globals(prepared) => {
+                    actions.extend(apply_globals_preparation(prepared));
+                }
+                _ => panic!("unexpected completion"),
+            }
+        }
+        actions
     }
 
     fn script_file(dir: &TempDir, name: &str, source: &str) -> PathBuf {
@@ -779,5 +877,125 @@ mod tests {
         };
         assert!(text.starts_with("huge_string = \"<truncated>\""));
         assert!(text.contains("serialization budget reached"));
+    }
+
+    #[test]
+    fn scripts_and_globals_background_jobs_apply_after_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = script_file(&dir, "job.luau", "marker = 42");
+        let mut engine = engine();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        let actions = handle_script_command(
+            &mut engine,
+            Command::Scripts,
+            &format!("load {}", script.display()),
+            &mut jobs,
+        );
+        assert!(actions.is_empty());
+        assert!(jobs.is_busy());
+        assert_eq!(jobs.active_label(), Some("script operation"));
+        let completion = runtime.block_on(jobs.completion()).unwrap();
+        let CommandCompletion::Scripts(prepared) = completion else {
+            panic!("expected script completion");
+        };
+        assert_eq!(
+            engine.apply_script_preparation(prepared),
+            [EngineAction::Notice(format!(
+                "Loaded: {}",
+                script.display()
+            ))]
+        );
+        assert!(!jobs.is_busy());
+        assert_eq!(
+            engine.global_json("marker").unwrap().unwrap().value,
+            serde_json::json!(42)
+        );
+
+        let export = dir.path().join("marker.json");
+        let actions = handle_script_command(
+            &mut engine,
+            Command::Globals,
+            &format!("export marker {}", export.display()),
+            &mut jobs,
+        );
+        assert!(actions.is_empty());
+        assert!(jobs.is_busy());
+        assert_eq!(jobs.active_label(), Some("globals operation"));
+        let completion = runtime.block_on(jobs.completion()).unwrap();
+        let CommandCompletion::Globals(prepared) = completion else {
+            panic!("expected globals completion");
+        };
+        let actions = apply_globals_preparation(prepared);
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Notice(text)] if text.starts_with("Exported marker to ")
+        ));
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&export).unwrap()).unwrap();
+        assert_eq!(value, serde_json::json!(42));
+    }
+
+    #[test]
+    fn script_prepare_reads_source_before_apply() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = script_file(&dir, "prepared.luau", "prepared_marker = 7");
+        let mut engine = engine();
+        let input = engine.script_preparation_input(ScriptOperation::Load {
+            path: script.display().to_string(),
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let prepared = runtime.block_on(input.prepare());
+        std::fs::remove_file(&script).unwrap();
+        let actions = engine.apply_script_preparation(prepared);
+        assert_eq!(
+            actions,
+            [EngineAction::Notice(format!(
+                "Loaded: {}",
+                script.display()
+            ))]
+        );
+        assert_eq!(
+            engine
+                .global_json("prepared_marker")
+                .unwrap()
+                .unwrap()
+                .value,
+            serde_json::json!(7)
+        );
+    }
+
+    #[test]
+    fn globals_show_captures_snapshot_before_background_work() {
+        let mut engine = engine();
+        load_globals(&mut engine, "snapshot_value = 9");
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+        let actions = handle_script_command(
+            &mut engine,
+            Command::Globals,
+            "show snapshot_value",
+            &mut jobs,
+        );
+        assert!(actions.is_empty());
+        assert!(jobs.is_busy());
+        assert!(engine.clear_global("snapshot_value").unwrap());
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let completion = runtime.block_on(jobs.completion()).unwrap();
+        let CommandCompletion::Globals(prepared) = completion else {
+            panic!("expected globals completion");
+        };
+        let actions = apply_globals_preparation(prepared);
+        assert!(matches!(
+            actions.as_slice(),
+            [EngineAction::Notice(text)] if text.contains("snapshot_value = 9")
+        ));
     }
 }

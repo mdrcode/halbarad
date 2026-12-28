@@ -2,6 +2,7 @@
 
 mod actions;
 mod commands;
+mod config_commands;
 mod connection;
 mod event_loop;
 mod help;

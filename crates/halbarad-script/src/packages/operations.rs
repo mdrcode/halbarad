@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use anyhow::Context;
 use halbarad_package::{
     PackageKind, PackageManager, PreparedUpdate, ResolvedPackage, UpdateOutcome,
 };
@@ -45,13 +48,69 @@ pub(crate) enum PackageListEntry {
     Error { alias: String, message: String },
 }
 
+pub(crate) struct PreparedPackage {
+    pub(crate) package: ResolvedPackage,
+    pub(crate) sources: Result<BTreeMap<PathBuf, String>, String>,
+}
+
+impl PreparedPackage {
+    pub(crate) fn prepare(package: ResolvedPackage) -> Self {
+        Self {
+            sources: read_package_sources(&package),
+            package,
+        }
+    }
+}
+
+pub(crate) enum PreparedPackageLoad {
+    Failed {
+        alias: String,
+        reason: String,
+    },
+    Resolved {
+        alias: String,
+        prepared: PreparedPackage,
+    },
+}
+
+pub(crate) fn prepare_all_packages(manager: Option<&PackageManager>) -> Vec<PreparedPackageLoad> {
+    let Some(manager) = manager else {
+        return Vec::new();
+    };
+    manager
+        .resolve_all()
+        .into_iter()
+        .map(|(alias, result)| match result {
+            Ok(package) => PreparedPackageLoad::Resolved {
+                alias,
+                prepared: PreparedPackage::prepare(package),
+            },
+            Err(error) => PreparedPackageLoad::Failed {
+                alias,
+                reason: error.to_string(),
+            },
+        })
+        .collect()
+}
+
+fn read_package_sources(package: &ResolvedPackage) -> Result<BTreeMap<PathBuf, String>, String> {
+    let mut sources = BTreeMap::new();
+    for script in &package.scripts {
+        let source = fs::read_to_string(&script.path)
+            .with_context(|| format!("read script {}", script.path.display()))
+            .map_err(|error| format!("{error:#}"))?;
+        sources.insert(script.path.clone(), source);
+    }
+    Ok(sources)
+}
+
 pub(crate) enum PackagePreparation {
     Actions(Vec<PackageOutcome>),
     List(Vec<PackageListEntry>),
     Info(ResolvedPackage),
     Add {
         manager: PackageManager,
-        package: ResolvedPackage,
+        prepared: PreparedPackage,
     },
     Remove {
         alias: String,
@@ -59,12 +118,12 @@ pub(crate) enum PackagePreparation {
     },
     Load {
         alias: String,
-        resolved: Result<ResolvedPackage, String>,
+        resolved: Result<PreparedPackage, String>,
         has_alias: bool,
     },
     Reload {
         alias: String,
-        resolved: Result<ResolvedPackage, String>,
+        resolved: Result<PreparedPackage, String>,
     },
     Update {
         manager: PackageManager,
@@ -74,7 +133,10 @@ pub(crate) enum PackagePreparation {
 
 pub(crate) enum PreparedUpdateItem {
     Action(PackageOutcome),
-    Outcome(UpdateOutcome),
+    Outcome {
+        outcome: UpdateOutcome,
+        sources: Result<BTreeMap<PathBuf, String>, String>,
+    },
 }
 
 pub(crate) fn preparation_input(
@@ -181,7 +243,10 @@ async fn prepare_operation(
             ))]),
         },
         PackageOperation::Load(alias) => {
-            let resolved = manager.resolve(&alias).map_err(|error| error.to_string());
+            let resolved = manager
+                .resolve(&alias)
+                .map(PreparedPackage::prepare)
+                .map_err(|error| error.to_string());
             let has_alias = resolved.is_ok() || manager.has_alias(&alias);
             PackagePreparation::Load {
                 alias,
@@ -190,13 +255,19 @@ async fn prepare_operation(
             }
         }
         PackageOperation::Reload(alias) => {
-            let resolved = manager.resolve(&alias).map_err(|error| error.to_string());
+            let resolved = manager
+                .resolve(&alias)
+                .map(PreparedPackage::prepare)
+                .map_err(|error| error.to_string());
             PackagePreparation::Reload { alias, resolved }
         }
         PackageOperation::Add { source, alias } => {
             match manager.prepare_add_git(&source, alias.as_deref()).await {
                 Ok(prepared) => match manager.commit_add_git(prepared) {
-                    Ok(package) => PackagePreparation::Add { manager, package },
+                    Ok(package) => PackagePreparation::Add {
+                        manager,
+                        prepared: PreparedPackage::prepare(package),
+                    },
                     Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(
                         format!("add failed: {error}"),
                     )]),
@@ -210,7 +281,10 @@ async fn prepare_operation(
         PackageOperation::AddLocal { path, alias } => {
             match manager.prepare_add_local(&path, alias.as_deref()) {
                 Ok(prepared) => match manager.commit_add_local(prepared) {
-                    Ok(package) => PackagePreparation::Add { manager, package },
+                    Ok(package) => PackagePreparation::Add {
+                        manager,
+                        prepared: PreparedPackage::prepare(package),
+                    },
                     Err(error) => PackagePreparation::Actions(vec![PackageOutcome::error(
                         format!("add-local failed: {error}"),
                     )]),
@@ -240,10 +314,10 @@ pub(crate) fn apply(
         PackagePreparation::Info(package) => apply_info(&package, loaded_packages),
         PackagePreparation::Add {
             manager: new_manager,
-            package,
+            prepared,
         } => {
             *manager = Some(new_manager);
-            finish_add(session, loaded_packages, package, &mut rollback_requests)
+            finish_add(session, loaded_packages, prepared, &mut rollback_requests)
         }
         PackagePreparation::Remove {
             alias,
@@ -357,24 +431,40 @@ pub(crate) fn load_all(
     loaded_packages: &mut PackageLoadStates,
     session: &mut ScriptHost,
 ) -> Vec<PackageOutcome> {
+    let items = prepare_all_packages(manager);
+    load_all_prepared(items, loaded_packages, session)
+}
+
+pub(crate) fn load_all_prepared(
+    items: Vec<PreparedPackageLoad>,
+    loaded_packages: &mut PackageLoadStates,
+    session: &mut ScriptHost,
+) -> Vec<PackageOutcome> {
     loaded_packages.clear_all();
-    let Some(manager) = manager else {
-        return Vec::new();
-    };
     let mut actions = Vec::new();
-    for (alias, result) in manager.resolve_all() {
-        let package = match result {
-            Ok(package) => package,
-            Err(error) => {
-                let reason = error.to_string();
+    for item in items {
+        let (alias, package, sources) = match item {
+            PreparedPackageLoad::Failed { alias, reason } => {
                 loaded_packages.mark_failed(alias.clone(), reason.clone());
                 actions.push(PackageOutcome::error(format!(
                     "package {alias} failed: {reason}"
                 )));
                 continue;
             }
+            PreparedPackageLoad::Resolved { alias, prepared } => {
+                let PreparedPackage { package, sources } = prepared;
+                (alias, package, sources)
+            }
         };
-        match apply_package_script_set(&alias, "Loaded", &package, &[], session, loaded_packages) {
+        match apply_package_script_set(
+            &alias,
+            "Loaded",
+            &package,
+            Some(&sources),
+            &[],
+            session,
+            loaded_packages,
+        ) {
             Ok(mut applied) => actions.append(&mut applied),
             Err(PackageApplyError::Conflict(conflict)) => {
                 let reason = conflict_reason(&conflict, loaded_packages);
@@ -440,12 +530,15 @@ fn apply_package_changes(
     verb: &str,
     package: &ResolvedPackage,
     changes: Vec<ScriptChange>,
+    sources: Option<&BTreeMap<PathBuf, String>>,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
 ) -> Result<Vec<PackageOutcome>, PackageApplyError> {
-    let outcome = session
-        .apply_script_changes(&changes)
-        .map_err(|error| PackageApplyError::Apply(format!("{error:#}")))?;
+    let outcome = match sources {
+        Some(sources) => session.apply_prepared_script_changes(&changes, sources),
+        None => session.apply_script_changes(&changes),
+    }
+    .map_err(|error| PackageApplyError::Apply(format!("{error:#}")))?;
     loaded_packages.mark_loaded(alias.to_owned(), package_loaded_scripts(package));
     let mut actions = Vec::new();
     extend_outcome_actions(alias, verb, outcome, &mut actions);
@@ -456,6 +549,7 @@ fn apply_package_script_set(
     alias: &str,
     verb: &str,
     package: &ResolvedPackage,
+    sources: Option<&Result<BTreeMap<PathBuf, String>, String>>,
     old_scripts: &[LoadedScript],
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
@@ -467,11 +561,17 @@ fn apply_package_script_set(
     if let Some(conflict) = first_loaded_conflict(session, package, &old_paths) {
         return Err(PackageApplyError::Conflict(conflict));
     }
+    let sources = match sources {
+        Some(Ok(sources)) => Some(sources),
+        Some(Err(error)) => return Err(PackageApplyError::Apply(error.clone())),
+        None => None,
+    };
     apply_package_changes(
         alias,
         verb,
         package,
         build_script_changes(old_scripts, package),
+        sources,
         session,
         loaded_packages,
     )
@@ -608,24 +708,32 @@ fn apply_info(
 fn finish_add(
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
-    package: ResolvedPackage,
+    prepared: PreparedPackage,
     rollback_requests: &mut Vec<PackageRollbackRequest>,
 ) -> Vec<PackageOutcome> {
+    let PreparedPackage { package, sources } = prepared;
     let alias = package.alias.clone();
-    let actions =
-        match apply_package_script_set(&alias, "Loaded", &package, &[], session, loaded_packages) {
-            Ok(actions) => return actions,
-            Err(PackageApplyError::Conflict(conflict)) => vec![PackageOutcome::error_with_hint(
-                format!(
-                    "load failed for {alias}: {}",
-                    conflict_message(&alias, &conflict, loaded_packages)
-                ),
-                Some(PackageHint::ResetVm),
-            )],
-            Err(PackageApplyError::Apply(error)) => vec![PackageOutcome::error(format!(
-                "load failed for {alias}: {error}"
-            ))],
-        };
+    let actions = match apply_package_script_set(
+        &alias,
+        "Loaded",
+        &package,
+        Some(&sources),
+        &[],
+        session,
+        loaded_packages,
+    ) {
+        Ok(actions) => return actions,
+        Err(PackageApplyError::Conflict(conflict)) => vec![PackageOutcome::error_with_hint(
+            format!(
+                "load failed for {alias}: {}",
+                conflict_message(&alias, &conflict, loaded_packages)
+            ),
+            Some(PackageHint::ResetVm),
+        )],
+        Err(PackageApplyError::Apply(error)) => vec![PackageOutcome::error(format!(
+            "load failed for {alias}: {error}"
+        ))],
+    };
     loaded_packages.clear(&alias);
     rollback_requests.push(PackageRollbackRequest::RemoveAlias { alias });
     actions
@@ -633,13 +741,13 @@ fn finish_add(
 
 fn apply_load(
     alias: &str,
-    resolved: Result<ResolvedPackage, String>,
+    resolved: Result<PreparedPackage, String>,
     has_alias: bool,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
 ) -> Vec<PackageOutcome> {
-    let package = match resolved {
-        Ok(package) => package,
+    let PreparedPackage { package, sources } = match resolved {
+        Ok(prepared) => prepared,
         Err(reason) => {
             if has_alias {
                 loaded_packages.mark_failed(alias.to_owned(), reason.clone());
@@ -647,7 +755,15 @@ fn apply_load(
             return vec![PackageOutcome::error(format!("load failed: {reason}"))];
         }
     };
-    match apply_package_script_set(alias, "Loaded", &package, &[], session, loaded_packages) {
+    match apply_package_script_set(
+        alias,
+        "Loaded",
+        &package,
+        Some(&sources),
+        &[],
+        session,
+        loaded_packages,
+    ) {
         Ok(actions) => actions,
         Err(PackageApplyError::Conflict(conflict)) => {
             let reason = conflict_reason(&conflict, loaded_packages);
@@ -666,12 +782,12 @@ fn apply_load(
 
 fn apply_reload(
     alias: &str,
-    resolved: Result<ResolvedPackage, String>,
+    resolved: Result<PreparedPackage, String>,
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
 ) -> Vec<PackageOutcome> {
-    let package = match resolved {
-        Ok(package) => package,
+    let PreparedPackage { package, sources } = match resolved {
+        Ok(prepared) => prepared,
         Err(error) => return vec![PackageOutcome::error(format!("reload failed: {error}"))],
     };
     let Some(old_scripts) = loaded_packages.loaded(alias).map(<[LoadedScript]>::to_vec) else {
@@ -686,6 +802,7 @@ fn apply_reload(
         alias,
         "Reloaded",
         &package,
+        Some(&sources),
         &old_scripts,
         session,
         loaded_packages,
@@ -799,7 +916,14 @@ async fn prepare_update_command(
             PendingUpdateItem::Prepared(prepared) => {
                 let alias = prepared.alias().to_owned();
                 match manager.commit_update(prepared) {
-                    Ok(outcome) => items.push(PreparedUpdateItem::Outcome(outcome)),
+                    Ok(outcome) => {
+                        let sources = if outcome.changed {
+                            read_package_sources(&outcome.package)
+                        } else {
+                            Ok(BTreeMap::new())
+                        };
+                        items.push(PreparedUpdateItem::Outcome { outcome, sources });
+                    }
                     Err(error) => items.push(PreparedUpdateItem::Action(PackageOutcome::error(
                         format!("update failed for {alias}: {error}"),
                     ))),
@@ -820,10 +944,11 @@ fn apply_update_items(
     for item in items {
         match item {
             PreparedUpdateItem::Action(action) => actions.push(action),
-            PreparedUpdateItem::Outcome(outcome) => apply_update_outcome(
+            PreparedUpdateItem::Outcome { outcome, sources } => apply_update_outcome(
                 session,
                 loaded_packages,
                 outcome,
+                &sources,
                 &mut actions,
                 rollback_requests,
             ),
@@ -836,6 +961,7 @@ fn apply_update_outcome(
     session: &mut ScriptHost,
     loaded_packages: &mut PackageLoadStates,
     update_outcome: UpdateOutcome,
+    sources: &Result<BTreeMap<PathBuf, String>, String>,
     actions: &mut Vec<PackageOutcome>,
     rollback_requests: &mut Vec<PackageRollbackRequest>,
 ) {
@@ -862,6 +988,7 @@ fn apply_update_outcome(
         &alias,
         "Updated",
         &update_outcome.package,
+        Some(sources),
         &old_scripts,
         session,
         loaded_packages,

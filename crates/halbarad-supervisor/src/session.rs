@@ -1,11 +1,10 @@
 use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
-use halbarad_script::{ConfigLoadOutcome, ScriptedEngine};
+use halbarad_script::{ConfigLoadOutcome, PreparedConfigLoad, ScriptedEngine};
 
 use super::connection::ConnectionSlot;
 
@@ -138,31 +137,29 @@ impl SessionLifecycle {
         self.connection.close_with_detail(detail).await
     }
 
-    /// Reset the VM, reload config scripts and packages, and sync GMCP modules.
+    /// Reset the VM, load prepared config scripts/packages, and sync GMCP modules.
     pub(super) fn reload_config_connected(
         &mut self,
         gmcp_modules: Option<&[String]>,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
+        prepared: PreparedConfigLoad,
     ) -> anyhow::Result<ConfigLoadOutcome> {
         let outcome = self
             .engine
-            .reload_config_connected(gmcp_modules, config_scripts, script_root)
+            .reload_config_connected_prepared(gmcp_modules, prepared)
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         self.sync_gmcp_modules();
         Ok(outcome)
     }
 
-    /// Replace the disconnected VM and reload config scripts and packages.
+    /// Replace the disconnected VM and load prepared config scripts/packages.
     pub(super) fn reload_config_disconnected(
         &mut self,
         gmcp_modules: Option<&[String]>,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
+        prepared: PreparedConfigLoad,
     ) -> anyhow::Result<ConfigLoadOutcome> {
         let outcome = self
             .engine
-            .reload_config_disconnected(gmcp_modules, config_scripts, script_root)
+            .reload_config_disconnected_prepared(gmcp_modules, prepared)
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         self.endpoint = "disconnected".to_owned();
         self.started = Instant::now();

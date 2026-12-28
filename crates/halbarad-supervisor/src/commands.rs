@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_script::{PreparedPackageOperation, PreparedPackageRollback, ScriptedEngine};
+use halbarad_script::{
+    PreparedPackageOperation, PreparedPackageRollback, PreparedScriptOperation, ScriptedEngine,
+};
 use halbarad_shell::{Notice, PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner};
 use halbarad_transcript::Transcript;
@@ -19,6 +21,9 @@ use super::session::SessionLifecycle;
 pub(crate) enum CommandCompletion {
     Packages(PreparedPackageOperation),
     PackageRollback(PreparedPackageRollback),
+    Scripts(PreparedScriptOperation),
+    Globals(crate::script_commands::PreparedGlobalsOperation),
+    Config(crate::config_commands::PreparedConfigLoadCommand),
 }
 
 pub(crate) fn apply_job_completion<E>(
@@ -33,11 +38,27 @@ pub(crate) fn apply_job_completion<E>(
         CommandCompletion::PackageRollback(prepared) => {
             crate::package_commands::apply_package_rollback(prepared, engine)
         }
+        CommandCompletion::Scripts(prepared) => {
+            crate::script_commands::apply_scripts_preparation(engine, prepared)
+        }
+        CommandCompletion::Globals(prepared) => {
+            crate::script_commands::apply_globals_preparation(prepared)
+        }
+        CommandCompletion::Config(_) => {
+            unreachable!("config completions are applied by the supervisor")
+        }
     }
 }
 
 fn is_background_command(command: Command, args: &str) -> bool {
-    matches!(command, Command::Packages) && crate::package_commands::is_background_command(args)
+    match command {
+        Command::Packages => crate::package_commands::is_background_command(args),
+        Command::Scripts | Command::Globals => {
+            crate::script_commands::is_background_command(command, args)
+        }
+        Command::Config => !args.is_empty(),
+        _ => false,
+    }
 }
 
 pub(crate) fn usage_action(command: Command) -> EngineAction {
@@ -141,6 +162,7 @@ pub(super) fn handle_submit<S: Shell>(
                         session.engine_mut(),
                         command,
                         args,
+                        jobs,
                     );
                     apply_submitted_actions(
                         actions,
@@ -412,9 +434,16 @@ mod tests {
 
         for line in [
             "/packages list",
+            "/packages add-local /tmp/pkg",
             "/scripts list",
+            "/scripts load /tmp/script.luau",
+            "/scripts reload /tmp/script.luau",
+            "/globals list",
+            "/globals show mume_state",
+            "/globals export mume_state /tmp/state.json",
             "/reset",
             "/config",
+            "/config profile.toml",
             "/connect host:1",
             "/password",
         ] {
@@ -430,7 +459,7 @@ mod tests {
             .unwrap();
             assert!(outcome.is_none());
         }
-        assert_eq!(shell.notices.len(), 6);
+        assert_eq!(shell.notices.len(), 13);
         assert!(shell.notices.iter().all(|notice| {
             notice == "package operation is still running; wait for it to finish"
         }));
@@ -487,19 +516,35 @@ mod tests {
         assert_eq!(shell.notices.len(), 2);
         assert!(shell.notices[1].contains("cannot be combined"));
 
-        let (outcome, _) = handle_submit(
-            &mut shell,
-            &mut context,
-            &mut session,
-            &mut jobs,
-            input_line(&["marker", "/packages info dev"]),
-            &mut outbound,
-            &mut transcript,
-        )
-        .unwrap();
-        assert!(outcome.is_none());
-        assert!(!jobs.is_busy());
-        assert_eq!(shell.notices.len(), 3);
-        assert!(shell.notices[2].contains("cannot be combined"));
+        for line in [
+            "/packages add-local /tmp/pkg",
+            "/packages info dev",
+            "/scripts load /tmp/script.luau",
+            "/scripts reload /tmp/script.luau",
+            "/globals show mume_state",
+            "/globals export mume_state /tmp/state.json",
+            "/config profile.toml",
+        ] {
+            let before = shell.notices.len();
+            let (outcome, _) = handle_submit(
+                &mut shell,
+                &mut context,
+                &mut session,
+                &mut jobs,
+                input_line(&["marker", line]),
+                &mut outbound,
+                &mut transcript,
+            )
+            .unwrap();
+            assert!(outcome.is_none());
+            assert!(!jobs.is_busy());
+            assert_eq!(shell.notices.len(), before + 1);
+            assert!(
+                shell
+                    .notices
+                    .last()
+                    .is_some_and(|notice| notice.contains("cannot be combined"))
+            );
+        }
     }
 }

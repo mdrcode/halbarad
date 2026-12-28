@@ -1,8 +1,8 @@
 # Architecture Review — Iteration 5
 
-**Status:** active audit; Phases 1–2 of finding 1 (`B-120`) are implemented per
-`plan/supervisor-async-job.md`; remaining phases and findings need design and
-prioritization.
+**Status:** active audit; Phases 1–3 of finding 1 (`B-120`) are implemented per
+`plan/supervisor-async-job.md`; remaining lifecycle I/O, other findings, and
+cleanup need prioritization.
 **Baseline:** review `c25b654` on `feat/package-management`
 **Related:** `plan/architecture.md`, `plan/archive/architecture-iter4.md`,
 `plan/script-runtime.md`, `plan/package-management.md`, `plan/backlog.md`
@@ -79,14 +79,24 @@ on-loop. Add/update VM failures schedule a follow-up background rollback job
 before the slot clears. The documentation drift between `B-117` and the
 two-path implementation is resolved.
 
-**Impact:** input, connection events, ticks, and UI updates pause for the
-duration of command/config I/O despite the single-threaded runtime.
+**Phase 3 update:** `/scripts load|reload` prepare path resolution, ownership
+checks, and script reads on the worker; `/globals show|export` capture snapshots
+on-loop and serialize/write files on the worker; `/config` reload prepares the
+loader, validation, config scripts, and packages on the worker, then resets the
+VM and applies shell/transcript/package effects on-loop. Package command script
+source reads also moved into prepare. No command path performs
+package/config/script filesystem or Git network I/O on the event-loop thread;
+startup/lifecycle I/O remains tracked by `B-120`.
 
-**Action:** design the command/event-loop continuation boundary before
-implementing. Command requests that need I/O should become background phases
-with completion wakeups; the event loop must keep polling input, connection,
-ticks, and rendering while work is pending. All package operations and config
-reload need the same treatment. Lua/VM application stays on the loop.
+**Impact:** before Phases 1–3, input, connection events, ticks, and UI updates
+paused for the duration of command/config I/O despite the single-threaded
+runtime. Command-path I/O is now off-loop; startup and lifecycle loading remain.
+
+**Action (Phases 1–3 implemented):** the supervisor now runs package, script,
+globals export, and config reload preparation on its singleton worker and
+applies on the event loop; the event loop continues polling input,
+connection, ticks, and rendering while work is pending. Lua/VM application
+stays on the loop. Remaining startup/lifecycle I/O is tracked by `B-120`.
 
 ### 2. Command dispatch has two incompatible control models
 
@@ -199,6 +209,11 @@ share one prepare/apply lifecycle, with `PackageApplyResult` and
 `PackageRollbackInput` handling follow-up rollback for failed add/update
 applies. Startup `load_all` remains the separate startup loading path.
 
+**Phase 3 update:** the facade adds prepared script lifecycle and prepared
+config reload APIs, and package operations carry prepared script sources. The
+supervisor job path handles package, script, globals, and config commands;
+startup `load_startup` remains the separate lifecycle loading path.
+
 The prior recommendation to move package runtime out of `halbarad-script` is
 not the right fix; keeping package storage in `halbarad-package` and runtime
 orchestration in `halbarad-script` is coherent. The remaining issue is internal
@@ -215,8 +230,8 @@ background result — rather than sync-inline vs background-job branches.
 
 Filesystem normalization is repeated in several places:
 
-- Supervisor `/scripts load|reload` canonicalizes a path to query package
-  ownership (`script_commands.rs:25`).
+- Supervisor `/scripts load|reload` preparation canonicalizes a path to query
+  package ownership (`script_lifecycle.rs`).
 - `ScriptHost::load`, `load_if_needed`, `banner_for`, and `reload` canonicalize
   paths independently (`host.rs:348-399`).
 - Package manifests canonicalize and validate script paths
@@ -247,10 +262,10 @@ is a change-coupling hotspot, and tests construct `Supervisor` with private
 fields to exercise branches (`supervisor.rs:989`, `:1112`, `:1187`, `:1306`,
 `:1424`).
 
-**Action:** after `B-120` redesigns command/event-loop continuations, stage
-config loading as an application plan (read/validate → apply shell/transcript →
-reset/load VM → connect/endpoint effects) rather than one nested synchronous
-block.
+**Action:** Phase 3 staged config loading across background prepare
+(loader/validation/file discovery) and on-loop apply (shell/transcript config,
+VM reset/load, effects, connect). Remaining cleanup is splitting the on-loop
+apply into smaller explicit stages.
 
 ### 8. Error-boundary and protocol-helper drift
 

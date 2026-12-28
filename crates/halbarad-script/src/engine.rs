@@ -9,7 +9,11 @@ use crate::outcome::ScriptLoadOutcome;
 use crate::packages::operations;
 use crate::packages::{
     PackageApplyResult, PackageLoadState, PackageLoadStates, PackageOperation, PackageOutcome,
-    PackagePreparationInput, PreparedPackageOperation, PreparedPackageRollback, script_identity,
+    PackagePreparationInput, PreparedPackageOperation, PreparedPackageRollback, lifecycle_notice,
+    script_identity,
+};
+use crate::script_lifecycle::{
+    PreparedScriptOperation, PreparedScriptPlan, ScriptOperation, ScriptPreparationInput,
 };
 use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -18,7 +22,10 @@ use halbarad_protocol::ProtocolEvent;
 
 mod config_load;
 
-pub use self::config_load::{ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome};
+pub use self::config_load::{
+    ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome, ConfigPreparationInput,
+    PreparedConfigLoad,
+};
 
 /// Engine decorator that owns the script VM/host and package state.
 pub struct ScriptedEngine<E> {
@@ -47,6 +54,50 @@ impl<E> ScriptedEngine<E> {
         let path = path.as_ref();
         let capture = self.host.capture_callback_actions();
         let result = self.host.reload(path);
+        drop(capture);
+        match result {
+            Ok(banner) => Ok(self.finish_script_load(banner.as_deref())),
+            Err(error) => Err(boxed_error(format!("{error:#}"))),
+        }
+    }
+
+    fn load_prepared_script(
+        &mut self,
+        canonical: PathBuf,
+        source: String,
+        strict: bool,
+    ) -> crate::Result<ScriptLoadOutcome> {
+        let capture = self.host.capture_callback_actions();
+        let result = if strict {
+            self.host.load_prepared(canonical, source).map(Some)
+        } else if self.host.has_loaded_path(&canonical) {
+            Ok(None)
+        } else {
+            self.host.load_prepared(canonical, source).map(Some)
+        };
+        drop(capture);
+        match result {
+            Ok(Some(banner)) => Ok(self.finish_script_load(banner.as_deref())),
+            Ok(None) => Ok(ScriptLoadOutcome::default()),
+            Err(error) => Err(boxed_error(format!("{error:#}"))),
+        }
+    }
+
+    pub(crate) fn load_prepared_script_if_needed(
+        &mut self,
+        canonical: PathBuf,
+        source: String,
+    ) -> crate::Result<ScriptLoadOutcome> {
+        self.load_prepared_script(canonical, source, false)
+    }
+
+    fn reload_prepared_script(
+        &mut self,
+        canonical: PathBuf,
+        source: String,
+    ) -> crate::Result<ScriptLoadOutcome> {
+        let capture = self.host.capture_callback_actions();
+        let result = self.host.reload_prepared(canonical, source);
         drop(capture);
         match result {
             Ok(banner) => Ok(self.finish_script_load(banner.as_deref())),
@@ -117,6 +168,11 @@ impl<E> ScriptedEngine<E> {
         self.package_manager.is_some()
     }
 
+    /// Owned input for background config script/package file preparation.
+    pub fn config_preparation_input(&self) -> ConfigPreparationInput {
+        ConfigPreparationInput::new(self.package_manager.clone())
+    }
+
     pub fn script_identity(&self, path: &Path) -> String {
         script_identity(path, &self.package_states)
     }
@@ -125,6 +181,59 @@ impl<E> ScriptedEngine<E> {
         self.package_states
             .owner_for_path(path)
             .map(|(alias, _)| alias)
+    }
+
+    /// Owned input for a background `/scripts load` or `/scripts reload`.
+    pub fn script_preparation_input(&self, operation: ScriptOperation) -> ScriptPreparationInput {
+        ScriptPreparationInput::new(
+            operation,
+            self.package_states.owned_paths(),
+            self.host.loaded_paths_in_order().into_iter().collect(),
+        )
+    }
+
+    /// Apply prepared script lifecycle work on the event loop.
+    pub fn apply_script_preparation(
+        &mut self,
+        prepared: PreparedScriptOperation,
+    ) -> Vec<EngineAction> {
+        match prepared.into_plan() {
+            PreparedScriptPlan::PackageManaged { identity, alias } => {
+                vec![EngineAction::Warning(format!(
+                    "package-managed script: {identity}; use /packages reload {alias}"
+                ))]
+            }
+            PreparedScriptPlan::Error {
+                verb,
+                path,
+                message,
+            } => {
+                tracing::error!(path = %path, error = %message, "{verb} failed");
+                vec![EngineAction::Error(format!("{verb} failed: {message}"))]
+            }
+            PreparedScriptPlan::Load {
+                input_path,
+                canonical,
+                source,
+            } => match self.load_prepared_script(canonical, source, true) {
+                Ok(outcome) => script_load_actions(outcome, "Loaded", &input_path),
+                Err(error) => {
+                    tracing::error!(path = %input_path, %error, "script load failed");
+                    vec![EngineAction::Error(format!("load failed: {error}"))]
+                }
+            },
+            PreparedScriptPlan::Reload {
+                input_path,
+                canonical,
+                source,
+            } => match self.reload_prepared_script(canonical, source) {
+                Ok(outcome) => script_load_actions(outcome, "Reloaded", &input_path),
+                Err(error) => {
+                    tracing::error!(path = %input_path, %error, "script reload failed");
+                    vec![EngineAction::Error(format!("reload failed: {error}"))]
+                }
+            },
+        }
     }
 
     /// Owned input for a background package preparation.
@@ -287,6 +396,13 @@ impl<E> ScriptedEngine<E> {
             EngineEvent::SecretInput => None,
         }
     }
+}
+
+fn script_load_actions(outcome: ScriptLoadOutcome, verb: &str, path: &str) -> Vec<EngineAction> {
+    let mut actions = outcome.actions;
+    actions.push(lifecycle_notice(verb, path, outcome.banner.as_deref()));
+    actions.extend(outcome.callback_actions);
+    actions
 }
 
 impl<E: Engine> Engine for ScriptedEngine<E> {

@@ -10,10 +10,15 @@ use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
+use super::commands::CommandCompletion;
+use super::config_commands::{
+    ConfigLoader, ConfigPreparationInput, PreparedConfigLoadCommand, PreparedConfigReady,
+};
 use super::connection::normalize_endpoint;
 use super::event_loop;
 use super::help;
 use super::history::HistoryCoordinator;
+use super::job::JobSlot;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
 use super::scripts::apply_config_load_outcome;
@@ -32,8 +37,6 @@ pub struct SupervisorConfig {
     /// App home used for package registry/store storage. `None` disables package storage.
     pub package_home: Option<PathBuf>,
 }
-
-type ConfigLoader = Arc<dyn Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync>;
 
 pub struct Supervisor {
     config: SupervisorConfig,
@@ -193,36 +196,36 @@ impl Supervisor {
         }
     }
 
-    async fn handle_load_config<S: Shell>(
+    fn config_preparation_input(&self, path: PathBuf) -> ConfigPreparationInput {
+        ConfigPreparationInput::new(
+            path,
+            self.config_loader.clone(),
+            self.config.package_home.clone(),
+            self.session.engine().config_preparation_input(),
+        )
+    }
+
+    async fn apply_loaded_config<S: Shell>(
         &mut self,
         ui: &mut S,
-        path: PathBuf,
+        prepared: PreparedConfigLoadCommand,
         history: &mut HistoryCoordinator,
     ) -> anyhow::Result<()> {
-        let loaded = match self.config_loader.as_ref() {
-            Some(loader) => loader(&path),
-            None => Err(anyhow::anyhow!("config loader is not configured")),
-        };
-        let mut new_config = match loaded {
-            Ok(config) => config,
-            Err(error) => {
-                self.pending_notices
-                    .push(Notice::error(format!("config failed: {error:#}")));
+        let (path, new_config, configured_endpoint, prepared_scripts) = match prepared {
+            PreparedConfigLoadCommand::Failed { notice } => {
+                self.pending_notices.push(Notice::error(notice));
                 return Ok(());
             }
+            PreparedConfigLoadCommand::Ready(ready) => {
+                let PreparedConfigReady {
+                    path,
+                    config,
+                    configured_endpoint,
+                    prepared,
+                } = *ready;
+                (path, config, configured_endpoint, prepared)
+            }
         };
-        new_config.package_home = self.config.package_home.clone();
-        help::apply(&mut new_config.shell);
-        if new_config.shell.transcript_lines == 0 {
-            self.pending_notices.push(Notice::error(
-                "config failed: shell.transcript_lines must be at least 1",
-            ));
-            return Ok(());
-        }
-        let configured_endpoint = new_config
-            .endpoint
-            .take()
-            .map(|endpoint| normalize_endpoint(&endpoint));
 
         if self.session.is_connected() {
             if let Some(endpoint) = configured_endpoint.as_deref()
@@ -233,11 +236,10 @@ impl Supervisor {
                     self.session.endpoint()
                 )));
             }
-            let outcome = match self.session.reload_config_connected(
-                new_config.gmcp_modules.as_deref(),
-                &new_config.scripts,
-                new_config.script_root.as_deref(),
-            ) {
+            let outcome = match self
+                .session
+                .reload_config_connected(new_config.gmcp_modules.as_deref(), prepared_scripts)
+            {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     self.pending_notices
@@ -265,11 +267,10 @@ impl Supervisor {
             return Ok(());
         }
 
-        let outcome = match self.session.reload_config_disconnected(
-            new_config.gmcp_modules.as_deref(),
-            &new_config.scripts,
-            new_config.script_root.as_deref(),
-        ) {
+        let outcome = match self
+            .session
+            .reload_config_disconnected(new_config.gmcp_modules.as_deref(), prepared_scripts)
+        {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.pending_notices
@@ -337,6 +338,7 @@ impl Supervisor {
         let lifecycle_result: anyhow::Result<()> = async {
             history.sync(&mut ui, self.context.current());
             self.repoll_shell_vars(&mut ui);
+            let mut jobs = JobSlot::<CommandCompletion>::new();
             loop {
                 let notices = std::mem::take(&mut self.pending_notices);
                 for notice in notices {
@@ -347,6 +349,7 @@ impl Supervisor {
                     &mut self.session,
                     &mut self.context,
                     &mut history,
+                    &mut jobs,
                     &mut self.pending_actions,
                     &mut self.transcript,
                 )
@@ -357,7 +360,18 @@ impl Supervisor {
                         self.handle_show_config();
                     }
                     ShellOutcome::LoadConfig(path) => {
-                        self.handle_load_config(&mut ui, path, &mut history).await?;
+                        let input = self.config_preparation_input(path);
+                        let work = async move {
+                            Ok::<_, String>(CommandCompletion::Config(input.prepare().await))
+                        };
+                        if let Err(error) = jobs.try_start("config reload", work) {
+                            self.pending_notices
+                                .push(Notice::error(error.into_message()));
+                        }
+                    }
+                    ShellOutcome::ConfigLoaded(prepared) => {
+                        self.apply_loaded_config(&mut ui, prepared, &mut history)
+                            .await?;
                     }
                     ShellOutcome::Connect(new_endpoint) => {
                         let new_endpoint = normalize_endpoint(&new_endpoint);
@@ -492,6 +506,7 @@ mod tests {
         events: Mutex<Vec<String>>,
         inputs: Mutex<VecDeque<String>>,
         finish_submits: Mutex<Vec<bool>>,
+        config_applied: tokio::sync::Notify,
     }
 
     impl Recorder {
@@ -521,6 +536,7 @@ mod tests {
 
     struct RecordingShell {
         recorder: Arc<Recorder>,
+        wait_for_config_apply: bool,
     }
 
     impl Shell for RecordingShell {
@@ -535,12 +551,16 @@ mod tests {
                 .with(|cell| cell.borrow_mut().take())
                 .expect("recorder installed before run");
             recorder.push(format!("open:{endpoint}"));
-            Ok(Self { recorder })
+            Ok(Self {
+                recorder,
+                wait_for_config_apply: false,
+            })
         }
 
         fn apply_config(&mut self, config: ShellConfig) -> Result<(), halbarad_shell::ShellError> {
             self.recorder
                 .push(format!("apply_config:{}", config.banner));
+            self.recorder.config_applied.notify_one();
             Ok(())
         }
 
@@ -560,7 +580,15 @@ mod tests {
         fn restore_history(&mut self, _entries: Vec<String>) {}
 
         async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
-            self.recorder.inputs.lock().unwrap().pop_front().map(Ok)
+            if self.wait_for_config_apply {
+                self.recorder.config_applied.notified().await;
+                self.wait_for_config_apply = false;
+            }
+            let input = self.recorder.inputs.lock().unwrap().pop_front()?;
+            self.wait_for_config_apply = input
+                .strip_prefix("/config ")
+                .is_some_and(|path| !path.trim().is_empty());
+            Some(Ok(input))
         }
 
         fn apply_action(
@@ -1419,11 +1447,16 @@ mod tests {
         };
         let mut shell = RecordingShell {
             recorder: Arc::new(Recorder::default()),
+            wait_for_config_apply: false,
         };
 
         let mut history = HistoryCoordinator::new(supervisor.user_state.handle());
+        let prepared = supervisor
+            .config_preparation_input(config_path.clone())
+            .prepare()
+            .await;
         supervisor
-            .handle_load_config(&mut shell, config_path.clone(), &mut history)
+            .apply_loaded_config(&mut shell, prepared, &mut history)
             .await
             .unwrap();
         assert!(supervisor.session.is_connected());
@@ -1474,11 +1507,13 @@ mod tests {
             ]
         );
 
+        let mut jobs = JobSlot::<CommandCompletion>::new();
         let outcome = event_loop::run(
             &mut shell,
             &mut supervisor.session,
             &mut supervisor.context,
             &mut history,
+            &mut jobs,
             &mut supervisor.pending_actions,
             &mut supervisor.transcript,
         )
@@ -1661,10 +1696,15 @@ mod tests {
 
         let mut shell = RecordingShell {
             recorder: Arc::new(Recorder::default()),
+            wait_for_config_apply: false,
         };
         let mut history = HistoryCoordinator::new(supervisor.user_state.handle());
+        let prepared = supervisor
+            .config_preparation_input(config_path)
+            .prepare()
+            .await;
         supervisor
-            .handle_load_config(&mut shell, config_path, &mut history)
+            .apply_loaded_config(&mut shell, prepared, &mut history)
             .await
             .unwrap();
 
