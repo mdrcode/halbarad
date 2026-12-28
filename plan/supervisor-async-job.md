@@ -50,12 +50,10 @@ Busy refusal is enforced centrally before dispatch:
   job is active.
 - There is no command queue. A refused command is not replayed when the job
   finishes.
-- Compound input lines cannot contain a background command. The supervisor
-  parses and classifies every fragment before executing any of them; if a line
-  has more than one fragment and any fragment is a background command, the
-  whole line is rejected with an error notice and no fragment executes.
-  Single-fragment background commands run normally, and compound lines without
-  background commands retain existing behavior.
+- Compound input lines dispatch fragments sequentially without a pre-scan.
+  Once a fragment starts a background command, later application slash
+  commands encounter the same busy refusal; normal MUD input still runs while
+  the job is active. No second background job can start from the same line.
 
 ### No cancellation or stale-result generations
 
@@ -186,9 +184,9 @@ Command dispatch gains one central busy gate and a small distinction between:
 - **background command**: constructs the owned prepare phase, calls
   `JobSlot::try_start`, and returns without touching the VM yet.
 
-The command handler pre-scans all fragments for background commands before
-executing any fragment, so a rejected compound line cannot partially run
-inline fragments or start a job. Busy refusal happens before either path.
+Each fragment dispatches normally in order. A background command starts the
+singleton slot; later slash commands in the same line see the busy refusal
+before dispatch, so no second job or VM mutation can start from that line.
 `/quit` is exempted from the refusal gate. Existing immediate commands
 (in-memory queries, help/usage, prompt-echo setting) do not start a job.
 
@@ -369,8 +367,9 @@ command job slot and run on the event-loop runtime:
   wakeup; `event_loop.rs` imports no `PackageJobResult`.
 - Starting a background command while the slot is active returns one consistent
   busy notice; no other slash command executes or queues; `/quit` still exits.
-- A multi-fragment input line containing a background command is rejected
-  before any fragment executes; single-fragment background commands still run.
+- A multi-fragment input line containing a background command runs fragments in
+  order; once the job starts, later application slash commands are refused by
+  the busy gate.
 - While a background job is active, connection events, ticks, input handling,
   and rendering continue.
 - A completed background job applies on the event loop through the ordinary

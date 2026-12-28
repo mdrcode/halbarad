@@ -41,15 +41,6 @@ pub(crate) fn apply_job_completion<E>(
     }
 }
 
-fn is_background_command(command: Command, args: &str) -> bool {
-    match command {
-        Command::Packages => crate::package_commands::is_background_command(args),
-        Command::Globals => crate::script_commands::is_background_command(command, args),
-        Command::Config => !args.is_empty(),
-        _ => false,
-    }
-}
-
 pub(crate) fn usage_action(command: Command) -> EngineAction {
     EngineAction::Warning(format!("usage: {}", command.usage()))
 }
@@ -96,21 +87,6 @@ pub(super) fn handle_submit<S: Shell>(
     transcript: &mut Transcript,
 ) -> anyhow::Result<(Option<ShellOutcome>, SubmittedLine)> {
     let mut submitted_line = submitted_line_from_input_line(input_line);
-    if submitted_line.fragments.len() > 1
-        && submitted_line.fragments.iter().any(|fragment| {
-            Command::parse_for(CommandOwner::App, &fragment.fragment)
-                .is_some_and(|(command, args)| is_background_command(command, args))
-        })
-    {
-        apply_notice(
-            ui,
-            Notice::error(
-                "background commands cannot be combined with other fragments in one line",
-            ),
-            transcript,
-        )?;
-        return Ok((None, submitted_line));
-    }
     for index in 0..submitted_line.fragments.len() {
         let line = submitted_line.fragments[index].fragment.clone();
         if let Some((command, args)) = Command::parse_for(CommandOwner::App, &line) {
@@ -543,7 +519,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compound_line_with_background_command_is_rejected_before_execution() {
+    async fn compound_line_dispatches_fragments_with_job_busy_gate() {
         let (mut shell, mut context, mut session, mut outbound, mut transcript) =
             test_environment();
         let mut jobs = JobSlot::<CommandCompletion>::new();
@@ -554,60 +530,35 @@ mod tests {
             &mut session,
             &mut jobs,
             &LifecycleSlot::new(),
-            input_line(&["marker", "/packages add-local /tmp/pkg"]),
+            input_line(&["marker", "/packages info dev"]),
             &mut outbound,
             &mut transcript,
         )
         .unwrap();
         assert!(outcome.is_none());
-        assert!(!jobs.is_busy());
-        assert_eq!(shell.notices.len(), 1);
-        assert!(shell.notices[0].contains("cannot be combined"));
+        assert!(jobs.is_busy());
+        assert!(jobs.completion().await.is_ok());
 
+        let (mut shell, mut context, mut session, mut outbound, mut transcript) =
+            test_environment();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
         let (outcome, _) = handle_submit(
             &mut shell,
             &mut context,
             &mut session,
             &mut jobs,
             &LifecycleSlot::new(),
-            input_line(&["/packages add-local /tmp/pkg", "/quit"]),
+            input_line(&["/packages info dev", "/scripts list"]),
             &mut outbound,
             &mut transcript,
         )
         .unwrap();
         assert!(outcome.is_none());
-        assert!(!jobs.is_busy());
-        assert_eq!(shell.notices.len(), 2);
-        assert!(shell.notices[1].contains("cannot be combined"));
-
-        for line in [
-            "/packages add-local /tmp/pkg",
-            "/packages info dev",
-            "/globals show mume_state",
-            "/globals export mume_state /tmp/state.json",
-            "/config profile.toml",
-        ] {
-            let before = shell.notices.len();
-            let (outcome, _) = handle_submit(
-                &mut shell,
-                &mut context,
-                &mut session,
-                &mut jobs,
-                &LifecycleSlot::new(),
-                input_line(&["marker", line]),
-                &mut outbound,
-                &mut transcript,
-            )
-            .unwrap();
-            assert!(outcome.is_none());
-            assert!(!jobs.is_busy());
-            assert_eq!(shell.notices.len(), before + 1);
-            assert!(
-                shell
-                    .notices
-                    .last()
-                    .is_some_and(|notice| notice.contains("cannot be combined"))
-            );
-        }
+        assert_eq!(shell.notices.len(), 1);
+        assert_eq!(
+            shell.notices[0],
+            "package operation is still running; wait for it to finish"
+        );
+        assert!(jobs.completion().await.is_ok());
     }
 }

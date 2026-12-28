@@ -5,10 +5,6 @@ use halbarad_slash_commands::{Command, PackageCommand, UpdateTarget};
 use crate::commands::{CommandCompletion, usage_action};
 use crate::job::JobSlot;
 
-pub(crate) fn is_background_command(args: &str) -> bool {
-    PackageCommand::parse(args).is_ok()
-}
-
 pub(crate) fn handle_packages<E>(
     args: &str,
     host: &mut ScriptedEngine<E>,

@@ -73,8 +73,7 @@ generations; the supervisor owns the job slot, busy refusal, worker thread, and
 completion wakeup. `Add`, `AddLocal`, `Check`, and `Update` now run through
 `PackagePreparationInput::prepare` on the supervisor worker; `List`, `Info`,
 `Remove`, `Load`, and `Reload` remain synchronous for Phase 2. `/reset` and
-`/config` are refused while busy, and compound lines containing a background
-command are rejected before execution.
+`/config` are refused while busy.
 
 **Phase 2 update:** every valid `/packages` command now runs through the
 supervisor job slot; `operations::execute_sync` and `execute_package_inline`

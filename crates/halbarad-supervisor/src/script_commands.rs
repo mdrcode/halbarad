@@ -9,16 +9,6 @@ use crate::job::JobSlot;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
-pub(crate) fn is_background_command(command: Command, args: &str) -> bool {
-    match command {
-        Command::Globals => matches!(
-            parse_globals_request(args),
-            GlobalsRequest::Show(_) | GlobalsRequest::Export { .. }
-        ),
-        _ => false,
-    }
-}
-
 pub(crate) fn handle_script_command<E>(
     host: &mut ScriptedEngine<E>,
     command: Command,
