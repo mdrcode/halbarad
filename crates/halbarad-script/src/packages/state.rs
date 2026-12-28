@@ -80,16 +80,6 @@ impl PackageLoadStates {
                 .map(|script| (alias.as_str(), script))
         })
     }
-
-    pub(crate) fn owned_paths(&self) -> BTreeMap<PathBuf, String> {
-        let mut owners = BTreeMap::new();
-        for (alias, scripts) in &self.loaded {
-            for script in scripts {
-                owners.insert(script.path.clone(), alias.clone());
-            }
-        }
-        owners
-    }
 }
 
 #[cfg(test)]

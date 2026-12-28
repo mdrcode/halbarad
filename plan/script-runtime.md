@@ -3,7 +3,8 @@
 **Status:** implemented on `feat/package-management`; `ScriptedEngine` directly
 owns package manager/state and config/script/package lifecycle, while the
 supervisor owns background preparation and apply scheduling for packages,
-scripts, globals export, and config reload
+globals export, and config reload; `/scripts load|reload` run inline through
+`ScriptedEngine`
 **Branch:** `feat/package-management`  
 **Last updated:** 2026-12-27  
 **Related:** `plan/architecture.md`, `plan/package-management.md`,
@@ -32,11 +33,10 @@ flowchart TB
 
 `halbarad-script` owns `ScriptedEngine`, `ScriptHost`, shared outcome types
 (`outcome.rs`), and the script/package helper modules (`engine/config_load.rs`,
-`host/changes.rs`, `script_lifecycle.rs`, `packages.rs`, and
-`packages/{operations,result,state}.rs`). `ScriptedEngine` owns
-`Option<PackageManager>` and `PackageLoadStates`; it has no background-job,
-busy, generation, or cancellation state. Package operations expose ordinary
-prepare/apply methods and return structured outcomes and hints;
+`host/changes.rs`, `packages.rs`, and `packages/{operations,state}.rs`).
+`ScriptedEngine` owns `Option<PackageManager>` and `PackageLoadStates`; it has
+no background-job, busy, generation, or cancellation state. Package operations
+expose ordinary prepare/apply methods and return `EngineAction` values directly;
 `halbarad-slash-commands` parses vocabulary, and the supervisor owns background
 job scheduling plus package/script/globals/config command policy and formatting.
 
@@ -78,10 +78,11 @@ halbarad-script -> halbarad-package -> halbarad-environment
   exposes prepare/apply connection methods; a pending transition refuses
   application slash commands except `/quit` while normal input, ticks, history,
   rendering, and server events continue.
-- Prepared script and config values carry canonical sources and resolved
+- Prepared package and config values carry canonical sources and resolved
   package/script data, so on-loop apply performs only Lua VM and UI work. The
-  supervisor worker performs all command-path package/config/script filesystem
-  and Git I/O.
+  supervisor worker performs command-path package/config filesystem and Git
+  I/O. `/scripts load|reload` are inline and resolve/read their file on the
+  event loop through `ScriptedEngine`.
 - `SessionLifecycle` owns endpoint, connection, journal, start clock, and the
   `ScriptedEngine`; connection-facing GMCP sync and config-load action routing
   stay in the supervisor.
@@ -119,15 +120,9 @@ impl<E> ScriptedEngine<E> {
         prepared: PreparedPackageOperation,
     ) -> Vec<EngineAction>;
 
-    // Script lifecycle prepare/apply boundary
-    pub fn script_preparation_input(
-        &self,
-        operation: ScriptOperation,
-    ) -> ScriptPreparationInput;
-    pub fn apply_script_preparation(
-        &mut self,
-        prepared: PreparedScriptOperation,
-    ) -> Vec<EngineAction>;
+    // Inline script commands
+    pub fn load_script_command(&mut self, path: &str) -> Vec<EngineAction>;
+    pub fn reload_script_command(&mut self, path: &str) -> Vec<EngineAction>;
 
     // Config/package lifecycle
     pub fn config_preparation_input(&self) -> ConfigPreparationInput;
@@ -192,11 +187,10 @@ supervisor extends `pending_actions` without a separate load-time action filter.
   and leave committed storage in place; failed adds remain registered as
   load-failed, and failed updates leave the new commit locked while old loaded
   scripts remain active until reload, reset, or removal.
-- **`/scripts`:** `list` stays inline against `ScriptHost`. Valid `load` and
-  `reload` commands use `ScriptPreparationInput::prepare` on the worker to
-  canonicalize the path, check package ownership, and read the script source;
-  `apply_script_preparation` compiles/loads on the event loop and formats
-  lifecycle notices.
+- **`/scripts`:** `list` stays inline against `ScriptHost`. `load` and `reload`
+  run inline through `ScriptedEngine`: they canonicalize the path, check
+  package ownership, read the source, compile/load on the event loop, and
+  format lifecycle notices.
 - **`/globals`:** `list` and `clear` stay inline. `show` and `export` capture a
   `GlobalSnapshot` on the event loop, then the worker serializes pretty JSON
   and performs export file creation/write/cleanup; the prepared actions are

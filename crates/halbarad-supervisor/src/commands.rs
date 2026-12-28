@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_script::{PreparedPackageOperation, PreparedScriptOperation, ScriptedEngine};
+use halbarad_script::{PreparedPackageOperation, ScriptedEngine};
 use halbarad_shell::{Notice, PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner};
 use halbarad_transcript::Transcript;
@@ -17,9 +17,9 @@ use super::notice::{already_connected_notice, apply_notice, usage_notice};
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
 
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum CommandCompletion {
     Packages(PreparedPackageOperation),
-    Scripts(PreparedScriptOperation),
     Globals(crate::script_commands::PreparedGlobalsOperation),
     Config(crate::config_commands::PreparedConfigLoadCommand),
 }
@@ -31,9 +31,6 @@ pub(crate) fn apply_job_completion<E>(
     match completion {
         CommandCompletion::Packages(prepared) => {
             crate::package_commands::apply_package_completion(prepared, engine)
-        }
-        CommandCompletion::Scripts(prepared) => {
-            crate::script_commands::apply_scripts_preparation(engine, prepared)
         }
         CommandCompletion::Globals(prepared) => {
             crate::script_commands::apply_globals_preparation(prepared)
@@ -47,9 +44,7 @@ pub(crate) fn apply_job_completion<E>(
 fn is_background_command(command: Command, args: &str) -> bool {
     match command {
         Command::Packages => crate::package_commands::is_background_command(args),
-        Command::Scripts | Command::Globals => {
-            crate::script_commands::is_background_command(command, args)
-        }
+        Command::Globals => crate::script_commands::is_background_command(command, args),
         Command::Config => !args.is_empty(),
         _ => false,
     }
@@ -588,8 +583,6 @@ mod tests {
         for line in [
             "/packages add-local /tmp/pkg",
             "/packages info dev",
-            "/scripts load /tmp/script.luau",
-            "/scripts reload /tmp/script.luau",
             "/globals show mume_state",
             "/globals export mume_state /tmp/state.json",
             "/config profile.toml",

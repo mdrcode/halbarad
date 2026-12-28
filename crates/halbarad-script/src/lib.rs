@@ -12,7 +12,6 @@ mod mutation_api;
 mod outcome;
 mod packages;
 mod rule;
-mod script_lifecycle;
 
 pub use engine::{ConfigPreparationInput, PreparedConfigLoad, ScriptedEngine};
 pub use error::{BoxError, Result};
@@ -22,7 +21,6 @@ pub use packages::{
     LoadedScript, PackageLoadState, PackageOperation, PackagePreparationInput,
     PreparedPackageOperation, lifecycle_notice,
 };
-pub use script_lifecycle::{PreparedScriptOperation, ScriptOperation, ScriptPreparationInput};
 
 /// Input to the script host.
 #[derive(Clone, Debug, PartialEq, Eq)]

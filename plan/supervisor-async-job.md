@@ -326,6 +326,12 @@ script sources during prepare and apply them on-loop. `/config` show and
 `/reset` remain inline and busy-gated. Startup/lifecycle loading remains tracked
 under `B-120`.
 
+**Simplification:** the prepared script plan was later removed. `/scripts
+load|reload` now canonicalize, check package ownership, and read the file
+inline through `ScriptedEngine::load_script_command`/`reload_script_command`,
+accepting small script file I/O on the event loop. The script job completion
+and `script_lifecycle.rs` are gone; other command paths remain off-loop.
+
 ### Phase 4 — runtime connection lifecycle transitions (implemented)
 
 `/connect`, `/disconnect`, and connection-loss cleanup are separate from the

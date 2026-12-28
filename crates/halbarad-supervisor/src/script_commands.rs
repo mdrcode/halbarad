@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use halbarad_engine::EngineAction;
-use halbarad_script::{GlobalSnapshot, PreparedScriptOperation, ScriptOperation, ScriptedEngine};
+use halbarad_script::{GlobalSnapshot, ScriptedEngine};
 use halbarad_slash_commands::Command;
 
 use crate::commands::{CommandCompletion, usage_action};
@@ -11,10 +11,6 @@ const GLOBALS_SHOW_MAX_LINES: usize = 20;
 
 pub(crate) fn is_background_command(command: Command, args: &str) -> bool {
     match command {
-        Command::Scripts => matches!(
-            parse_scripts_request(args),
-            ScriptsRequest::Load(_) | ScriptsRequest::Reload(_)
-        ),
         Command::Globals => matches!(
             parse_globals_request(args),
             GlobalsRequest::Show(_) | GlobalsRequest::Export { .. }
@@ -31,16 +27,9 @@ pub(crate) fn handle_script_command<E>(
 ) -> Vec<EngineAction> {
     match command {
         Command::Globals => globals_command(host, args, jobs),
-        Command::Scripts => scripts_command(host, args, jobs),
+        Command::Scripts => scripts_command(host, args),
         _ => unreachable!("script command handler only receives /scripts and /globals"),
     }
-}
-
-pub(crate) fn apply_scripts_preparation<E>(
-    host: &mut ScriptedEngine<E>,
-    prepared: PreparedScriptOperation,
-) -> Vec<EngineAction> {
-    host.apply_script_preparation(prepared)
 }
 
 pub(crate) struct PreparedGlobalsOperation {
@@ -316,31 +305,12 @@ fn globals_export(name: &str, path: &str, snapshot: &GlobalSnapshot) -> Vec<Engi
     actions
 }
 
-fn scripts_command<E>(
-    host: &mut ScriptedEngine<E>,
-    args: &str,
-    jobs: &mut JobSlot<CommandCompletion>,
-) -> Vec<EngineAction> {
+fn scripts_command<E>(host: &mut ScriptedEngine<E>, args: &str) -> Vec<EngineAction> {
     match parse_scripts_request(args) {
         ScriptsRequest::List => list_scripts(host),
         ScriptsRequest::Usage => vec![usage_action(Command::Scripts)],
-        ScriptsRequest::Load(path) => start_scripts_job(host, jobs, ScriptOperation::Load { path }),
-        ScriptsRequest::Reload(path) => {
-            start_scripts_job(host, jobs, ScriptOperation::Reload { path })
-        }
-    }
-}
-
-fn start_scripts_job<E>(
-    host: &ScriptedEngine<E>,
-    jobs: &mut JobSlot<CommandCompletion>,
-    operation: ScriptOperation,
-) -> Vec<EngineAction> {
-    let input = host.script_preparation_input(operation);
-    let work = async move { Ok::<_, String>(CommandCompletion::Scripts(input.prepare().await)) };
-    match jobs.try_start("script operation", work) {
-        Ok(()) => Vec::new(),
-        Err(error) => vec![EngineAction::Error(error.into_message())],
+        ScriptsRequest::Load(path) => host.load_script_command(&path),
+        ScriptsRequest::Reload(path) => host.reload_script_command(&path),
     }
 }
 
@@ -400,9 +370,6 @@ mod tests {
                 .block_on(jobs.completion())
                 .expect("background command failed");
             match completion {
-                CommandCompletion::Scripts(prepared) => {
-                    actions.extend(engine.apply_script_preparation(prepared));
-                }
                 CommandCompletion::Globals(prepared) => {
                     actions.extend(apply_globals_preparation(prepared));
                 }
@@ -880,14 +847,11 @@ mod tests {
     }
 
     #[test]
-    fn scripts_and_globals_background_jobs_apply_after_completion() {
+    fn script_load_applies_immediately_and_globals_job_applies_after_completion() {
         let dir = tempfile::tempdir().unwrap();
         let script = script_file(&dir, "job.luau", "marker = 42");
         let mut engine = engine();
         let mut jobs = JobSlot::<CommandCompletion>::new();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
 
         let actions = handle_script_command(
             &mut engine,
@@ -895,15 +859,8 @@ mod tests {
             &format!("load {}", script.display()),
             &mut jobs,
         );
-        assert!(actions.is_empty());
-        assert!(jobs.is_busy());
-        assert_eq!(jobs.active_label(), Some("script operation"));
-        let completion = runtime.block_on(jobs.completion()).unwrap();
-        let CommandCompletion::Scripts(prepared) = completion else {
-            panic!("expected script completion");
-        };
         assert_eq!(
-            engine.apply_script_preparation(prepared),
+            actions,
             [EngineAction::Notice(format!(
                 "Loaded: {}",
                 script.display()
@@ -915,6 +872,9 @@ mod tests {
             serde_json::json!(42)
         );
 
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let export = dir.path().join("marker.json");
         let actions = handle_script_command(
             &mut engine,
@@ -937,37 +897,6 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&export).unwrap()).unwrap();
         assert_eq!(value, serde_json::json!(42));
-    }
-
-    #[test]
-    fn script_prepare_reads_source_before_apply() {
-        let dir = tempfile::tempdir().unwrap();
-        let script = script_file(&dir, "prepared.luau", "prepared_marker = 7");
-        let mut engine = engine();
-        let input = engine.script_preparation_input(ScriptOperation::Load {
-            path: script.display().to_string(),
-        });
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let prepared = runtime.block_on(input.prepare());
-        std::fs::remove_file(&script).unwrap();
-        let actions = engine.apply_script_preparation(prepared);
-        assert_eq!(
-            actions,
-            [EngineAction::Notice(format!(
-                "Loaded: {}",
-                script.display()
-            ))]
-        );
-        assert_eq!(
-            engine
-                .global_json("prepared_marker")
-                .unwrap()
-                .unwrap()
-                .value,
-            serde_json::json!(7)
-        );
     }
 
     #[test]

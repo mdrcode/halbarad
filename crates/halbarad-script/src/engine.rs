@@ -1,5 +1,8 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use anyhow::Context;
 
 use crate::error::boxed_error;
 use crate::host::default_gmcp_baseline_specs;
@@ -9,10 +12,7 @@ use crate::outcome::ScriptLoadOutcome;
 use crate::packages::operations;
 use crate::packages::{
     PackageLoadState, PackageLoadStates, PackageOperation, PackagePreparationInput,
-    PreparedPackageOperation, lifecycle_notice, script_identity,
-};
-use crate::script_lifecycle::{
-    PreparedScriptOperation, PreparedScriptPlan, ScriptOperation, ScriptPreparationInput,
+    PreparedPackageOperation, lifecycle_notice, package_identity, script_identity,
 };
 use crate::{ScriptAction, ScriptEvent};
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -51,6 +51,65 @@ impl<E> ScriptedEngine<E> {
         match self.host.reload(path) {
             Ok(banner) => Ok(self.finish_script_load(banner.as_deref())),
             Err(error) => Err(boxed_error(format!("{error:#}"))),
+        }
+    }
+
+    /// Execute `/scripts load` against the live host.
+    pub fn load_script_command(&mut self, path: &str) -> Vec<EngineAction> {
+        self.run_script_command(path, false)
+    }
+
+    /// Execute `/scripts reload` against the live host.
+    pub fn reload_script_command(&mut self, path: &str) -> Vec<EngineAction> {
+        self.run_script_command(path, true)
+    }
+
+    fn run_script_command(&mut self, path: &str, reload: bool) -> Vec<EngineAction> {
+        let verb = if reload { "reload" } else { "load" };
+        let success = if reload { "Reloaded" } else { "Loaded" };
+        let canonical =
+            match fs::canonicalize(path).with_context(|| format!("resolve script path {path}")) {
+                Ok(canonical) => canonical,
+                Err(error) => return script_command_error(verb, path, &format!("{error:#}")),
+            };
+        if let Some((alias, _)) = self.package_states.owner_for_path(&canonical) {
+            return vec![EngineAction::Warning(format!(
+                "package-managed script: {}; use /packages reload {alias}",
+                package_identity(alias, &canonical)
+            ))];
+        }
+        let loaded = self.host.has_loaded_path(&canonical);
+        if !reload && loaded {
+            return script_command_error(
+                verb,
+                path,
+                &format!("script already loaded: {}", canonical.display()),
+            );
+        }
+        if reload && !loaded {
+            return script_command_error(
+                verb,
+                path,
+                &format!("script not loaded: {}", canonical.display()),
+            );
+        }
+        let source = match fs::read_to_string(&canonical)
+            .with_context(|| format!("read script {}", canonical.display()))
+        {
+            Ok(source) => source,
+            Err(error) => return script_command_error(verb, path, &format!("{error:#}")),
+        };
+        let result = if reload {
+            self.reload_prepared_script(canonical, source)
+        } else {
+            self.load_prepared_script(canonical, source, true)
+        };
+        match result {
+            Ok(outcome) => script_load_actions(outcome, success, path),
+            Err(error) => {
+                tracing::error!(path, %error, "{verb} failed");
+                vec![EngineAction::Error(format!("{verb} failed: {error}"))]
+            }
         }
     }
 
@@ -165,59 +224,6 @@ impl<E> ScriptedEngine<E> {
         self.package_states
             .owner_for_path(path)
             .map(|(alias, _)| alias)
-    }
-
-    /// Owned input for a background `/scripts load` or `/scripts reload`.
-    pub fn script_preparation_input(&self, operation: ScriptOperation) -> ScriptPreparationInput {
-        ScriptPreparationInput::new(
-            operation,
-            self.package_states.owned_paths(),
-            self.host.loaded_paths_in_order().into_iter().collect(),
-        )
-    }
-
-    /// Apply prepared script lifecycle work on the event loop.
-    pub fn apply_script_preparation(
-        &mut self,
-        prepared: PreparedScriptOperation,
-    ) -> Vec<EngineAction> {
-        match prepared.into_plan() {
-            PreparedScriptPlan::PackageManaged { identity, alias } => {
-                vec![EngineAction::Warning(format!(
-                    "package-managed script: {identity}; use /packages reload {alias}"
-                ))]
-            }
-            PreparedScriptPlan::Error {
-                verb,
-                path,
-                message,
-            } => {
-                tracing::error!(path = %path, error = %message, "{verb} failed");
-                vec![EngineAction::Error(format!("{verb} failed: {message}"))]
-            }
-            PreparedScriptPlan::Load {
-                input_path,
-                canonical,
-                source,
-            } => match self.load_prepared_script(canonical, source, true) {
-                Ok(outcome) => script_load_actions(outcome, "Loaded", &input_path),
-                Err(error) => {
-                    tracing::error!(path = %input_path, %error, "script load failed");
-                    vec![EngineAction::Error(format!("load failed: {error}"))]
-                }
-            },
-            PreparedScriptPlan::Reload {
-                input_path,
-                canonical,
-                source,
-            } => match self.reload_prepared_script(canonical, source) {
-                Ok(outcome) => script_load_actions(outcome, "Reloaded", &input_path),
-                Err(error) => {
-                    tracing::error!(path = %input_path, %error, "script reload failed");
-                    vec![EngineAction::Error(format!("reload failed: {error}"))]
-                }
-            },
-        }
     }
 
     /// Owned input for a background package preparation.
@@ -378,6 +384,11 @@ fn script_load_actions(outcome: ScriptLoadOutcome, verb: &str, path: &str) -> Ve
     let mut actions = outcome.actions;
     actions.push(lifecycle_notice(verb, path, outcome.banner.as_deref()));
     actions
+}
+
+fn script_command_error(verb: &str, path: &str, message: &str) -> Vec<EngineAction> {
+    tracing::error!(path, error = message, "{verb} failed");
+    vec![EngineAction::Error(format!("{verb} failed: {message}"))]
 }
 
 impl<E: Engine> Engine for ScriptedEngine<E> {

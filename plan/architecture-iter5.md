@@ -81,13 +81,14 @@ place; automatic rollback was later removed as unnecessary complexity. The
 documentation drift between `B-117` and the two-path implementation is
 resolved.
 
-**Phase 3 update:** `/scripts load|reload` prepare path resolution, ownership
-checks, and script reads on the worker; `/globals show|export` capture snapshots
-on-loop and serialize/write files on the worker; `/config` reload prepares the
-loader, validation, config scripts, and packages on the worker, then resets the
-VM and applies shell/transcript/package effects on-loop. Package command script
-source reads also moved into prepare. No command path performs
-package/config/script filesystem or Git network I/O on the event-loop thread.
+**Phase 3 update:** `/globals show|export` capture snapshots on-loop and
+serialize/write files on the worker; `/config` reload prepares the loader,
+validation, config scripts, and packages on the worker, then resets the VM and
+applies shell/transcript/package effects on-loop. Package command script source
+reads also moved into prepare. The prepared `/scripts load|reload` plan was
+later removed: those two commands resolve and read their file inline through
+`ScriptedEngine`, accepting small script I/O on the event-loop thread. Other
+command paths perform I/O off-loop.
 
 **Phase 4 update (runtime lifecycle transitions):** `/connect`, `/disconnect`,
 and connection-loss cleanup run as `LifecycleSlot` futures polled by
@@ -222,10 +223,11 @@ share one prepare/apply lifecycle; failed add/update applies leave committed
 storage in place rather than running a follow-up rollback job. Startup
 `load_all` remains the separate startup loading path.
 
-**Phase 3 update:** the facade adds prepared script lifecycle and prepared
-config reload APIs, and package operations carry prepared script sources. The
-supervisor job path handles package, script, globals, and config commands;
-startup `load_startup` remains the separate lifecycle loading path.
+**Phase 3 update:** the facade adds prepared config reload APIs, and package
+operations carry prepared script sources. `/scripts load|reload` later moved
+back to inline engine commands; the supervisor job path handles package, globals,
+and config commands. Startup `load_startup` remains the separate lifecycle
+loading path.
 
 The prior recommendation to move package runtime out of `halbarad-script` is
 not the right fix; keeping package storage in `halbarad-package` and runtime
@@ -243,8 +245,9 @@ background result — rather than sync-inline vs background-job branches.
 
 Filesystem normalization is repeated in several places:
 
-- Supervisor `/scripts load|reload` preparation canonicalizes a path to query
-  package ownership (`script_lifecycle.rs`).
+- `ScriptedEngine::run_script_command` canonicalizes a path to query package
+  ownership and then calls host load/reload methods that canonicalize again
+  (`engine.rs`).
 - `ScriptHost::load`, `load_if_needed`, `banner_for`, and `reload` canonicalize
   paths independently (`host.rs:348-399`).
 - Package manifests canonicalize and validate script paths
