@@ -11,7 +11,7 @@ use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
-use super::commands::CommandCompletion;
+use super::commands::{CommandCompletion, start_command_job};
 use super::config_commands::{
     ConfigLoader, ConfigPreparationInput, PreparedConfigLoadCommand, PreparedConfigReady,
 };
@@ -377,12 +377,12 @@ impl Supervisor {
                     }
                     ShellOutcome::LoadConfig(path) => {
                         let input = self.config_preparation_input(path);
-                        let work = async move {
-                            Ok::<_, String>(CommandCompletion::Config(input.prepare().await))
-                        };
-                        if let Err(error) = jobs.try_start("config reload", work) {
-                            self.pending_notices
-                                .push(Notice::error(error.into_message()));
+                        if let Err(error) =
+                            start_command_job(&mut jobs, "config reload", async move {
+                                CommandCompletion::Config(input.prepare().await)
+                            })
+                        {
+                            self.pending_notices.push(Notice::error(error));
                         }
                     }
                     ShellOutcome::ConfigLoaded(prepared) => {

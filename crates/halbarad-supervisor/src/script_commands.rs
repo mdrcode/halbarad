@@ -4,7 +4,7 @@ use halbarad_engine::EngineAction;
 use halbarad_script::{GlobalSnapshot, ScriptedEngine};
 use halbarad_slash_commands::Command;
 
-use crate::commands::{CommandCompletion, usage_action};
+use crate::commands::{CommandCompletion, start_command_job_actions, usage_action};
 use crate::job::JobSlot;
 
 const GLOBALS_SHOW_MAX_LINES: usize = 20;
@@ -148,12 +148,9 @@ fn start_globals_job(
     jobs: &mut JobSlot<CommandCompletion>,
     operation: GlobalsOperation,
 ) -> Vec<EngineAction> {
-    let work =
-        async move { Ok::<_, String>(CommandCompletion::Globals(prepare_globals(operation))) };
-    match jobs.try_start("globals operation", work) {
-        Ok(()) => Vec::new(),
-        Err(error) => vec![EngineAction::Error(error.into_message())],
-    }
+    start_command_job_actions(jobs, "globals operation", async move {
+        CommandCompletion::Globals(prepare_globals(operation))
+    })
 }
 
 fn prepare_globals(operation: GlobalsOperation) -> Vec<EngineAction> {
@@ -865,8 +862,10 @@ mod tests {
         assert!(actions.is_empty());
         assert!(jobs.is_busy());
         assert_eq!(jobs.active_label(), Some("globals operation"));
-        let completion = runtime.block_on(jobs.completion()).unwrap();
-        let actions = crate::commands::apply_job_completion(completion, &mut engine);
+        let CommandCompletion::Globals(actions) = runtime.block_on(jobs.completion()).unwrap()
+        else {
+            panic!("expected globals completion");
+        };
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("Exported marker to ")
@@ -894,8 +893,10 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let completion = runtime.block_on(jobs.completion()).unwrap();
-        let actions = crate::commands::apply_job_completion(completion, &mut engine);
+        let CommandCompletion::Globals(actions) = runtime.block_on(jobs.completion()).unwrap()
+        else {
+            panic!("expected globals completion");
+        };
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.contains("snapshot_value = 9")

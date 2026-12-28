@@ -11,7 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::actions::{Outbound, apply_engine_action};
 use super::boxed_error;
-use super::commands::{CommandCompletion, apply_job_completion, handle_submit};
+use super::commands::{CommandCompletion, JobCompletion, handle_submit};
 use super::connection::ConnectionSlot;
 use super::history::HistoryCoordinator;
 use super::job::JobSlot;
@@ -133,15 +133,16 @@ pub(super) async fn run<S: Shell>(
                 running = false;
             }
             Wake::Job(result) => {
-                let actions = match result {
-                    Ok(CommandCompletion::Config(prepared)) => {
+                let completion = match result {
+                    Ok(completion) => completion.complete(session.engine_mut()),
+                    Err(error) => JobCompletion::Actions(vec![EngineAction::Error(format!(
+                        "background command failed: {error}"
+                    ))]),
+                };
+                let actions = match completion {
+                    JobCompletion::Actions(actions) => actions,
+                    JobCompletion::ConfigLoaded(prepared) => {
                         return Ok(ShellOutcome::ConfigLoaded(prepared));
-                    }
-                    Ok(completion) => apply_job_completion(completion, session.engine_mut()),
-                    Err(error) => {
-                        vec![EngineAction::Error(format!(
-                            "background command failed: {error}"
-                        ))]
                     }
                 };
                 apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;

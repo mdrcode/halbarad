@@ -1,8 +1,8 @@
 use halbarad_engine::EngineAction;
-use halbarad_script::{PackageOperation, PreparedPackageOperation, ScriptedEngine};
+use halbarad_script::{PackageOperation, ScriptedEngine};
 use halbarad_slash_commands::{Command, PackageCommand};
 
-use crate::commands::{CommandCompletion, usage_action};
+use crate::commands::{CommandCompletion, start_command_job_actions, usage_action};
 use crate::job::JobSlot;
 
 pub(crate) fn handle_packages<E>(
@@ -15,18 +15,9 @@ pub(crate) fn handle_packages<E>(
         Err(_) => return vec![usage_action(Command::Packages)],
     };
     let input = host.package_preparation_input(operation(command));
-    let work = async move { Ok::<_, String>(CommandCompletion::Packages(input.prepare().await)) };
-    match jobs.try_start("package operation", work) {
-        Ok(()) => Vec::new(),
-        Err(error) => vec![EngineAction::Error(error.into_message())],
-    }
-}
-
-pub(crate) fn apply_package_completion<E>(
-    prepared: PreparedPackageOperation,
-    host: &mut ScriptedEngine<E>,
-) -> Vec<EngineAction> {
-    host.apply_package_preparation(prepared)
+    start_command_job_actions(jobs, "package operation", async move {
+        CommandCompletion::Packages(input.prepare().await)
+    })
 }
 
 fn operation(command: PackageCommand) -> PackageOperation {
@@ -91,7 +82,7 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = apply_package_completion(prepared, &mut engine);
+        let actions = engine.apply_package_preparation(prepared);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
@@ -106,7 +97,7 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = apply_package_completion(prepared, &mut engine);
+        let actions = engine.apply_package_preparation(prepared);
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && text.contains("(loaded)")
@@ -141,7 +132,7 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = apply_package_completion(prepared, &mut engine);
+        let actions = engine.apply_package_preparation(prepared);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Error(text) if text.contains("load failed for broken")
@@ -184,7 +175,7 @@ mod tests {
             panic!("expected package completion");
         };
         std::fs::remove_file(&script).unwrap();
-        let actions = apply_package_completion(prepared, &mut engine);
+        let actions = engine.apply_package_preparation(prepared);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: prepared (")

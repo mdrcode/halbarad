@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -24,18 +25,46 @@ pub(crate) enum CommandCompletion {
     Config(crate::config_commands::PreparedConfigLoadCommand),
 }
 
-pub(crate) fn apply_job_completion<E>(
-    completion: CommandCompletion,
-    engine: &mut ScriptedEngine<E>,
-) -> Vec<EngineAction> {
-    match completion {
-        CommandCompletion::Packages(prepared) => {
-            crate::package_commands::apply_package_completion(prepared, engine)
+pub(crate) enum JobCompletion {
+    Actions(Vec<EngineAction>),
+    ConfigLoaded(crate::config_commands::PreparedConfigLoadCommand),
+}
+
+impl CommandCompletion {
+    pub(crate) fn complete<E>(self, engine: &mut ScriptedEngine<E>) -> JobCompletion {
+        match self {
+            Self::Packages(prepared) => {
+                JobCompletion::Actions(engine.apply_package_preparation(prepared))
+            }
+            Self::Globals(actions) => JobCompletion::Actions(actions),
+            Self::Config(prepared) => JobCompletion::ConfigLoaded(prepared),
         }
-        CommandCompletion::Globals(actions) => actions,
-        CommandCompletion::Config(_) => {
-            unreachable!("config completions are applied by the supervisor")
-        }
+    }
+}
+
+pub(crate) fn start_command_job<F>(
+    jobs: &mut JobSlot<CommandCompletion>,
+    label: &str,
+    work: F,
+) -> Result<(), String>
+where
+    F: Future<Output = CommandCompletion> + Send + 'static,
+{
+    jobs.try_start(label, async move { Ok::<_, String>(work.await) })
+        .map_err(|error| error.into_message())
+}
+
+pub(crate) fn start_command_job_actions<F>(
+    jobs: &mut JobSlot<CommandCompletion>,
+    label: &str,
+    work: F,
+) -> Vec<EngineAction>
+where
+    F: Future<Output = CommandCompletion> + Send + 'static,
+{
+    match start_command_job(jobs, label, work) {
+        Ok(()) => Vec::new(),
+        Err(message) => vec![EngineAction::Error(message)],
     }
 }
 
