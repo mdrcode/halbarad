@@ -14,14 +14,12 @@ struct PreparedScript {
     script_generation: u64,
     banner: Option<String>,
     actions: Vec<ScriptAction>,
-    callback_actions: Vec<ScriptAction>,
 }
 
 #[derive(Debug)]
 pub(crate) struct HostAppliedScript {
     pub(crate) path: PathBuf,
     pub(crate) actions: Vec<ScriptAction>,
-    pub(crate) callback_actions: Vec<ScriptAction>,
     pub(crate) banner: Option<String>,
 }
 
@@ -139,18 +137,13 @@ impl ScriptHost {
                 };
                 let source = source_for(path)?;
                 let script_generation = self.allocate_generation();
-                let capture = self.capture_callback_actions();
-                let loaded = self.load_source_inner(path, &source, script_generation);
-                drop(capture);
-                let banner = loaded?;
+                let banner = self.load_source_inner(path, &source, script_generation)?;
                 let actions = self.take_actions();
-                let callback_actions = self.take_callback_actions();
                 prepared.push(PreparedScript {
                     path: path.clone(),
                     script_generation,
                     banner,
                     actions,
-                    callback_actions,
                 });
             }
             Ok(())
@@ -196,7 +189,6 @@ impl ScriptHost {
             applied.push(HostAppliedScript {
                 path: script.path,
                 actions: script.actions,
-                callback_actions: script.callback_actions,
                 banner: script.banner,
             });
         }

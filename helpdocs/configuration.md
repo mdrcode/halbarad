@@ -100,8 +100,8 @@ completion remains available.
 `background` delivers notifications only after focus loss is reported by the
 terminal; terminals that do not report focus will not deliver them, so use
 `always` there. `never` disables notifications. Policy skips are silent.
-`notify` is runtime-only; calls while a script is loading are ignored. See
-[Scripting](scripting.md).
+`notify` calls from scripts go through the same notification policy whenever
+they run. See [Scripting](scripting.md).
 
 ## `[shell.bindings]`
 

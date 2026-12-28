@@ -7,11 +7,8 @@ use halbarad_engine::EngineAction;
 pub struct ScriptLoadOutcome {
     /// Whether the script was actually loaded.
     pub loaded: bool,
-    /// Actions emitted directly while executing the script.
+    /// Actions emitted while executing the script, including immediate callbacks.
     pub actions: Vec<EngineAction>,
-    /// Actions emitted by callbacks invoked immediately during load, such as
-    /// `connection.on_connect` while already connected.
-    pub callback_actions: Vec<EngineAction>,
     /// Single-line banner declared by the script, if any.
     pub banner: Option<String>,
 }

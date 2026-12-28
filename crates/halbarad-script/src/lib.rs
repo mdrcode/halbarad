@@ -14,10 +14,7 @@ mod packages;
 mod rule;
 mod script_lifecycle;
 
-pub use engine::{
-    ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome, ConfigPreparationInput,
-    PreparedConfigLoad, ScriptedEngine,
-};
+pub use engine::{ConfigPreparationInput, PreparedConfigLoad, ScriptedEngine};
 pub use error::{BoxError, Result};
 pub use host::{GlobalSnapshot, ScriptSummary};
 pub use outcome::ScriptLoadOutcome;

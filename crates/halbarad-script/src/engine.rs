@@ -22,10 +22,7 @@ use halbarad_protocol::ProtocolEvent;
 
 mod config_load;
 
-pub use self::config_load::{
-    ConfigLoadEffect, ConfigLoadOrigin, ConfigLoadOutcome, ConfigPreparationInput,
-    PreparedConfigLoad,
-};
+pub use self::config_load::{ConfigPreparationInput, PreparedConfigLoad};
 
 /// Engine decorator that owns the script VM/host and package state.
 pub struct ScriptedEngine<E> {
@@ -52,10 +49,7 @@ impl<E> ScriptedEngine<E> {
     /// Reload a loaded script.
     pub fn reload_script(&mut self, path: impl AsRef<Path>) -> crate::Result<ScriptLoadOutcome> {
         let path = path.as_ref();
-        let capture = self.host.capture_callback_actions();
-        let result = self.host.reload(path);
-        drop(capture);
-        match result {
+        match self.host.reload(path) {
             Ok(banner) => Ok(self.finish_script_load(banner.as_deref())),
             Err(error) => Err(boxed_error(format!("{error:#}"))),
         }
@@ -67,7 +61,6 @@ impl<E> ScriptedEngine<E> {
         source: String,
         strict: bool,
     ) -> crate::Result<ScriptLoadOutcome> {
-        let capture = self.host.capture_callback_actions();
         let result = if strict {
             self.host.load_prepared(canonical, source).map(Some)
         } else if self.host.has_loaded_path(&canonical) {
@@ -75,7 +68,6 @@ impl<E> ScriptedEngine<E> {
         } else {
             self.host.load_prepared(canonical, source).map(Some)
         };
-        drop(capture);
         match result {
             Ok(Some(banner)) => Ok(self.finish_script_load(banner.as_deref())),
             Ok(None) => Ok(ScriptLoadOutcome::default()),
@@ -96,17 +88,13 @@ impl<E> ScriptedEngine<E> {
         canonical: PathBuf,
         source: String,
     ) -> crate::Result<ScriptLoadOutcome> {
-        let capture = self.host.capture_callback_actions();
-        let result = self.host.reload_prepared(canonical, source);
-        drop(capture);
-        match result {
+        match self.host.reload_prepared(canonical, source) {
             Ok(banner) => Ok(self.finish_script_load(banner.as_deref())),
             Err(error) => Err(boxed_error(format!("{error:#}"))),
         }
     }
 
     fn load_script_inner(&mut self, path: &Path, strict: bool) -> crate::Result<ScriptLoadOutcome> {
-        let capture = self.host.capture_callback_actions();
         let result = if strict {
             self.host.load(path).map(Some)
         } else {
@@ -116,7 +104,6 @@ impl<E> ScriptedEngine<E> {
                 Err(error) => Err(error),
             }
         };
-        drop(capture);
         match result {
             Ok(Some(banner)) => Ok(self.finish_script_load(banner.as_deref())),
             Ok(None) => Ok(ScriptLoadOutcome::default()),
@@ -126,11 +113,9 @@ impl<E> ScriptedEngine<E> {
 
     fn finish_script_load(&mut self, banner: Option<&str>) -> ScriptLoadOutcome {
         let actions = self.take_script_actions();
-        let callback_actions = self.take_callback_actions();
         ScriptLoadOutcome {
             loaded: true,
             actions,
-            callback_actions,
             banner: banner.map(str::to_owned),
         }
     }
@@ -401,7 +386,6 @@ impl<E> ScriptedEngine<E> {
 fn script_load_actions(outcome: ScriptLoadOutcome, verb: &str, path: &str) -> Vec<EngineAction> {
     let mut actions = outcome.actions;
     actions.push(lifecycle_notice(verb, path, outcome.banner.as_deref()));
-    actions.extend(outcome.callback_actions);
     actions
 }
 
@@ -478,14 +462,6 @@ impl<E> ScriptedEngine<E> {
     fn take_script_actions(&mut self) -> Vec<EngineAction> {
         self.host
             .take_actions()
-            .into_iter()
-            .map(map_action)
-            .collect()
-    }
-
-    fn take_callback_actions(&mut self) -> Vec<EngineAction> {
-        self.host
-            .take_callback_actions()
             .into_iter()
             .map(map_action)
             .collect()
@@ -951,7 +927,7 @@ mod tests {
         let outcome = engine.load_script(&path).unwrap();
         assert!(
             outcome
-                .callback_actions
+                .actions
                 .contains(&EngineAction::ScriptOutput("late connect".to_owned()))
         );
         let actions = engine.connection_disconnected();

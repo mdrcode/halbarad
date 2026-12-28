@@ -54,7 +54,6 @@ impl ScriptCallback {
         args: impl mlua::IntoLuaMulti,
         label: &str,
     ) {
-        let _callback = context.enter_callback();
         let result = {
             let _timeout = context.timeout(CALLBACK_TIME_LIMIT);
             let _scope = context.enter_script(self.script_generation, &self.source);
@@ -87,9 +86,6 @@ struct GmcpCallback {
 #[derive(Default)]
 struct HostState {
     actions: Vec<ScriptAction>,
-    callback_actions: Vec<ScriptAction>,
-    callback_depth: usize,
-    capture_callback_actions: bool,
     triggers: Vec<MatchRule>,
     aliases: Vec<MatchRule>,
     timers: Vec<Timer>,
@@ -113,16 +109,11 @@ struct HostState {
 
 impl HostState {
     fn push_action(&mut self, action: ScriptAction) {
-        if self.capture_callback_actions && self.callback_depth > 0 {
-            self.callback_actions.push(action);
-        } else {
-            self.actions.push(action);
-        }
+        self.actions.push(action);
     }
 
     fn clear_actions(&mut self) {
         self.actions.clear();
-        self.callback_actions.clear();
     }
 }
 
@@ -182,28 +173,6 @@ impl Drop for ScriptScopeGuard {
     }
 }
 
-struct CallbackDepthGuard {
-    state: Rc<RefCell<HostState>>,
-}
-
-impl Drop for CallbackDepthGuard {
-    fn drop(&mut self) {
-        let mut state = self.state.borrow_mut();
-        state.callback_depth = state.callback_depth.saturating_sub(1);
-    }
-}
-
-pub(crate) struct CallbackActionCaptureGuard {
-    state: Rc<RefCell<HostState>>,
-    previous: bool,
-}
-
-impl Drop for CallbackActionCaptureGuard {
-    fn drop(&mut self) {
-        self.state.borrow_mut().capture_callback_actions = self.previous;
-    }
-}
-
 #[derive(Clone)]
 struct CallbackContext {
     state: Rc<RefCell<HostState>>,
@@ -232,13 +201,6 @@ impl CallbackContext {
             state: Rc::clone(&self.state),
             previous_source,
             previous_generation,
-        }
-    }
-
-    fn enter_callback(&self) -> CallbackDepthGuard {
-        self.state.borrow_mut().callback_depth += 1;
-        CallbackDepthGuard {
-            state: Rc::clone(&self.state),
         }
     }
 }
@@ -628,21 +590,6 @@ impl ScriptHost {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 
-    pub(crate) fn capture_callback_actions(&self) -> CallbackActionCaptureGuard {
-        let mut state = self.state.borrow_mut();
-        let previous = state.capture_callback_actions;
-        state.capture_callback_actions = true;
-        drop(state);
-        CallbackActionCaptureGuard {
-            state: Rc::clone(&self.state),
-            previous,
-        }
-    }
-
-    pub(crate) fn take_callback_actions(&mut self) -> Vec<ScriptAction> {
-        std::mem::take(&mut self.state.borrow_mut().callback_actions)
-    }
-
     /// Run one line through the host and return its actions and mutation.
     pub(crate) fn on_line(
         &mut self,
@@ -758,7 +705,6 @@ impl ScriptHost {
                 state.aliases.len(),
                 state.timers.len(),
                 state.actions.len(),
-                state.callback_actions.len(),
                 state.gmcp_callbacks.len(),
                 state.gmcp_ready_callbacks.len(),
                 state.connection_connect_callbacks.len(),
@@ -786,7 +732,6 @@ impl ScriptHost {
                     aliases_len,
                     timers_len,
                     actions_len,
-                    callback_actions_len,
                     gmcp_callbacks_len,
                     gmcp_ready_callbacks_len,
                     connection_connect_callbacks_len,
@@ -798,7 +743,6 @@ impl ScriptHost {
                 state.aliases.truncate(aliases_len);
                 state.timers.truncate(timers_len);
                 state.actions.truncate(actions_len);
-                state.callback_actions.truncate(callback_actions_len);
                 state.gmcp_callbacks.truncate(gmcp_callbacks_len);
                 state
                     .gmcp_ready_callbacks
@@ -1048,12 +992,11 @@ mod tests {
     }
 
     #[test]
-    fn callback_action_capture_splits_callback_actions_from_load_actions() {
+    fn immediate_connection_callbacks_share_load_actions() {
         let mut host = ScriptHost::new(0).unwrap();
         host.connect_connection();
-        let capture = host.capture_callback_actions();
         host.load_source(
-            "split.luau",
+            "actions.luau",
             r#"
                 print("top")
                 connection.on_connect(function()
@@ -1065,12 +1008,11 @@ mod tests {
             "#,
         )
         .unwrap();
-        drop(capture);
 
-        assert_eq!(host.take_actions(), [ScriptAction::Print("top".to_owned())]);
         assert_eq!(
-            host.take_callback_actions(),
+            host.take_actions(),
             [
+                ScriptAction::Print("top".to_owned()),
                 ScriptAction::Print("hook".to_owned()),
                 ScriptAction::SendInput("look".to_owned()),
                 ScriptAction::Notify {
@@ -1086,23 +1028,20 @@ mod tests {
     }
 
     #[test]
-    fn failed_load_discards_captured_callback_actions() {
+    fn failed_load_discards_actions() {
         let mut host = ScriptHost::new(0).unwrap();
         host.connect_connection();
-        let capture = host.capture_callback_actions();
         let result = host.load_source(
-            "bad-split.luau",
+            "bad-actions.luau",
             r#"
                 print("before")
                 connection.on_connect(function() send("ghost") end)
                 error("boom")
             "#,
         );
-        drop(capture);
 
         assert!(result.is_err());
         assert!(host.take_actions().is_empty());
-        assert!(host.take_callback_actions().is_empty());
     }
 
     #[test]

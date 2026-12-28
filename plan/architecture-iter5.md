@@ -37,8 +37,7 @@ This was a static architecture review; no code was changed.
   command vocabulary and parsing without workspace dependencies.
 - **Transactional and cancellation seams hold up.** Script-set batches remain
   transactional in `host/changes.rs`; package jobs reject stale results by
-  generation in `packages/job.rs`; config loading returns ordered effects with
-  action origins.
+  generation in `packages/job.rs`; config loading returns ordered actions.
 
 ## Significant smells
 

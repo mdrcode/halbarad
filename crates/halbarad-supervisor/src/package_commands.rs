@@ -6,7 +6,6 @@ use halbarad_slash_commands::{Command, PackageCommand, UpdateTarget};
 
 use crate::commands::{CommandCompletion, usage_action};
 use crate::job::JobSlot;
-use crate::package_output::format_package_outcomes;
 
 pub(crate) fn is_background_command(args: &str) -> bool {
     PackageCommand::parse(args).is_ok()
@@ -35,7 +34,7 @@ pub(crate) fn apply_package_completion<E>(
     jobs: &mut JobSlot<CommandCompletion>,
 ) -> Vec<EngineAction> {
     let (outcomes, rollback) = host.apply_package_preparation(prepared).into_parts();
-    let mut actions = format_package_outcomes(outcomes);
+    let mut actions: Vec<EngineAction> = outcomes.into_iter().map(EngineAction::from).collect();
     if let Some(rollback) = rollback {
         let work = async move {
             Ok::<_, String>(CommandCompletion::PackageRollback(rollback.prepare().await))
@@ -51,7 +50,10 @@ pub(crate) fn apply_package_rollback<E>(
     prepared: PreparedPackageRollback,
     host: &mut ScriptedEngine<E>,
 ) -> Vec<EngineAction> {
-    format_package_outcomes(host.apply_package_rollback(prepared))
+    host.apply_package_rollback(prepared)
+        .into_iter()
+        .map(EngineAction::from)
+        .collect()
 }
 
 fn operation(command: PackageCommand) -> PackageOperation {

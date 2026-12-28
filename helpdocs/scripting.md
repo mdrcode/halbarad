@@ -179,7 +179,8 @@ empty string prints nothing; use `print("\n")` for a blank line.
 `script_banner` may only be called while the script is loading. The last call
 wins; an empty string clears the banner; multiline values raise a script error.
 
-`notify` is runtime-only: calls made while a script is loading are ignored.
+`notify` emits a notification action whenever it is called, including while a
+script is loading.
 
 ### User context
 
@@ -242,9 +243,8 @@ compound delimiter are ignored by the shell with a warning. Hints are session
 memory only: submitting a line that uses a hint still learns that token through
 normal history completion.
 
-Config-loaded scripts cannot call `send` while loading; that action is ignored
-with a notice. Send from a trigger, alias, timer, or other runtime callback
-instead.
+Script load-time actions, including `send` and `notify`, execute normally when
+the script loads.
 
 ## GMCP
 

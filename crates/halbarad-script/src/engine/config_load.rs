@@ -9,30 +9,8 @@ use super::ScriptedEngine;
 use crate::error::boxed_error;
 use crate::host::ScriptHost;
 use crate::outcome::ScriptLoadOutcome;
+use crate::packages::lifecycle_notice;
 use crate::packages::operations::{self, PreparedPackageLoad};
-use crate::packages::{PackageOutcome, lifecycle_notice};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigLoadOrigin {
-    Script,
-    Callback,
-}
-
-#[derive(Debug)]
-pub enum ConfigLoadEffect {
-    Action {
-        origin: ConfigLoadOrigin,
-        action: EngineAction,
-    },
-    Package(PackageOutcome),
-}
-
-#[derive(Debug, Default)]
-pub struct ConfigLoadOutcome {
-    pub leading_actions: Vec<EngineAction>,
-    pub effects: Vec<ConfigLoadEffect>,
-    pub trailing_actions: Vec<EngineAction>,
-}
 
 pub struct ConfigPreparationInput {
     manager: Option<PackageManager>,
@@ -48,17 +26,24 @@ impl ConfigPreparationInput {
         config_scripts: Vec<PathBuf>,
         script_root: Option<PathBuf>,
     ) -> PreparedConfigLoad {
-        let scripts = config_scripts
-            .into_iter()
-            .map(|script| {
-                let identity = display_script_path(&script, script_root.as_deref());
-                let result = prepare_script_file(&script);
-                PreparedConfigScript { identity, result }
-            })
-            .collect();
+        let scripts = prepare_scripts(config_scripts, script_root.as_deref());
         let packages = operations::prepare_all_packages(self.manager.as_ref());
         PreparedConfigLoad { scripts, packages }
     }
+}
+
+fn prepare_scripts(
+    config_scripts: Vec<PathBuf>,
+    script_root: Option<&Path>,
+) -> Vec<PreparedConfigScript> {
+    config_scripts
+        .into_iter()
+        .map(|script| {
+            let identity = display_script_path(&script, script_root);
+            let result = prepare_script_file(&script);
+            PreparedConfigScript { identity, result }
+        })
+        .collect()
 }
 
 struct PreparedConfigScript {
@@ -87,8 +72,12 @@ impl<E> ScriptedEngine<E> {
         &mut self,
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
-    ) -> ConfigLoadOutcome {
-        self.load_config_and_packages(config_scripts, script_root)
+    ) -> Vec<EngineAction> {
+        let prepared = PreparedConfigLoad {
+            scripts: prepare_scripts(config_scripts.to_vec(), script_root),
+            packages: operations::prepare_all_packages(self.package_manager.as_ref()),
+        };
+        self.load_config_and_packages_prepared(prepared)
     }
 
     /// Reset the VM and load prepared config scripts + packages while keeping
@@ -97,19 +86,15 @@ impl<E> ScriptedEngine<E> {
         &mut self,
         gmcp_modules: Option<&[String]>,
         prepared: PreparedConfigLoad,
-    ) -> crate::Result<ConfigLoadOutcome> {
+    ) -> crate::Result<Vec<EngineAction>> {
         let gmcp_was_ready = self.reset_vm()?;
         self.set_gmcp_baseline(gmcp_modules);
-        let mut outcome = self.load_config_and_packages_prepared(prepared);
-        outcome
-            .leading_actions
-            .insert(0, EngineAction::ClearCharacter);
+        let mut actions = self.load_config_and_packages_prepared(prepared);
+        actions.insert(0, EngineAction::ClearCharacter);
         if gmcp_was_ready {
-            outcome
-                .trailing_actions
-                .extend(self.activate_connected_gmcp());
+            actions.extend(self.activate_connected_gmcp());
         }
-        Ok(outcome)
+        Ok(actions)
     }
 
     /// Replace the disconnected VM and load prepared config scripts and packages.
@@ -117,7 +102,7 @@ impl<E> ScriptedEngine<E> {
         &mut self,
         gmcp_modules: Option<&[String]>,
         prepared: PreparedConfigLoad,
-    ) -> crate::Result<ConfigLoadOutcome>
+    ) -> crate::Result<Vec<EngineAction>>
     where
         E: Engine,
     {
@@ -132,8 +117,8 @@ impl<E> ScriptedEngine<E> {
     fn load_config_and_packages_prepared(
         &mut self,
         prepared: PreparedConfigLoad,
-    ) -> ConfigLoadOutcome {
-        let mut outcome = ConfigLoadOutcome::default();
+    ) -> Vec<EngineAction> {
+        let mut actions = Vec::new();
         for script in prepared.scripts {
             let PreparedConfigScript { identity, result } = script;
             let loaded = match result {
@@ -148,96 +133,28 @@ impl<E> ScriptedEngine<E> {
                         continue;
                     }
                     let ScriptLoadOutcome {
-                        actions,
-                        callback_actions,
+                        actions: script_actions,
                         banner,
                         ..
                     } = loaded;
-                    for action in actions {
-                        outcome.effects.push(ConfigLoadEffect::Action {
-                            origin: ConfigLoadOrigin::Script,
-                            action,
-                        });
-                    }
-                    outcome.effects.push(ConfigLoadEffect::Action {
-                        origin: ConfigLoadOrigin::Script,
-                        action: lifecycle_notice("Loaded", &identity, banner.as_deref()),
-                    });
-                    for action in callback_actions {
-                        outcome.effects.push(ConfigLoadEffect::Action {
-                            origin: ConfigLoadOrigin::Callback,
-                            action,
-                        });
-                    }
+                    actions.extend(script_actions);
+                    actions.push(lifecycle_notice("Loaded", &identity, banner.as_deref()));
                 }
-                Err(error) => outcome.effects.push(ConfigLoadEffect::Action {
-                    origin: ConfigLoadOrigin::Script,
-                    action: EngineAction::Error(format!("script failed: {error}")),
-                }),
+                Err(error) => {
+                    actions.push(EngineAction::Error(format!("script failed: {error}")));
+                }
             }
         }
-        let package_actions = operations::load_all_prepared(
-            prepared.packages,
-            &mut self.package_states,
-            &mut self.host,
+        actions.extend(
+            operations::load_all_prepared(
+                prepared.packages,
+                &mut self.package_states,
+                &mut self.host,
+            )
+            .into_iter()
+            .map(EngineAction::from),
         );
-        for action in package_actions {
-            outcome.effects.push(ConfigLoadEffect::Package(action));
-        }
-        outcome
-    }
-
-    fn load_config_and_packages(
-        &mut self,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
-    ) -> ConfigLoadOutcome {
-        let mut outcome = ConfigLoadOutcome::default();
-        for script in config_scripts {
-            match self.load_script(script) {
-                Ok(loaded) => {
-                    let ScriptLoadOutcome {
-                        loaded: did_load,
-                        actions,
-                        callback_actions,
-                        banner,
-                    } = loaded;
-                    if !did_load {
-                        continue;
-                    }
-                    let identity = display_script_path(script, script_root);
-                    for action in actions {
-                        outcome.effects.push(ConfigLoadEffect::Action {
-                            origin: ConfigLoadOrigin::Script,
-                            action,
-                        });
-                    }
-                    outcome.effects.push(ConfigLoadEffect::Action {
-                        origin: ConfigLoadOrigin::Script,
-                        action: lifecycle_notice("Loaded", &identity, banner.as_deref()),
-                    });
-                    for action in callback_actions {
-                        outcome.effects.push(ConfigLoadEffect::Action {
-                            origin: ConfigLoadOrigin::Callback,
-                            action,
-                        });
-                    }
-                }
-                Err(error) => outcome.effects.push(ConfigLoadEffect::Action {
-                    origin: ConfigLoadOrigin::Script,
-                    action: EngineAction::Error(format!("script failed: {error}")),
-                }),
-            }
-        }
-        let package_actions = operations::load_all(
-            self.package_manager.as_ref(),
-            &mut self.package_states,
-            &mut self.host,
-        );
-        for action in package_actions {
-            outcome.effects.push(ConfigLoadEffect::Package(action));
-        }
-        outcome
+        actions
     }
 }
 

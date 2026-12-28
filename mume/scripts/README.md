@@ -182,8 +182,8 @@ when = "background" # never | background | always
 the terminal reports otherwise, so `background` delivers only after a focus-loss
 report; terminals that never report focus will not deliver background
 notifications. Use `always` for those terminals. Policy skips are silent;
-terminal write failures are logged and do not stop the shell. `notify` is
-runtime-only: calls made while a script is loading are ignored.
+terminal write failures are logged and do not stop the shell. `notify` emits a
+notification action whenever it is called, including while a script is loading.
 
 `context.luau` publishes the active character for durable input-history scoping
 through `context.set_character`/`context.clear_character`. It sets identity
@@ -215,8 +215,8 @@ Notes:
   must be a single line, and the last call wins. Empty text means no banner.
 - `print` is display-only, does not append newlines, and does not feed triggers.
 - These aliases do not send anything to the server unless a script calls `send`.
-- Config-loaded scripts cannot `send` at load time; the action is ignored with a
-  notice. Send from a trigger, timer, or other runtime callback.
+- Script load-time actions, including `send` and `notify`, execute normally when
+  the script loads.
 - `mume/mume.toml` auto-loads all ten sample scripts; `/config mume/mume.toml`
   installs a fresh VM and loads them from the config, preserving a live
   connection when already connected. A fresh VM clears the active character

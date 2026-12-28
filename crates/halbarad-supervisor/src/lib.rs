@@ -13,9 +13,7 @@ mod lifecycle;
 mod notice;
 mod outcome;
 mod package_commands;
-mod package_output;
 mod script_commands;
-mod scripts;
 mod session;
 mod supervisor;
 

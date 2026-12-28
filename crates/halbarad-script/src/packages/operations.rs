@@ -426,15 +426,6 @@ fn package_storage_unavailable() -> PackageOutcome {
     PackageOutcome::error("package storage is not configured")
 }
 
-pub(crate) fn load_all(
-    manager: Option<&PackageManager>,
-    loaded_packages: &mut PackageLoadStates,
-    session: &mut ScriptHost,
-) -> Vec<PackageOutcome> {
-    let items = prepare_all_packages(manager);
-    load_all_prepared(items, loaded_packages, session)
-}
-
 pub(crate) fn load_all_prepared(
     items: Vec<PreparedPackageLoad>,
     loaded_packages: &mut PackageLoadStates,
@@ -626,12 +617,6 @@ fn extend_outcome_actions(
             &identity,
             applied.banner.as_deref(),
         )));
-        actions.extend(
-            applied
-                .callback_actions
-                .into_iter()
-                .map(|action| PackageOutcome::Action(map_action(action))),
-        );
     }
     actions.extend(
         outcome
@@ -1049,41 +1034,6 @@ mod tests {
         engine
     }
 
-    fn format_hint(message: String, hint: Option<PackageHint>) -> String {
-        match hint {
-            None => message,
-            Some(PackageHint::ResetVm) => format!("{message}; run /reset first"),
-            Some(PackageHint::ResetVmThenLoad { alias }) => {
-                format!("{message}; run /reset then /packages load {alias}")
-            }
-            Some(PackageHint::ResetVmBeforeRemove { alias }) => {
-                format!("{message}; run /reset before removing {alias}")
-            }
-            Some(PackageHint::LoadPackage { alias }) => {
-                format!("{message}; run /packages load {alias}")
-            }
-            Some(PackageHint::AddLocalFallback) => format!(
-                "{message}\nIf unable to add, you can try cloning the repo externally and referencing it via /packages add-local <path>"
-            ),
-        }
-    }
-
-    fn format_outcomes(outcomes: Vec<PackageOutcome>) -> Vec<EngineAction> {
-        outcomes
-            .into_iter()
-            .map(|outcome| match outcome {
-                PackageOutcome::Action(action) => action,
-                PackageOutcome::Notice(text) => EngineAction::Notice(text),
-                PackageOutcome::Warning { message, hint } => {
-                    EngineAction::Warning(format_hint(message, hint))
-                }
-                PackageOutcome::Error { message, hint } => {
-                    EngineAction::Error(format_hint(message, hint))
-                }
-            })
-            .collect()
-    }
-
     fn git_commit(manager: &PackageManager, alias: &str) -> String {
         manager
             .git_commit(alias)
@@ -1101,7 +1051,7 @@ mod tests {
             let prepared = rollback.prepare().await;
             outcomes.extend(engine.apply_package_rollback(prepared));
         }
-        format_outcomes(outcomes)
+        outcomes.into_iter().map(EngineAction::from).collect()
     }
 
     const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1401,7 +1351,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn package_load_runs_immediate_callbacks_after_load_notice() {
+    async fn package_load_records_immediate_callbacks_in_load_actions() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package(r#"connection.on_connect(function() print("hook") end)"#);
         let mut engine = test_engine(home.path(), Arc::new(SystemGit::new()));
@@ -1435,8 +1385,8 @@ mod tests {
             })
             .expect("callback action");
         assert!(
-            loaded_index < callback_index,
-            "expected load notice before callback action: {actions:?}"
+            callback_index < loaded_index,
+            "expected immediate callback action before load notice: {actions:?}"
         );
     }
 
@@ -1485,7 +1435,7 @@ mod tests {
 
         let (outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
         assert!(rollback.is_none());
-        let actions = format_outcomes(outcomes);
+        let actions: Vec<EngineAction> = outcomes.into_iter().map(EngineAction::from).collect();
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: tools (")
@@ -1537,7 +1487,7 @@ mod tests {
 
         let (outcomes, rollback) = engine.apply_package_preparation(prepared).into_parts();
         assert!(rollback.is_none());
-        let actions = format_outcomes(outcomes);
+        let actions: Vec<EngineAction> = outcomes.into_iter().map(EngineAction::from).collect();
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Updated: tools (")
@@ -1886,7 +1836,7 @@ mod tests {
             .apply_package_preparation(PreparedPackageOperation::new(prepared))
             .into_parts();
         assert!(rollback.is_none());
-        let actions = format_outcomes(outcomes);
+        let actions: Vec<EngineAction> = outcomes.into_iter().map(EngineAction::from).collect();
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("package operation timed out")

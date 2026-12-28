@@ -85,7 +85,7 @@ mod tests {
     use std::thread::ThreadId;
 
     use halbarad_engine::{EngineAction, TelnetEngine};
-    use halbarad_script::{ConfigLoadEffect, ScriptedEngine};
+    use halbarad_script::ScriptedEngine;
     use halbarad_shell::ShellConfig;
 
     use super::*;
@@ -144,13 +144,9 @@ mod tests {
                 ready.prepared,
             )
             .unwrap();
-        assert!(outcome.effects.iter().any(|effect| matches!(
-            effect,
-            ConfigLoadEffect::Action {
-                action: EngineAction::Notice(text),
-                ..
-            } if text == "Loaded: prepared.luau"
-        )));
+        assert!(outcome.iter().any(
+            |action| matches!(action, EngineAction::Notice(text) if text == "Loaded: prepared.luau")
+        ));
         assert_eq!(
             engine
                 .global_json("prepared_config")

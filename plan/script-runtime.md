@@ -139,25 +139,24 @@ impl<E> ScriptedEngine<E> {
         &mut self,
         config_scripts: &[PathBuf],
         script_root: Option<&Path>,
-    ) -> ConfigLoadOutcome;
+    ) -> Vec<EngineAction>;
     pub fn reload_config_connected_prepared(
         &mut self,
         gmcp_modules: Option<&[String]>,
         prepared: PreparedConfigLoad,
-    ) -> crate::Result<ConfigLoadOutcome>;
+    ) -> crate::Result<Vec<EngineAction>>;
     pub fn reload_config_disconnected_prepared(
         &mut self,
         gmcp_modules: Option<&[String]>,
         prepared: PreparedConfigLoad,
-    ) -> crate::Result<ConfigLoadOutcome>;
+    ) -> crate::Result<Vec<EngineAction>>;
     pub fn reset_vm(&mut self) -> crate::Result<bool>;
 }
 ```
 
-`ConfigLoadOutcome` carries ordered effects with `ConfigLoadOrigin::Script` or
-`Callback` action metadata and structured `PackageOutcome` values. The
-supervisor routes script/callback actions and formats package outcomes in
-`package_output.rs`, preserving action ordering.
+Config loading returns ordered `EngineAction`s directly. Package outcomes are
+converted to actions by `From<PackageOutcome>`, and the supervisor extends
+`pending_actions` without a separate load-time action filter.
 
 ## Operation flows
 

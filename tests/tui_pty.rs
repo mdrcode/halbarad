@@ -2327,15 +2327,18 @@ fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
     terminal.send_str(&format!("/config {}", config.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("connect failed:"))?;
-    terminal.wait_until(|screen| {
-        screen.contains("script gmcp ignored during config load: Char.Vitals {}")
-    })?;
     terminal.wait_until(|screen| screen.contains("Loaded: gmcp.luau"))?;
     assert!(
         !terminal
             .screen()
             .full_text()
             .contains("config connect hook")
+    );
+    assert!(
+        !terminal
+            .screen()
+            .full_text()
+            .contains("ignored during config load")
     );
     assert_eq!(
         terminal

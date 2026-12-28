@@ -23,7 +23,6 @@ use super::job::JobSlot;
 use super::lifecycle::LifecycleSlot;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
-use super::scripts::apply_config_load_outcome;
 use super::session::SessionLifecycle;
 
 #[derive(Default)]
@@ -108,16 +107,11 @@ impl SupervisorBuilder {
         if let Some(path) = &config.config_path {
             pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
         }
-        let outcome = session
-            .engine_mut()
-            .load_startup(&config.scripts, config.script_root.as_deref());
-        apply_config_load_outcome(
-            outcome,
-            session.connection_mut(),
-            &mut pending_notices,
-            &mut pending_actions,
-        )
-        .await;
+        pending_actions.extend(
+            session
+                .engine_mut()
+                .load_startup(&config.scripts, config.script_root.as_deref()),
+        );
         if let Some(error) = package_error {
             pending_notices.push(Notice::error(error));
         }
@@ -346,15 +340,7 @@ impl Supervisor {
                 .map_err(boxed_error)?;
             self.pending_notices
                 .push(Notice::info(format!("Reloaded: {}", path.display())));
-            let mut script_actions = Vec::new();
-            apply_config_load_outcome(
-                outcome,
-                self.session.connection_mut(),
-                &mut self.pending_notices,
-                &mut script_actions,
-            )
-            .await;
-            self.pending_actions.extend(script_actions);
+            self.pending_actions.extend(outcome);
             self.repoll_shell_vars(ui);
             return Ok(());
         }
@@ -377,13 +363,7 @@ impl Supervisor {
             .map_err(boxed_error)?;
         self.pending_notices
             .push(Notice::info(format!("Reloaded: {}", path.display())));
-        apply_config_load_outcome(
-            outcome,
-            self.session.connection_mut(),
-            &mut self.pending_notices,
-            &mut self.pending_actions,
-        )
-        .await;
+        self.pending_actions.extend(outcome);
         self.repoll_shell_vars(ui);
 
         let Some(configured_endpoint) = configured_endpoint else {
@@ -569,7 +549,6 @@ mod tests {
 
     use super::*;
     use crate::connection::connect_owned;
-    use crate::package_output::format_package_outcomes;
 
     async fn execute_package_operation(
         engine: &mut halbarad_script::ScriptedEngine<halbarad_engine::TelnetEngine>,
@@ -581,7 +560,7 @@ mod tests {
             let prepared = rollback.prepare().await;
             outcomes.extend(engine.apply_package_rollback(prepared));
         }
-        format_package_outcomes(outcomes)
+        outcomes.into_iter().map(EngineAction::from).collect()
     }
 
     #[derive(Default)]
@@ -856,12 +835,14 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(supervisor.pending_notices.iter().any(|notice| {
-            notice
-                .text
-                .contains("package dev-tools not loaded: script already loaded:")
-                && notice.text.contains(&extra.display().to_string())
-                && notice.text.contains("/reset then /packages load dev-tools")
+        assert!(supervisor.pending_actions.iter().any(|action| {
+            matches!(
+                action,
+                EngineAction::Warning(text)
+                    if text.contains("package dev-tools not loaded: script already loaded:")
+                        && text.contains(&extra.display().to_string())
+                        && text.contains("/reset then /packages load dev-tools")
+            )
         }));
         assert!(matches!(
             supervisor.session.engine().package_state("dev-tools"),
@@ -922,11 +903,13 @@ mod tests {
         assert!(supervisor.session.engine().package_is_loaded("alpha"));
         assert_eq!(supervisor.session.engine().scripts().len(), 1);
         let expected = format!("alpha ({})", main.display());
-        assert!(supervisor.pending_notices.iter().any(|notice| {
-            notice
-                .text
-                .contains("package beta not loaded: script already loaded:")
-                && notice.text.contains(&expected)
+        assert!(supervisor.pending_actions.iter().any(|action| {
+            matches!(
+                action,
+                EngineAction::Warning(text)
+                    if text.contains("package beta not loaded: script already loaded:")
+                        && text.contains(&expected)
+            )
         }));
         assert!(matches!(
             supervisor.session.engine().package_state("beta"),
@@ -1238,7 +1221,7 @@ mod tests {
             .iter()
             .position(|event| event.starts_with("notice:connect failed: "))
             .expect("connect failed notice");
-        assert!(reloaded < loaded && loaded < failed && failed < script_output);
+        assert!(reloaded < failed && failed < script_output && script_output < loaded);
         assert!(
             !events
                 .iter()
@@ -1517,6 +1500,7 @@ mod tests {
             r#"
                 gmcp.register("Group")
                 send("load-send")
+                notify("load-notify")
                 connection.on_connect(function()
                     send("connect-send")
                     notify("connect-body")
@@ -1640,8 +1624,6 @@ mod tests {
                 .iter()
                 .any(|text| { text.contains("ignored.example:4242") && text.contains(&endpoint) })
         );
-        assert!(notices.contains(&"script send ignored during config load: load-send"));
-        assert!(notices.contains(&"Loaded: marker.luau"));
         assert!(
             !notices
                 .iter()
@@ -1651,6 +1633,11 @@ mod tests {
             supervisor.pending_actions,
             [
                 EngineAction::ClearCharacter,
+                EngineAction::SubmitInput("load-send".to_owned()),
+                EngineAction::Notify {
+                    title: None,
+                    body: "load-notify".to_owned(),
+                },
                 EngineAction::SubmitInput("connect-send".to_owned()),
                 EngineAction::Notify {
                     title: None,
@@ -1660,6 +1647,7 @@ mod tests {
                     text: "connect-hint".to_owned(),
                     commands: Vec::new(),
                 }]),
+                EngineAction::Notice("Loaded: marker.luau".to_owned()),
                 EngineAction::SubmitInput("ready-send".to_owned()),
                 EngineAction::Notify {
                     title: None,
@@ -1698,6 +1686,7 @@ mod tests {
             .unwrap();
         let bytes = String::from_utf8_lossy(&bytes);
         assert!(bytes.contains("Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"));
+        assert!(bytes.contains("load-send"));
         assert!(bytes.contains("connect-send"));
         assert!(bytes.contains("ready-send"));
 

@@ -446,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn scripts_load_places_callback_actions_after_lifecycle_notice() {
+    fn scripts_load_emits_immediate_callback_actions_before_lifecycle_notice() {
         let dir = tempfile::tempdir().unwrap();
         let path = script_file(
             &dir,
@@ -460,8 +460,8 @@ mod tests {
         assert_eq!(
             actions,
             [
-                EngineAction::Notice(format!("Loaded: {}", path.display())),
                 EngineAction::ScriptOutput("hook".to_owned()),
+                EngineAction::Notice(format!("Loaded: {}", path.display())),
             ]
         );
     }

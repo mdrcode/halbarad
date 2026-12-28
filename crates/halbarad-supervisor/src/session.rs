@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
-use halbarad_script::{ConfigLoadOutcome, PreparedConfigLoad, ScriptedEngine};
+use halbarad_script::{PreparedConfigLoad, ScriptedEngine};
 
 use super::connection::{ConnectionSlot, connect_owned};
 
@@ -173,7 +173,7 @@ impl SessionLifecycle {
         &mut self,
         gmcp_modules: Option<&[String]>,
         prepared: PreparedConfigLoad,
-    ) -> anyhow::Result<ConfigLoadOutcome> {
+    ) -> anyhow::Result<Vec<EngineAction>> {
         let outcome = self
             .engine
             .reload_config_connected_prepared(gmcp_modules, prepared)
@@ -187,7 +187,7 @@ impl SessionLifecycle {
         &mut self,
         gmcp_modules: Option<&[String]>,
         prepared: PreparedConfigLoad,
-    ) -> anyhow::Result<ConfigLoadOutcome> {
+    ) -> anyhow::Result<Vec<EngineAction>> {
         let outcome = self
             .engine
             .reload_config_disconnected_prepared(gmcp_modules, prepared)
