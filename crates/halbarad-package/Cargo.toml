@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 halbarad-environment = { path = "../halbarad-environment" }
+serde.workspace = true
 sha2 = "0.10"
 toml.workspace = true
 tokio = { version = "1", features = ["process", "fs", "io-util", "rt", "macros", "sync", "time"] }

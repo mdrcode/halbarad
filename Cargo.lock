@@ -876,6 +876,7 @@ version = "0.1.0"
 dependencies = [
  "halbarad-environment",
  "halbarad-protocol",
+ "serde",
  "sha2",
  "tempfile",
  "tokio",

@@ -4,20 +4,43 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::{ContextExt, Result, err};
 use crate::source::{normalize_https_source, validate_alias, validate_commit};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GitEntry {
     pub source: String,
     pub commit: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct LocalEntry {
     pub path: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegistryDocument {
+    schema: i64,
+    #[serde(default)]
+    git: BTreeMap<String, GitEntry>,
+    #[serde(default)]
+    local: BTreeMap<String, LocalEntry>,
+}
+
+#[derive(Serialize)]
+struct RenderedRegistry<'a> {
+    schema: i64,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    git: &'a BTreeMap<String, GitEntry>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    local: &'a BTreeMap<String, LocalEntry>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,138 +51,40 @@ pub(crate) struct Registry {
 
 impl Registry {
     pub(crate) fn parse(text: &str) -> Result<Self> {
-        let value: toml::Value =
+        let document: RegistryDocument =
             toml::from_str(text).map_err(|error| err(format!("parse packages.toml: {error}")))?;
-        let table = value
-            .as_table()
-            .ok_or_else(|| err("packages.toml must be a table"))?;
-        for key in table.keys() {
-            match key.as_str() {
-                "schema" | "git" | "local" => {}
-                other => {
-                    return Err(err(format!("unknown field in packages.toml: {other}")));
-                }
-            }
-        }
-        let schema = table
-            .get("schema")
-            .ok_or_else(|| err("packages.toml is missing required field `schema`"))?
-            .as_integer()
-            .ok_or_else(|| err("packages.toml: `schema` must be an integer"))?;
-        if schema != 1 {
+        if document.schema != 1 {
             return Err(err(format!(
-                "unsupported packages.toml schema {schema} (expected 1)"
+                "unsupported packages.toml schema {} (expected 1)",
+                document.schema
             )));
         }
 
         let mut registry = Registry::default();
-        if let Some(git_value) = table.get("git") {
-            let git_table = git_value
-                .as_table()
-                .ok_or_else(|| err("packages.toml: `git` must be a table"))?;
-            for (alias, entry_value) in git_table {
-                validate_alias(alias)?;
-                let entry_table = entry_value.as_table().ok_or_else(|| {
-                    err(format!(
-                        "packages.toml: git entry `{alias}` must be a table"
-                    ))
-                })?;
-                for key in entry_table.keys() {
-                    match key.as_str() {
-                        "source" | "commit" => {}
-                        other => {
-                            return Err(err(format!(
-                                "unknown field in packages.toml git entry `{alias}`: {other}"
-                            )));
-                        }
-                    }
-                }
-                let source = entry_table
-                    .get("source")
-                    .ok_or_else(|| {
-                        err(format!(
-                            "packages.toml: git entry `{alias}` is missing `source`"
-                        ))
-                    })?
-                    .as_str()
-                    .ok_or_else(|| {
-                        err(format!(
-                            "packages.toml: git entry `{alias}` source must be a string"
-                        ))
-                    })?;
-                let normalized = normalize_https_source(source)?;
-                if normalized != source {
-                    return Err(err(format!(
-                        "packages.toml: git entry `{alias}` source is not canonical (expected {normalized})"
-                    )));
-                }
-                let commit = entry_table
-                    .get("commit")
-                    .ok_or_else(|| {
-                        err(format!(
-                            "packages.toml: git entry `{alias}` is missing `commit`"
-                        ))
-                    })?
-                    .as_str()
-                    .ok_or_else(|| {
-                        err(format!(
-                            "packages.toml: git entry `{alias}` commit must be a string"
-                        ))
-                    })?;
-                validate_commit(commit)?;
-                registry.git.insert(
-                    alias.clone(),
-                    GitEntry {
-                        source: source.to_owned(),
-                        commit: commit.to_owned(),
-                    },
-                );
+        for (alias, entry) in document.git {
+            validate_alias(&alias)?;
+            let normalized = normalize_https_source(&entry.source)?;
+            if normalized != entry.source {
+                return Err(err(format!(
+                    "packages.toml: git entry `{alias}` source is not canonical (expected {normalized})"
+                )));
             }
+            validate_commit(&entry.commit)?;
+            registry.git.insert(alias, entry);
         }
-        if let Some(local_value) = table.get("local") {
-            let local_table = local_value
-                .as_table()
-                .ok_or_else(|| err("packages.toml: `local` must be a table"))?;
-            for (alias, entry_value) in local_table {
-                validate_alias(alias)?;
-                if registry.git.contains_key(alias) {
-                    return Err(err(format!(
-                        "packages.toml: alias `{alias}` appears in both git and local sections"
-                    )));
-                }
-                let entry_table = entry_value.as_table().ok_or_else(|| {
-                    err(format!(
-                        "packages.toml: local entry `{alias}` must be a table"
-                    ))
-                })?;
-                for key in entry_table.keys() {
-                    if key != "path" {
-                        return Err(err(format!(
-                            "unknown field in packages.toml local entry `{alias}`: {key}"
-                        )));
-                    }
-                }
-                let path = entry_table
-                    .get("path")
-                    .ok_or_else(|| {
-                        err(format!(
-                            "packages.toml: local entry `{alias}` is missing `path`"
-                        ))
-                    })?
-                    .as_str()
-                    .ok_or_else(|| {
-                        err(format!(
-                            "packages.toml: local entry `{alias}` path must be a string"
-                        ))
-                    })?;
-                let path = PathBuf::from(path);
-                if !path.is_absolute() {
-                    return Err(err(format!(
-                        "packages.toml: local entry `{alias}` path must be absolute"
-                    )));
-                }
-                registry.local.insert(alias.clone(), LocalEntry { path });
+        for (alias, entry) in document.local {
+            validate_alias(&alias)?;
+            if registry.git.contains_key(&alias) {
+                return Err(err(format!(
+                    "packages.toml: alias `{alias}` appears in both git and local sections"
+                )));
             }
+            if !entry.path.is_absolute() {
+                return Err(err(format!(
+                    "packages.toml: local entry `{alias}` path must be absolute"
+                )));
+            }
+            registry.local.insert(alias, entry);
         }
         Ok(registry)
     }
@@ -180,33 +105,18 @@ impl Registry {
         }
     }
 
-    pub fn render(&self) -> String {
-        let mut out = String::from("schema = 1\n");
-        if !self.git.is_empty() {
-            out.push('\n');
-            for (alias, entry) in &self.git {
-                out.push_str(&format!("[git.{}]\n", quote_toml(alias)));
-                out.push_str(&format!("source = {}\n", quote_toml(&entry.source)));
-                out.push_str(&format!("commit = {}\n\n", quote_toml(&entry.commit)));
-            }
-        }
-        if !self.local.is_empty() {
-            if self.git.is_empty() {
-                out.push('\n');
-            }
-            for (alias, entry) in &self.local {
-                out.push_str(&format!("[local.{}]\n", quote_toml(alias)));
-                let path = entry.path.to_string_lossy();
-                out.push_str(&format!("path = {}\n\n", quote_toml(&path)));
-            }
-        }
-        while out.ends_with("\n\n") {
-            out.pop();
-        }
+    pub fn render(&self) -> Result<String> {
+        let document = RenderedRegistry {
+            schema: 1,
+            git: &self.git,
+            local: &self.local,
+        };
+        let mut out = toml::to_string_pretty(&document)
+            .map_err(|error| err(format!("render packages.toml: {error}")))?;
         if !out.ends_with('\n') {
             out.push('\n');
         }
-        out
+        Ok(out)
     }
 
     pub fn save_atomic(&self, path: &Path) -> Result<()> {
@@ -222,7 +132,7 @@ impl Registry {
             .ok_or_else(|| err(format!("registry path has no parent: {}", path.display())))?;
         halbarad_environment::create_private_dir_all(parent)
             .context(|| format!("create registry directory {}", parent.display()))?;
-        let text = self.render();
+        let text = self.render()?;
         let temp_path = parent.join(format!(
             ".packages.toml.tmp.{}.{}",
             std::process::id(),
@@ -274,29 +184,6 @@ impl Registry {
     }
 }
 
-fn quote_toml(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\u{0008}' => out.push_str("\\b"),
-            '\u{0009}' => out.push_str("\\t"),
-            '\u{000a}' => out.push_str("\\n"),
-            '\u{000c}' => out.push_str("\\f"),
-            '\u{000d}' => out.push_str("\\r"),
-            c if c.is_control() => {
-                use std::fmt::Write as _;
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -320,7 +207,10 @@ mod tests {
             registry.local.get("dev").unwrap().path,
             Path::new("/tmp/dev")
         );
-        assert_eq!(Registry::parse(&registry.render()).unwrap(), registry);
+        assert_eq!(
+            Registry::parse(&registry.render().unwrap()).unwrap(),
+            registry
+        );
         assert!(Registry::parse("schema = 1\nunknown = true\n").is_err());
         assert!(Registry::parse("schema = 2\n").is_err());
         assert!(

@@ -3,6 +3,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
+
 use crate::error::{ContextExt, Result, err};
 use crate::path::validate_relative_path;
 
@@ -20,54 +22,28 @@ pub struct PackageScript {
     pub path: PathBuf,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestDocument {
+    schema: i64,
+    scripts: Vec<String>,
+}
+
 pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
-    let value: toml::Value =
+    let document: ManifestDocument =
         toml::from_str(text).map_err(|error| err(format!("parse {MANIFEST_FILE}: {error}")))?;
-    let table = value
-        .as_table()
-        .ok_or_else(|| err(format!("{MANIFEST_FILE} must be a table")))?;
-    let schema = table
-        .get("schema")
-        .ok_or_else(|| {
-            err(format!(
-                "{MANIFEST_FILE} is missing required field `schema`"
-            ))
-        })?
-        .as_integer()
-        .ok_or_else(|| err(format!("{MANIFEST_FILE}: `schema` must be an integer")))?;
-    if schema != 1 {
+    if document.schema != 1 {
         return Err(err(format!(
-            "unsupported {MANIFEST_FILE} schema {schema} (expected 1)"
+            "unsupported {MANIFEST_FILE} schema {} (expected 1)",
+            document.schema
         )));
     }
-    for key in table.keys() {
-        if key != "schema" && key != "scripts" {
-            return Err(err(format!("unknown field in {MANIFEST_FILE}: {key}")));
-        }
-    }
-    let values = table
-        .get("scripts")
-        .ok_or_else(|| {
-            err(format!(
-                "{MANIFEST_FILE} is missing required field `scripts`"
-            ))
-        })?
-        .as_array()
-        .ok_or_else(|| err(format!("{MANIFEST_FILE}: `scripts` must be an array")))?;
-    if values.is_empty() {
+    if document.scripts.is_empty() {
         return Err(err(format!("{MANIFEST_FILE}: `scripts` must not be empty")));
     }
-    let mut scripts = Vec::with_capacity(values.len());
+    let mut scripts = Vec::with_capacity(document.scripts.len());
     let mut seen = HashSet::new();
-    for value in values {
-        let script = value
-            .as_str()
-            .ok_or_else(|| {
-                err(format!(
-                    "{MANIFEST_FILE}: `scripts` entries must be strings"
-                ))
-            })?
-            .to_owned();
+    for script in document.scripts {
         validate_relative_path(&script)?;
         if !seen.insert(script.clone()) {
             return Err(err(format!(
