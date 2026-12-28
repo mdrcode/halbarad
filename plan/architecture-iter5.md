@@ -179,7 +179,7 @@ and package status is loaded or not loaded.
 
 **Severity:** Medium.
 
-- `halbarad-slash-commands` owns `PackageCommand`, `UpdateTarget`, and usage text
+- `halbarad-slash-commands` owns `PackageCommand` and usage text
   (`slash-commands/src/lib.rs:139`).
 - `halbarad-script` owns `PackageOperation`, lifecycle notices, and package
   message strings including inline slash-command remediation hints such as

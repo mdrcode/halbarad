@@ -275,7 +275,7 @@ a no-op.
   or other server payloads. Gameplay semantics live in Lua scripts (B-073).
 - `halbarad-slash-commands` is the pure slash-command vocabulary crate. It owns
   command names, argument shapes, descriptions, App/Engine ownership, and
-  parsing (`Command`, `PackageCommand`, `UpdateTarget`) without depending on
+  parsing (`Command`, `PackageCommand`) without depending on
   engine, script, or supervisor crates. Command execution lives in the
   supervisor so there is one application dispatch layer.
 - `halbarad-telnet` owns the synchronous Telnet protocol core: incremental

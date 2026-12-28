@@ -1,6 +1,6 @@
 use halbarad_engine::EngineAction;
 use halbarad_script::{PackageOperation, PreparedPackageOperation, ScriptedEngine};
-use halbarad_slash_commands::{Command, PackageCommand, UpdateTarget};
+use halbarad_slash_commands::{Command, PackageCommand};
 
 use crate::commands::{CommandCompletion, usage_action};
 use crate::job::JobSlot;
@@ -37,8 +37,7 @@ fn operation(command: PackageCommand) -> PackageOperation {
         PackageCommand::AddLocal { path, alias } => PackageOperation::AddLocal { path, alias },
         PackageCommand::Remove(alias) => PackageOperation::Remove(alias),
         PackageCommand::Check(alias) => PackageOperation::Check(alias),
-        PackageCommand::Update(UpdateTarget::Alias(alias)) => PackageOperation::Update(Some(alias)),
-        PackageCommand::Update(UpdateTarget::All) => PackageOperation::Update(None),
+        PackageCommand::Update(alias) => PackageOperation::Update(alias),
         PackageCommand::Load(alias) => PackageOperation::Load(alias),
         PackageCommand::Reload(alias) => PackageOperation::Reload(alias),
     }
