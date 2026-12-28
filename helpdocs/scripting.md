@@ -33,10 +33,9 @@ There is no per-script unload. `/reset` clears the whole VM without
 disconnecting; `/config <path>` installs a fresh VM from the config's `scripts`
 list.
 
-`/config <path>` loads the config's `scripts` list into a fresh VM. While
-disconnected it installs a fresh engine and connects if the config has an
-`endpoint`; while connected it applies shell configuration and scripts in place,
-keeps the current connection, and ignores the configured endpoint with a notice.
+`/config <path>` loads the config's `scripts` list into a fresh VM and applies
+shell configuration while preserving the current connection state. The config's
+`endpoint` is ignored; `endpoint` is applied only during startup configuration.
 Bare `/config` only reports the loaded config path. Scripts loaded with `/scripts
 load` are not part of `config.scripts`.
 

@@ -160,24 +160,24 @@ supervisor extends `pending_actions` without a separate load-time action filter.
   calls `engine.load_startup(config scripts)`. Config scripts load before
   packages; the supervisor routes returned actions.
 - **`/config` reload:** the supervisor runs the config loader, validation,
-  endpoint normalization, config script reads, and package manifest/script
-  preparation in the worker via `ConfigPreparationInput::prepare`. On
-  completion, `Supervisor::apply_loaded_config` runs on the event loop;
+  config script reads, and package manifest/script preparation in the worker
+  via `ConfigPreparationInput::prepare`. On completion,
+  `Supervisor::apply_loaded_config` runs synchronously on the event loop;
   `SessionLifecycle` delegates to
   `ScriptedEngine::reload_config_connected_prepared` or
   `reload_config_disconnected_prepared`, applies prepared scripts/packages,
-  updates shell/transcript config, routes ordered effects, and connects when
-  disconnected. `/config` is refused while another job is active. If a config
-  completion arrives while a connection lifecycle transition is pending, the
-  supervisor defers applying it until the transition completes.
+  updates shell/transcript config, and routes ordered effects. `/config` ignores
+  the configured endpoint and never changes connection state. `/config` is
+  refused while another job is active. If a config completion arrives while a
+  connection lifecycle transition is pending, the reload is skipped with a
+  warning notice.
 - **`/connect` and `/disconnect`:** the supervisor starts one `LifecycleSlot`
   transition on the event loop. `SessionLifecycle::prepare_connect` returns an
   owned attempt future; `apply_connected` installs the transport and runs
   connect hooks. `prepare_disconnect` returns a close future;
   `apply_disconnected` runs disconnect hooks and resets the endpoint.
   Connection-loss cleanup uses the same disconnect transition. Startup endpoint
-  connection and `/config` reload endpoint connection still await
-  `SessionLifecycle::connect` for now.
+  connection still awaits `SessionLifecycle::connect` for now.
 - **`/reset`:** `SessionLifecycle::reset_script_vm` calls `engine.reset_vm()`
   (clearing package load state), emits clear character / GMCP activation /
   reset notice actions, and syncs GMCP modules. The supervisor refuses `/reset`

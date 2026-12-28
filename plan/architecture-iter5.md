@@ -94,14 +94,14 @@ and connection-loss cleanup run as `LifecycleSlot` futures polled by
 `event_loop::run`; completion applies through `SessionLifecycle`
 prepare/apply methods on-loop. Slash commands other than `/quit` are refused
 while a transition is pending, and normal input, ticks, history, rendering,
-and connection events continue. Startup config/package preparation and
-`/config` endpoint connect remain outside this transition path.
+and connection events continue. Startup config/package preparation and startup
+endpoint connect remain outside this transition path.
 
 **Impact:** before Phases 1–3, input, connection events, ticks, and UI updates
 paused for the duration of command/config I/O despite the single-threaded
 runtime. Command-path I/O is now off-loop, and runtime connect/disconnect
 transitions no longer await transport futures inline; startup preparation and
-config-time endpoint connection remain.
+startup endpoint connection remain.
 
 **Action (Phases 1–3 and runtime lifecycle implemented):** the supervisor now
 runs package, script, globals export, and config reload preparation on its

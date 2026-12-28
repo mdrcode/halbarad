@@ -217,6 +217,9 @@ fn disconnected_history_recalls_config_after_disconnect_and_restart() -> termlen
         terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
         terminal.send_str(&config_line)?;
         terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
+        terminal.send_str(&format!("/connect {endpoint}"))?;
+        terminal.send(Key::Enter)?;
         terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
         terminal.send_str("/disconnect")?;
         terminal.send(Key::Enter)?;
@@ -642,6 +645,9 @@ fn diagnostics_journals_connection_started_without_initial_endpoint() -> termlen
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
     terminal.send_str(&format!("/config {}", config.display()))?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
+    terminal.send_str(&format!("/connect {}", common::echo_endpoint()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| {
         screen.contains(&format!("Connection: {}", common::echo_endpoint()))
@@ -2117,37 +2123,6 @@ fn server_disconnect_keeps_shell_and_vm_for_reconnect() -> termlens::Result<()> 
 }
 
 #[test]
-fn config_endpoint_connects_after_disconnect() -> termlens::Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = listener.local_addr().unwrap();
-    let (release, hold) = std::sync::mpsc::channel();
-    let server = std::thread::spawn(move || {
-        let _stream = listener.accept().unwrap();
-        let _ = hold.recv();
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(&config, format!("endpoint = \"{endpoint}\"\n")).unwrap();
-
-    let mut terminal = harness()?;
-    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
-    terminal.send_str("/disconnect")?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-
-    terminal.send_str(&format!("/config {}", config.display()))?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
-
-    terminal.send_str("/quit")?;
-    terminal.send(Key::Enter)?;
-    assert!(terminal.wait_exit()?.success());
-    release.send(()).unwrap();
-    server.join().unwrap();
-    Ok(())
-}
-
-#[test]
 fn disconnect_while_disconnected_is_noop_and_notice_only() -> termlens::Result<()> {
     let mut terminal =
         plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
@@ -2202,11 +2177,7 @@ fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<(
     terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
     terminal.wait_until(|screen| screen.contains("MUTATED"))?;
     assert!(terminal.screen().title().contains("MUTATED"));
-    terminal.wait_until(|screen| {
-        screen.contains(&format!(
-            "config endpoint other.example:4242 ignored while connected to {active}"
-        ))
-    })?;
+    assert!(!terminal.screen().full_text().contains("config endpoint"));
 
     terminal.wait_until(|screen| screen.contains("config connect hook"))?;
     terminal.send_str("echo: marker")?;
@@ -2291,7 +2262,7 @@ fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
 }
 
 #[test]
-fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
+fn config_reload_with_endpoint_does_not_connect() -> termlens::Result<()> {
     use std::io::{ErrorKind, Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -2326,28 +2297,13 @@ fn failed_config_endpoint_keeps_scripts_for_connect() -> termlens::Result<()> {
 
     terminal.send_str(&format!("/config {}", config.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("connect failed:"))?;
     terminal.wait_until(|screen| screen.contains("Loaded: gmcp.luau"))?;
-    assert!(
-        !terminal
-            .screen()
-            .full_text()
-            .contains("config connect hook")
-    );
-    assert!(
-        !terminal
-            .screen()
-            .full_text()
-            .contains("ignored during config load")
-    );
-    assert_eq!(
-        terminal
-            .screen()
-            .full_text()
-            .matches("Halbarad shell")
-            .count(),
-        1
-    );
+    let text = terminal.screen().full_text();
+    assert!(text.contains("Connection: disconnected"));
+    assert!(!text.contains("connect failed:"));
+    assert!(!text.contains("config connect hook"));
+    assert!(!text.contains("ignored during config load"));
+    assert_eq!(text.matches("Halbarad shell").count(), 1);
 
     let listener = TcpListener::bind(endpoint).unwrap();
     let server = thread::spawn(move || {

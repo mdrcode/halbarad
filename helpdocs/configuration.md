@@ -27,13 +27,9 @@ At runtime:
 | `/config <path>` | Apply the config file |
 | `/scripts ...` | Load, reload, or list scripts in the current VM |
 
-`/config <path>` behavior differs with connection state:
-
-- While disconnected, it applies shell configuration, replaces the VM and
-  scripts, and connects when the config has an `endpoint`.
-- While connected, it applies shell configuration and replaces the VM and
-  scripts in place, keeps the current connection, and ignores the configured
-  endpoint with a notice.
+`/config <path>` applies shell configuration and replaces the VM and scripts
+while preserving the current connection state. The config's `endpoint` is
+ignored; `endpoint` is applied only during startup configuration.
 
 Script paths in the config are resolved relative to the config file. A failed
 config load leaves the previous configuration intact. Bare `/config` does not

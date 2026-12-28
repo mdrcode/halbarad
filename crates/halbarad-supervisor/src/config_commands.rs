@@ -4,7 +4,6 @@ use std::sync::Arc;
 use halbarad_script::{ConfigPreparationInput as EngineConfigPreparationInput, PreparedConfigLoad};
 
 use super::SupervisorConfig;
-use super::connection::normalize_endpoint;
 use super::help;
 
 pub(crate) type ConfigLoader = Arc<dyn Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync>;
@@ -38,30 +37,21 @@ impl ConfigPreparationInput {
         };
         let mut config = match loaded {
             Ok(config) => config,
-            Err(error) => {
-                return PreparedConfigLoadCommand::Failed {
-                    notice: format!("config failed: {error:#}"),
-                };
-            }
+            Err(error) => return Err(format!("config failed: {error:#}")),
         };
         config.package_home = self.package_home;
+        // Endpoint changes apply only at startup; /config reloads ignore them.
+        config.endpoint = None;
         help::apply(&mut config.shell);
         if config.shell.transcript_lines == 0 {
-            return PreparedConfigLoadCommand::Failed {
-                notice: "config failed: shell.transcript_lines must be at least 1".to_owned(),
-            };
+            return Err("config failed: shell.transcript_lines must be at least 1".to_owned());
         }
-        let configured_endpoint = config
-            .endpoint
-            .take()
-            .map(|endpoint| normalize_endpoint(&endpoint));
         let scripts = config.scripts.clone();
         let script_root = config.script_root.clone();
         let prepared = self.engine.prepare(scripts, script_root).await;
-        PreparedConfigLoadCommand::Ready(Box::new(PreparedConfigReady {
+        Ok(Box::new(PreparedConfigReady {
             path: self.path,
             config,
-            configured_endpoint,
             prepared,
         }))
     }
@@ -70,14 +60,10 @@ impl ConfigPreparationInput {
 pub(crate) struct PreparedConfigReady {
     pub(crate) path: PathBuf,
     pub(crate) config: SupervisorConfig,
-    pub(crate) configured_endpoint: Option<String>,
     pub(crate) prepared: PreparedConfigLoad,
 }
 
-pub(crate) enum PreparedConfigLoadCommand {
-    Failed { notice: String },
-    Ready(Box<PreparedConfigReady>),
-}
+pub(crate) type PreparedConfigLoadCommand = Result<Box<PreparedConfigReady>, String>;
 
 #[cfg(test)]
 mod tests {
@@ -132,9 +118,10 @@ mod tests {
         })
         .unwrap();
         let completion = jobs.completion().await.unwrap();
-        let CommandCompletion::Config(PreparedConfigLoadCommand::Ready(ready)) = completion else {
+        let CommandCompletion::Config(ready) = completion else {
             panic!("expected prepared config");
         };
+        let ready = ready.expect("prepared config");
         assert_ne!(loader_thread.lock().unwrap().unwrap(), main_thread);
 
         std::fs::remove_file(&script).unwrap();
@@ -176,14 +163,9 @@ mod tests {
             None,
             engine.config_preparation_input(),
         );
-        match input.prepare().await {
-            PreparedConfigLoadCommand::Failed { notice } => {
-                assert_eq!(
-                    notice,
-                    "config failed: shell.transcript_lines must be at least 1"
-                );
-            }
-            PreparedConfigLoadCommand::Ready(_) => panic!("expected validation failure"),
-        }
+        assert_eq!(
+            input.prepare().await.err().as_deref(),
+            Some("config failed: shell.transcript_lines must be at least 1")
+        );
     }
 }

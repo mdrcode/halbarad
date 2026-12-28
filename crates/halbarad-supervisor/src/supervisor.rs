@@ -291,38 +291,24 @@ impl Supervisor {
         )
     }
 
-    async fn apply_loaded_config<S: Shell>(
+    fn apply_loaded_config<S: Shell>(
         &mut self,
         ui: &mut S,
         prepared: PreparedConfigLoadCommand,
-        history: &mut HistoryCoordinator,
     ) -> anyhow::Result<()> {
-        let (path, new_config, configured_endpoint, prepared_scripts) = match prepared {
-            PreparedConfigLoadCommand::Failed { notice } => {
+        let PreparedConfigReady {
+            path,
+            config: new_config,
+            prepared: prepared_scripts,
+        } = match prepared {
+            Ok(ready) => *ready,
+            Err(notice) => {
                 self.pending_notices.push(Notice::error(notice));
                 return Ok(());
             }
-            PreparedConfigLoadCommand::Ready(ready) => {
-                let PreparedConfigReady {
-                    path,
-                    config,
-                    configured_endpoint,
-                    prepared,
-                } = *ready;
-                (path, config, configured_endpoint, prepared)
-            }
         };
-
-        if self.session.is_connected() {
-            if let Some(endpoint) = configured_endpoint.as_deref()
-                && endpoint != self.session.endpoint()
-            {
-                self.pending_notices.push(Notice::info(format!(
-                    "config endpoint {endpoint} ignored while connected to {}",
-                    self.session.endpoint()
-                )));
-            }
-            let outcome = match self
+        let outcome = if self.session.is_connected() {
+            match self
                 .session
                 .reload_config_connected(new_config.gmcp_modules.as_deref(), prepared_scripts)
             {
@@ -332,28 +318,18 @@ impl Supervisor {
                         .push(Notice::error(format!("reset failed: {error:#}")));
                     return Ok(());
                 }
-            };
-            self.config = new_config;
-            self.transcript
-                .set_limits(self.config.shell.transcript_lines)?;
-            ui.apply_config(self.config.shell.clone())
-                .map_err(boxed_error)?;
-            self.pending_notices
-                .push(Notice::info(format!("Reloaded: {}", path.display())));
-            self.pending_actions.extend(outcome);
-            self.repoll_shell_vars(ui);
-            return Ok(());
-        }
-
-        let outcome = match self
-            .session
-            .reload_config_disconnected(new_config.gmcp_modules.as_deref(), prepared_scripts)
-        {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.pending_notices
-                    .push(Notice::error(format!("engine failed: {error}")));
-                return Ok(());
+            }
+        } else {
+            match self
+                .session
+                .reload_config_disconnected(new_config.gmcp_modules.as_deref(), prepared_scripts)
+            {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    self.pending_notices
+                        .push(Notice::error(format!("engine failed: {error}")));
+                    return Ok(());
+                }
             }
         };
         self.config = new_config;
@@ -365,24 +341,6 @@ impl Supervisor {
             .push(Notice::info(format!("Reloaded: {}", path.display())));
         self.pending_actions.extend(outcome);
         self.repoll_shell_vars(ui);
-
-        let Some(configured_endpoint) = configured_endpoint else {
-            return Ok(());
-        };
-
-        match self.session.connect(&configured_endpoint).await {
-            Ok(actions) => {
-                self.pending_actions.extend(actions);
-                self.context.reset(Some(&configured_endpoint));
-                ui.reset_session(&configured_endpoint, &mut self.transcript)
-                    .map_err(boxed_error)?;
-                history.sync(ui, self.context.current());
-            }
-            Err(error) => {
-                self.pending_notices
-                    .push(Notice::error(format!("connect failed: {error}")));
-            }
-        }
         Ok(())
     }
 
@@ -412,7 +370,6 @@ impl Supervisor {
             self.repoll_shell_vars(&mut ui);
             let mut jobs = JobSlot::<CommandCompletion>::new();
             let mut lifecycle = LifecycleSlot::new();
-            let mut pending_config = None;
             loop {
                 let notices = std::mem::take(&mut self.pending_notices);
                 for notice in notices {
@@ -446,10 +403,11 @@ impl Supervisor {
                     }
                     ShellOutcome::ConfigLoaded(prepared) => {
                         if lifecycle.is_busy() {
-                            pending_config = Some(prepared);
+                            self.pending_notices.push(Notice::warning(
+                                "config reload skipped while connection state is transitioning",
+                            ));
                         } else {
-                            self.apply_loaded_config(&mut ui, prepared, &mut history)
-                                .await?;
+                            self.apply_loaded_config(&mut ui, prepared)?;
                         }
                     }
                     ShellOutcome::Connect(new_endpoint) => {
@@ -476,17 +434,9 @@ impl Supervisor {
                     }
                     ShellOutcome::ConnectFinished { endpoint, result } => {
                         self.apply_connect_finished(&mut ui, endpoint, result, &mut history)?;
-                        if let Some(prepared) = pending_config.take() {
-                            self.apply_loaded_config(&mut ui, prepared, &mut history)
-                                .await?;
-                        }
                     }
                     ShellOutcome::DisconnectFinished { detail, result } => {
                         self.apply_disconnect_finished(&mut ui, detail, result, &mut history)?;
-                        if let Some(prepared) = pending_config.take() {
-                            self.apply_loaded_config(&mut ui, prepared, &mut history)
-                                .await?;
-                        }
                     }
                 }
             }
@@ -1166,22 +1116,18 @@ mod tests {
     }
 
     #[test]
-    fn failed_config_endpoint_orders_notices_and_skips_reset() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = listener.local_addr().unwrap().to_string();
-        drop(listener);
+    fn config_reload_ignores_endpoint_and_orders_notices() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("script.luau");
         std::fs::write(&script, r#"print("script output\n")"#).unwrap();
         let config = dir.path().join("shell.toml");
         let loader_config = config.clone();
         let loader_script = script.clone();
-        let loader_endpoint = endpoint.clone();
         let loader = move |requested: &Path| {
             assert_eq!(requested, loader_config.as_path());
             Ok(test_config(
                 &loader_config,
-                Some(loader_endpoint.clone()),
+                Some("ignored.example:4242".to_owned()),
                 "B ${endpoint}",
                 vec![loader_script.clone()],
                 None,
@@ -1212,15 +1158,12 @@ mod tests {
             .iter()
             .position(|event| event == "notice:Loaded: script.luau")
             .expect("script loaded notice");
-        let failed = events
-            .iter()
-            .position(|event| event.starts_with("notice:connect failed: "))
-            .expect("connect failed notice");
-        assert!(reloaded < failed && failed < script_output && script_output < loaded);
+        assert!(reloaded < script_output && script_output < loaded);
         assert!(
-            !events
-                .iter()
-                .any(|event| event.starts_with("reset_session:"))
+            !events.iter().any(|event| {
+                event.starts_with("notice:connect failed: ") || event.starts_with("reset_session:")
+            }),
+            "{events:?}"
         );
         assert_eq!(
             events
@@ -1603,8 +1546,7 @@ mod tests {
             .prepare()
             .await;
         supervisor
-            .apply_loaded_config(&mut shell, prepared, &mut history)
-            .await
+            .apply_loaded_config(&mut shell, prepared)
             .unwrap();
         assert!(supervisor.session.is_connected());
         assert_eq!(supervisor.session.endpoint(), endpoint);
@@ -1614,10 +1556,11 @@ mod tests {
             .map(|notice| notice.text.as_str())
             .collect::<Vec<_>>();
         assert!(notices.iter().any(|text| text.starts_with("Reloaded: ")));
+        assert!(supervisor.config.endpoint.is_none());
         assert!(
-            notices
+            !notices
                 .iter()
-                .any(|text| { text.contains("ignored.example:4242") && text.contains(&endpoint) })
+                .any(|text| text.contains("ignored.example:4242"))
         );
         assert!(
             !notices
@@ -1742,80 +1685,6 @@ mod tests {
         supervisor.user_state.shutdown().await;
     }
 
-    #[test]
-    fn config_endpoint_success_resets_session_before_history_clear() {
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("script.luau");
-        std::fs::write(&script, r#"print("script output\n")"#).unwrap();
-        let config = dir.path().join("shell.toml");
-        let recorder =
-            install_recorder([format!("/config {}", config.display()), "/quit".to_owned()]);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let endpoint = runtime.block_on(async {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let endpoint = listener.local_addr().unwrap().to_string();
-            let loader_config = config.clone();
-            let loader_script = script.clone();
-            let loader_endpoint = endpoint.clone();
-            let loader = move |requested: &Path| {
-                assert_eq!(requested, loader_config.as_path());
-                Ok(test_config(
-                    &loader_config,
-                    Some(loader_endpoint.clone()),
-                    "B ${endpoint}",
-                    vec![loader_script.clone()],
-                    None,
-                ))
-            };
-            let accept = tokio::spawn(async move {
-                let _ = listener.accept().await;
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            });
-            Supervisor::builder(SupervisorConfig::default())
-                .with_config_loader(loader)
-                .build()
-                .await
-                .unwrap()
-                .run::<RecordingShell>()
-                .await
-                .unwrap();
-            accept.abort();
-            endpoint
-        });
-        TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
-
-        let events = recorder.events();
-        let apply = events
-            .iter()
-            .position(|event| event == "apply_config:B ${endpoint}")
-            .expect("apply_config");
-        let reset = events
-            .iter()
-            .position(|event| event == &format!("reset_session:{endpoint}"))
-            .expect("reset_session");
-        let clear = events
-            .iter()
-            .rposition(|event| event == "clear_history")
-            .expect("history clear");
-        assert!(apply < reset && reset < clear);
-        let reloaded = events
-            .iter()
-            .position(|event| event.starts_with("notice:Reloaded: "))
-            .expect("Reloaded notice");
-        assert!(clear < reloaded);
-        assert_eq!(events.iter().filter(|event| *event == "finish").count(), 1);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.starts_with("open:"))
-                .count(),
-            1
-        );
-    }
-
     #[tokio::test]
     async fn load_config_updates_transcript_limits_and_preserves_history() {
         let dir = tempfile::tempdir().unwrap();
@@ -1854,14 +1723,12 @@ mod tests {
             wait_for_connection: false,
             connected: false,
         };
-        let mut history = HistoryCoordinator::new(supervisor.user_state.handle());
         let prepared = supervisor
             .config_preparation_input(config_path)
             .prepare()
             .await;
         supervisor
-            .apply_loaded_config(&mut shell, prepared, &mut history)
-            .await
+            .apply_loaded_config(&mut shell, prepared)
             .unwrap();
 
         assert_eq!(supervisor.transcript.max_lines(), 2);

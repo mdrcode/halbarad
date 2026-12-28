@@ -318,12 +318,13 @@ package ownership checks, and script sources on the worker; `apply` compiles
 and loads on-loop. `/globals show|export` capture a `GlobalSnapshot` on-loop,
 then serialize and write/remove export files on the worker; `list`/`clear`
 remain inline. `/config` reload prepares the loader result, validation,
-endpoint normalization, config scripts, and package script sources on the
-worker; `Supervisor::apply_loaded_config` resets/reloads the VM, applies shell
-and transcript config, routes effects, and connects on-loop. Package `add`,
-`update`, `load`, `reload`, and config package loading also read script sources
-during prepare and apply them on-loop. `/config` show and `/reset` remain inline
-and busy-gated. Startup/lifecycle loading remains tracked under `B-120`.
+config scripts, and package script sources on the worker;
+`Supervisor::apply_loaded_config` resets/reloads the VM, applies shell and
+transcript config, and routes effects on-loop without changing connection state.
+Package `add`, `update`, `load`, `reload`, and config package loading also read
+script sources during prepare and apply them on-loop. `/config` show and
+`/reset` remain inline and busy-gated. Startup/lifecycle loading remains tracked
+under `B-120`.
 
 ### Phase 4 — runtime connection lifecycle transitions (implemented)
 
@@ -348,12 +349,12 @@ command job slot and run on the event-loop runtime:
   than `/quit` are refused with a lifecycle busy message; normal MUD input,
   ticks, history, rendering, and server events continue. `/quit` drops the
   pending future.
-- A config reload job that completes while a lifecycle transition is pending is
-  held until the transition applies, preserving session state ordering.
+- A config reload job that completes while a lifecycle transition is pending
+  is skipped with a warning notice.
 - Deferred pending a config/startup scheme review: startup config/package/script
-  preparation still runs synchronously on the main thread, and startup plus
-  `/config` reload endpoint connection still await `SessionLifecycle::connect`
-  inline rather than using `LifecycleSlot`.
+  preparation still runs synchronously on the main thread, and startup endpoint
+  connection still awaits `SessionLifecycle::connect` inline rather than using
+  `LifecycleSlot`.
 
 ## Acceptance criteria
 
