@@ -250,6 +250,7 @@ impl<'a> Supervisor<'a> {
             self.session.endpoint(),
             self.runtime_config.shell().clone(),
             self.user_config.resize_replay_lines,
+            self.user_config.notifications,
             &mut self.transcript,
         ) {
             Ok(ui) => ui,
@@ -539,6 +540,7 @@ mod tests {
             endpoint: &str,
             _config: ShellConfig,
             _resize_replay_lines: usize,
+            _notifications: halbarad_shell::NotificationWhen,
             _transcript: &mut halbarad_transcript::Transcript,
         ) -> Result<Self, halbarad_shell::ShellError> {
             let recorder = TEST_RECORDER

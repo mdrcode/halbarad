@@ -5,7 +5,7 @@ use halbarad_protocol::TerminalSize;
 use halbarad_transcript::{LineKind, Transcript};
 use halbarad_tui::{CrosstermSession, Event, KeyCode, KeyEventKind, KeyModifiers, TerminalSession};
 
-use crate::{Shell, ShellError};
+use crate::{NotificationWhen, Shell, ShellError};
 
 use super::actions::ShellAction;
 
@@ -30,11 +30,12 @@ impl<S: TerminalSession> Shell for TerminalShell<S> {
         endpoint: &str,
         config: ShellConfig,
         resize_replay_lines: usize,
+        notifications: NotificationWhen,
         transcript: &mut Transcript,
     ) -> Result<Self, ShellError> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let session = S::enter()?;
-        let mut state = ShellState::new(endpoint, config, resize_replay_lines)?;
+        let mut state = ShellState::new(endpoint, config, resize_replay_lines, notifications)?;
         let banner = state.banner_text();
         state.push_text(&banner, LineKind::ClientBanner, transcript)?;
         Ok(Self { state, session })

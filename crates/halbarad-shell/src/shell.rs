@@ -6,7 +6,7 @@ use std::io;
 use halbarad_protocol::TerminalSize;
 use halbarad_transcript::Transcript;
 
-use crate::{PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};
+use crate::{NotificationWhen, PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};
 
 pub type ShellError = Box<dyn Error + Send + Sync>;
 
@@ -18,6 +18,7 @@ pub trait Shell {
         endpoint: &str,
         config: ShellConfig,
         resize_replay_lines: usize,
+        notifications: NotificationWhen,
         transcript: &mut Transcript,
     ) -> Result<Self, ShellError>
     where

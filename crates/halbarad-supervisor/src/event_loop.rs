@@ -385,6 +385,7 @@ mod tests {
             _endpoint: &str,
             _config: ShellConfig,
             _resize_replay_lines: usize,
+            _notifications: halbarad_shell::NotificationWhen,
             _transcript: &mut Transcript,
         ) -> Result<Self, halbarad_shell::ShellError> {
             unreachable!("tests drive event_loop directly")

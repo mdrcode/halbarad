@@ -48,16 +48,18 @@ loaded automatically.
   - root `scripts`: ordered user-wide startup Luau scripts, resolved relative to
     the config file
   - `[shell]`: user-wide runtime shell settings (`ShellConfig`) plus startup
-    limits `transcript_lines` and `resize_replay_lines`
+    user settings `transcript_lines`, `resize_replay_lines`, and
+    `notifications`
   - no root `endpoint`; endpoint is CLI-only
   - no `[gmcp] modules`; no user-config GMCP baseline
 - Config levels:
   - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
   - `UserConfig` is immutable after startup and owns `scripts`, `script_root`,
-    `transcript_lines`, and `resize_replay_lines`. The supervisor borrows it as
-    `&UserConfig` for startup script loading, transcript limits, shell replay
-    limits, and other user-only settings. Packages cannot override these limits.
+    `transcript_lines`, `resize_replay_lines`, and `notifications`. The
+    supervisor borrows it as `&UserConfig` for startup script loading,
+    transcript limits, shell replay limits, notification policy, and other
+    user-only settings. Packages cannot override these fields.
   - `RuntimeConfig` is mutable and owns `shell: ShellConfig` plus
     `gmcp_modules: Option<Vec<String>>`. The supervisor borrows it as `&mut
     RuntimeConfig` and threads it through the event loop and package apply
@@ -79,8 +81,8 @@ loaded automatically.
   - `scripts`
   - `[gmcp] modules`
   - `[shell]` using the runtime `ShellConfig` shape/validation; user-only
-    `transcript_lines` and `resize_replay_lines` have no runtime target and are
-    ignored
+    `transcript_lines`, `resize_replay_lines`, and `notifications` have no
+    runtime target and are ignored
   - no `endpoint`
   - unknown keys/fields are ignored; known invalid shell settings are rejected
     at manifest parse

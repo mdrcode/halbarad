@@ -68,7 +68,6 @@ let diagnostics = Diagnostics::start(DiagnosticsConfig {
     journal: JournalConfig {
         logical: true,
     },
-    retention: RetentionConfig::default(),
     ..Default::default()
 })?;
 
@@ -218,13 +217,14 @@ single caller-supplied session-end cause (`quit`, `disconnect`, `server_eof`,
 
 ## Retention
 
-Retention is fully configurable through `RetentionConfig`:
+Retention is configured directly on `DiagnosticsConfig`:
 
 ```rust
-RetentionConfig {
-    max_age: Duration,       // default 30 days
-    max_sessions: usize,     // default 512
-    prune_on_startup: bool,  // default true
+DiagnosticsConfig {
+    retention_max_age: Duration,        // default 30 days
+    retention_max_sessions: usize,      // default 512
+    prune_on_startup: bool,             // default true
+    ..DiagnosticsConfig::default()
 }
 ```
 

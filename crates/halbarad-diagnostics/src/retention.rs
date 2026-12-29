@@ -1,9 +1,10 @@
+use std::time::Duration;
+
 use anyhow::Result;
 use halbarad_protocol::SessionEndDetail;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, Value};
 use tracing::info;
 
-use crate::config::RetentionConfig;
 use crate::util::now_micros;
 
 const PRUNE_SQL: &str = "
@@ -33,14 +34,18 @@ WHERE ended_at IS NULL";
 
 /// Prune completed sessions by age and count without loading them into memory.
 /// The newest completed session always survives.
-pub(crate) async fn prune(db: &DatabaseConnection, config: &RetentionConfig) -> Result<()> {
-    let keep = i64::try_from(config.max_sessions.max(1)).unwrap_or(i64::MAX);
+pub(crate) async fn prune(
+    db: &DatabaseConnection,
+    max_age: Duration,
+    max_sessions: usize,
+) -> Result<()> {
+    let keep = i64::try_from(max_sessions.max(1)).unwrap_or(i64::MAX);
     let statement = Statement::from_sql_and_values(
         db.get_database_backend(),
         PRUNE_SQL,
         [
             Value::BigInt(Some(keep)),
-            Value::BigInt(Some(cutoff(config))),
+            Value::BigInt(Some(cutoff(max_age))),
         ],
     );
     let deleted = db.execute(statement).await?.rows_affected();
@@ -72,8 +77,8 @@ pub(crate) async fn reap_open_sessions(db: &DatabaseConnection) -> Result<u64> {
     Ok(reaped)
 }
 
-fn cutoff(config: &RetentionConfig) -> i64 {
-    now_micros().saturating_sub(i64::try_from(config.max_age.as_micros()).unwrap_or(i64::MAX))
+fn cutoff(max_age: Duration) -> i64 {
+    now_micros().saturating_sub(i64::try_from(max_age.as_micros()).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]
@@ -160,16 +165,7 @@ mod tests {
             ids.push(session.id);
         }
 
-        prune(
-            &db,
-            &RetentionConfig {
-                max_sessions: 1,
-                max_age: std::time::Duration::from_secs(86_400),
-                prune_on_startup: false,
-            },
-        )
-        .await
-        .unwrap();
+        prune(&db, Duration::from_secs(86_400), 1).await.unwrap();
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].uuid, "third");
@@ -191,16 +187,7 @@ mod tests {
             .await
             .unwrap();
 
-        prune(
-            &db,
-            &RetentionConfig {
-                max_sessions: 100,
-                max_age: std::time::Duration::ZERO,
-                prune_on_startup: false,
-            },
-        )
-        .await
-        .unwrap();
+        prune(&db, Duration::ZERO, 100).await.unwrap();
         let sessions = sessions::Entity::find().all(&db).await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].uuid, "second");
@@ -217,16 +204,7 @@ mod tests {
                 .unwrap();
         }
 
-        prune(
-            &db,
-            &RetentionConfig {
-                max_sessions: 2,
-                max_age: std::time::Duration::from_secs(86_400),
-                prune_on_startup: false,
-            },
-        )
-        .await
-        .unwrap();
+        prune(&db, Duration::from_secs(86_400), 2).await.unwrap();
         let mut sessions = sessions::Entity::find().all(&db).await.unwrap();
         sessions.sort_by_key(|session| session.id);
         assert_eq!(sessions.len(), 2);

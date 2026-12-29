@@ -4,24 +4,8 @@ use halbarad_environment::HalbaradEnvironment;
 use std::time::Duration;
 
 const DEFAULT_MAX_QUEUE_EVENTS: usize = 100_000;
-
-/// Whole-session retention policy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RetentionConfig {
-    pub max_age: Duration,
-    pub max_sessions: usize,
-    pub prune_on_startup: bool,
-}
-
-impl Default for RetentionConfig {
-    fn default() -> Self {
-        Self {
-            max_age: Duration::from_secs(30 * 24 * 60 * 60),
-            max_sessions: 512,
-            prune_on_startup: true,
-        }
-    }
-}
+const DEFAULT_RETENTION_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const DEFAULT_RETENTION_MAX_SESSIONS: usize = 512;
 
 /// Diagnostics configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +14,9 @@ pub struct DiagnosticsConfig {
     pub database_url: String,
     /// Bounded writer queue; overflow disables journaling for the session.
     pub max_queue_events: usize,
-    pub retention: RetentionConfig,
+    pub retention_max_age: Duration,
+    pub retention_max_sessions: usize,
+    pub prune_on_startup: bool,
 }
 
 impl Default for DiagnosticsConfig {
@@ -49,7 +35,6 @@ impl DiagnosticsConfig {
     }
 
     fn from_environment(environment: &HalbaradEnvironment) -> Self {
-        let defaults = RetentionConfig::default();
         Self {
             enabled: environment.diagnostics_enabled.unwrap_or(true)
                 && environment.directories.diagnostics_dir().is_some(),
@@ -61,17 +46,17 @@ impl DiagnosticsConfig {
                     |path| database_url_for_path(&path),
                 ),
             max_queue_events: DEFAULT_MAX_QUEUE_EVENTS,
-            retention: RetentionConfig {
-                max_age: environment.retention_days.map_or(defaults.max_age, |days| {
+            retention_max_age: environment
+                .retention_days
+                .map_or(DEFAULT_RETENTION_MAX_AGE, |days| {
                     Duration::from_secs(days.saturating_mul(86_400))
                 }),
-                max_sessions: environment
-                    .retention_sessions
-                    .map_or(defaults.max_sessions, |sessions| {
-                        usize::try_from(sessions).unwrap_or(usize::MAX)
-                    }),
-                ..defaults
-            },
+            retention_max_sessions: environment
+                .retention_sessions
+                .map_or(DEFAULT_RETENTION_MAX_SESSIONS, |sessions| {
+                    usize::try_from(sessions).unwrap_or(usize::MAX)
+                }),
+            prune_on_startup: true,
         }
     }
 

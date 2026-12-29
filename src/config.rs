@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use halbarad_config::{RuntimeConfig, UserConfig};
-use halbarad_shell::ShellConfig;
+use halbarad_shell::{NotificationWhen, ShellConfig};
 
 /// Parse a TOML config document directly into user and runtime config levels.
 ///
@@ -52,6 +52,9 @@ pub fn parse_config(
             user_config.resize_replay_lines =
                 non_negative_count(value, "shell.resize_replay_lines")?;
         }
+        if let Some(value) = shell.get("notifications") {
+            user_config.notifications = parse_notification_when(value)?;
+        }
     }
     let shell = ShellConfig::from_value(&value)?;
 
@@ -71,6 +74,26 @@ fn positive_count(value: &toml::Value, name: &str) -> Result<usize, String> {
         return Err(format!("{name} must be at least 1"));
     }
     Ok(count)
+}
+
+fn parse_notification_when(value: &toml::Value) -> Result<NotificationWhen, String> {
+    let table = value
+        .as_table()
+        .ok_or_else(|| "shell.notifications must be a table".to_owned())?;
+    let Some(value) = table.get("when") else {
+        return Ok(NotificationWhen::default());
+    };
+    match value
+        .as_str()
+        .ok_or_else(|| "shell.notifications.when must be a string".to_owned())?
+    {
+        "never" => Ok(NotificationWhen::Never),
+        "background" => Ok(NotificationWhen::Background),
+        "always" => Ok(NotificationWhen::Always),
+        other => Err(format!(
+            "shell.notifications.when must be never, background, or always; got {other}"
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +218,37 @@ mod tests {
     }
 
     #[test]
+    fn parses_notification_policy_into_user_config() {
+        for (text, expected) in [
+            ("never", NotificationWhen::Never),
+            ("background", NotificationWhen::Background),
+            ("always", NotificationWhen::Always),
+        ] {
+            let (user, runtime) =
+                parse_config(&format!("[shell.notifications]\nwhen = \"{text}\"\n"), None).unwrap();
+            assert_eq!(user.notifications, expected);
+            assert_eq!(runtime, RuntimeConfig::default());
+        }
+        let (user, _) = parse_config("[shell.notifications]\n", None).unwrap();
+        assert_eq!(user.notifications, NotificationWhen::Background);
+    }
+
+    #[test]
+    fn rejects_invalid_notification_policy() {
+        assert_eq!(
+            parse_config("[shell.notifications]\nwhen = \"sometimes\"\n", None),
+            Err(
+                "shell.notifications.when must be never, background, or always; got sometimes"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            parse_config("[shell]\nnotifications = true\n", None),
+            Err("shell.notifications must be a table".to_owned())
+        );
+    }
+
+    #[test]
     fn empty_config_uses_defaults() {
         let (user, runtime) = parse_config("", None).unwrap();
         assert_eq!(runtime, RuntimeConfig::default());
@@ -203,5 +257,6 @@ mod tests {
         assert!(user.script_root.is_none());
         assert_eq!(user.transcript_lines, 10_000);
         assert_eq!(user.resize_replay_lines, 5_000);
+        assert_eq!(user.notifications, NotificationWhen::Background);
     }
 }

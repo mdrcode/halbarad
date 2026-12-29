@@ -214,12 +214,12 @@ impl Diagnostics {
     }
 
     /// Run retention now. Useful for tests and manual maintenance.
-    pub async fn prune_now(&self, config: &crate::RetentionConfig) -> Result<()> {
+    pub async fn prune_now(&self, config: &DiagnosticsConfig) -> Result<()> {
         self.wait_ready().await?;
         let Some(db) = self.db() else {
             return Ok(());
         };
-        retention::prune(&db, config).await
+        retention::prune(&db, config.retention_max_age, config.retention_max_sessions).await
     }
 }
 
@@ -282,12 +282,13 @@ fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Ar
             tracing::error!(error = %error, "diagnostics open-session reap failed");
         }
 
-        if config.retention.prune_on_startup {
+        if config.prune_on_startup {
             let db = db.clone();
-            let retention = config.retention.clone();
+            let max_age = config.retention_max_age;
+            let max_sessions = config.retention_max_sessions;
             tokio::spawn(async move {
                 tokio::time::sleep(PRUNE_DELAY).await;
-                if let Err(error) = retention::prune(&db, &retention).await {
+                if let Err(error) = retention::prune(&db, max_age, max_sessions).await {
                     tracing::error!(error = %error, "diagnostics prune failed");
                 }
             });

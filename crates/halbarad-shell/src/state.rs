@@ -14,7 +14,7 @@ use crate::actions::ShellAction;
 use crate::prompt_echo::PromptEchoPolicy;
 use crate::text::transcript_line;
 
-use super::config::ShellConfig;
+use super::config::{NotificationWhen, ShellConfig};
 use super::keymap::InputAction;
 use super::notification::{NotificationOutcome, NotificationState};
 use super::prompt::LivePrompt;
@@ -27,6 +27,7 @@ const COMPLETION_LIMIT: usize = 8;
 pub(super) struct ShellState {
     endpoint: String,
     config: ShellConfig,
+    notifications: NotificationWhen,
     pub(super) input: InputState,
     pub(super) view: ViewState,
     pending_prompt: Option<LivePrompt>,
@@ -39,6 +40,7 @@ impl ShellState {
         endpoint: &str,
         config: ShellConfig,
         resize_replay_lines: usize,
+        notifications: NotificationWhen,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let shell_vars = ShellVars::new(&config);
         let mut state = Self {
@@ -49,6 +51,7 @@ impl ShellState {
             notification: NotificationState::default(),
             shell_vars,
             config,
+            notifications,
         };
         state.reload_completion();
         state.refresh_title();
@@ -178,7 +181,7 @@ impl ShellState {
             ShellAction::Notify { title, body } => {
                 match self
                     .notification
-                    .prepare(self.config.notifications, title.as_deref(), &body)
+                    .prepare(self.notifications, title.as_deref(), &body)
                 {
                     NotificationOutcome::Sequence(sequence) => {
                         if let Err(error) = self.view.renderer.write_osc(&sequence) {
@@ -601,7 +604,13 @@ mod tests {
 
     #[test]
     fn script_output_and_server_lines_commit_logical_lines() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
         state
             .apply(
@@ -672,7 +681,13 @@ mod tests {
 
     #[test]
     fn engine_output_commits_complete_lines_immediately() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
         state
             .apply(
@@ -704,7 +719,13 @@ mod tests {
 
     #[test]
     fn notice_commits_immediately_with_level_and_kind() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
 
         state
@@ -746,7 +767,13 @@ mod tests {
 
     #[test]
     fn notice_commits_immediately_and_script_partial_stamps_at_flush() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
 
         state
@@ -794,7 +821,13 @@ mod tests {
 
     #[test]
     fn reset_session_commits_banner_and_preserves_existing_transcript() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
         state
             .apply(
@@ -830,7 +863,13 @@ mod tests {
 
     #[test]
     fn replace_hints_filters_invalid_tokens_and_refreshes_preview() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
         state.input.model.set_text("open st");
         state
@@ -863,7 +902,13 @@ mod tests {
 
     #[test]
     fn reset_session_clears_completion_hints() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
         state.input.model.set_text("hi");
         state
@@ -891,7 +936,8 @@ mod tests {
             completions: vec!["/prompt-echo".to_owned()],
             ..ShellConfig::default()
         };
-        let mut state = ShellState::new("a:1", config, 5_000).unwrap();
+        let mut state =
+            ShellState::new("a:1", config, 5_000, crate::NotificationWhen::Background).unwrap();
         state.input.model.set_text("/pro");
         state.refresh_completion_preview();
         assert!(state.input.model.completion().is_some());
@@ -904,7 +950,13 @@ mod tests {
 
     #[test]
     fn clear_history_drops_both_layers_and_rebuilds_completion() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let syntax = InputSyntax::new(';');
         state
             .input
@@ -924,7 +976,8 @@ mod tests {
     fn apply_config_preserves_session_state_and_updates_config() {
         let mut old = ShellConfig::default();
         old.dock.rows[0].left = "${old} ${keep}".to_owned();
-        let mut state = ShellState::new("a:1", old, 5_000).unwrap();
+        let mut state =
+            ShellState::new("a:1", old, 5_000, crate::NotificationWhen::Background).unwrap();
         state.set_shell_vars(BTreeMap::from([
             ("old".to_owned(), "1".to_owned()),
             ("keep".to_owned(), "2".to_owned()),
@@ -976,7 +1029,13 @@ mod tests {
     #[test]
     fn replay_window_is_fixed_at_shell_creation() {
         let config = ShellConfig::default();
-        let mut state = ShellState::new("a:1", config.clone(), 1).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            config.clone(),
+            1,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         assert_eq!(state.view.renderer.resize_replay_lines(), 1);
 
         state.apply_config(config).unwrap();
@@ -985,7 +1044,13 @@ mod tests {
 
     #[test]
     fn character_mode_clears_masked_secret_status() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
 
         state
@@ -1003,7 +1068,13 @@ mod tests {
 
     #[test]
     fn reset_session_clears_connection_state_and_keeps_history() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let mut transcript = Transcript::default();
         state.input.model.set_text("draft");
         state.input.secret = true;
@@ -1050,7 +1121,13 @@ mod tests {
 
     #[test]
     fn delimiter_change_relearns_history_with_new_syntax() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         state
             .input
             .model
@@ -1073,7 +1150,8 @@ mod tests {
             compound_delimiter: '|',
             ..ShellConfig::default()
         };
-        let mut state = ShellState::new("a:1", config, 5_000).unwrap();
+        let mut state =
+            ShellState::new("a:1", config, 5_000, crate::NotificationWhen::Background).unwrap();
         state
             .input
             .model
@@ -1087,7 +1165,13 @@ mod tests {
 
     #[test]
     fn reverse_search_enter_accepts_without_submitting_and_escape_cancels() {
-        let mut state = ShellState::new("a:1", ShellConfig::default(), 5_000).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            ShellConfig::default(),
+            5_000,
+            crate::NotificationWhen::Background,
+        )
+        .unwrap();
         let syntax = InputSyntax::new(';');
         state.input.model.record_history("look north", &syntax);
         state.input.model.record_history("look south", &syntax);

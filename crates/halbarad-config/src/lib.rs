@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use halbarad_shell::ShellConfig;
+use halbarad_shell::{NotificationWhen, ShellConfig};
 
 const DEFAULT_TRANSCRIPT_LINES: usize = 10_000;
 const DEFAULT_RESIZE_REPLAY_LINES: usize = 5_000;
@@ -16,6 +16,8 @@ pub struct UserConfig {
     pub transcript_lines: usize,
     /// Maximum newest logical transcript lines replayed after resize.
     pub resize_replay_lines: usize,
+    /// Desktop-notification policy.
+    pub notifications: NotificationWhen,
 }
 
 impl Default for UserConfig {
@@ -25,6 +27,7 @@ impl Default for UserConfig {
             script_root: None,
             transcript_lines: DEFAULT_TRANSCRIPT_LINES,
             resize_replay_lines: DEFAULT_RESIZE_REPLAY_LINES,
+            notifications: NotificationWhen::default(),
         }
     }
 }

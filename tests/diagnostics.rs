@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, RetentionConfig, SessionStore};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, SessionStore};
 use halbarad_protocol::{
     Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
 };
@@ -10,10 +10,7 @@ fn config(database_url: String) -> DiagnosticsConfig {
     DiagnosticsConfig {
         database_url,
         max_queue_events: 1_000,
-        retention: RetentionConfig {
-            prune_on_startup: false,
-            ..RetentionConfig::default()
-        },
+        prune_on_startup: false,
         ..DiagnosticsConfig::default()
     }
 }

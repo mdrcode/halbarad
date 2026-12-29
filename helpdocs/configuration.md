@@ -83,6 +83,9 @@ completion remains available.
 
 - `when = "background" | "always" | "never"`; default `"background"`.
 
+Notification policy is a startup-only user setting and cannot be overridden by
+package `[shell]` settings.
+
 `background` delivers notifications only after focus loss is reported by the
 terminal; terminals that do not report focus will not deliver them, so use
 `always` there. `never` disables notifications. Policy skips are silent.

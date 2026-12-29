@@ -181,8 +181,10 @@ Notifications are background-only by default. Configure them with:
 when = "background" # never | background | always
 ```
 
-`never` disables notifications; `always` ignores focus. Focus is assumed until
-the terminal reports otherwise, so `background` delivers only after a focus-loss
+Notification policy is a startup-only user setting and cannot be overridden by
+package manifests. `never` disables notifications; `always` ignores focus. Focus
+is assumed until the terminal reports otherwise, so `background` delivers only
+after a focus-loss
 report; terminals that never report focus will not deliver background
 notifications. Use `always` for those terminals. Policy skips are silent;
 terminal write failures are logged and do not stop the shell. `notify` emits a

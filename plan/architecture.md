@@ -266,10 +266,10 @@ a no-op.
   `EngineEvent::Tick`, package job completions, shell-variable polling, and the
   transcript borrow passed to shell/renderer operations.
 - `halbarad-config` owns the two config levels: immutable `UserConfig`
-  (startup scripts and transcript/resize limits) and mutable `RuntimeConfig`
-  (the live `ShellConfig` plus GMCP baseline override). It depends on
-  `halbarad-shell` and has no dependency on package, script, or supervisor
-  crates.
+  (startup scripts, transcript/resize limits, and notification policy) and
+  mutable `RuntimeConfig` (the live `ShellConfig` plus GMCP baseline override).
+  It depends on `halbarad-shell` and has no dependency on package, script, or
+  supervisor crates.
 - The binary app (`src/`) owns CLI bootstrap (`main.rs`), TOML loading into
   `UserConfig`/`RuntimeConfig` (`src/config.rs`), diagnostics
   CLI/formatting (`src/diagnostics/`), and tracing/log initialization

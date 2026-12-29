@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, RetentionConfig};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_protocol::{Origin, ProtocolJournal, ProtocolObservation, SessionStart};
 use halbarad_telnet::CharacterEncoding;
 use serial_test::serial;
@@ -12,10 +12,7 @@ fn config() -> DiagnosticsConfig {
     DiagnosticsConfig {
         database_url: "sqlite::memory:".to_owned(),
         max_queue_events: EVENTS * 2,
-        retention: RetentionConfig {
-            prune_on_startup: false,
-            ..RetentionConfig::default()
-        },
+        prune_on_startup: false,
         ..DiagnosticsConfig::default()
     }
 }

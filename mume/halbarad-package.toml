@@ -14,9 +14,6 @@ completion_ghost_nth_word_chars = 0
 completion_carousel = true
 completion_carousel_chars = 5
 
-[shell.notifications]
-when = "background"
-
 [shell.bindings]
 title = "${mume_app_title}"
 

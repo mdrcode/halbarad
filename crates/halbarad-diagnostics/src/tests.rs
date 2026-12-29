@@ -13,10 +13,7 @@ mod tests {
     fn config() -> DiagnosticsConfig {
         DiagnosticsConfig {
             database_url: "sqlite::memory:".to_owned(),
-            retention: RetentionConfig {
-                prune_on_startup: false,
-                ..RetentionConfig::default()
-            },
+            prune_on_startup: false,
             ..DiagnosticsConfig::default()
         }
     }
@@ -386,10 +383,7 @@ mod file_tests {
         let url = crate::config::database_url_for_path(&path);
         let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: url,
-            retention: RetentionConfig {
-                prune_on_startup: false,
-                ..RetentionConfig::default()
-            },
+            prune_on_startup: false,
             ..DiagnosticsConfig::default()
         })
         .await
@@ -431,10 +425,7 @@ mod file_tests {
     async fn round_trips_utf8_text() {
         let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: "sqlite::memory:".to_owned(),
-            retention: RetentionConfig {
-                prune_on_startup: false,
-                ..RetentionConfig::default()
-            },
+            prune_on_startup: false,
             ..DiagnosticsConfig::default()
         })
         .await
@@ -472,10 +463,7 @@ mod file_tests {
     async fn shutdown_is_idempotent() {
         let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: "sqlite::memory:".to_owned(),
-            retention: RetentionConfig {
-                prune_on_startup: false,
-                ..RetentionConfig::default()
-            },
+            prune_on_startup: false,
             ..DiagnosticsConfig::default()
         })
         .await
@@ -512,10 +500,7 @@ mod end_to_end_tests {
 
         let diagnostics = Diagnostics::open(DiagnosticsConfig {
             database_url: "sqlite::memory:".to_owned(),
-            retention: RetentionConfig {
-                prune_on_startup: false,
-                ..RetentionConfig::default()
-            },
+            prune_on_startup: false,
             ..DiagnosticsConfig::default()
         })
         .await
