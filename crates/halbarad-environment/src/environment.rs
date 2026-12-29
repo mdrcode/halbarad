@@ -10,10 +10,6 @@ use directories::{BaseDirs, UserDirs};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HalbaradEnvironment {
     pub directories: HalbaradDirectories,
-    pub diagnostics_enabled: Option<bool>,
-    pub retention_days: Option<u64>,
-    pub retention_sessions: Option<u64>,
-    pub rust_log: Option<OsString>,
 }
 
 impl HalbaradEnvironment {
@@ -21,10 +17,6 @@ impl HalbaradEnvironment {
     pub fn from_env() -> Self {
         Self {
             directories: HalbaradDirectories::from_env(),
-            diagnostics_enabled: env_bool("HALBARAD_DIAGNOSTICS"),
-            retention_days: env_u64("HALBARAD_RETENTION_DAYS"),
-            retention_sessions: env_u64("HALBARAD_RETENTION_SESSIONS"),
-            rust_log: env::var_os("RUST_LOG"),
         }
     }
 }
@@ -95,8 +87,7 @@ where
 {
     resolve_with_overrides(
         lookup,
-        &["HALBARAD_DIAGNOSTICS_DIR"],
-        true,
+        &[],
         if cfg!(unix) {
             Some("XDG_CACHE_HOME")
         } else {
@@ -114,7 +105,6 @@ where
     resolve_with_overrides(
         lookup,
         &["HALBARAD_HOME_DIR"],
-        false,
         if cfg!(unix) {
             Some("XDG_DATA_HOME")
         } else {
@@ -132,7 +122,6 @@ where
     resolve_with_overrides(
         lookup,
         &["HALBARAD_LOGS_DIR"],
-        false,
         None,
         "",
         default_logs_dir(),
@@ -142,26 +131,16 @@ where
 #[derive(Debug, PartialEq, Eq)]
 enum EnvPath {
     Unset,
-    Disabled,
     Path(PathBuf),
 }
 
-fn parse_env_path(value: Option<OsString>, allow_disable: bool) -> EnvPath {
+fn parse_env_path(value: Option<OsString>) -> EnvPath {
     let Some(value) = value else {
         return EnvPath::Unset;
     };
     let text = value.to_string_lossy();
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
+    if text.trim().is_empty() {
         return EnvPath::Unset;
-    }
-    if allow_disable
-        && matches!(
-            trimmed.to_ascii_lowercase().as_str(),
-            "0" | "false" | "off" | "no"
-        )
-    {
-        return EnvPath::Disabled;
     }
     let path = PathBuf::from(value.as_os_str());
     if path.is_absolute() {
@@ -174,7 +153,6 @@ fn parse_env_path(value: Option<OsString>, allow_disable: bool) -> EnvPath {
 fn resolve_with_overrides<F>(
     lookup: &F,
     override_vars: &[&str],
-    allow_disable: bool,
     xdg_var: Option<&str>,
     xdg_child: &str,
     fallback: Option<PathBuf>,
@@ -183,14 +161,12 @@ where
     F: Fn(&str) -> Option<OsString>,
 {
     for var in override_vars {
-        match parse_env_path(lookup(var), allow_disable) {
-            EnvPath::Path(path) => return Some(path),
-            EnvPath::Disabled => return None,
-            EnvPath::Unset => {}
+        if let EnvPath::Path(path) = parse_env_path(lookup(var)) {
+            return Some(path);
         }
     }
     if let Some(var) = xdg_var
-        && let EnvPath::Path(base) = parse_env_path(lookup(var), false)
+        && let EnvPath::Path(base) = parse_env_path(lookup(var))
     {
         return Some(base.join(xdg_child));
     }
@@ -244,18 +220,6 @@ fn default_logs_dir() -> Option<PathBuf> {
     Some(documents.join("halbarad").join("logs"))
 }
 
-fn env_bool(name: &str) -> Option<bool> {
-    let value = env::var_os(name)?;
-    let value = value.to_string_lossy();
-    Some(!matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "0" | "false" | "off" | "no"
-    ))
-}
-
-fn env_u64(name: &str) -> Option<u64> {
-    env::var(name).ok()?.trim().parse().ok()
-}
 
 #[cfg(test)]
 mod tests {
@@ -293,64 +257,26 @@ mod tests {
     }
 
     #[test]
-    fn explicit_directories_are_used_for_diagnostics_files() {
-        let diagnostics = abs("halbarad-diagnostics");
+    fn explicit_home_and_logs_directories_are_used() {
         let home = abs("halbarad-home");
         let logs = abs("halbarad-logs");
         let directories = HalbaradDirectories::from_lookup(lookup(&[
-            ("HALBARAD_DIAGNOSTICS_DIR", diagnostics.as_str()),
             ("HALBARAD_HOME_DIR", home.as_str()),
             ("HALBARAD_LOGS_DIR", logs.as_str()),
         ]));
-        let diagnostics_path = Path::new(&diagnostics);
-        assert_eq!(directories.diagnostics_dir(), Some(diagnostics_path));
-        assert_eq!(
-            directories.diagnostics_database_path(),
-            Some(diagnostics_path.join("halbarad-diagnostics.db"))
-        );
-        assert_eq!(
-            directories.diagnostics_log_path(),
-            Some(diagnostics_path.join("halbarad-diagnostics.log"))
-        );
         assert_eq!(directories.home_dir(), Some(Path::new(&home)));
         assert_eq!(directories.logs_dir(), Some(Path::new(&logs)));
-    }
-
-    #[test]
-    fn diagnostics_override_precedes_xdg() {
-        let diagnostics = abs("diagnostics");
-        let xdg = abs("xdg");
-        let directories = HalbaradDirectories::from_lookup(lookup(&[
-            ("HALBARAD_DIAGNOSTICS_DIR", diagnostics.as_str()),
-            ("XDG_CACHE_HOME", xdg.as_str()),
-        ]));
-        assert_eq!(directories.diagnostics_dir(), Some(Path::new(&diagnostics)));
-    }
-
-    #[test]
-    fn diagnostics_disable_values_return_none() {
-        for value in ["0", "false", "off", "no", " OFF "] {
-            let directories =
-                HalbaradDirectories::from_lookup(lookup(&[("HALBARAD_DIAGNOSTICS_DIR", value)]));
-            assert_eq!(directories.diagnostics_dir(), None, "value={value:?}");
-            assert_eq!(directories.diagnostics_database_path(), None);
-            assert_eq!(directories.diagnostics_log_path(), None);
-        }
     }
 
     #[test]
     fn relative_and_empty_paths_are_ignored() {
         for value in ["", "   ", "relative/path"] {
             assert_eq!(
-                parse_env_path(Some(OsString::from(value)), true),
+                parse_env_path(Some(OsString::from(value))),
                 EnvPath::Unset,
                 "value={value:?}"
             );
         }
-        assert_eq!(
-            parse_env_path(Some(OsString::from("0")), false),
-            EnvPath::Unset
-        );
     }
 
     #[cfg(unix)]
@@ -360,8 +286,7 @@ mod tests {
         let fallback = Some(PathBuf::from(abs("fallback")));
         let resolved = resolve_with_overrides(
             &lookup(&[("XDG_CACHE_HOME", cache.as_str())]),
-            &["HALBARAD_DIAGNOSTICS_DIR"],
-            true,
+            &[],
             Some("XDG_CACHE_HOME"),
             "halbarad",
             fallback.clone(),
@@ -370,8 +295,7 @@ mod tests {
 
         let relative = resolve_with_overrides(
             &lookup(&[("XDG_CACHE_HOME", "relative/cache")]),
-            &["HALBARAD_DIAGNOSTICS_DIR"],
-            true,
+            &[],
             Some("XDG_CACHE_HOME"),
             "halbarad",
             fallback.clone(),
@@ -396,7 +320,6 @@ mod tests {
         let override_path = resolve_with_overrides(
             &lookup(&[("HALBARAD_LOGS_DIR", logs.as_str())]),
             &["HALBARAD_LOGS_DIR"],
-            false,
             None,
             "",
             fallback.clone(),
@@ -406,7 +329,6 @@ mod tests {
         let relative = resolve_with_overrides(
             &lookup(&[("HALBARAD_LOGS_DIR", "relative/logs")]),
             &["HALBARAD_LOGS_DIR"],
-            false,
             None,
             "",
             fallback.clone(),

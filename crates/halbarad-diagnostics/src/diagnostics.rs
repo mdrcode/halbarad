@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::config::{DiagnosticsConfig, database_path};
+use crate::config::{DiagnosticsOptions, database_path};
 use crate::migration::Migrator;
 use crate::retention;
 use crate::util::now_micros;
@@ -43,7 +43,7 @@ impl Diagnostics {
     /// Open the database and wait for the worker to become ready.
     ///
     /// Prefer [`Diagnostics::start`] when startup must not block the caller.
-    pub async fn open(config: DiagnosticsConfig) -> Result<Self> {
+    pub async fn open(config: DiagnosticsOptions) -> Result<Self> {
         let diagnostics = Self::start(config)?;
         diagnostics.wait_ready().await?;
         Ok(diagnostics)
@@ -53,7 +53,7 @@ impl Diagnostics {
     ///
     /// Disabled configurations return a no-op handle. Journal commands are
     /// queued while the worker opens the database and applies migrations.
-    pub fn start(config: DiagnosticsConfig) -> Result<Self> {
+    pub fn start(config: DiagnosticsOptions) -> Result<Self> {
         if !config.enabled {
             return Ok(Self { inner: None });
         }
@@ -214,7 +214,7 @@ impl Diagnostics {
     }
 
     /// Run retention now. Useful for tests and manual maintenance.
-    pub async fn prune_now(&self, config: &DiagnosticsConfig) -> Result<()> {
+    pub async fn prune_now(&self, config: &DiagnosticsOptions) -> Result<()> {
         self.wait_ready().await?;
         let Some(db) = self.db() else {
             return Ok(());
@@ -258,7 +258,7 @@ impl ProtocolJournal for Diagnostics {
     }
 }
 
-fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Arc<Shared>) {
+fn run_worker(config: DiagnosticsOptions, rx: mpsc::Receiver<Command>, shared: Arc<Shared>) {
     let runtime = match Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -299,7 +299,7 @@ fn run_worker(config: DiagnosticsConfig, rx: mpsc::Receiver<Command>, shared: Ar
     });
 }
 
-async fn open_database(config: &DiagnosticsConfig) -> Result<DatabaseConnection> {
+async fn open_database(config: &DiagnosticsOptions) -> Result<DatabaseConnection> {
     prepare_storage(&config.database_url)?;
     let mut options = ConnectOptions::new(config.database_url.clone());
     options.max_connections(1);

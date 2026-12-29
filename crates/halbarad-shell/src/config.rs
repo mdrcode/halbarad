@@ -76,20 +76,27 @@ impl Default for InputRow {
     }
 }
 
+/// Live-dock configuration: content layout, slot order, and input leaders.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DockConfig {
+    /// Input-row leaders.
+    pub input: InputRow,
+    /// Live-dock layout.
+    pub layout: DockLayout,
+    /// Ordered live-dock sections below the stream/help area.
+    pub order: DockOrder,
+}
+
 /// Text templates and shell surfaces for a shell instance.
 ///
 /// Templates support `${endpoint}`, `${app_status}`, `${mode}`, `${prompt}`,
 /// `${completion}`, and Lua shell variables.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellConfig {
-    /// Input-row leaders.
-    pub input: InputRow,
     /// User bindings from shell variables to non-dock surfaces.
     pub bindings: ShellBindings,
-    /// Live-dock layout.
-    pub dock: DockLayout,
-    /// Ordered live-dock sections below the stream/help area.
-    pub dock_order: DockOrder,
+    /// Live-dock configuration.
+    pub dock: DockConfig,
     /// Delimiter used to split compound input; defaults to `;`.
     pub compound_delimiter: char,
     /// App-supplied command names offered as local completion candidates.
@@ -103,10 +110,8 @@ pub struct ShellConfig {
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
-            input: InputRow::default(),
             bindings: ShellBindings::default(),
-            dock: DockLayout::default(),
-            dock_order: DockOrder::default(),
+            dock: DockConfig::default(),
             compound_delimiter: ';',
             completions: Vec::new(),
             banner: "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.".to_owned(),
@@ -151,7 +156,7 @@ impl ShellConfig {
             self.banner = string_field(value, "shell.banner")?.to_owned();
         }
         if let Some(value) = shell.get("dock") {
-            apply_dock(value, self)?;
+            self.dock.apply_value(value)?;
         }
         self.bindings.apply_shell_table(shell)?;
         self.keymap.apply_shell_table(shell)?;
@@ -173,14 +178,14 @@ impl ShellConfig {
             }
         };
         collect(&self.bindings.title);
-        for row in &self.dock.rows {
+        for row in &self.dock.layout.rows {
             collect(&row.left);
             collect(&row.center);
             collect(&row.right);
         }
-        collect(&self.input.leader);
-        collect(&self.input.secret_leader);
-        for frame in &self.input.busy_leader {
+        collect(&self.dock.input.leader);
+        collect(&self.dock.input.secret_leader);
+        for frame in &self.dock.input.busy_leader {
             collect(frame);
         }
         collect(&self.banner);
@@ -188,31 +193,33 @@ impl ShellConfig {
     }
 }
 
-fn apply_dock(value: &toml::Value, config: &mut ShellConfig) -> Result<(), String> {
-    let table = value
-        .as_table()
-        .ok_or_else(|| "shell.dock must be a table".to_owned())?;
-    if let Some(value) = table.get("order") {
-        config.dock_order = dock_order(value)?;
-    }
-    for (name, index) in [
-        ("content1", 0),
-        ("content2", 1),
-        ("content3", 2),
-        ("content4", 3),
-    ] {
-        if let Some(value) = table.get(name) {
-            config.dock.rows[index] = content_row(
-                value,
-                config.dock.rows[index].clone(),
-                &format!("shell.dock.{name}"),
-            )?;
+impl DockConfig {
+    fn apply_value(&mut self, value: &toml::Value) -> Result<(), String> {
+        let table = value
+            .as_table()
+            .ok_or_else(|| "shell.dock must be a table".to_owned())?;
+        if let Some(value) = table.get("order") {
+            self.order = dock_order(value)?;
         }
+        for (name, index) in [
+            ("content1", 0),
+            ("content2", 1),
+            ("content3", 2),
+            ("content4", 3),
+        ] {
+            if let Some(value) = table.get(name) {
+                self.layout.rows[index] = content_row(
+                    value,
+                    self.layout.rows[index].clone(),
+                    &format!("shell.dock.{name}"),
+                )?;
+            }
+        }
+        if let Some(value) = table.get("input") {
+            self.input = input_row(value, self.input.clone())?;
+        }
+        Ok(())
     }
-    if let Some(value) = table.get("input") {
-        config.input = input_row(value, config.input.clone())?;
-    }
-    Ok(())
 }
 
 fn content_row(value: &toml::Value, mut row: ContentRow, name: &str) -> Result<ContentRow, String> {
@@ -366,10 +373,10 @@ mod tests {
     fn config_collects_unique_variable_names_from_rows_and_bindings() {
         let mut config = ShellConfig::default();
         config.bindings.title = "${title} ${title}".to_owned();
-        config.dock.rows[2].left = "${char_status} ${target}".to_owned();
-        config.dock.rows[2].right = "${app_status}".to_owned();
-        config.dock.rows[3].right = "${char_status}".to_owned();
-        config.input.leader = "${leader}".to_owned();
+        config.dock.layout.rows[2].left = "${char_status} ${target}".to_owned();
+        config.dock.layout.rows[2].right = "${app_status}".to_owned();
+        config.dock.layout.rows[3].right = "${char_status}".to_owned();
+        config.dock.input.leader = "${leader}".to_owned();
         assert_eq!(
             config.variable_names(),
             ["title", "char_status", "target", "leader"]
@@ -471,17 +478,17 @@ mod tests {
         )
         .unwrap();
         let config = ShellConfig::from_value(&value).unwrap();
-        assert_eq!(config.dock_order.slots().len(), 5);
-        assert_eq!(config.dock.rows[0].left, "${prompt}");
-        assert_eq!(config.dock.rows[0].right, "${completion}");
-        assert_eq!(config.dock.rows[0].base_style, "\u{1b}[2m");
-        assert!(config.dock.rows[0].hide_if_empty);
-        assert_eq!(config.dock.rows[2].left, "${char_status}");
-        assert_eq!(config.dock.rows[2].right, "${app_status}");
-        assert_eq!(config.dock.rows[3].right, "${room_chars}");
-        assert_eq!(config.input.leader, "> ");
-        assert_eq!(config.input.secret_leader, "* ");
-        assert_eq!(config.input.busy_leader, ["a", "b"]);
+        assert_eq!(config.dock.order.slots().len(), 5);
+        assert_eq!(config.dock.layout.rows[0].left, "${prompt}");
+        assert_eq!(config.dock.layout.rows[0].right, "${completion}");
+        assert_eq!(config.dock.layout.rows[0].base_style, "\u{1b}[2m");
+        assert!(config.dock.layout.rows[0].hide_if_empty);
+        assert_eq!(config.dock.layout.rows[2].left, "${char_status}");
+        assert_eq!(config.dock.layout.rows[2].right, "${app_status}");
+        assert_eq!(config.dock.layout.rows[3].right, "${room_chars}");
+        assert_eq!(config.dock.input.leader, "> ");
+        assert_eq!(config.dock.input.secret_leader, "* ");
+        assert_eq!(config.dock.input.busy_leader, ["a", "b"]);
     }
 
     #[test]
@@ -510,12 +517,12 @@ mod tests {
     fn default_config_has_content_rows_and_input_leaders() {
         let config = ShellConfig::default();
         assert_eq!(config.bindings, ShellBindings::default());
-        assert_eq!(config.dock_order, DockOrder::default());
-        assert!(config.dock.rows[0].left.contains("${prompt}"));
-        assert!(config.dock.rows[0].right.contains("${completion}"));
-        assert_eq!(config.dock.rows[1].fill, "─");
-        assert!(config.dock.rows[2].right.contains("${app_status}"));
-        assert!(config.input.leader.contains('\u{276f}'));
+        assert_eq!(config.dock.order, DockOrder::default());
+        assert!(config.dock.layout.rows[0].left.contains("${prompt}"));
+        assert!(config.dock.layout.rows[0].right.contains("${completion}"));
+        assert_eq!(config.dock.layout.rows[1].fill, "─");
+        assert!(config.dock.layout.rows[2].right.contains("${app_status}"));
+        assert!(config.dock.input.leader.contains('\u{276f}'));
         assert!(config.banner.contains("${endpoint}"));
         assert!(config.completions.is_empty());
         assert!(config.help.is_empty());
@@ -525,7 +532,7 @@ mod tests {
     fn apply_table_overwrites_only_specified_fields() {
         let mut config = ShellConfig::default();
         config.banner = "user".to_owned();
-        config.dock.rows[2].left = "user-left".to_owned();
+        config.dock.layout.rows[2].left = "user-left".to_owned();
         config.bindings.title = "user-title".to_owned();
 
         let value: toml::Value = toml::from_str(
@@ -544,9 +551,9 @@ mod tests {
         config.apply_value(&value).unwrap();
 
         assert_eq!(config.banner, "package");
-        assert_eq!(config.dock.rows[2].left, "package-left");
-        assert_eq!(config.dock.rows[2].right, "${app_status}");
-        assert_eq!(config.dock.rows[3].right, "package-right");
+        assert_eq!(config.dock.layout.rows[2].left, "package-left");
+        assert_eq!(config.dock.layout.rows[2].right, "${app_status}");
+        assert_eq!(config.dock.layout.rows[3].right, "package-right");
         assert_eq!(config.bindings.title, "user-title");
     }
 }

@@ -1,28 +1,27 @@
 //! Tracing for the interactive shell.
 //!
-//! Logging is on by default and appends to `halbarad-diagnostics.log` in the
-//! diagnostics directory: `$XDG_CACHE_HOME/halbarad` or `~/.cache/halbarad` on Unix, and
-//! `%LOCALAPPDATA%\halbarad\diagnostics` on Windows.
-//! `HALBARAD_DIAGNOSTICS_DIR=<path>` moves the diagnostics files. A value of
-//! `0`, `false`, `off`, or `no` disables diagnostics storage, including logging.
-//! `HALBARAD_DIAGNOSTICS=0` disables the diagnostics journaling database but
-//! does not disable this tracing log. `RUST_LOG` controls filtering and
-//! defaults to `halbarad=debug`, which matches every `halbarad_*` crate target
-//! by prefix.
+//! Logging appends to `halbarad-diagnostics.log` in the configured diagnostics
+//! directory. `[diagnostics] enabled`, `directory`, and `log_filter` control
+//! logging; diagnostics are disabled by default in tests via user config.
 //!
 //! Logging is file-only: the terminal UI must never receive diagnostic output
 //! on stdout or stderr while raw mode is active.
 
 use anyhow::Context;
-use halbarad_environment::{HalbaradEnvironment, create_private_dir_all, open_private_append};
+use halbarad_config::DiagnosticsConfig;
+use halbarad_diagnostics::DiagnosticsPaths;
+use halbarad_environment::{create_private_dir_all, open_private_append};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
-pub(super) fn init() -> anyhow::Result<Option<WorkerGuard>> {
-    let environment = HalbaradEnvironment::from_env();
-    let Some(path) = environment.directories.diagnostics_log_path() else {
+pub(super) fn init(
+    config: &DiagnosticsConfig,
+    paths: Option<&DiagnosticsPaths>,
+) -> anyhow::Result<Option<WorkerGuard>> {
+    let Some(paths) = paths else {
         return Ok(None);
     };
+    let path = &paths.log_path;
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -31,15 +30,13 @@ pub(super) fn init() -> anyhow::Result<Option<WorkerGuard>> {
             .with_context(|| format!("create log directory {}", parent.display()))?;
     }
     let file =
-        open_private_append(&path).with_context(|| format!("open log file {}", path.display()))?;
+        open_private_append(path).with_context(|| format!("open log file {}", path.display()))?;
     let (writer, guard) = tracing_appender::non_blocking(file);
     // EnvFilter target directives match by prefix, so this covers all current
     // and future `halbarad_*` crates without a growing whitelist.
-    let filter = match environment.rust_log {
-        Some(value) if !value.to_string_lossy().trim().is_empty() => {
-            EnvFilter::try_new(value.to_string_lossy()).context("parse RUST_LOG")?
-        }
-        _ => EnvFilter::new("halbarad=debug"),
+    let filter = match config.log_filter.trim() {
+        "" => EnvFilter::new("halbarad=debug"),
+        value => EnvFilter::try_new(value).context("parse diagnostics.log_filter")?,
     };
     let layer = fmt::layer()
         .with_ansi(false)

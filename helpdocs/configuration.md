@@ -41,6 +41,11 @@ when = "background"
 
 [shell.bindings]
 title = "${app_status}"
+
+[diagnostics]
+enabled = true
+retention_days = 30
+retention_sessions = 512
 ```
 
 - `scripts` — ordered list of user-wide Luau script paths loaded at startup.
@@ -79,6 +84,25 @@ settings.
 For completion thresholds, `0` is a real threshold rather than a disable value;
 use the boolean keys to disable automatic previews. Explicit Tab and Shift-Tab
 completion remains available.
+
+## `[diagnostics]`
+
+Diagnostics settings are startup-only user configuration and cannot be
+overridden by packages.
+
+- `enabled` — enable the session journaling database and diagnostic tracing
+  log; default `true`. `false` disables diagnostics storage.
+- `directory` — absolute path, or a path relative to the config file, for
+  `halbarad-diagnostics.db` and `halbarad-diagnostics.log`; default uses the
+  platform diagnostics directory.
+- `max_queue_events` — bounded journal queue size; default `100000`. Overflow
+  disables journaling for the session.
+- `retention_days` — completed session retention age; default `30` days.
+- `retention_sessions` — maximum retained completed sessions; default `512`.
+- `prune_on_startup` — run background retention pruning after startup; default
+  `true`.
+- `log_filter` — tracing filter for `halbarad-diagnostics.log`; default
+  `"halbarad=debug"`.
 
 ## `[shell.notifications]`
 

@@ -109,7 +109,8 @@ halbarad diagnostics show --latest --format json --payload
 - `--client` includes client-origin events; server events are the default.
 - `--payload` adds payload hex to events/JSON output.
 - `--db` is a global session option accepting a path or SQLite URL; otherwise
-  `HALBARAD_DIAGNOSTICS_DIR` and the platform diagnostics path are used.
+  `[diagnostics] directory` in `config.toml` and the platform diagnostics path
+  are used.
 
 The read API exposes `SessionStore`, `SessionSummary`, and `ReplaySession` from
 `halbarad-diagnostics`. The CLI does not run the engine or replay engine state.
@@ -200,31 +201,36 @@ single caller-supplied session-end cause (`quit`, `disconnect`, `server_eof`,
 
 ## Configuration
 
-- Central `DiagnosticsConfig`.
+- User-facing `DiagnosticsConfig` lives in `UserConfig` (`[diagnostics]` in
+  `config.toml`); `DiagnosticsOptions` is the resolved runtime form owned by
+  `halbarad-diagnostics`.
 - Per-journal flags; disabled journals are no-ops.
 - SQLite path/URL first, Postgres URL later.
 - Protocol secret input is redacted by default; raw secret journaling requires
   explicit opt-in when `ProtocolRawJournal` lands.
-- Env vars plus defaults for B-044; config file later.
-- `HALBARAD_DIAGNOSTICS_DIR=<path>` overrides the diagnostics directory for
-  both the database and log; `0` disables diagnostics storage.
-- `HALBARAD_DIAGNOSTICS=0` disables diagnostics journaling.
-- `HALBARAD_RETENTION_DAYS` and `HALBARAD_RETENTION_SESSIONS` override the
-  default retention age and session count.
+- `[diagnostics] enabled`, `directory`, `max_queue_events`, `retention_days`,
+  `retention_sessions`, `prune_on_startup`, and `log_filter` configure
+  diagnostics; no diagnostics environment variables are read.
 - Default database lives in the diagnostics directory:
   `$XDG_CACHE_HOME/halbarad` or `~/.cache/halbarad` on Unix, and
   `%LOCALAPPDATA%\halbarad\diagnostics` on Windows.
 
 ## Retention
 
-Retention is configured directly on `DiagnosticsConfig`:
+Retention is configured in user config and resolved into runtime options:
 
 ```rust
 DiagnosticsConfig {
-    retention_max_age: Duration,        // default 30 days
-    retention_max_sessions: usize,      // default 512
-    prune_on_startup: bool,             // default true
+    retention_days: u64,               // default 30 days
+    retention_sessions: usize,         // default 512
+    prune_on_startup: bool,            // default true
     ..DiagnosticsConfig::default()
+}
+
+DiagnosticsOptions {
+    retention_max_age: Duration,
+    retention_max_sessions: usize,
+    ..
 }
 ```
 
@@ -306,9 +312,10 @@ DiagnosticsConfig {
   next startup reaps it.
 - **Tests:** in-memory SQLite for migrations, ordering, redaction, and writer
   behavior; temp-file SQLite for file database and post-shutdown reads.
-- **Config:** env vars plus `DiagnosticsConfig` defaults; config file later.
-- **Diagnostics path:** `HALBARAD_DIAGNOSTICS_DIR` override; `0` disables
-  diagnostics storage.
+- **Config:** user `[diagnostics]` settings in `config.toml`; defaults owned by
+  `halbarad-config`, resolved into `DiagnosticsOptions`.
+- **Diagnostics path:** `[diagnostics] directory` override; `enabled = false`
+  disables diagnostics storage.
 - **Database path:** diagnostics directory (`$XDG_CACHE_HOME/halbarad` or
   `~/.cache/halbarad` on Unix; `%LOCALAPPDATA%\halbarad\diagnostics` on
   Windows).

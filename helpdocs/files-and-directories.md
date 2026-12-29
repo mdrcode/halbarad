@@ -86,20 +86,24 @@ Halbarad creates managed storage directories with private permissions (`0700`) a
 
 ## Changing locations
 
-Set an environment variable to an absolute path to override a location:
+Override a location with user config or an environment variable:
 
-| Location | Environment variable |
+| Location | Override |
 |---|---|
-| **Diagnostics** | `HALBARAD_DIAGNOSTICS_DIR` |
+| **Diagnostics** | `[diagnostics] directory` in `config.toml` |
 | **App home** | `HALBARAD_HOME_DIR` |
 | **MUD logs** | `HALBARAD_LOGS_DIR` |
 
-Empty values and relative paths are ignored and fall through to the next default. A directory-specific override takes precedence over XDG variables. Because `config.toml` lives in app home, `HALBARAD_HOME_DIR` and `XDG_DATA_HOME` also relocate the configuration file.
+Empty values and relative paths are ignored for environment overrides and fall through to the next default. Diagnostics paths from `config.toml` may be absolute or relative to the config file. Because `config.toml` lives in app home, `HALBARAD_HOME_DIR` and `XDG_DATA_HOME` also relocate the configuration file.
 
 Examples:
 
+```toml
+[diagnostics]
+directory = "/tmp/halbarad-diagnostics"
+```
+
 ```sh
-HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-diagnostics halbarad
 HALBARAD_HOME_DIR="$HOME/sync/halbarad" halbarad
 HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 ```
@@ -108,7 +112,7 @@ HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 
 **Diagnostics:**
 
-1. `HALBARAD_DIAGNOSTICS_DIR`
+1. `[diagnostics] directory` in `config.toml`
 2. `$XDG_CACHE_HOME/halbarad` on Linux/macOS, when set to an absolute path
 3. `~/.cache/halbarad` on Linux/macOS; `%LOCALAPPDATA%\halbarad\diagnostics` on Windows
 
@@ -125,13 +129,15 @@ HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 
 ### Diagnostics controls
 
-| Variable | Effect |
+Diagnostics are configured in `config.toml`; no environment overrides are read.
+
+| Setting | Effect |
 |---|---|
-| `HALBARAD_DIAGNOSTICS=0` | Disable diagnostics session journaling (`false`, `off`, and `no` also disable it) |
-| `HALBARAD_DIAGNOSTICS_DIR=0` | Disable diagnostics storage, including the diagnostic tracing log (`false`, `off`, and `no` also disable it) |
-| `HALBARAD_RETENTION_DAYS` | Override the default session retention age (30 days) |
-| `HALBARAD_RETENTION_SESSIONS` | Override the maximum retained completed sessions (512) |
-| `RUST_LOG` | Control diagnostic tracing-log filtering |
+| `[diagnostics] enabled = false` | Disable diagnostics storage, including the session database and tracing log |
+| `[diagnostics] directory` | Override the diagnostics directory for both the database and log |
+| `[diagnostics] retention_days` | Override the default session retention age (30 days) |
+| `[diagnostics] retention_sessions` | Override the maximum retained completed sessions (512) |
+| `[diagnostics] log_filter` | Control diagnostic tracing-log filtering (default `"halbarad=debug"`) |
 
 ## Backing up and cleaning up
 
@@ -150,4 +156,4 @@ halbarad diagnostics list
 halbarad diagnostics show --latest
 ```
 
-If you have moved the diagnostics directory, `--db` or `HALBARAD_DIAGNOSTICS_DIR` points the diagnostics commands at the database.
+If you have moved the diagnostics directory, `--db` or `[diagnostics] directory` in `config.toml` points the diagnostics commands at the database.

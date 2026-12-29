@@ -9,11 +9,6 @@ use termlens::{Key, Terminal};
 
 mod common;
 
-fn harness_diagnostics_dir() -> &'static Path {
-    static DIR: LazyLock<tempfile::TempDir> = LazyLock::new(|| tempfile::tempdir().unwrap());
-    DIR.path()
-}
-
 fn fresh_home_dir() -> PathBuf {
     static ROOT: LazyLock<tempfile::TempDir> = LazyLock::new(|| tempfile::tempdir().unwrap());
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -24,14 +19,22 @@ fn fresh_home_dir() -> PathBuf {
     home
 }
 
-fn plain_builder_with_home(home: &Path) -> termlens::TerminalBuilder {
+fn bare_builder_with_home(home: &Path) -> termlens::TerminalBuilder {
+    let cache_home = if home.is_dir() {
+        home.join("xdg-cache")
+    } else {
+        home.with_extension("xdg-cache")
+    };
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .env("HALBARAD_HOME_DIR", home)
-        .env("HALBARAD_DIAGNOSTICS_DIR", harness_diagnostics_dir())
-        .env("HALBARAD_DIAGNOSTICS", "0")
+        .env("XDG_CACHE_HOME", cache_home)
         .timeout(Duration::from_secs(10))
+}
+
+fn plain_builder_with_home(home: &Path) -> termlens::TerminalBuilder {
+    bare_builder_with_home(home)
 }
 
 fn builder_with_home(home: &Path) -> termlens::TerminalBuilder {
@@ -89,7 +92,7 @@ fn write_context_script(home: &Path) {
         "#,
     )
     .unwrap();
-    std::fs::write(home.join("config.toml"), "scripts = [\"context.luau\"]\n").unwrap();
+    write_home_config(home, "scripts = [\"context.luau\"]\n");
 }
 
 fn wait_for_recalled_composer(terminal: &mut Terminal, expected: &str) -> termlens::Result<()> {
@@ -571,13 +574,16 @@ fn diagnostics_retains_raw_lines_when_scripts_mutate_server_output() -> termlens
 
     let home = tempfile::tempdir().unwrap();
     let diagnostics_dir = tempfile::tempdir().unwrap();
+    write_home_config(
+        home.path(),
+        &format!(
+            "[diagnostics]\nenabled = true\ndirectory = \"{}\"\n",
+            diagnostics_dir.path().display()
+        ),
+    );
     let endpoint = address.to_string();
     let mut terminal = builder_with_home(home.path())
         .size(80, 24)
-        .env("TERM", "xterm-256color")
-        .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir.path())
-        .env("HALBARAD_DIAGNOSTICS", "1")
-        .timeout(Duration::from_secs(10))
         .args([endpoint])
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
@@ -585,7 +591,7 @@ fn diagnostics_retains_raw_lines_when_scripts_mutate_server_output() -> termlens
 
     terminal.send_str(&format!("/scripts load {}", path.display()))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("Loaded:"))?;
+    terminal.wait_until(|screen| screen.full_text().matches("Loaded:").count() >= 2)?;
     send_tx.send(()).unwrap();
 
     terminal.wait_until(|screen| {
@@ -629,10 +635,15 @@ fn diagnostics_retains_raw_lines_when_scripts_mutate_server_output() -> termlens
 #[test]
 fn diagnostics_journals_connection_started_without_initial_endpoint() -> termlens::Result<()> {
     let diagnostics_dir = tempfile::tempdir().unwrap();
-    let mut terminal = builder()
-        .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir.path())
-        .env("HALBARAD_DIAGNOSTICS", "1")
-        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    let home = fresh_home_dir();
+    write_home_config(
+        &home,
+        &format!(
+            "[diagnostics]\nenabled = true\ndirectory = \"{}\"\n",
+            diagnostics_dir.path().display()
+        ),
+    );
+    let mut terminal = builder_with_home(&home).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
     terminal.send_str(&format!("/connect {}", common::echo_endpoint()))?;
     terminal.send(Key::Enter)?;
@@ -1787,18 +1798,21 @@ fn tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Resul
 }
 
 #[test]
-fn default_harness_does_not_create_diagnostics_database() -> termlens::Result<()> {
-    let db = harness_diagnostics_dir().join("halbarad-diagnostics.db");
-    let _ = std::fs::remove_file(&db);
+fn default_harness_isolates_diagnostics_under_test_cache() -> termlens::Result<()> {
+    let home = fresh_home_dir();
+    let db = home
+        .join("xdg-cache")
+        .join("halbarad")
+        .join("halbarad-diagnostics.db");
 
-    let mut terminal = harness()?;
+    let mut terminal = echo_builder_with_home(&home).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());
     assert!(
-        !db.exists(),
-        "default TUI harness wrote a diagnostics database"
+        db.exists(),
+        "default TUI harness did not use its isolated diagnostics cache"
     );
     Ok(())
 }
@@ -1806,15 +1820,16 @@ fn default_harness_does_not_create_diagnostics_database() -> termlens::Result<()
 #[test]
 fn tracing_writes_to_the_diagnostics_directory() -> termlens::Result<()> {
     let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
     let path = dir.path().join("halbarad-diagnostics.log");
-    let mut terminal = builder()
-        .size(80, 24)
-        .env("TERM", "xterm-256color")
-        .env("HALBARAD_DIAGNOSTICS_DIR", dir.path())
-        .env("RUST_LOG", "halbarad_shell=info")
-        .arg(common::echo_endpoint())
-        .timeout(Duration::from_secs(10))
-        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    write_home_config(
+        home.path(),
+        &format!(
+            "[diagnostics]\nenabled = true\ndirectory = \"{}\"\nlog_filter = \"halbarad_shell=info\"\n",
+            dir.path().display()
+        ),
+    );
+    let mut terminal = echo_builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str("/quit")?;
@@ -2179,8 +2194,7 @@ fn invalid_startup_config_is_fatal() -> termlens::Result<()> {
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_halbarad"))
         .env("HALBARAD_HOME_DIR", home.path())
-        .env("HALBARAD_DIAGNOSTICS", "0")
-        .env("HALBARAD_DIAGNOSTICS_DIR", "0")
+        .env("XDG_CACHE_HOME", home.path().join("xdg-cache"))
         .output()?;
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2229,7 +2243,7 @@ fn failed_startup_endpoint_leaves_shell_running() -> termlens::Result<()> {
 #[test]
 fn missing_config_notice_is_rendered() -> termlens::Result<()> {
     let mut terminal =
-        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        bare_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| {
         screen.contains("No config found, using defaults...")

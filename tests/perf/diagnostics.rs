@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions};
 use halbarad_protocol::{Origin, ProtocolJournal, ProtocolObservation, SessionStart};
 use halbarad_telnet::CharacterEncoding;
 use serial_test::serial;
@@ -8,12 +8,12 @@ use tokio::runtime::Builder;
 
 const EVENTS: usize = 50_000;
 
-fn config() -> DiagnosticsConfig {
-    DiagnosticsConfig {
+fn config() -> DiagnosticsOptions {
+    DiagnosticsOptions {
         database_url: "sqlite::memory:".to_owned(),
         max_queue_events: EVENTS * 2,
         prune_on_startup: false,
-        ..DiagnosticsConfig::default()
+        ..DiagnosticsOptions::default()
     }
 }
 

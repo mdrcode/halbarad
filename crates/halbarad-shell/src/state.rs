@@ -433,7 +433,7 @@ impl ShellState {
     }
 
     pub(super) fn tick_busy(&mut self) -> bool {
-        self.view.tick_busy(&self.config.input.busy_leader)
+        self.view.tick_busy(&self.config.dock.input.busy_leader)
     }
 
     pub(super) fn set_focus(&mut self, focused: bool) {
@@ -991,7 +991,7 @@ mod tests {
     #[test]
     fn apply_config_preserves_session_state_and_updates_config() {
         let mut old = ShellConfig::default();
-        old.dock.rows[0].left = "${old} ${keep}".to_owned();
+        old.dock.layout.rows[0].left = "${old} ${keep}".to_owned();
         let mut state = ShellState::new(
             "a:1",
             old,
@@ -1017,7 +1017,7 @@ mod tests {
         state.view.help.scroll_down(10);
 
         let mut new = ShellConfig::default();
-        new.dock.rows[0].left = "${keep} ${newvar}".to_owned();
+        new.dock.layout.rows[0].left = "${keep} ${newvar}".to_owned();
         new.help = vec!["replacement".to_owned()];
         new.completions = vec!["local".to_owned()];
         new.banner = "New banner".to_owned();

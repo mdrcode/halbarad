@@ -7,13 +7,13 @@ use super::cli::{DiagnosticsCli, DiagnosticsCommand, Format, print_help};
 use super::list::{print_session_list, print_session_list_json};
 use super::show::{print_events, print_json, render_transcript};
 
-pub async fn run(args: &[String]) -> anyhow::Result<()> {
+pub async fn run(args: &[String], default_database_url: Option<&str>) -> anyhow::Result<()> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print_help();
         return Ok(());
     }
     let cli = DiagnosticsCli::parse(args)?;
-    let store = match &cli.db {
+    let store = match cli.db.as_deref() {
         Some(db) => SessionStore::open_read_only(db).await?,
         None => SessionStore::open_default().await?,
     };

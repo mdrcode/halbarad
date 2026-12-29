@@ -436,7 +436,7 @@ mod tests {
             .unwrap();
         let mut runtime_config = RuntimeConfig::from_shell(ShellConfig::default());
         runtime_config.shell_mut().banner = "User".to_owned();
-        runtime_config.shell_mut().dock.rows[2].left = "User-left".to_owned();
+        runtime_config.shell_mut().dock.layout.rows[2].left = "User-left".to_owned();
 
         execute_package_operation(
             &mut engine,
@@ -449,7 +449,7 @@ mod tests {
             Some(["Core 1".to_owned(), "Group 1".to_owned()].as_slice())
         );
         assert_eq!(runtime_config.shell().banner, "A");
-        assert_eq!(runtime_config.shell().dock.rows[2].left, "A-left");
+        assert_eq!(runtime_config.shell().dock.layout.rows[2].left, "A-left");
 
         execute_package_operation(
             &mut engine,
@@ -462,7 +462,7 @@ mod tests {
             Some(["Core 1".to_owned(), "Group 1".to_owned()].as_slice())
         );
         assert_eq!(runtime_config.shell().banner, "B");
-        assert_eq!(runtime_config.shell().dock.rows[2].left, "A-left");
+        assert_eq!(runtime_config.shell().dock.layout.rows[2].left, "A-left");
 
         write_package(
             &package_a,
@@ -481,7 +481,7 @@ mod tests {
         )
         .await;
         assert_eq!(runtime_config.shell().banner, "A2");
-        assert_eq!(runtime_config.shell().dock.rows[2].left, "A-left");
+        assert_eq!(runtime_config.shell().dock.layout.rows[2].left, "A-left");
     }
 
     fn local_package(script: &str) -> tempfile::TempDir {

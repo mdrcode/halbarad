@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
-use crate::config::{self, DiagnosticsConfig};
+use crate::config;
 use crate::entities::{protocol_logical, sessions};
 
 /// Summary row for session selection.
@@ -38,12 +38,6 @@ pub struct SessionStore {
 }
 
 impl SessionStore {
-    /// Open the default database from the diagnostics directory or platform default.
-    pub async fn open_default() -> Result<Self> {
-        let config = DiagnosticsConfig::from_env();
-        Self::open_read_only(&config.database_url).await
-    }
-
     /// Open a file-backed SQLite database without writing or migrating it.
     ///
     /// `input` may be a filesystem path or a `sqlite://` URL. In-memory

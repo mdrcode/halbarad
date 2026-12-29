@@ -1,13 +1,10 @@
 use std::path::{Path, PathBuf};
-
-use halbarad_environment::HalbaradEnvironment;
 use std::time::Duration;
 
-const DEFAULT_MAX_QUEUE_EVENTS: usize = 100_000;
-const DEFAULT_RETENTION_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const DEFAULT_RETENTION_MAX_SESSIONS: usize = 512;
+use halbarad_config::DiagnosticsConfig;
+use halbarad_environment::HalbaradDirectories;
 
-/// Diagnostics configuration.
+/// Resolved diagnostics paths for the current process.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticsConfig {
     pub enabled: bool,
@@ -19,9 +16,17 @@ pub struct DiagnosticsConfig {
     pub prune_on_startup: bool,
 }
 
-impl Default for DiagnosticsConfig {
+impl Default for DiagnosticsOptions {
     fn default() -> Self {
-        Self::from_environment(&HalbaradEnvironment::from_env())
+        let config = DiagnosticsConfig::default();
+        Self {
+            enabled: true,
+            database_url: "sqlite::memory:".to_owned(),
+            max_queue_events: config.max_queue_events,
+            retention_max_age: Duration::from_secs(config.retention_days.saturating_mul(86_400)),
+            retention_max_sessions: config.retention_sessions,
+            prune_on_startup: config.prune_on_startup,
+        }
     }
 }
 
@@ -36,27 +41,15 @@ impl DiagnosticsConfig {
 
     fn from_environment(environment: &HalbaradEnvironment) -> Self {
         Self {
-            enabled: environment.diagnostics_enabled.unwrap_or(true)
-                && environment.directories.diagnostics_dir().is_some(),
-            database_url: environment
-                .directories
-                .diagnostics_database_path()
-                .map_or_else(
-                    || "sqlite::memory:".to_owned(),
-                    |path| database_url_for_path(&path),
-                ),
-            max_queue_events: DEFAULT_MAX_QUEUE_EVENTS,
-            retention_max_age: environment
-                .retention_days
-                .map_or(DEFAULT_RETENTION_MAX_AGE, |days| {
-                    Duration::from_secs(days.saturating_mul(86_400))
-                }),
-            retention_max_sessions: environment
-                .retention_sessions
-                .map_or(DEFAULT_RETENTION_MAX_SESSIONS, |sessions| {
-                    usize::try_from(sessions).unwrap_or(usize::MAX)
-                }),
-            prune_on_startup: true,
+            enabled: config.enabled && paths.is_some(),
+            database_url: paths.map_or_else(
+                || "sqlite::memory:".to_owned(),
+                |paths| paths.database_url.clone(),
+            ),
+            max_queue_events: config.max_queue_events,
+            retention_max_age: Duration::from_secs(config.retention_days.saturating_mul(86_400)),
+            retention_max_sessions: config.retention_sessions,
+            prune_on_startup: config.prune_on_startup,
         }
     }
 
@@ -97,6 +90,6 @@ mod tests {
 
     #[test]
     fn disabled_config_is_disabled() {
-        assert!(!DiagnosticsConfig::disabled().enabled);
+        assert!(!DiagnosticsOptions::disabled().enabled);
     }
 }

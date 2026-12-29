@@ -1,17 +1,17 @@
 use std::process::Command;
 
-use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, SessionStore};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions, SessionStore};
 use halbarad_protocol::{
     Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetCommand, TelnetOption};
 
-fn config(database_url: String) -> DiagnosticsConfig {
-    DiagnosticsConfig {
+fn config(database_url: String) -> DiagnosticsOptions {
+    DiagnosticsOptions {
         database_url,
         max_queue_events: 1_000,
         prune_on_startup: false,
-        ..DiagnosticsConfig::default()
+        ..DiagnosticsOptions::default()
     }
 }
 
@@ -68,11 +68,19 @@ async fn seed(url: &str) -> String {
 }
 
 fn diagnostics(url: &str, args: &[&str]) -> std::process::Output {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.toml"),
+        "[diagnostics]\nenabled = false\n",
+    )
+    .unwrap();
     Command::new(env!("CARGO_BIN_EXE_halbarad"))
         .arg("diagnostics")
         .arg("--db")
         .arg(url)
         .args(args)
+        .env("HALBARAD_HOME_DIR", home.path())
+        .env("XDG_CACHE_HOME", home.path().join("xdg-cache"))
         .output()
         .unwrap()
 }

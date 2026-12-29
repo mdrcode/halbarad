@@ -25,11 +25,11 @@ from the initial crate foundation.
 
 ## Storage boundary
 
-Locations and environment overrides are documented in
-`helpdocs/files-and-directories.md`:
+Locations and overrides are documented in `helpdocs/files-and-directories.md`:
 
 - Durable user state: app home (`HALBARAD_HOME_DIR` or platform home).
-- Disposable diagnostics: diagnostics directory (`HALBARAD_DIAGNOSTICS_DIR`).
+- Disposable diagnostics: diagnostics directory (`[diagnostics] directory` in
+  `config.toml`, or platform default).
 - Player logs: logs directory (`HALBARAD_LOGS_DIR`).
 
 The user-state database is `halbarad.db` under the app home directory. The

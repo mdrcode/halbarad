@@ -11,7 +11,7 @@ halbarad diagnostics [--db <path|url>] <command> [options]
 Database resolution:
 
 1. `--db <path|url>`
-2. `HALBARAD_DIAGNOSTICS_DIR`
+2. `[diagnostics] directory` in `config.toml`
 3. Platform diagnostics directory (`halbarad-diagnostics.db`)
 
 The command works with a database created by a normal `halbarad` run.

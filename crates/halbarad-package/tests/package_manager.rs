@@ -199,8 +199,8 @@ fn manifest_parses_gmcp_and_shell_settings_and_ignores_unknown_fields() {
     manifest.apply_to_runtime(&mut runtime).unwrap();
     let shell = runtime.shell();
     assert_eq!(shell.banner, "Package ${endpoint}");
-    assert_eq!(shell.dock.rows[2].left, "${mume_char_status}");
-    assert_eq!(shell.dock.rows[1].fill, "─");
+    assert_eq!(shell.dock.layout.rows[2].left, "${mume_char_status}");
+    assert_eq!(shell.dock.layout.rows[1].fill, "─");
     assert_eq!(
         runtime.gmcp_modules(),
         Some(["Core 1".to_owned(), "Room 2".to_owned()].as_slice())

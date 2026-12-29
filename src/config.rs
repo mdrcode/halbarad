@@ -85,6 +85,19 @@ fn bool_field(value: &toml::Value, name: &str) -> Result<bool, String> {
         .ok_or_else(|| format!("{name} must be a boolean"))
 }
 
+fn non_negative_u64(value: &toml::Value, name: &str) -> Result<u64, String> {
+    let count = value
+        .as_integer()
+        .ok_or_else(|| format!("{name} must be an integer"))?;
+    u64::try_from(count).map_err(|_| format!("{name} must be non-negative"))
+}
+
+fn string_field<'a>(value: &'a toml::Value, name: &str) -> Result<&'a str, String> {
+    value
+        .as_str()
+        .ok_or_else(|| format!("{name} must be a string"))
+}
+
 fn non_negative_count(value: &toml::Value, name: &str) -> Result<usize, String> {
     let count = value
         .as_integer()
@@ -154,7 +167,10 @@ mod tests {
         assert!(user.script_root.is_none());
         assert_eq!(runtime.shell().banner, "B ${endpoint}");
         assert_eq!(runtime.shell().bindings.title, "${title}");
-        assert_eq!(runtime.shell().dock.rows[2].left, "${mume_char_status}");
+        assert_eq!(
+            runtime.shell().dock.layout.rows[2].left,
+            "${mume_char_status}"
+        );
         assert!(runtime.gmcp_modules().is_none());
     }
 
@@ -195,13 +211,13 @@ mod tests {
         )
         .unwrap();
         let shell = runtime.shell();
-        assert_eq!(shell.input.leader, "> ");
+        assert_eq!(shell.dock.input.leader, "> ");
         assert_eq!(shell.banner, "B ${endpoint}");
         assert!(shell.help.is_empty());
         assert!(shell.completions.is_empty());
-        assert_eq!(shell.dock.rows[0].fill, "-");
-        assert_eq!(shell.dock.rows[0].left, "${prompt}");
-        assert_eq!(shell.dock_order.slots().len(), 5);
+        assert_eq!(shell.dock.layout.rows[0].fill, "-");
+        assert_eq!(shell.dock.layout.rows[0].left, "${prompt}");
+        assert_eq!(shell.dock.order.slots().len(), 5);
         assert_eq!(shell.bindings.title, "${title}");
     }
 
@@ -317,6 +333,80 @@ mod tests {
             (
                 "[shell]\ncompletion_carousel_chars = \"5\"",
                 "shell.completion_carousel_chars must be an integer",
+            ),
+        ] {
+            assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");
+        }
+    }
+
+    #[test]
+    fn parses_diagnostics_config_into_user_config() {
+        let (user, runtime) = parse_config(
+            r#"
+                [diagnostics]
+                enabled = false
+                directory = "logs/diagnostics"
+                max_queue_events = 25
+                retention_days = 7
+                retention_sessions = 10
+                prune_on_startup = false
+                log_filter = "halbarad_shell=info"
+            "#,
+            Some(Path::new("/app/config.toml")),
+        )
+        .unwrap();
+        assert!(!user.diagnostics.enabled);
+        assert_eq!(
+            user.diagnostics.directory.as_deref(),
+            Some(Path::new("/app/logs/diagnostics"))
+        );
+        assert_eq!(user.diagnostics.max_queue_events, 25);
+        assert_eq!(user.diagnostics.retention_days, 7);
+        assert_eq!(user.diagnostics.retention_sessions, 10);
+        assert!(!user.diagnostics.prune_on_startup);
+        assert_eq!(user.diagnostics.log_filter, "halbarad_shell=info");
+        assert_eq!(runtime, RuntimeConfig::default());
+    }
+
+    #[test]
+    fn rejects_invalid_diagnostics_settings() {
+        for (text, expected) in [
+            ("diagnostics = true", "diagnostics must be a table"),
+            (
+                "[diagnostics]\nenabled = \"yes\"",
+                "diagnostics.enabled must be a boolean",
+            ),
+            (
+                "[diagnostics]\ndirectory = 1",
+                "diagnostics.directory must be a string",
+            ),
+            (
+                "[diagnostics]\ndirectory = \"\"",
+                "diagnostics.directory must not be empty",
+            ),
+            (
+                "[diagnostics]\ndirectory = \"relative\"",
+                "diagnostics.directory must be absolute when no config path is available",
+            ),
+            (
+                "[diagnostics]\nmax_queue_events = 0",
+                "diagnostics.max_queue_events must be at least 1",
+            ),
+            (
+                "[diagnostics]\nretention_days = -1",
+                "diagnostics.retention_days must be non-negative",
+            ),
+            (
+                "[diagnostics]\nretention_sessions = \"many\"",
+                "diagnostics.retention_sessions must be an integer",
+            ),
+            (
+                "[diagnostics]\nprune_on_startup = 1",
+                "diagnostics.prune_on_startup must be a boolean",
+            ),
+            (
+                "[diagnostics]\nlog_filter = true",
+                "diagnostics.log_filter must be a string",
             ),
         ] {
             assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");

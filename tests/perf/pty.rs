@@ -6,12 +6,16 @@ use std::time::{Duration, Instant};
 use serial_test::serial;
 use termlens::{Key, Terminal};
 
+fn write_home_config(home: &Path, text: &str) {
+    std::fs::write(home.join("config.toml"), text).unwrap();
+}
+
 fn harness(home: &Path) -> termlens::Result<Terminal> {
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .env("HALBARAD_HOME_DIR", home)
-        .env("HALBARAD_DIAGNOSTICS", "0")
+        .env("XDG_CACHE_HOME", home.join("xdg-cache"))
         .arg(crate::common::echo_endpoint())
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))
@@ -68,14 +72,19 @@ fn trace_harness(
     diagnostics_dir: &Path,
     home: &Path,
 ) -> termlens::Result<Terminal> {
+    write_home_config(
+        home,
+        &format!(
+            "[diagnostics]\nenabled = true\ndirectory = \"{}\"\nlog_filter = \"halbarad::latency=trace\"\n",
+            diagnostics_dir.display()
+        ),
+    );
     Terminal::builder()
         .size(80, 24)
         .env("TERM", "xterm-256color")
         .env("HALBARAD_HOME_DIR", home)
-        .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir)
-        .env("HALBARAD_DIAGNOSTICS", "0")
+        .env("XDG_CACHE_HOME", home.join("xdg-cache"))
         .arg(endpoint)
-        .env("RUST_LOG", "halbarad::latency=trace")
         .timeout(Duration::from_secs(600))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
@@ -269,18 +278,21 @@ fn measures_keypress_to_render_under_server_flood() -> termlens::Result<()> {
             std::env::temp_dir().join(format!("halbarad-perf-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&diagnostics_dir).unwrap();
         let home = tempfile::tempdir().unwrap();
-        let mut builder = Terminal::builder()
+        write_home_config(
+            home.path(),
+            &format!(
+                "[diagnostics]\nenabled = {enabled}\ndirectory = \"{}\"\n",
+                diagnostics_dir.display()
+            ),
+        );
+        let mut terminal = Terminal::builder()
             .size(80, 24)
             .env("TERM", "xterm-256color")
             .env("HALBARAD_HOME_DIR", home.path())
-            .env("HALBARAD_DIAGNOSTICS_DIR", &diagnostics_dir)
-            .env("HALBARAD_DIAGNOSTICS", if enabled { "1" } else { "0" })
+            .env("XDG_CACHE_HOME", home.path().join("xdg-cache"))
             .timeout(Duration::from_secs(10))
-            .arg(address.to_string());
-        if !enabled {
-            builder = builder.env("HALBARAD_DIAGNOSTICS", "0");
-        }
-        let mut terminal = builder.spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+            .arg(address.to_string())
+            .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
         terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
         terminal.wait_until(|screen| composer_row(screen).is_some())?;

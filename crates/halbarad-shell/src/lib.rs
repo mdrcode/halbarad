@@ -15,7 +15,7 @@ mod terminal_shell;
 mod text;
 
 pub use actions::ShellAction;
-pub use config::{InputRow, NotificationWhen, ShellBindings, ShellConfig};
+pub use config::{DockConfig, InputRow, NotificationWhen, ShellBindings, ShellConfig};
 pub use keymap::{Keymap, keybinding_help_lines};
 pub use notice::Notice;
 pub use prompt_echo::PromptEchoPolicy;

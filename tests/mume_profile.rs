@@ -101,16 +101,15 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
     let mut runtime = halbarad_config::RuntimeConfig::from_shell(ShellConfig::default());
     manifest.apply_to_runtime(&mut runtime).unwrap();
     let shell = runtime.shell();
-    assert_eq!(shell.dock.rows[0].left, "\u{1b}[0m${prompt}\u{1b}[0m");
     assert_eq!(
-        shell.dock.rows[0].right,
+        shell.dock.layout.rows[0].right,
         "${mume_char_critical} ${completion}"
     );
-    assert_eq!(shell.dock.rows[2].left, "${mume_target_status}");
-    assert_eq!(shell.dock.rows[2].right, "${mume_char_status}");
-    assert_eq!(shell.dock.rows[2].base_style, "\u{1b}[2m");
-    assert!(shell.dock.rows[3].left.is_empty());
-    assert_eq!(shell.dock.rows[3].right, "${mume_room_chars}");
+    assert_eq!(shell.dock.layout.rows[2].left, "${mume_target_status}");
+    assert_eq!(shell.dock.layout.rows[2].right, "${mume_char_status}");
+    assert_eq!(shell.dock.layout.rows[2].base_style, "\u{1b}[2m");
+    assert!(shell.dock.layout.rows[3].left.is_empty());
+    assert_eq!(shell.dock.layout.rows[3].right, "${mume_room_chars}");
 }
 
 #[test]

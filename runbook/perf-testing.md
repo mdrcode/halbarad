@@ -238,10 +238,14 @@ with latency tracing enabled, populate a transcript, perform resizes, and read
 the resulting `shell_frame_render` trace frames:
 
 ```sh
+# Add to config.toml:
+# [diagnostics]
+# enabled = true
+# directory = "/tmp/halbarad-resize-perf"
+# log_filter = "halbarad::latency=trace"
+#
 # In another shell: python3 runbook/local_fixture.py 4000
-HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-resize-perf \
-RUST_LOG=halbarad::latency=trace \
-  ./target/release/halbarad 127.0.0.1:4000
+./target/release/halbarad 127.0.0.1:4000
 
 # In the terminal: populate the transcript, for example with `stream 10000`
 # against the local TCP fixture (10,000 short lines), or with long lines from a
@@ -343,9 +347,13 @@ fire for non-submit frames.
 Record manually with:
 
 ```sh
+# Add to config.toml:
+# [diagnostics]
+# enabled = true
+# directory = "/tmp/halbarad-latency"
+# log_filter = "halbarad::latency=trace"
+#
 # In another shell: python3 runbook/local_fixture.py 4000
-HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-latency \
-RUST_LOG=halbarad::latency=trace \
 ./target/debug/halbarad 127.0.0.1:4000
 ```
 
@@ -356,8 +364,7 @@ Play normally, then quit. The log is
 For a real MUD, pass its endpoint:
 
 ```sh
-HALBARAD_DIAGNOSTICS_DIR=/tmp/halbarad-latency \
-RUST_LOG=halbarad::latency=trace \
+# With the same [diagnostics] config:
 ./target/debug/halbarad mud.example:4000
 ```
 

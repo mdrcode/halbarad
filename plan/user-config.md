@@ -50,17 +50,21 @@ loaded automatically.
   - `[shell]`: user-wide runtime shell settings (`ShellConfig`) plus startup
     user settings `transcript_lines`, `resize_replay_lines`, `notifications`,
     and the `completion_*` preview policy
+  - `[diagnostics]`: user-wide diagnostics policy (`DiagnosticsConfig`) for
+    enablement, directory (relative paths resolve against the config file),
+    retention, queue size, startup pruning, and tracing log filtering
   - no root `endpoint`; endpoint is CLI-only
   - no `[gmcp] modules`; no user-config GMCP baseline
 - Config levels:
   - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
   - `UserConfig` is immutable after startup and owns `scripts`, `script_root`,
-    `transcript_lines`, `resize_replay_lines`, `notifications`, and
-    `completion: CompletionConfig`. The supervisor borrows it as `&UserConfig`
-    for startup script loading, transcript limits, shell replay limits,
-    notification policy, completion preview policy, and other user-only
-    settings. Packages cannot override these fields.
+    `transcript_lines`, `resize_replay_lines`, `notifications`,
+    `completion: CompletionConfig`, and `diagnostics: DiagnosticsConfig`. The
+    supervisor borrows it as `&UserConfig` for startup script loading,
+    transcript limits, shell replay limits, notification policy, completion
+    preview policy, diagnostics policy, and other user-only settings. Packages
+    cannot override these fields.
   - `RuntimeConfig` is mutable and owns `shell: ShellConfig` plus
     `gmcp_modules: Option<Vec<String>>`. The supervisor borrows it as `&mut
     RuntimeConfig` and threads it through the event loop and package apply

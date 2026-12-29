@@ -10,11 +10,11 @@ mod tests {
 
     use crate::*;
 
-    fn config() -> DiagnosticsConfig {
-        DiagnosticsConfig {
+    fn config() -> DiagnosticsOptions {
+        DiagnosticsOptions {
             database_url: "sqlite::memory:".to_owned(),
             prune_on_startup: false,
-            ..DiagnosticsConfig::default()
+            ..DiagnosticsOptions::default()
         }
     }
 
@@ -226,7 +226,7 @@ mod tests {
     async fn shutdown_closes_open_sessions() {
         let directory = tempfile::tempdir().unwrap();
         let url = crate::config::database_url_for_path(&directory.path().join("shutdown.db"));
-        let diagnostics = Diagnostics::open(DiagnosticsConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsOptions {
             database_url: url.clone(),
             ..config()
         })
@@ -259,7 +259,7 @@ mod tests {
         let blocker = directory.path().join("blocked");
         std::fs::write(&blocker, b"not a directory").unwrap();
         let url = crate::config::database_url_for_path(&blocker.join("halbarad-diagnostics.db"));
-        let diagnostics = Diagnostics::start(DiagnosticsConfig {
+        let diagnostics = Diagnostics::start(DiagnosticsOptions {
             database_url: url,
             ..config()
         })
@@ -337,7 +337,7 @@ mod tests {
 
     #[tokio::test]
     async fn protocol_journal_tracks_journaling_enabled() {
-        let disabled = Diagnostics::start(DiagnosticsConfig::disabled()).unwrap();
+        let disabled = Diagnostics::start(DiagnosticsOptions::disabled()).unwrap();
         assert!(disabled.protocol_journal().is_none());
 
         let enabled = Diagnostics::start(config()).unwrap();
@@ -347,7 +347,7 @@ mod tests {
 
     #[tokio::test]
     async fn disabled_config_is_a_noop() {
-        let diagnostics = Diagnostics::open(DiagnosticsConfig::disabled())
+        let diagnostics = Diagnostics::open(DiagnosticsOptions::disabled())
             .await
             .unwrap();
         assert!(!diagnostics.is_enabled());
@@ -381,10 +381,10 @@ mod file_tests {
             .join("with space")
             .join("halbarad-diagnostics.db");
         let url = crate::config::database_url_for_path(&path);
-        let diagnostics = Diagnostics::open(DiagnosticsConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsOptions {
             database_url: url,
             prune_on_startup: false,
-            ..DiagnosticsConfig::default()
+            ..DiagnosticsOptions::default()
         })
         .await
         .unwrap();
@@ -423,10 +423,10 @@ mod file_tests {
 
     #[tokio::test]
     async fn round_trips_utf8_text() {
-        let diagnostics = Diagnostics::open(DiagnosticsConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsOptions {
             database_url: "sqlite::memory:".to_owned(),
             prune_on_startup: false,
-            ..DiagnosticsConfig::default()
+            ..DiagnosticsOptions::default()
         })
         .await
         .unwrap();
@@ -461,10 +461,10 @@ mod file_tests {
 
     #[tokio::test]
     async fn shutdown_is_idempotent() {
-        let diagnostics = Diagnostics::open(DiagnosticsConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsOptions {
             database_url: "sqlite::memory:".to_owned(),
             prune_on_startup: false,
-            ..DiagnosticsConfig::default()
+            ..DiagnosticsOptions::default()
         })
         .await
         .unwrap();
@@ -498,10 +498,10 @@ mod end_to_end_tests {
             let _ = stream.read_to_end(&mut received).await;
         });
 
-        let diagnostics = Diagnostics::open(DiagnosticsConfig {
+        let diagnostics = Diagnostics::open(DiagnosticsOptions {
             database_url: "sqlite::memory:".to_owned(),
             prune_on_startup: false,
-            ..DiagnosticsConfig::default()
+            ..DiagnosticsOptions::default()
         })
         .await
         .unwrap();

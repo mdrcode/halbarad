@@ -159,7 +159,7 @@ impl ViewState {
         config: &ShellConfig,
         shell_vars: &BTreeMap<String, String>,
     ) -> String {
-        self.expand(&config.input.leader, endpoint, input, shell_vars, &[])
+        self.expand(&config.dock.input.leader, endpoint, input, shell_vars, &[])
     }
 
     fn input_leader_text(
@@ -171,14 +171,15 @@ impl ViewState {
     ) -> String {
         if !self.ready {
             if let Some(frame) = config
+                .dock
                 .input
                 .busy_leader
-                .get(self.busy_frame % config.input.busy_leader.len().max(1))
+                .get(self.busy_frame % config.dock.input.busy_leader.len().max(1))
             {
                 return frame.clone();
             }
         }
-        self.expand(&config.input.leader, endpoint, input, shell_vars, &[])
+        self.expand(&config.dock.input.leader, endpoint, input, shell_vars, &[])
     }
 
     pub(super) fn banner_text(
@@ -202,7 +203,7 @@ impl ViewState {
         let width = size.cols as usize;
         let leader = if input.secret {
             self.expand(
-                &config.input.secret_leader,
+                &config.dock.input.secret_leader,
                 endpoint,
                 input,
                 shell_vars,
@@ -238,7 +239,7 @@ impl ViewState {
             .as_ref()
             .map_or(&[], |extra| extra.as_slice());
         let rows = std::array::from_fn(|index| {
-            let row = &config.dock.rows[index];
+            let row = &config.dock.layout.rows[index];
             ContentRow {
                 fill: row.fill.clone(),
                 base_style: row.base_style.clone(),
@@ -256,7 +257,7 @@ impl ViewState {
                 output_partial: self.script_output.partial(),
                 help: &mut self.help,
                 composer,
-                order: &config.dock_order,
+                order: &config.dock.order,
                 layout,
                 character_mode: input.character_mode,
             },

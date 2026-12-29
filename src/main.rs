@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Context;
 use halbarad::config;
 use halbarad_config::{RuntimeConfig, UserConfig};
-use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions, DiagnosticsPaths};
 use halbarad_environment::HalbaradEnvironment;
 use halbarad_shell::{Notice, TerminalShell};
 use halbarad_supervisor::{Supervisor, SupervisorOptions};
@@ -19,20 +19,27 @@ enum Invocation {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    let (_telemetry, telemetry_warning) = match telemetry::init() {
-        Ok(guard) => (guard, None),
-        Err(error) => (None, Some(format!("{error:#}"))),
-    };
     telemetry::install_panic_hook();
 
-    match parse_args(std::env::args().skip(1))? {
+    match invocation {
         Invocation::Diagnostics(args) => {
             if let Some(warning) = telemetry_warning {
                 eprintln!("halbarad: telemetry disabled: {warning}");
             }
-            diagnostics::run::run(&args).await?
+            let default_database_url = diagnostics_paths.map(|paths| paths.database_url);
+            diagnostics::run::run(&args, default_database_url.as_deref()).await?
         }
-        Invocation::Run(endpoint) => run(endpoint, telemetry_warning).await?,
+        Invocation::Run(endpoint) => {
+            run(
+                endpoint,
+                user_config,
+                runtime_config,
+                startup_notices,
+                diagnostics_paths,
+                telemetry_warning,
+            )
+            .await?
+        }
     }
     Ok(())
 }
@@ -55,19 +62,25 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
     Ok(Invocation::Run(endpoint))
 }
 
-async fn run(endpoint: Option<String>, telemetry_warning: Option<String>) -> anyhow::Result<()> {
-    let mut startup_notices = Vec::new();
+async fn run(
+    endpoint: Option<String>,
+    user_config: UserConfig,
+    mut runtime_config: RuntimeConfig,
+    mut startup_notices: Vec<Notice>,
+    diagnostics_paths: Option<DiagnosticsPaths>,
+    telemetry_warning: Option<String>,
+) -> anyhow::Result<()> {
     if let Some(warning) = telemetry_warning {
         startup_notices.push(Notice::warning(format!("telemetry disabled: {warning}")));
     }
 
     let environment = HalbaradEnvironment::from_env();
-    let config_path = environment.directories.config_path();
-    let (user_config, mut runtime_config) =
-        load_config(config_path.as_deref(), &mut startup_notices)?;
     let package_home = environment.directories.home_dir().map(Path::to_path_buf);
 
-    let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
+    let diagnostics = match Diagnostics::start(DiagnosticsOptions::from_config(
+        &user_config.diagnostics,
+        diagnostics_paths.as_ref(),
+    )) {
         Ok(diagnostics) => Some(diagnostics),
         Err(error) => {
             tracing::error!(error = %error, "diagnostics failed to start");

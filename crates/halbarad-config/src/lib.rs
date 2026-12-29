@@ -7,6 +7,37 @@ use halbarad_shell::{NotificationWhen, ShellConfig};
 
 const DEFAULT_TRANSCRIPT_LINES: usize = 10_000;
 const DEFAULT_RESIZE_REPLAY_LINES: usize = 5_000;
+const DEFAULT_DIAGNOSTICS_MAX_QUEUE_EVENTS: usize = 100_000;
+const DEFAULT_DIAGNOSTICS_RETENTION_DAYS: u64 = 30;
+const DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS: usize = 512;
+const DEFAULT_DIAGNOSTICS_LOG_FILTER: &str = "halbarad=debug";
+
+/// User-level diagnostics policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiagnosticsConfig {
+    pub enabled: bool,
+    /// Diagnostics directory override; `None` uses the platform cache directory.
+    pub directory: Option<PathBuf>,
+    pub max_queue_events: usize,
+    pub retention_days: u64,
+    pub retention_sessions: usize,
+    pub prune_on_startup: bool,
+    pub log_filter: String,
+}
+
+impl Default for DiagnosticsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            directory: None,
+            max_queue_events: DEFAULT_DIAGNOSTICS_MAX_QUEUE_EVENTS,
+            retention_days: DEFAULT_DIAGNOSTICS_RETENTION_DAYS,
+            retention_sessions: DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS,
+            prune_on_startup: true,
+            log_filter: DEFAULT_DIAGNOSTICS_LOG_FILTER.to_owned(),
+        }
+    }
+}
 
 /// User-level configuration loaded once at startup.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +52,8 @@ pub struct UserConfig {
     pub notifications: NotificationWhen,
     /// Completion preview policy.
     pub completion: CompletionConfig,
+    /// Diagnostics journaling and tracing policy.
+    pub diagnostics: DiagnosticsConfig,
 }
 
 impl Default for UserConfig {
@@ -32,6 +65,7 @@ impl Default for UserConfig {
             resize_replay_lines: DEFAULT_RESIZE_REPLAY_LINES,
             notifications: NotificationWhen::default(),
             completion: CompletionConfig::default(),
+            diagnostics: DiagnosticsConfig::default(),
         }
     }
 }
