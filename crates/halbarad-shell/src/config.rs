@@ -268,7 +268,6 @@ fn input_row(value: &toml::Value, mut row: InputRow) -> Result<InputRow, String>
     Ok(row)
 }
 
-
 fn string_field<'a>(value: &'a toml::Value, name: &str) -> Result<&'a str, String> {
     value
         .as_str()

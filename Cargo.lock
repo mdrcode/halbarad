@@ -816,6 +816,7 @@ dependencies = [
 name = "halbarad-config"
 version = "0.1.0"
 dependencies = [
+ "halbarad-input",
  "halbarad-shell",
 ]
 
