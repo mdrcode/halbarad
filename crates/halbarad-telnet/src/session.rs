@@ -14,7 +14,7 @@ use super::protocol::{Negotiation, TelnetOption};
 
 /// Session policy for initial option offers and terminal metadata.
 #[derive(Clone, Debug)]
-pub struct SessionConfig {
+pub struct TelnetSessionOptions {
     pub terminal_type: String,
     pub window_size: Naws,
     pub charset: CharacterEncoding,
@@ -22,7 +22,7 @@ pub struct SessionConfig {
     pub offer_remote: BTreeSet<TelnetOption>,
 }
 
-impl Default for SessionConfig {
+impl Default for TelnetSessionOptions {
     fn default() -> Self {
         Self {
             terminal_type: "HALBARAD".to_owned(),
@@ -56,7 +56,7 @@ impl Default for SessionConfig {
 /// sends NAWS updates, and preserves unknown subnegotiations for the application.
 pub struct TelnetSession {
     codec: TelnetCodec,
-    config: SessionConfig,
+    config: TelnetSessionOptions,
     started: bool,
     local_enabled: BTreeSet<TelnetOption>,
     remote_enabled: BTreeSet<TelnetOption>,
@@ -69,7 +69,7 @@ pub struct TelnetSession {
 }
 
 impl TelnetSession {
-    pub fn new(config: SessionConfig) -> Self {
+    pub fn new(config: TelnetSessionOptions) -> Self {
         Self {
             codec: TelnetCodec::new(),
             config,
@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn outbound_sends_carry_structured_frames() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.start();
         assert!(events.iter().any(|event| matches!(
             event,
@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn starts_with_common_offers() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.start();
         let mut codec = TelnetCodec::new();
         let mut decoded = Vec::new();
@@ -616,7 +616,7 @@ mod tests {
 
     #[test]
     fn requests_charset_after_do() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.feed(&[crate::protocol::IAC, crate::protocol::DO, 42]);
         let sent = sent_bytes(&events);
         assert!(sent.windows(4).any(|window| {
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn accepts_server_charset_request() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.feed(&[
             crate::protocol::IAC,
             crate::protocol::SB,
@@ -662,9 +662,9 @@ mod tests {
 
     #[test]
     fn accepts_naws_and_sends_current_size() {
-        let mut session = TelnetSession::new(SessionConfig {
+        let mut session = TelnetSession::new(TelnetSessionOptions {
             window_size: Naws::new(120, 40),
-            ..SessionConfig::default()
+            ..TelnetSessionOptions::default()
         });
         let events = session.feed(&[255, 253, 31]); // IAC DO NAWS
 
@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn refuses_unsupported_local_option() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.feed(&[255, 253, 200]); // IAC DO 200
         assert!(!session.local_enabled.contains(&TelnetOption::Other(200)));
         assert_eq!(
@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn accepts_remote_gmcp() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.feed(&[255, 251, 201]); // IAC WILL GMCP
         assert!(session.remote_enabled().contains(&TelnetOption::Gmcp));
         let ready = events
@@ -748,7 +748,7 @@ mod tests {
 
     #[test]
     fn advertises_configured_gmcp_modules() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         session.set_gmcp_modules(&["Core 1".to_owned(), "Group 1".to_owned()]);
         let events = session.feed(&[255, 251, 201]); // IAC WILL GMCP
         assert!(events.iter().any(|event| matches!(
@@ -771,7 +771,7 @@ mod tests {
 
     #[test]
     fn disables_remote_gmcp_on_wont() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         assert!(
             session
                 .feed(&[255, 251, 201])
@@ -794,7 +794,7 @@ mod tests {
 
     #[test]
     fn acknowledges_repeated_gmcp_wills_and_resends_supports() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         session.start();
         let first = session.feed(&[255, 251, 201]); // IAC WILL GMCP
         let second = session.feed(&[255, 251, 201]); // duplicate WILL after proxy reset
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn negotiates_echo_and_tracks_sga() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
 
         let events = session.feed(&[255, 251, 1]); // IAC WILL ECHO
         assert_eq!(sent_bytes(&events), [255, 253, 1]); // IAC DO ECHO
@@ -865,16 +865,16 @@ mod tests {
 
     #[test]
     fn refuses_do_echo() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.feed(&[255, 253, 1]); // IAC DO ECHO
         assert_eq!(sent_bytes(&events), [255, 252, 1]); // IAC WONT ECHO
     }
 
     #[test]
     fn answers_terminal_type_send() {
-        let mut session = TelnetSession::new(SessionConfig {
+        let mut session = TelnetSession::new(TelnetSessionOptions {
             terminal_type: "HALBARAD".to_owned(),
-            ..SessionConfig::default()
+            ..TelnetSessionOptions::default()
         });
         session.feed(&[255, 253, 24]); // IAC DO TTYPE
         let events = session.feed(&[
@@ -894,7 +894,7 @@ mod tests {
 
     #[test]
     fn passes_application_data_and_unknown_subnegotiation() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.feed(&[b'h', b'i', 255, 250, 200, 1, 2, 255, 240]);
         assert_eq!(events[0], TelnetEvent::Data(b"hi".to_vec()));
         assert_eq!(
@@ -908,7 +908,7 @@ mod tests {
 
     #[test]
     fn starts_mccp2_and_decompresses_following_bytes() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         session.feed(&[255, 251, 86]); // IAC WILL MCCP2
 
         let compressed = compress(b"hello from mccp\r\n");
@@ -927,7 +927,7 @@ mod tests {
 
     #[test]
     fn mccp2_stream_end_returns_to_plain_stream() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         session.feed(&[255, 251, 86]); // IAC WILL MCCP2
         let compressed = compress(b"compressed");
         let mut input = vec![255, 250, 86, 255, 240]; // start MCCP2
@@ -954,7 +954,7 @@ mod tests {
 
     #[test]
     fn accepts_mccp3_and_emits_start_and_stop() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.feed(&[255, 251, 87]); // IAC WILL MCCP3
         assert_eq!(
             sent_bytes(&events),
@@ -977,7 +977,7 @@ mod tests {
 
     #[test]
     fn mccp_error_is_reported_and_disables_compression() {
-        let mut session = TelnetSession::new(SessionConfig::default());
+        let mut session = TelnetSession::new(TelnetSessionOptions::default());
         let events = session.feed(&[
             255, 250, 86, 255, 240, // start MCCP2
             b'n', b'o', b't', b' ', b'z', b'l', b'i', b'b',

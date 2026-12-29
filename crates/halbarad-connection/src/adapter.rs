@@ -9,7 +9,7 @@ use halbarad_protocol::{
 };
 use halbarad_telnet::codec::{TelnetEvent, encode_subnegotiation};
 use halbarad_telnet::protocol::{TelnetCommand, TelnetOption};
-use halbarad_telnet::session::{SessionConfig, TelnetSession};
+use halbarad_telnet::session::{TelnetSession, TelnetSessionOptions};
 use halbarad_telnet::{
     MccpEncoder, OutboundFrame, ServerLine as BufferServerLine, ServerOutputBuffer,
 };
@@ -39,7 +39,7 @@ impl TelnetConnection {
     pub fn new() -> Self {
         Self {
             stream: None,
-            session: TelnetSession::new(SessionConfig::default()),
+            session: TelnetSession::new(TelnetSessionOptions::default()),
             input: BytesMut::new(),
             output: ServerOutputBuffer::new(),
             events: VecDeque::new(),
@@ -313,7 +313,7 @@ impl TelnetConnection {
             .map_err(|error| io::Error::new(error.kind(), format!("{endpoint}: {error}")))?;
         stream.set_nodelay(true)?;
         self.stream = Some(stream);
-        self.session = TelnetSession::new(SessionConfig::default());
+        self.session = TelnetSession::new(TelnetSessionOptions::default());
         self.apply_gmcp_modules();
         self.mccp3 = None;
         self.input.clear();

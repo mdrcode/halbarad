@@ -36,4 +36,4 @@ pub use encoding::CharacterEncoding;
 pub use mccp::{MccpDecoder, MccpEncoder, MccpError};
 pub use prompt::{ServerLine, ServerOutputBuffer, ServerPromptSnapshot};
 pub use protocol::{Negotiation, TelnetCommand, TelnetOption};
-pub use session::{SessionConfig, TelnetSession};
+pub use session::{TelnetSession, TelnetSessionOptions};
