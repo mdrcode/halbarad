@@ -179,7 +179,6 @@ mod tests {
         entries.into_iter().map(|entry| entry.raw_input).collect()
     }
 
-
     #[tokio::test]
     async fn file_database_persists_across_reopen() {
         let directory = tempfile::tempdir().unwrap();

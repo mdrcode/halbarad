@@ -428,9 +428,7 @@ mod tests {
 
     #[tokio::test]
     async fn expansion_cap_keeps_parent_and_fragments_without_expansions() {
-        let mut config = UserStateConfig::in_memory();
-        config.max_expansions_per_submission = 2;
-        let store = UserState::open(config).await.unwrap();
+        let store = UserState::open(UserStateConfig::in_memory()).await.unwrap();
         let context = UserContext::endpoint_only("mume.org:4242");
         let at_limit: Vec<String> = (0..MAX_EXPANSIONS_PER_SUBMISSION)
             .map(|index| format!("a{index}"))
@@ -456,7 +454,17 @@ mod tests {
                 "over-limit",
                 false,
                 1,
-                &[fragment("a", 1, &["a1", "a2"])],
+                &[
+                    fragment("b", 1, &["b0", "b1"]),
+                    fragment(
+                        "c",
+                        1,
+                        &over_limit[2..]
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>(),
+                    ),
+                ],
             )
             .await
             .unwrap();
@@ -476,9 +484,7 @@ mod tests {
 
     #[tokio::test]
     async fn skips_blank_oversized_and_invalid_repeat_submissions() {
-        let mut config = UserStateConfig::in_memory();
-        config.max_line_bytes = 8;
-        let store = UserState::open(config).await.unwrap();
+        let store = UserState::open(UserStateConfig::in_memory()).await.unwrap();
         let context = UserContext::endpoint_only("mume.org:4242");
         let oversized = "x".repeat(MAX_LINE_BYTES + 1);
 
