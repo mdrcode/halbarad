@@ -8,7 +8,7 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::{SubmittedLineFragment, UserContext, UserState, UserStateConfig};
+use crate::{SubmittedLineFragment, UserContext, UserState, UserStateOptions};
 
 const HISTORY_RECALL_LIMIT: usize = 10_000;
 const COMMAND_QUEUE_CAPACITY: usize = 64;
@@ -158,7 +158,7 @@ pub struct UserStateService {
 impl UserStateService {
     /// Spawn the service immediately; database open and migrations run on the
     /// background worker.
-    pub fn spawn(config: UserStateConfig) -> Self {
+    pub fn spawn(config: UserStateOptions) -> Self {
         let (sender, receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let warning = Arc::new(Mutex::new(None));
         let worker_warning = Arc::clone(&warning);
@@ -238,7 +238,7 @@ fn report_startup_failure(error: anyhow::Error, warning: &Mutex<Option<String>>)
 }
 
 async fn open_and_serve(
-    config: UserStateConfig,
+    config: UserStateOptions,
     receiver: mpsc::Receiver<UserStateCommand>,
     warning: Arc<Mutex<Option<String>>>,
 ) {
@@ -313,7 +313,7 @@ mod tests {
 
     async fn in_memory_store() -> Arc<UserState> {
         Arc::new(
-            UserState::open(UserStateConfig::in_memory())
+            UserState::open(UserStateOptions::in_memory())
                 .await
                 .expect("open in-memory user state"),
         )
@@ -484,7 +484,7 @@ mod tests {
     #[tokio::test]
     async fn history_load_failure_returns_error_and_warns() {
         let directory = tempfile::tempdir().unwrap();
-        let config = UserStateConfig::from_directory(directory.path());
+        let config = UserStateOptions::from_directory(directory.path());
         let store = Arc::new(UserState::open_reader(config).await.unwrap());
         let service = UserStateService::spawn_with_store(store);
         let handle = service.handle();
@@ -500,7 +500,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let blocking_home = directory.path().join("not-a-directory");
         std::fs::write(&blocking_home, "not a directory").unwrap();
-        let config = UserStateConfig::from_directory(&blocking_home);
+        let config = UserStateOptions::from_directory(&blocking_home);
         let (sender, receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let warning = Arc::new(Mutex::new(None));
         let worker_warning = Arc::clone(&warning);

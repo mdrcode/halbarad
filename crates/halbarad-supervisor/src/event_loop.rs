@@ -363,7 +363,7 @@ mod tests {
     use halbarad_protocol::TerminalSize;
     use halbarad_script::ScriptedEngine;
     use halbarad_shell::{PromptEchoPolicy, ShellConfig};
-    use halbarad_user_state::{UserStateConfig, UserStateService};
+    use halbarad_user_state::{UserStateOptions, UserStateService};
     use tokio::sync::Notify;
 
     use super::*;
@@ -502,7 +502,7 @@ mod tests {
             .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
             .unwrap();
         let mut session = SessionLifecycle::new(engine, None);
-        let service = UserStateService::spawn(UserStateConfig::in_memory());
+        let service = UserStateService::spawn(UserStateOptions::in_memory());
         let mut history = HistoryCoordinator::new(service.handle());
         let mut context = ContextTracker::disconnected();
         let mut actions = Vec::new();
@@ -560,7 +560,7 @@ mod tests {
     async fn pending_lifecycle_keeps_processing_input_and_exits_on_quit() {
         let engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         let mut session = SessionLifecycle::new(engine, None);
-        let service = UserStateService::spawn(UserStateConfig::in_memory());
+        let service = UserStateService::spawn(UserStateOptions::in_memory());
         let mut history = HistoryCoordinator::new(service.handle());
         let mut context = ContextTracker::disconnected();
         let mut actions = Vec::new();
@@ -607,7 +607,7 @@ mod tests {
     async fn completed_lifecycle_returns_to_supervisor() {
         let engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
         let mut session = SessionLifecycle::new(engine, None);
-        let service = UserStateService::spawn(UserStateConfig::in_memory());
+        let service = UserStateService::spawn(UserStateOptions::in_memory());
         let mut history = HistoryCoordinator::new(service.handle());
         let mut context = ContextTracker::disconnected();
         let mut actions = Vec::new();

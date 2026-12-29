@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use halbarad::config;
 use halbarad_config::{RuntimeConfig, UserConfig};
-use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions, DiagnosticsPaths};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions};
 use halbarad_environment::HalbaradDirectories;
 use halbarad_shell::{Notice, TerminalShell};
 use halbarad_supervisor::{Supervisor, SupervisorOptions};
-use halbarad_user_state::UserStateConfig;
+use halbarad_user_state::UserStateOptions;
 
 mod diagnostics;
 mod telemetry;
@@ -27,19 +27,22 @@ async fn main() -> anyhow::Result<()> {
     let config_path = directories.config_path();
     let mut startup_notices = Vec::new();
     let (user_config, runtime_config) = load_config(config_path.as_deref(), &mut startup_notices)?;
-    let diagnostics_paths = DiagnosticsPaths::resolve(&user_config.diagnostics, &directories);
-    let (_telemetry, telemetry_warning) =
-        match telemetry::init(&user_config.diagnostics, diagnostics_paths.as_ref()) {
-            Ok(guard) => (guard, None),
-            Err(error) => (None, Some(format!("{error:#}"))),
-        };
+    let diagnostics_options =
+        DiagnosticsOptions::from_config(&user_config.diagnostics, &directories);
+    let (_telemetry, telemetry_warning) = match telemetry::init(
+        &user_config.diagnostics,
+        diagnostics_options.log_path.as_deref(),
+    ) {
+        Ok(guard) => (guard, None),
+        Err(error) => (None, Some(format!("{error:#}"))),
+    };
 
     match invocation {
         Invocation::Diagnostics(args) => {
             if let Some(warning) = telemetry_warning {
                 eprintln!("halbarad: telemetry disabled: {warning}");
             }
-            let default_database_url = diagnostics_paths.map(|paths| paths.database_url());
+            let default_database_url = diagnostics_options.storage.read_write_url();
             diagnostics::run::run(&args, default_database_url.as_deref()).await?
         }
         Invocation::Run(endpoint) => {
@@ -48,7 +51,7 @@ async fn main() -> anyhow::Result<()> {
                 user_config,
                 runtime_config,
                 startup_notices,
-                diagnostics_paths,
+                diagnostics_options,
                 telemetry_warning,
                 home_directory,
             )
@@ -81,7 +84,7 @@ async fn run(
     user_config: UserConfig,
     mut runtime_config: RuntimeConfig,
     mut startup_notices: Vec<Notice>,
-    diagnostics_paths: Option<DiagnosticsPaths>,
+    diagnostics_options: DiagnosticsOptions,
     telemetry_warning: Option<String>,
     home_directory: Option<PathBuf>,
 ) -> anyhow::Result<()> {
@@ -90,12 +93,9 @@ async fn run(
     }
 
     let package_home = home_directory.clone();
-    let user_state = home_directory.map(|directory| UserStateConfig::from_directory(directory));
+    let user_state = home_directory.map(|directory| UserStateOptions::from_directory(directory));
 
-    let diagnostics = match Diagnostics::start(DiagnosticsOptions::from_config(
-        &user_config.diagnostics,
-        diagnostics_paths.as_ref(),
-    )) {
+    let diagnostics = match Diagnostics::start(diagnostics_options) {
         Ok(diagnostics) => Some(diagnostics),
         Err(error) => {
             tracing::error!(error = %error, "diagnostics failed to start");

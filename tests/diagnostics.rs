@@ -1,23 +1,22 @@
+use std::path::Path;
 use std::process::Command;
 
-use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions, DiagnosticsPaths, SessionStore};
-use halbarad_environment::SqliteStorage;
+use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions, SessionStore};
 use halbarad_protocol::{
     Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetCommand, TelnetOption};
 
-fn config(paths: DiagnosticsPaths) -> DiagnosticsOptions {
+fn config(directory: &Path) -> DiagnosticsOptions {
     DiagnosticsOptions {
-        storage: SqliteStorage::File(paths.database_path),
         max_queue_events: 1_000,
         prune_on_startup: false,
-        ..DiagnosticsOptions::default()
+        ..DiagnosticsOptions::from_directory(directory)
     }
 }
 
-async fn seed(paths: &DiagnosticsPaths) -> String {
-    let diagnostics = Diagnostics::open(config(paths.clone())).await.unwrap();
+async fn seed(options: DiagnosticsOptions) -> String {
+    let diagnostics = Diagnostics::open(options).await.unwrap();
     let id = diagnostics
         .start_session(SessionStart {
             endpoint: "test:4000".to_owned(),
@@ -89,9 +88,9 @@ fn diagnostics(url: &str, args: &[&str]) -> std::process::Output {
 #[tokio::test]
 async fn renders_transcript_from_stored_session() {
     let directory = tempfile::tempdir().unwrap();
-    let paths = DiagnosticsPaths::from_directory(directory.path());
-    let url = paths.database_url();
-    let id = seed(&paths).await;
+    let options = config(directory.path());
+    let url = options.storage.read_write_url().unwrap();
+    let id = seed(options).await;
 
     let output = diagnostics(&url, &["show", "--latest"]);
     assert!(
@@ -108,9 +107,9 @@ async fn renders_transcript_from_stored_session() {
 #[tokio::test]
 async fn lists_sessions() {
     let directory = tempfile::tempdir().unwrap();
-    let paths = DiagnosticsPaths::from_directory(directory.path());
-    let url = paths.database_url();
-    let id = seed(&paths).await;
+    let options = config(directory.path());
+    let url = options.storage.read_write_url().unwrap();
+    let id = seed(options).await;
 
     let output = diagnostics(&url, &["list"]);
     assert!(output.status.success());
@@ -123,9 +122,9 @@ async fn lists_sessions() {
 #[tokio::test]
 async fn lists_sessions_as_json() {
     let directory = tempfile::tempdir().unwrap();
-    let paths = DiagnosticsPaths::from_directory(directory.path());
-    let url = paths.database_url();
-    let id = seed(&paths).await;
+    let options = config(directory.path());
+    let url = options.storage.read_write_url().unwrap();
+    let id = seed(options).await;
 
     let output = diagnostics(&url, &["list", "--json"]);
     assert!(output.status.success());
@@ -138,9 +137,9 @@ async fn lists_sessions_as_json() {
 #[tokio::test]
 async fn emits_jsonl_without_payload_by_default() {
     let directory = tempfile::tempdir().unwrap();
-    let paths = DiagnosticsPaths::from_directory(directory.path());
-    let url = paths.database_url();
-    seed(&paths).await;
+    let options = config(directory.path());
+    let url = options.storage.read_write_url().unwrap();
+    seed(options).await;
 
     let output = diagnostics(&url, &["show", "--latest", "--format", "json"]);
     assert!(output.status.success());
@@ -161,9 +160,9 @@ async fn round_trips_every_observation_variant() {
     }
 
     let directory = tempfile::tempdir().unwrap();
-    let paths = DiagnosticsPaths::from_directory(directory.path());
-    let url = paths.database_url();
-    let journal = Diagnostics::open(config(paths.clone())).await.unwrap();
+    let options = config(directory.path());
+    let url = options.storage.read_write_url().unwrap();
+    let journal = Diagnostics::open(options).await.unwrap();
     let id = journal
         .start_session(SessionStart {
             endpoint: "test:4000".to_owned(),
@@ -453,9 +452,9 @@ async fn round_trips_every_observation_variant() {
 #[tokio::test]
 async fn unknown_session_fails() {
     let directory = tempfile::tempdir().unwrap();
-    let paths = DiagnosticsPaths::from_directory(directory.path());
-    let url = paths.database_url();
-    seed(&paths).await;
+    let options = config(directory.path());
+    let url = options.storage.read_write_url().unwrap();
+    seed(options).await;
 
     let output = diagnostics(&url, &["show", "missing-session"]);
     assert!(!output.status.success());

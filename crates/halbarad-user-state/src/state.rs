@@ -15,11 +15,11 @@ const DATABASE_FILE: &str = "halbarad.db";
 
 /// Connection configuration for the durable user-state database.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UserStateConfig {
+pub struct UserStateOptions {
     pub storage: SqliteStorage,
 }
 
-impl UserStateConfig {
+impl UserStateOptions {
     pub fn from_directory(directory: impl AsRef<Path>) -> Self {
         Self {
             storage: SqliteStorage::File(directory.as_ref().join(DATABASE_FILE)),
@@ -46,7 +46,7 @@ pub struct UserState {
 
 impl UserState {
     /// Open a database connection and apply pending migrations.
-    pub async fn open(config: UserStateConfig) -> Result<Self> {
+    pub async fn open(config: UserStateOptions) -> Result<Self> {
         let db = open_connection(&config).await?;
         Migrator::up(&db, None).await?;
         Ok(Self { db })
@@ -56,7 +56,7 @@ impl UserState {
     ///
     /// The runtime persistence service uses one owned connection; this is
     /// available for tools and tests that need an independent connection.
-    pub async fn open_reader(config: UserStateConfig) -> Result<Self> {
+    pub async fn open_reader(config: UserStateOptions) -> Result<Self> {
         let db = open_connection(&config).await?;
         Ok(Self { db })
     }
@@ -103,7 +103,7 @@ impl UserState {
     }
 }
 
-async fn open_connection(config: &UserStateConfig) -> Result<DatabaseConnection> {
+async fn open_connection(config: &UserStateOptions) -> Result<DatabaseConnection> {
     let database_url = config
         .storage
         .read_write_url()
@@ -157,7 +157,7 @@ mod tests {
     #[tokio::test]
     async fn file_database_persists_across_reopen() {
         let directory = tempfile::tempdir().unwrap();
-        let config = UserStateConfig::from_directory(directory.path());
+        let config = UserStateOptions::from_directory(directory.path());
         let context = UserContext::endpoint_only("mume.org:4242").with_character("Helfric");
         let fragments = vec![fragment("look", 1, &["look"])];
 

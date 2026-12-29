@@ -74,7 +74,7 @@ impl HistoryCoordinator {
 mod tests {
     use std::sync::Arc;
 
-    use halbarad_user_state::{UserState, UserStateConfig, UserStateService};
+    use halbarad_user_state::{UserState, UserStateOptions, UserStateService};
 
     use super::*;
 
@@ -89,7 +89,11 @@ mod tests {
 
     #[tokio::test]
     async fn context_changes_drop_pending_loads_and_restore_current_snapshot() {
-        let store = Arc::new(UserState::open(UserStateConfig::in_memory()).await.unwrap());
+        let store = Arc::new(
+            UserState::open(UserStateOptions::in_memory())
+                .await
+                .unwrap(),
+        );
         let first = UserContext::endpoint_only("first.example:1");
         let second = UserContext::endpoint_only("second.example:2");
         store

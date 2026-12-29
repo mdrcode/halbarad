@@ -9,7 +9,7 @@ use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell};
 use halbarad_transcript::Transcript;
-use halbarad_user_state::{ContextTracker, UserStateConfig, UserStateService};
+use halbarad_user_state::{ContextTracker, UserStateOptions, UserStateService};
 
 use super::boxed_error;
 use super::commands::CommandCompletion;
@@ -31,7 +31,7 @@ pub struct SupervisorOptions {
     /// App home used for package registry/store storage. `None` disables package storage.
     pub package_home: Option<PathBuf>,
     /// User-state database configuration. `None` starts with persistence unavailable.
-    pub user_state: Option<UserStateConfig>,
+    pub user_state: Option<UserStateOptions>,
 }
 
 pub struct Supervisor<'a> {
@@ -117,7 +117,7 @@ impl<'a> SupervisorBuilder<'a> {
             options
                 .user_state
                 .take()
-                .unwrap_or_else(UserStateConfig::disabled),
+                .unwrap_or_else(UserStateOptions::disabled),
         );
 
         Ok(Supervisor {
@@ -703,7 +703,7 @@ mod tests {
         let options = SupervisorOptions {
             endpoint: None,
             package_home: Some(home.path().to_path_buf()),
-            user_state: Some(UserStateConfig::in_memory()),
+            user_state: Some(UserStateOptions::in_memory()),
         };
         let supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
             .build()
@@ -738,7 +738,7 @@ mod tests {
         let options = SupervisorOptions {
             endpoint: Some(endpoint),
             package_home: None,
-            user_state: Some(UserStateConfig::in_memory()),
+            user_state: Some(UserStateOptions::in_memory()),
         };
 
         let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
@@ -777,7 +777,7 @@ mod tests {
         let options = SupervisorOptions {
             endpoint: None,
             package_home: Some(home.path().to_path_buf()),
-            user_state: Some(UserStateConfig::in_memory()),
+            user_state: Some(UserStateOptions::in_memory()),
         };
         let supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
             .build()
@@ -801,7 +801,7 @@ mod tests {
         let options = SupervisorOptions {
             endpoint: None,
             package_home: Some(home.path().to_path_buf()),
-            user_state: Some(UserStateConfig::in_memory()),
+            user_state: Some(UserStateOptions::in_memory()),
         };
         let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
             .build()
@@ -864,7 +864,7 @@ mod tests {
         let options = SupervisorOptions {
             endpoint: None,
             package_home: Some(home.path().to_path_buf()),
-            user_state: Some(UserStateConfig::in_memory()),
+            user_state: Some(UserStateOptions::in_memory()),
         };
         let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
             .build()
@@ -946,7 +946,7 @@ mod tests {
             SupervisorOptions {
                 endpoint: None,
                 package_home: None,
-                user_state: Some(UserStateConfig::in_memory()),
+                user_state: Some(UserStateOptions::in_memory()),
             },
             test_runtime("B ${endpoint}"),
         );
@@ -985,7 +985,7 @@ mod tests {
             SupervisorOptions {
                 endpoint: None,
                 package_home: None,
-                user_state: Some(UserStateConfig::in_memory()),
+                user_state: Some(UserStateOptions::in_memory()),
             },
         )
         .build()
@@ -1024,7 +1024,7 @@ mod tests {
             SupervisorOptions {
                 endpoint: None,
                 package_home: None,
-                user_state: Some(UserStateConfig::in_memory()),
+                user_state: Some(UserStateOptions::in_memory()),
             },
             RuntimeConfig::default(),
         );
@@ -1050,7 +1050,7 @@ mod tests {
             SupervisorOptions {
                 endpoint: None,
                 package_home: None,
-                user_state: Some(UserStateConfig::in_memory()),
+                user_state: Some(UserStateOptions::in_memory()),
             },
             RuntimeConfig::default(),
         );
@@ -1105,7 +1105,7 @@ mod tests {
             SupervisorOptions {
                 endpoint: Some(endpoint),
                 package_home: None,
-                user_state: Some(UserStateConfig::in_memory()),
+                user_state: Some(UserStateOptions::in_memory()),
             },
         )
         .build()
@@ -1160,7 +1160,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
-            user_state: UserStateService::spawn(UserStateConfig::in_memory()),
+            user_state: UserStateService::spawn(UserStateOptions::in_memory()),
         };
 
         assert!(supervisor.session.connect(&unreachable).await.is_err());
@@ -1285,7 +1285,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
-            user_state: UserStateService::spawn(UserStateConfig::in_memory()),
+            user_state: UserStateService::spawn(UserStateOptions::in_memory()),
         };
 
         supervisor.session.connect(&endpoint).await.unwrap();
@@ -1362,7 +1362,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
-            user_state: UserStateService::spawn(UserStateConfig::in_memory()),
+            user_state: UserStateService::spawn(UserStateOptions::in_memory()),
         };
         supervisor.session.connect(&endpoint).await.unwrap();
         let _ = tokio::time::timeout(
@@ -1409,7 +1409,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
-            user_state: UserStateService::spawn(UserStateConfig::in_memory()),
+            user_state: UserStateService::spawn(UserStateOptions::in_memory()),
         };
 
         supervisor.session.connect(&endpoint).await.unwrap();

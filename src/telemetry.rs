@@ -7,21 +7,21 @@
 //! Logging is file-only: the terminal UI must never receive diagnostic output
 //! on stdout or stderr while raw mode is active.
 
+use std::path::Path;
+
 use anyhow::Context;
 use halbarad_config::DiagnosticsConfig;
-use halbarad_diagnostics::DiagnosticsPaths;
 use halbarad_environment::{create_private_dir_all, open_private_append};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 pub(super) fn init(
     config: &DiagnosticsConfig,
-    paths: Option<&DiagnosticsPaths>,
+    log_path: Option<&Path>,
 ) -> anyhow::Result<Option<WorkerGuard>> {
-    let Some(paths) = paths else {
+    let Some(path) = log_path else {
         return Ok(None);
     };
-    let path = &paths.log_path;
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

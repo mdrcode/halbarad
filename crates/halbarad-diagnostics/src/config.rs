@@ -7,46 +7,11 @@ use halbarad_environment::{HalbaradDirectories, SqliteStorage};
 const DATABASE_FILE: &str = "halbarad-diagnostics.db";
 const LOG_FILE: &str = "halbarad-diagnostics.log";
 
-/// Resolved diagnostics paths for the current process.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DiagnosticsPaths {
-    pub database_path: PathBuf,
-    pub log_path: PathBuf,
-}
-
-impl DiagnosticsPaths {
-    /// Resolve diagnostics leaves under `directory`.
-    pub fn from_directory(directory: impl AsRef<Path>) -> Self {
-        let directory = directory.as_ref();
-        Self {
-            database_path: directory.join(DATABASE_FILE),
-            log_path: directory.join(LOG_FILE),
-        }
-    }
-
-    pub fn database_url(&self) -> String {
-        SqliteStorage::File(self.database_path.clone())
-            .read_write_url()
-            .expect("file storage has a URL")
-    }
-
-    /// Resolve paths from user config and platform directories.
-    pub fn resolve(config: &DiagnosticsConfig, directories: &HalbaradDirectories) -> Option<Self> {
-        if !config.enabled {
-            return None;
-        }
-        let directory = config
-            .directory
-            .clone()
-            .or_else(|| directories.diagnostics_dir().map(Path::to_path_buf))?;
-        Some(Self::from_directory(directory))
-    }
-}
-
 /// Resolved diagnostics runtime configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticsOptions {
     pub storage: SqliteStorage,
+    pub log_path: Option<PathBuf>,
     /// Bounded writer queue; overflow disables journaling for the session.
     pub max_queue_events: usize,
     pub retention_max_age: Duration,
@@ -59,6 +24,7 @@ impl Default for DiagnosticsOptions {
         let config = DiagnosticsConfig::default();
         Self {
             storage: SqliteStorage::InMemory,
+            log_path: None,
             max_queue_events: config.max_queue_events,
             retention_max_age: Duration::from_secs(config.retention_days.saturating_mul(86_400)),
             retention_max_sessions: config.retention_sessions,
@@ -68,18 +34,34 @@ impl Default for DiagnosticsOptions {
 }
 
 impl DiagnosticsOptions {
-    pub fn from_config(config: &DiagnosticsConfig, paths: Option<&DiagnosticsPaths>) -> Self {
-        let storage = match (config.enabled, paths) {
-            (true, Some(paths)) => SqliteStorage::File(paths.database_path.clone()),
-            _ => SqliteStorage::Disabled,
-        };
+    pub fn from_directory(directory: impl AsRef<Path>) -> Self {
+        let directory = directory.as_ref();
         Self {
-            storage,
+            storage: SqliteStorage::File(directory.join(DATABASE_FILE)),
+            log_path: Some(directory.join(LOG_FILE)),
+            ..Self::default()
+        }
+    }
+
+    pub fn from_config(config: &DiagnosticsConfig, directories: &HalbaradDirectories) -> Self {
+        let mut options = Self {
+            storage: SqliteStorage::Disabled,
+            log_path: None,
             max_queue_events: config.max_queue_events,
             retention_max_age: Duration::from_secs(config.retention_days.saturating_mul(86_400)),
             retention_max_sessions: config.retention_sessions,
             prune_on_startup: config.prune_on_startup,
+        };
+        if config.enabled
+            && let Some(directory) = config
+                .directory
+                .clone()
+                .or_else(|| directories.diagnostics_dir().map(Path::to_path_buf))
+        {
+            options.storage = SqliteStorage::File(directory.join(DATABASE_FILE));
+            options.log_path = Some(directory.join(LOG_FILE));
         }
+        options
     }
 
     pub fn disabled() -> Self {

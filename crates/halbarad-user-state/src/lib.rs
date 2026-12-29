@@ -18,5 +18,5 @@ pub use input::StoredSubmittedLine;
 pub use input::{HistoryEntry, SubmittedLineExpansion, SubmittedLineFragment};
 pub use model::context::UserContext;
 pub use runtime::{RecordError, SubmittedLine, UserStateHandle, UserStateService};
-pub use state::{UserState, UserStateConfig};
+pub use state::{UserState, UserStateOptions};
 pub(crate) use time::now_micros;

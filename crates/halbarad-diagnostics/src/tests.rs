@@ -2,7 +2,6 @@
 mod tests {
     use std::sync::Arc;
 
-    use halbarad_environment::SqliteStorage;
     use halbarad_protocol::{
         Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
     };
@@ -225,14 +224,12 @@ mod tests {
     #[tokio::test]
     async fn shutdown_closes_open_sessions() {
         let directory = tempfile::tempdir().unwrap();
-        let paths = DiagnosticsPaths::from_directory(directory.path());
-        let url = paths.database_url();
-        let diagnostics = Diagnostics::open(DiagnosticsOptions {
-            storage: SqliteStorage::File(paths.database_path),
-            ..config()
-        })
-        .await
-        .unwrap();
+        let options = DiagnosticsOptions {
+            prune_on_startup: false,
+            ..DiagnosticsOptions::from_directory(directory.path())
+        };
+        let url = options.storage.read_write_url().unwrap();
+        let diagnostics = Diagnostics::open(options).await.unwrap();
         let id = start(&diagnostics);
         diagnostics.record(
             &id,
@@ -260,8 +257,8 @@ mod tests {
         let blocker = directory.path().join("blocked");
         std::fs::write(&blocker, b"not a directory").unwrap();
         let diagnostics = Diagnostics::start(DiagnosticsOptions {
-            storage: SqliteStorage::File(DiagnosticsPaths::from_directory(&blocker).database_path),
-            ..config()
+            prune_on_startup: false,
+            ..DiagnosticsOptions::from_directory(&blocker)
         })
         .unwrap();
 
@@ -365,7 +362,6 @@ mod tests {
 
 #[cfg(test)]
 mod file_tests {
-    use halbarad_environment::SqliteStorage;
     use halbarad_protocol::{
         Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
     };
@@ -380,11 +376,8 @@ mod file_tests {
         let directory = directory.path().join("with space");
         let path = directory.join("halbarad-diagnostics.db");
         let diagnostics = Diagnostics::open(DiagnosticsOptions {
-            storage: SqliteStorage::File(
-                DiagnosticsPaths::from_directory(&directory).database_path,
-            ),
             prune_on_startup: false,
-            ..DiagnosticsOptions::default()
+            ..DiagnosticsOptions::from_directory(&directory)
         })
         .await
         .unwrap();

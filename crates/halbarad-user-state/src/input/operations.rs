@@ -212,7 +212,7 @@ fn repeat_count_value(value: u32, label: &str) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{UserState, UserStateConfig};
+    use crate::state::{UserState, UserStateOptions};
 
     fn expansion(text: &str) -> SubmittedLineExpansion {
         SubmittedLineExpansion {
@@ -229,7 +229,7 @@ mod tests {
     }
 
     async fn store() -> UserState {
-        UserState::open(UserStateConfig::in_memory())
+        UserState::open(UserStateOptions::in_memory())
             .await
             .expect("open in-memory user state")
     }
@@ -428,7 +428,9 @@ mod tests {
 
     #[tokio::test]
     async fn expansion_cap_keeps_parent_and_fragments_without_expansions() {
-        let store = UserState::open(UserStateConfig::in_memory()).await.unwrap();
+        let store = UserState::open(UserStateOptions::in_memory())
+            .await
+            .unwrap();
         let context = UserContext::endpoint_only("mume.org:4242");
         let at_limit: Vec<String> = (0..MAX_EXPANSIONS_PER_SUBMISSION)
             .map(|index| format!("a{index}"))
@@ -484,7 +486,9 @@ mod tests {
 
     #[tokio::test]
     async fn skips_blank_oversized_and_invalid_repeat_submissions() {
-        let store = UserState::open(UserStateConfig::in_memory()).await.unwrap();
+        let store = UserState::open(UserStateOptions::in_memory())
+            .await
+            .unwrap();
         let context = UserContext::endpoint_only("mume.org:4242");
         let oversized = "x".repeat(MAX_LINE_BYTES + 1);
 
