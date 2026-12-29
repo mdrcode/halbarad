@@ -6,6 +6,7 @@
 
 mod engine;
 mod error;
+mod events;
 pub(crate) mod host;
 mod line;
 mod mutation_api;
@@ -15,34 +16,9 @@ mod rule;
 
 pub use engine::{ConfigPreparationInput, PreparedConfigLoad, ScriptedEngine};
 pub use error::{BoxError, Result};
+pub(crate) use events::{ScriptAction, ScriptEvent};
 pub use host::{GlobalSnapshot, ScriptSummary};
 pub use outcome::ScriptLoadOutcome;
 pub use packages::{
     PackageOperation, PackagePreparationInput, PreparedPackageOperation, lifecycle_notice,
 };
-
-/// Input to the script host.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ScriptEvent {
-    Prompt(String),
-    Tick(u64),
-    Gmcp {
-        module: String,
-        payload: String,
-        json: Option<serde_json::Value>,
-    },
-    GmcpDisabled,
-}
-
-/// Output from the script host.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ScriptAction {
-    Print(String),
-    SendInput(String),
-    SendGmcp(String),
-    Notify { title: Option<String>, body: String },
-    Error(String),
-    ReplaceHints(Vec<halbarad_engine::CompletionHint>),
-    SetCharacter(String),
-    ClearCharacter,
-}

@@ -5,13 +5,12 @@
 //! globals. Diagnostics, replay journals, MUD logs, and user-edited config
 //! files belong to separate stores.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 mod context;
 mod input;
 mod model;
 mod runtime;
 mod state;
+mod time;
 
 pub use context::ContextTracker;
 #[cfg(feature = "test-support")]
@@ -20,11 +19,4 @@ pub use input::{HistoryEntry, SubmittedLineExpansion, SubmittedLineFragment};
 pub use model::context::UserContext;
 pub use runtime::{RecordError, SubmittedLine, UserStateHandle, UserStateService};
 pub use state::{UserState, UserStateConfig};
-
-fn now_micros() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| i64::try_from(duration.as_micros()).ok())
-        .unwrap_or(0)
-}
+pub(crate) use time::now_micros;

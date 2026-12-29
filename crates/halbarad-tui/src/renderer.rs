@@ -8,7 +8,11 @@ use halbarad_transcript::{LineId, Transcript, TranscriptLine};
 
 use crate::size::Size;
 use crate::surface::TerminalSurface;
-use crate::{BEGIN_SYNCHRONIZED_UPDATE, END_SYNCHRONIZED_UPDATE};
+
+/// Begin an atomic synchronized-output frame (`CSI ?2026h`).
+pub const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";
+/// End an atomic synchronized-output frame (`CSI ?2026l`).
+pub const END_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026l";
 
 /// Default maximum number of newest logical transcript lines replayed on resize.
 pub const DEFAULT_RESIZE_REPLAY_LINES: usize = 5_000;

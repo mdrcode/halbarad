@@ -12,18 +12,8 @@ pub use completion::{
     Completer, Completion, CompletionCandidate, CompletionConfig, CompletionHint,
     CompletionRequest, CompletionScope,
 };
-pub use composer::{Composer, ComposerView};
+pub use composer::{Composer, ComposerView, LiveCursor};
 pub use history::InputHistory;
 pub use line::{InputLine, InputLineFragment};
 pub use model::{CompletionPreviewConfig, InputModel};
 pub use syntax::InputSyntax;
-
-/// Cursor position relative to a rendered live region.
-///
-/// `row` is zero-based within the wrapped region; `col` is a display-cell
-/// offset from the start of that row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LiveCursor {
-    pub row: u16,
-    pub col: u16,
-}

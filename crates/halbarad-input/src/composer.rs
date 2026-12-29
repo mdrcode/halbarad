@@ -4,8 +4,17 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroize;
 
-use crate::LiveCursor;
 use halbarad_text::{display_width, truncate_to_width, wrap_to_width};
+
+/// Cursor position relative to a rendered live region.
+///
+/// `row` is zero-based within the wrapped region; `col` is a display-cell
+/// offset from the start of that row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveCursor {
+    pub row: u16,
+    pub col: u16,
+}
 
 const UNDO_LIMIT: usize = 100;
 const REVERSE_ON: &str = "\x1b[7m";

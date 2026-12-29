@@ -4,6 +4,7 @@ mod actions;
 mod commands;
 mod config_commands;
 mod connection;
+mod error;
 mod event_loop;
 mod help;
 mod history;
@@ -19,6 +20,4 @@ mod supervisor;
 
 pub use supervisor::{Supervisor, SupervisorBuilder, SupervisorConfig};
 
-pub(crate) fn boxed_error(error: Box<dyn std::error::Error + Send + Sync>) -> anyhow::Error {
-    anyhow::Error::from_boxed(error)
-}
+pub(crate) use error::boxed_error;
