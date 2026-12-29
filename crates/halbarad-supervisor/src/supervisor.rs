@@ -2,11 +2,12 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use halbarad_config::{RuntimeConfig, UserConfig};
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_package::SystemGit;
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
-use halbarad_shell::{Notice, Shell, ShellConfig};
+use halbarad_shell::{Notice, Shell};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, UserStateService};
 
@@ -24,10 +25,7 @@ use super::session::SessionLifecycle;
 use super::startup;
 
 #[derive(Default)]
-pub struct SupervisorConfig {
-    pub shell: ShellConfig,
-    pub scripts: Vec<PathBuf>,
-    pub script_root: Option<PathBuf>,
+pub struct SupervisorOptions {
     /// Startup endpoint. Consumed and cleared by the supervisor; the live
     /// endpoint is owned by `SessionLifecycle`.
     pub endpoint: Option<String>,
@@ -35,8 +33,8 @@ pub struct SupervisorConfig {
     pub package_home: Option<PathBuf>,
 }
 
-pub struct Supervisor {
-    config: SupervisorConfig,
+pub struct Supervisor<'a> {
+    runtime_config: &'a mut RuntimeConfig,
     session: SessionLifecycle,
     context: ContextTracker,
     pending_notices: Vec<Notice>,
@@ -45,13 +43,15 @@ pub struct Supervisor {
     user_state: UserStateService,
 }
 
-pub struct SupervisorBuilder {
-    config: SupervisorConfig,
+pub struct SupervisorBuilder<'u, 'r> {
+    user_config: &'u UserConfig,
+    runtime_config: &'r mut RuntimeConfig,
+    options: SupervisorOptions,
     journal: Option<Arc<dyn ProtocolJournal>>,
     startup_notices: Vec<Notice>,
 }
 
-impl SupervisorBuilder {
+impl<'u, 'r> SupervisorBuilder<'u, 'r> {
     pub fn with_journal(mut self, journal: Option<Arc<dyn ProtocolJournal>>) -> Self {
         self.journal = journal;
         self
@@ -63,20 +63,22 @@ impl SupervisorBuilder {
         self
     }
 
-    pub async fn build(self) -> anyhow::Result<Supervisor> {
+    pub async fn build(self) -> anyhow::Result<Supervisor<'r>> {
         let Self {
-            mut config,
+            user_config,
+            runtime_config,
+            mut options,
             journal,
             startup_notices,
         } = self;
         let mut engine =
             ScriptedEngine::new(TelnetEngine::new()).map_err(|error| anyhow::anyhow!("{error}"))?;
 
-        let endpoint = config
+        let endpoint = options
             .endpoint
             .take()
             .map(|endpoint| normalize_endpoint(&endpoint));
-        let package_error = match config.package_home.clone() {
+        let package_error = match options.package_home.take() {
             Some(home) => match engine.open_package_runtime(home, Arc::new(SystemGit::new())) {
                 Ok(()) => None,
                 Err(error) => Some(format!("packages failed: {error}")),
@@ -84,14 +86,14 @@ impl SupervisorBuilder {
             None => None,
         };
         let mut session = SessionLifecycle::new(engine, journal);
-        help::apply(&mut config.shell);
-        let transcript = Transcript::new(config.shell.transcript_lines)?;
+        help::apply(runtime_config.shell_mut());
+        let transcript = Transcript::new(runtime_config.shell().transcript_lines)?;
         let mut pending_notices = startup_notices;
         let mut pending_actions = Vec::new();
         pending_actions.extend(startup::load_startup_scripts(
             session.engine_mut(),
-            &config.scripts,
-            config.script_root.as_deref(),
+            &user_config.scripts,
+            user_config.script_root.as_deref(),
         ));
         if let Some(error) = package_error {
             pending_notices.push(Notice::error(error));
@@ -111,7 +113,7 @@ impl SupervisorBuilder {
         };
 
         Ok(Supervisor {
-            config,
+            runtime_config,
             session,
             context,
             pending_notices,
@@ -122,10 +124,16 @@ impl SupervisorBuilder {
     }
 }
 
-impl Supervisor {
-    pub fn builder(config: SupervisorConfig) -> SupervisorBuilder {
+impl<'a> Supervisor<'a> {
+    pub fn builder<'u, 'r>(
+        user_config: &'u UserConfig,
+        runtime_config: &'r mut RuntimeConfig,
+        options: SupervisorOptions,
+    ) -> SupervisorBuilder<'u, 'r> {
         SupervisorBuilder {
-            config,
+            user_config,
+            runtime_config,
+            options,
             journal: None,
             startup_notices: Vec::new(),
         }
@@ -238,7 +246,7 @@ impl Supervisor {
         let mut history = HistoryCoordinator::new(self.user_state.handle());
         let mut ui = match S::open(
             self.session.endpoint(),
-            self.config.shell.clone(),
+            self.runtime_config.shell().clone(),
             &mut self.transcript,
         ) {
             Ok(ui) => ui,
@@ -274,7 +282,7 @@ impl Supervisor {
                     &mut lifecycle,
                     &mut self.pending_actions,
                     &mut self.transcript,
-                    &mut self.config.shell,
+                    &mut self.runtime_config,
                 )
                 .await?;
                 match outcome {
@@ -360,28 +368,20 @@ mod tests {
 
     use halbarad_engine::Engine;
     use halbarad_input::{InputLine, InputLineFragment, InputSyntax};
-    use halbarad_package::{PackageManager, PackageSettings, SystemGit};
+    use halbarad_package::{PackageManager, SystemGit};
     use halbarad_protocol::TerminalSize;
     use halbarad_script::PackageOperation;
-    use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
+    use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};
 
     use super::*;
 
     async fn execute_package_operation(
         engine: &mut halbarad_script::ScriptedEngine<halbarad_engine::TelnetEngine>,
+        runtime_config: &mut RuntimeConfig,
         operation: PackageOperation,
     ) -> Vec<EngineAction> {
         let prepared = engine.package_preparation_input(operation).prepare().await;
-        engine.apply_package_preparation(prepared)
-    }
-
-    async fn execute_package_operation_with_settings(
-        engine: &mut halbarad_script::ScriptedEngine<halbarad_engine::TelnetEngine>,
-        operation: PackageOperation,
-    ) -> (Vec<EngineAction>, Vec<PackageSettings>) {
-        let prepared = engine.package_preparation_input(operation).prepare().await;
-        let actions = engine.apply_package_preparation(prepared);
-        (actions, engine.take_package_settings())
+        engine.apply_package_preparation(prepared, runtime_config)
     }
 
     fn write_package(dir: &tempfile::TempDir, manifest: &str) {
@@ -429,38 +429,35 @@ mod tests {
         engine
             .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
             .unwrap();
-        let mut shell = ShellConfig::default();
-        shell.banner = "User".to_owned();
-        shell.dock.rows[2].left = "User-left".to_owned();
+        let mut runtime_config = RuntimeConfig::from_shell(ShellConfig::default());
+        runtime_config.shell_mut().banner = "User".to_owned();
+        runtime_config.shell_mut().dock.rows[2].left = "User-left".to_owned();
 
-        let (_, settings_a) = execute_package_operation_with_settings(
+        execute_package_operation(
             &mut engine,
+            &mut runtime_config,
             PackageOperation::Load("a".to_owned()),
         )
         .await;
         assert_eq!(
-            settings_a[0]
-                .gmcp_modules()
-                .map(|modules| modules.iter().map(String::as_str).collect::<Vec<_>>()),
-            Some(vec!["Core 1", "Group 1"])
+            runtime_config.gmcp_modules(),
+            Some(["Core 1".to_owned(), "Group 1".to_owned()].as_slice())
         );
-        for settings in &settings_a {
-            settings.apply_shell(&mut shell).unwrap();
-        }
-        assert_eq!(shell.banner, "A");
-        assert_eq!(shell.dock.rows[2].left, "A-left");
+        assert_eq!(runtime_config.shell().banner, "A");
+        assert_eq!(runtime_config.shell().dock.rows[2].left, "A-left");
 
-        let (_, settings_b) = execute_package_operation_with_settings(
+        execute_package_operation(
             &mut engine,
+            &mut runtime_config,
             PackageOperation::Load("b".to_owned()),
         )
         .await;
-        assert_eq!(settings_b[0].gmcp_modules(), None);
-        for settings in &settings_b {
-            settings.apply_shell(&mut shell).unwrap();
-        }
-        assert_eq!(shell.banner, "B");
-        assert_eq!(shell.dock.rows[2].left, "A-left");
+        assert_eq!(
+            runtime_config.gmcp_modules(),
+            Some(["Core 1".to_owned(), "Group 1".to_owned()].as_slice())
+        );
+        assert_eq!(runtime_config.shell().banner, "B");
+        assert_eq!(runtime_config.shell().dock.rows[2].left, "A-left");
 
         write_package(
             &package_a,
@@ -472,16 +469,14 @@ mod tests {
                 banner = "A2"
             "#,
         );
-        let (_, reloaded_a) = execute_package_operation_with_settings(
+        execute_package_operation(
             &mut engine,
+            &mut runtime_config,
             PackageOperation::Reload("a".to_owned()),
         )
         .await;
-        for settings in &reloaded_a {
-            settings.apply_shell(&mut shell).unwrap();
-        }
-        assert_eq!(shell.banner, "A2");
-        assert_eq!(shell.dock.rows[2].left, "A-left");
+        assert_eq!(runtime_config.shell().banner, "A2");
+        assert_eq!(runtime_config.shell().dock.rows[2].left, "A-left");
     }
 
     fn local_package(script: &str) -> tempfile::TempDir {
@@ -688,11 +683,16 @@ mod tests {
             .unwrap();
         drop(manager);
 
-        let config = SupervisorConfig {
+        let user_config = UserConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
+        let options = SupervisorOptions {
             package_home: Some(home.path().to_path_buf()),
-            ..SupervisorConfig::default()
+            ..SupervisorOptions::default()
         };
-        let supervisor = Supervisor::builder(config).build().await.unwrap();
+        let supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
+            .build()
+            .await
+            .unwrap();
         assert!(supervisor.session.engine().package_is_configured());
         assert!(!supervisor.session.engine().package_is_loaded("dev-tools"));
         assert!(supervisor.session.engine().scripts().is_empty());
@@ -713,14 +713,20 @@ mod tests {
             let _ = listener.accept().await;
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         });
-        let config = SupervisorConfig {
+        let user_config = UserConfig {
             scripts: vec![script],
             script_root: Some(dir.path().to_path_buf()),
+        };
+        let mut runtime_config = RuntimeConfig::default();
+        let options = SupervisorOptions {
             endpoint: Some(endpoint),
-            ..SupervisorConfig::default()
+            ..SupervisorOptions::default()
         };
 
-        let mut supervisor = Supervisor::builder(config).build().await.unwrap();
+        let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
+            .build()
+            .await
+            .unwrap();
 
         assert!(supervisor.session.is_connected());
         assert_eq!(supervisor.session.engine().scripts().len(), 1);
@@ -748,11 +754,16 @@ mod tests {
     async fn malformed_package_registry_is_reported_without_blocking_startup() {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(home.path().join("packages.toml"), "schema = 2\n").unwrap();
-        let config = SupervisorConfig {
+        let user_config = UserConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
+        let options = SupervisorOptions {
             package_home: Some(home.path().to_path_buf()),
-            ..SupervisorConfig::default()
+            ..SupervisorOptions::default()
         };
-        let supervisor = Supervisor::builder(config).build().await.unwrap();
+        let supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
+            .build()
+            .await
+            .unwrap();
         assert!(!supervisor.session.engine().package_is_configured());
         assert!(!supervisor.pending_notices.is_empty());
         assert!(supervisor.session.engine().scripts().is_empty());
@@ -766,16 +777,22 @@ mod tests {
         manager.add_local(package.path(), Some("dev")).unwrap();
         drop(manager);
 
-        let config = SupervisorConfig {
+        let user_config = UserConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
+        let options = SupervisorOptions {
             package_home: Some(home.path().to_path_buf()),
-            ..SupervisorConfig::default()
+            ..SupervisorOptions::default()
         };
-        let mut supervisor = Supervisor::builder(config).build().await.unwrap();
+        let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
+            .build()
+            .await
+            .unwrap();
         assert!(!supervisor.session.engine().package_is_loaded("dev"));
         assert!(supervisor.session.engine().scripts().is_empty());
 
         let actions = execute_package_operation(
             supervisor.session.engine_mut(),
+            supervisor.runtime_config,
             PackageOperation::Load("dev".to_owned()),
         )
         .await;
@@ -793,6 +810,7 @@ mod tests {
 
         let actions = execute_package_operation(
             supervisor.session.engine_mut(),
+            supervisor.runtime_config,
             PackageOperation::Load("dev".to_owned()),
         )
         .await;
@@ -821,13 +839,19 @@ mod tests {
         manager.add_local(package.path(), Some("beta")).unwrap();
         drop(manager);
 
-        let config = SupervisorConfig {
+        let user_config = UserConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
+        let options = SupervisorOptions {
             package_home: Some(home.path().to_path_buf()),
-            ..SupervisorConfig::default()
+            ..SupervisorOptions::default()
         };
-        let mut supervisor = Supervisor::builder(config).build().await.unwrap();
+        let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
+            .build()
+            .await
+            .unwrap();
         let actions = execute_package_operation(
             supervisor.session.engine_mut(),
+            supervisor.runtime_config,
             PackageOperation::Load("alpha".to_owned()),
         )
         .await;
@@ -839,6 +863,7 @@ mod tests {
         let expected = format!("alpha ({})", main.display());
         let actions = execute_package_operation(
             supervisor.session.engine_mut(),
+            supervisor.runtime_config,
             PackageOperation::Load("beta".to_owned()),
         )
         .await;
@@ -854,29 +879,26 @@ mod tests {
         supervisor.user_state.shutdown().await;
     }
 
-    fn test_config(endpoint: Option<String>, banner: &str) -> SupervisorConfig {
-        let shell = ShellConfig {
+    fn test_runtime(banner: &str) -> RuntimeConfig {
+        RuntimeConfig::from_shell(ShellConfig {
             banner: banner.to_owned(),
             ..ShellConfig::default()
-        };
-        SupervisorConfig {
-            shell,
-            endpoint,
-            ..SupervisorConfig::default()
-        }
+        })
     }
 
     fn run_with_inputs_and_recorder<S: Shell>(
         inputs: impl IntoIterator<Item = String>,
-        config: SupervisorConfig,
+        options: SupervisorOptions,
+        mut runtime_config: RuntimeConfig,
     ) -> (Vec<String>, Arc<Recorder>) {
+        let user_config = UserConfig::default();
         let recorder = install_recorder(inputs);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         runtime.block_on(async {
-            Supervisor::builder(config)
+            Supervisor::builder(&user_config, &mut runtime_config, options)
                 .build()
                 .await
                 .unwrap()
@@ -890,16 +912,18 @@ mod tests {
 
     fn run_with_inputs<S: Shell>(
         inputs: impl IntoIterator<Item = String>,
-        config: SupervisorConfig,
+        options: SupervisorOptions,
+        runtime_config: RuntimeConfig,
     ) -> Vec<String> {
-        run_with_inputs_and_recorder::<S>(inputs, config).0
+        run_with_inputs_and_recorder::<S>(inputs, options, runtime_config).0
     }
 
     #[test]
     fn supervisor_drives_one_recording_shell_through_disconnect_and_quit() {
         let events = run_with_inputs::<RecordingShell>(
             ["/disconnect".to_owned(), "/quit".to_owned()],
-            test_config(None, "B ${endpoint}"),
+            SupervisorOptions::default(),
+            test_runtime("B ${endpoint}"),
         );
 
         assert_eq!(
@@ -928,13 +952,19 @@ mod tests {
             "/disconnect".to_owned(),
             "/quit".to_owned(),
         ]);
-        Supervisor::builder(SupervisorConfig::default())
-            .build()
-            .await
-            .unwrap()
-            .run::<RecordingShell>()
-            .await
-            .unwrap();
+        let user_config = UserConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
+        Supervisor::builder(
+            &user_config,
+            &mut runtime_config,
+            SupervisorOptions::default(),
+        )
+        .build()
+        .await
+        .unwrap()
+        .run::<RecordingShell>()
+        .await
+        .unwrap();
         TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
         let events = recorder.events();
         assert_eq!(
@@ -962,7 +992,8 @@ mod tests {
         drop(listener);
         let events = run_with_inputs::<RecordingShell>(
             [format!("/connect {endpoint}"), "/quit".to_owned()],
-            SupervisorConfig::default(),
+            SupervisorOptions::default(),
+            RuntimeConfig::default(),
         );
         assert_eq!(&events[..2], ["open:disconnected", "clear_history"]);
         assert!(
@@ -983,7 +1014,8 @@ mod tests {
     fn reset_runs_inline_and_finalizes_local_submission() {
         let (events, recorder) = run_with_inputs_and_recorder::<RecordingShell>(
             ["/reset".to_owned(), "/quit".to_owned()],
-            SupervisorConfig::default(),
+            SupervisorOptions::default(),
+            RuntimeConfig::default(),
         );
         assert!(
             events
@@ -1028,17 +1060,22 @@ mod tests {
             bytes
         });
         let recorder = install_recorder(["look;/quit".to_owned()]);
-        let config = SupervisorConfig {
-            endpoint: Some(endpoint),
-            ..SupervisorConfig::default()
-        };
-        Supervisor::builder(config)
-            .build()
-            .await
-            .unwrap()
-            .run::<RecordingShell>()
-            .await
-            .unwrap();
+        let user_config = UserConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
+        Supervisor::builder(
+            &user_config,
+            &mut runtime_config,
+            SupervisorOptions {
+                endpoint: Some(endpoint),
+                ..SupervisorOptions::default()
+            },
+        )
+        .build()
+        .await
+        .unwrap()
+        .run::<RecordingShell>()
+        .await
+        .unwrap();
         TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
         let bytes = server.await.unwrap();
         let received = String::from_utf8_lossy(&bytes);
@@ -1075,8 +1112,9 @@ mod tests {
         });
 
         let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
+        let mut runtime_config = RuntimeConfig::default();
         let mut supervisor = Supervisor {
-            config: SupervisorConfig::default(),
+            runtime_config: &mut runtime_config,
             session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1197,8 +1235,9 @@ mod tests {
             bytes
         });
 
+        let mut runtime_config = RuntimeConfig::default();
         let mut supervisor = Supervisor {
-            config: SupervisorConfig::default(),
+            runtime_config: &mut runtime_config,
             session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1271,8 +1310,9 @@ mod tests {
             bytes
         });
 
+        let mut runtime_config = RuntimeConfig::default();
         let mut supervisor = Supervisor {
-            config: SupervisorConfig::default(),
+            runtime_config: &mut runtime_config,
             session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1315,8 +1355,9 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         });
         let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
+        let mut runtime_config = RuntimeConfig::default();
         let mut supervisor = Supervisor {
-            config: SupervisorConfig::default(),
+            runtime_config: &mut runtime_config,
             session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),

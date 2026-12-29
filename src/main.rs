@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use anyhow::Context;
-use halbarad::config::{self, ConfigDocument};
+use halbarad::config;
+use halbarad_config::{RuntimeConfig, UserConfig};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
 use halbarad_environment::HalbaradEnvironment;
 use halbarad_shell::{Notice, TerminalShell};
-use halbarad_supervisor::Supervisor;
+use halbarad_supervisor::{Supervisor, SupervisorOptions};
 
 mod diagnostics;
 mod telemetry;
@@ -65,10 +66,11 @@ async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::
         startup_notices.push(Notice::warning(format!("telemetry disabled: {warning}")));
     }
 
-    let config_path = HalbaradEnvironment::from_env().directories.config_path();
-    let config_doc = load_config(config_path.as_deref(), &mut startup_notices)?;
-    let mut supervisor_config = config::make_supervisor_config(&config_doc);
-    supervisor_config.endpoint = options.endpoint;
+    let environment = HalbaradEnvironment::from_env();
+    let config_path = environment.directories.config_path();
+    let (user_config, mut runtime_config) =
+        load_config(config_path.as_deref(), &mut startup_notices)?;
+    let package_home = environment.directories.home_dir().map(Path::to_path_buf);
 
     let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
         Ok(diagnostics) => Some(diagnostics),
@@ -80,11 +82,18 @@ async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::
     let journal = diagnostics.as_ref().and_then(Diagnostics::protocol_journal);
 
     let result = async {
-        let supervisor = Supervisor::builder(supervisor_config)
-            .with_journal(journal)
-            .with_startup_notices(startup_notices)
-            .build()
-            .await?;
+        let supervisor = Supervisor::builder(
+            &user_config,
+            &mut runtime_config,
+            SupervisorOptions {
+                endpoint: options.endpoint,
+                package_home,
+            },
+        )
+        .with_journal(journal)
+        .with_startup_notices(startup_notices)
+        .build()
+        .await?;
         supervisor.run::<TerminalShell>().await
     }
     .await;
@@ -98,10 +107,13 @@ async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::
     result
 }
 
-fn load_config(path: Option<&Path>, notices: &mut Vec<Notice>) -> anyhow::Result<ConfigDocument> {
+fn load_config(
+    path: Option<&Path>,
+    notices: &mut Vec<Notice>,
+) -> anyhow::Result<(UserConfig, RuntimeConfig)> {
     let Some(path) = path else {
         notices.push(Notice::info("No config found, using defaults..."));
-        return Ok(ConfigDocument::default());
+        return Ok((UserConfig::default(), RuntimeConfig::default()));
     };
     let exists = match path.try_exists() {
         Ok(exists) => exists,
@@ -119,14 +131,18 @@ fn load_config(path: Option<&Path>, notices: &mut Vec<Notice>) -> anyhow::Result
     };
     if !exists {
         notices.push(Notice::info("No config found, using defaults..."));
-        return Ok(ConfigDocument::default());
+        return Ok((UserConfig::default(), RuntimeConfig::default()));
     }
-    let document = ConfigDocument::from_file(path)?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("load config {}", path.display()))?;
+    let (user_config, runtime_config, unknown_keys) = config::parse_config(&text, Some(path))
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("load config {}", path.display()))?;
     notices.push(Notice::info(format!("Loaded: {}", path.display())));
-    for key in &document.unknown_keys {
+    for key in &unknown_keys {
         notices.push(Notice::warning(format!("config: unknown key `{key}`")));
     }
-    Ok(document)
+    Ok((user_config, runtime_config))
 }
 
 #[cfg(test)]
@@ -169,8 +185,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let mut notices = Vec::new();
-        let document = load_config(Some(&path), &mut notices).unwrap();
-        assert_eq!(document, ConfigDocument::default());
+        let (user_config, runtime_config) = load_config(Some(&path), &mut notices).unwrap();
+        assert_eq!(user_config, UserConfig::default());
+        assert_eq!(runtime_config, RuntimeConfig::default());
         assert_eq!(
             notices,
             [Notice::info("No config found, using defaults...")]
@@ -183,8 +200,10 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "bogus = 1\n[shell]\nbogus_key = true\n").unwrap();
         let mut notices = Vec::new();
-        let document = load_config(Some(&path), &mut notices).unwrap();
-        assert_eq!(document.source_path.as_deref(), Some(path.as_path()));
+        let (user_config, runtime_config) = load_config(Some(&path), &mut notices).unwrap();
+        assert!(user_config.scripts.is_empty());
+        assert_eq!(user_config.script_root.as_deref(), Some(dir.path()));
+        assert_eq!(runtime_config, RuntimeConfig::default());
         assert_eq!(
             notices,
             [

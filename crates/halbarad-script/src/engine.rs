@@ -15,6 +15,7 @@ use crate::packages::{
     package_identity, script_identity,
 };
 use crate::{ScriptAction, ScriptEvent};
+use halbarad_config::RuntimeConfig;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_package::{GitBackend, PackageManager};
 use halbarad_protocol::ProtocolEvent;
@@ -24,7 +25,6 @@ pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
     package_manager: Option<PackageManager>,
-    pending_package_settings: Vec<halbarad_package::PackageSettings>,
 }
 
 impl<E> ScriptedEngine<E> {
@@ -171,7 +171,6 @@ impl<E> ScriptedEngine<E> {
             engine,
             host: ScriptHost::new(0).map_err(|error| boxed_error(error.to_string()))?,
             package_manager: None,
-            pending_package_settings: Vec::new(),
         })
     }
 
@@ -219,19 +218,14 @@ impl<E> ScriptedEngine<E> {
     pub fn apply_package_preparation(
         &mut self,
         prepared: PreparedPackageOperation,
+        runtime_config: &mut RuntimeConfig,
     ) -> Vec<EngineAction> {
-        let (actions, settings) = operations::apply(
+        operations::apply(
             prepared.into_inner(),
             &mut self.package_manager,
             &mut self.host,
-        );
-        self.pending_package_settings.extend(settings);
-        actions
-    }
-
-    /// Drain settings contributed by package operations applied since the last call.
-    pub fn take_package_settings(&mut self) -> Vec<halbarad_package::PackageSettings> {
-        std::mem::take(&mut self.pending_package_settings)
+            runtime_config,
+        )
     }
 
     #[cfg(test)]

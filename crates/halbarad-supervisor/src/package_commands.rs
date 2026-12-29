@@ -82,7 +82,8 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = engine.apply_package_preparation(prepared);
+        let actions = engine
+            .apply_package_preparation(prepared, &mut halbarad_config::RuntimeConfig::default());
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
@@ -97,7 +98,8 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = engine.apply_package_preparation(prepared);
+        let actions = engine
+            .apply_package_preparation(prepared, &mut halbarad_config::RuntimeConfig::default());
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Notice(text)] if text.starts_with("dev local ") && text.contains("(loaded)")
@@ -132,7 +134,8 @@ mod tests {
         let CommandCompletion::Packages(prepared) = completion else {
             panic!("expected package completion");
         };
-        let actions = engine.apply_package_preparation(prepared);
+        let actions = engine
+            .apply_package_preparation(prepared, &mut halbarad_config::RuntimeConfig::default());
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Error(text) if text.contains("load failed for broken")
@@ -175,7 +178,8 @@ mod tests {
             panic!("expected package completion");
         };
         std::fs::remove_file(&script).unwrap();
-        let actions = engine.apply_package_preparation(prepared);
+        let actions = engine
+            .apply_package_preparation(prepared, &mut halbarad_config::RuntimeConfig::default());
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: prepared (")

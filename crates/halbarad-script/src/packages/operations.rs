@@ -4,10 +4,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context;
+use halbarad_config::RuntimeConfig;
 use halbarad_engine::EngineAction;
-use halbarad_package::{
-    PackageKind, PackageManager, PackageSettings, ResolvedPackage, UpdateOutcome,
-};
+use halbarad_package::{PackageKind, PackageManager, ResolvedPackage, UpdateOutcome};
 
 use super::state::{LoadedScript, package_identity, script_identity};
 use super::{PackageOperation, lifecycle_notice};
@@ -193,17 +192,18 @@ pub(crate) fn apply(
     prepared: PackagePreparation,
     manager: &mut Option<PackageManager>,
     session: &mut ScriptHost,
-) -> (Vec<EngineAction>, Vec<PackageSettings>) {
+    runtime_config: &mut RuntimeConfig,
+) -> Vec<EngineAction> {
     match prepared {
-        PackagePreparation::Actions(actions) => (actions, Vec::new()),
-        PackagePreparation::List(entries) => (apply_list(entries, session), Vec::new()),
-        PackagePreparation::Info(package) => (apply_info(&package, session), Vec::new()),
+        PackagePreparation::Actions(actions) => actions,
+        PackagePreparation::List(entries) => apply_list(entries, session),
+        PackagePreparation::Info(package) => apply_info(&package, session),
         PackagePreparation::Add {
             manager: new_manager,
             prepared,
         } => {
             *manager = Some(new_manager);
-            finish_add(session, prepared)
+            finish_add(session, prepared, runtime_config)
         }
         PackagePreparation::Remove {
             alias,
@@ -211,19 +211,20 @@ pub(crate) fn apply(
         } => {
             *manager = Some(new_manager);
             session.clear_package_metadata(&alias);
-            (
-                vec![EngineAction::Notice(format!("Removed: {alias}"))],
-                Vec::new(),
-            )
+            vec![EngineAction::Notice(format!("Removed: {alias}"))]
         }
-        PackagePreparation::Load { alias, resolved } => apply_load(&alias, resolved, session),
-        PackagePreparation::Reload { alias, resolved } => apply_reload(&alias, resolved, session),
+        PackagePreparation::Load { alias, resolved } => {
+            apply_load(&alias, resolved, session, runtime_config)
+        }
+        PackagePreparation::Reload { alias, resolved } => {
+            apply_reload(&alias, resolved, session, runtime_config)
+        }
         PackagePreparation::Update {
             manager: new_manager,
             items,
         } => {
             *manager = Some(new_manager);
-            apply_update_items(session, items)
+            apply_update_items(session, items, runtime_config)
         }
     }
 }
@@ -419,31 +420,32 @@ fn apply_info(package: &ResolvedPackage, session: &ScriptHost) -> Vec<EngineActi
 fn finish_add(
     session: &mut ScriptHost,
     prepared: PreparedPackage,
-) -> (Vec<EngineAction>, Vec<PackageSettings>) {
+    runtime_config: &mut RuntimeConfig,
+) -> Vec<EngineAction> {
     let PreparedPackage { package, sources } = prepared;
     let alias = package.alias.clone();
-    let settings = package.manifest.settings();
     match apply_package_script_set(&alias, "Loaded", &package, &sources, &[], session) {
-        Ok(actions) => (actions, vec![settings]),
+        Ok(mut actions) => {
+            if let Err(error) = package.manifest.apply_to_runtime(runtime_config) {
+                actions.push(EngineAction::Error(format!(
+                    "load failed for {alias}: {error}"
+                )));
+            }
+            actions
+        }
         Err(PackageApplyError::Conflict(conflict)) => {
             let message = format!(
                 "load failed for {alias}: {}",
                 conflict_message(&alias, &conflict, session)
             );
             session.clear_package_metadata(&alias);
-            (
-                vec![EngineAction::Error(format!("{message}; run /reset first"))],
-                Vec::new(),
-            )
+            vec![EngineAction::Error(format!("{message}; run /reset first"))]
         }
         Err(PackageApplyError::Apply(error)) => {
             session.clear_package_metadata(&alias);
-            (
-                vec![EngineAction::Error(format!(
-                    "load failed for {alias}: {error}"
-                ))],
-                Vec::new(),
-            )
+            vec![EngineAction::Error(format!(
+                "load failed for {alias}: {error}"
+            ))]
         }
     }
 }
@@ -452,43 +454,36 @@ fn apply_load(
     alias: &str,
     resolved: Result<PreparedPackage, String>,
     session: &mut ScriptHost,
-) -> (Vec<EngineAction>, Vec<PackageSettings>) {
+    runtime_config: &mut RuntimeConfig,
+) -> Vec<EngineAction> {
     if session.package_is_loaded(alias) {
-        return (
-            vec![EngineAction::Warning(format!(
-                "package already loaded: {alias}"
-            ))],
-            Vec::new(),
-        );
+        return vec![EngineAction::Warning(format!(
+            "package already loaded: {alias}"
+        ))];
     }
     let PreparedPackage { package, sources } = match resolved {
         Ok(prepared) => prepared,
-        Err(reason) => {
-            return (
-                vec![EngineAction::Error(format!("load failed: {reason}"))],
-                Vec::new(),
-            );
-        }
+        Err(reason) => return vec![EngineAction::Error(format!("load failed: {reason}"))],
     };
-    let settings = package.manifest.settings();
     match apply_package_script_set(alias, "Loaded", &package, &sources, &[], session) {
-        Ok(actions) => (actions, vec![settings]),
+        Ok(mut actions) => {
+            if let Err(error) = package.manifest.apply_to_runtime(runtime_config) {
+                actions.push(EngineAction::Error(format!(
+                    "load failed for {alias}: {error}"
+                )));
+            }
+            actions
+        }
         Err(PackageApplyError::Conflict(conflict)) => {
             let reason = conflict_reason(&conflict, session);
             session.clear_package_metadata(alias);
-            (
-                vec![EngineAction::Error(format!(
-                    "load failed: cannot load package {alias}: {reason}; run /reset first"
-                ))],
-                Vec::new(),
-            )
+            vec![EngineAction::Error(format!(
+                "load failed: cannot load package {alias}: {reason}; run /reset first"
+            ))]
         }
         Err(PackageApplyError::Apply(error)) => {
             session.clear_package_metadata(alias);
-            (
-                vec![EngineAction::Error(format!("load failed: {error}"))],
-                Vec::new(),
-            )
+            vec![EngineAction::Error(format!("load failed: {error}"))]
         }
     }
 }
@@ -497,39 +492,34 @@ fn apply_reload(
     alias: &str,
     resolved: Result<PreparedPackage, String>,
     session: &mut ScriptHost,
-) -> (Vec<EngineAction>, Vec<PackageSettings>) {
+    runtime_config: &mut RuntimeConfig,
+) -> Vec<EngineAction> {
     let PreparedPackage { package, sources } = match resolved {
         Ok(prepared) => prepared,
-        Err(error) => {
-            return (
-                vec![EngineAction::Error(format!("reload failed: {error}"))],
-                Vec::new(),
-            );
-        }
+        Err(error) => return vec![EngineAction::Error(format!("reload failed: {error}"))],
     };
     let old_scripts = session.package_loaded_scripts(alias);
     if old_scripts.is_empty() {
-        return (
-            vec![EngineAction::Warning(format!(
-                "package not loaded: {alias}; run /packages load {alias}"
-            ))],
-            Vec::new(),
-        );
+        return vec![EngineAction::Warning(format!(
+            "package not loaded: {alias}; run /packages load {alias}"
+        ))];
     }
-    let settings = package.manifest.settings();
     match apply_package_script_set(alias, "Reloaded", &package, &sources, &old_scripts, session) {
-        Ok(actions) => (actions, vec![settings]),
-        Err(PackageApplyError::Conflict(conflict)) => (
-            vec![EngineAction::Error(format!(
-                "reload failed: {}; run /reset first",
-                conflict_message(alias, &conflict, session)
-            ))],
-            Vec::new(),
-        ),
-        Err(PackageApplyError::Apply(error)) => (
-            vec![EngineAction::Error(format!("reload failed: {error}"))],
-            Vec::new(),
-        ),
+        Ok(mut actions) => {
+            if let Err(error) = package.manifest.apply_to_runtime(runtime_config) {
+                actions.push(EngineAction::Error(format!(
+                    "reload failed for {alias}: {error}"
+                )));
+            }
+            actions
+        }
+        Err(PackageApplyError::Conflict(conflict)) => vec![EngineAction::Error(format!(
+            "reload failed: {}; run /reset first",
+            conflict_message(alias, &conflict, session)
+        ))],
+        Err(PackageApplyError::Apply(error)) => {
+            vec![EngineAction::Error(format!("reload failed: {error}"))]
+        }
     }
 }
 
@@ -634,18 +624,18 @@ async fn prepare_update_command(
 fn apply_update_items(
     session: &mut ScriptHost,
     items: Vec<PreparedUpdateItem>,
-) -> (Vec<EngineAction>, Vec<PackageSettings>) {
+    runtime_config: &mut RuntimeConfig,
+) -> Vec<EngineAction> {
     let mut actions = Vec::new();
-    let mut settings = Vec::new();
     for item in items {
         match item {
             PreparedUpdateItem::Action(action) => actions.push(action),
             PreparedUpdateItem::Outcome { outcome, sources } => {
-                apply_update_outcome(session, *outcome, &sources, &mut actions, &mut settings)
+                apply_update_outcome(session, *outcome, &sources, &mut actions, runtime_config)
             }
         }
     }
-    (actions, settings)
+    actions
 }
 
 fn apply_update_outcome(
@@ -653,7 +643,7 @@ fn apply_update_outcome(
     update_outcome: UpdateOutcome,
     sources: &Result<BTreeMap<PathBuf, String>, String>,
     actions: &mut Vec<EngineAction>,
-    settings: &mut Vec<PackageSettings>,
+    runtime_config: &mut RuntimeConfig,
 ) {
     let alias = update_outcome.alias.clone();
     let transition = format!(
@@ -683,9 +673,16 @@ fn apply_update_outcome(
         session,
     ) {
         Ok(mut applied) => {
-            let package_settings = update_outcome.package.manifest.settings();
             actions.append(&mut applied);
-            settings.push(package_settings);
+            if let Err(error) = update_outcome
+                .package
+                .manifest
+                .apply_to_runtime(runtime_config)
+            {
+                actions.push(EngineAction::Error(format!(
+                    "update failed for {alias}: {error}"
+                )));
+            }
             actions.push(EngineAction::Notice(format!("Commit: {transition}")));
         }
         Err(PackageApplyError::Conflict(conflict)) => {
@@ -741,7 +738,7 @@ mod tests {
         engine: &mut ScriptedEngine<TelnetEngine>,
     ) -> Vec<EngineAction> {
         let prepared = engine.package_preparation_input(request).prepare().await;
-        engine.apply_package_preparation(prepared)
+        engine.apply_package_preparation(prepared, &mut RuntimeConfig::default())
     }
 
     const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1101,7 +1098,7 @@ mod tests {
         );
         assert!(!engine.package_is_loaded("tools"));
 
-        let actions = engine.apply_package_preparation(prepared);
+        let actions = engine.apply_package_preparation(prepared, &mut RuntimeConfig::default());
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: tools (")
@@ -1151,7 +1148,7 @@ mod tests {
             COMMIT_B
         );
 
-        let actions = engine.apply_package_preparation(prepared);
+        let actions = engine.apply_package_preparation(prepared, &mut RuntimeConfig::default());
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Updated: tools (")
@@ -1488,7 +1485,10 @@ mod tests {
             Duration::from_millis(50),
         )
         .await;
-        let actions = engine.apply_package_preparation(PreparedPackageOperation::new(prepared));
+        let actions = engine.apply_package_preparation(
+            PreparedPackageOperation::new(prepared),
+            &mut RuntimeConfig::default(),
+        );
         assert!(matches!(
             actions.as_slice(),
             [EngineAction::Error(text)] if text.contains("package operation timed out")

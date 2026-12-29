@@ -98,8 +98,9 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
             root.join("mume/scripts/comms.luau"),
         ]
     );
-    let mut shell = ShellConfig::default();
-    manifest.settings().apply_shell(&mut shell).unwrap();
+    let mut runtime = halbarad_config::RuntimeConfig::from_shell(ShellConfig::default());
+    manifest.apply_to_runtime(&mut runtime).unwrap();
+    let shell = runtime.shell();
     assert_eq!(shell.dock.rows[0].left, "\u{1b}[0m${prompt}\u{1b}[0m");
     assert_eq!(
         shell.dock.rows[0].right,

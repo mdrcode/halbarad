@@ -4,8 +4,9 @@
 **Last updated:** 2026-12-29
 **Related:** `plan/user-state.md`, `plan/cli-args.md`, `plan/package-management.md`,
 `helpdocs/configuration.md`, `helpdocs/files-and-directories.md`
-**Code:** `src/config.rs`, `src/main.rs`, `crates/halbarad-environment`,
-`crates/halbarad-shell/src/config.rs`, `crates/halbarad-package/src/manifest.rs`,
+**Code:** `src/config.rs`, `src/main.rs`, `crates/halbarad-config`,
+`crates/halbarad-environment`, `crates/halbarad-shell/src/config.rs`,
+`crates/halbarad-package/src/manifest.rs`, `crates/halbarad-script`,
 `crates/halbarad-supervisor/src/startup.rs`,
 `crates/halbarad-supervisor/src/event_loop.rs`,
 `crates/halbarad-supervisor/src/supervisor.rs`
@@ -50,9 +51,23 @@ loaded automatically.
   - `[shell]`: user-wide shell settings (same shape as `ShellConfig`)
   - no root `endpoint`; endpoint is CLI-only
   - no `[gmcp] modules`; no user-config GMCP baseline
-- `SupervisorConfig.config_path` removed; startup notices are emitted from the
-  binary startup path. `SupervisorConfig` no longer carries config-provided
-  GMCP baseline.
+- Config levels:
+  - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
+    There is no intermediate `AppConfig` type.
+  - `UserConfig` is immutable after startup and owns `scripts` plus
+    `script_root`. The supervisor borrows it as `&UserConfig` for startup script
+    loading and other user-only settings.
+  - `RuntimeConfig` is mutable and owns `shell: ShellConfig` plus
+    `gmcp_modules: Option<Vec<String>>`. The supervisor borrows it as `&mut
+    RuntimeConfig` and threads it through the event loop and package apply
+    path. `shell_config` is therefore just `runtime_config.shell`.
+  - `SupervisorOptions` carries only bootstrap inputs (`endpoint`,
+    `package_home`); startup notices are emitted by the binary loader.
+  - Successful package load/reload/add/update calls
+    `PackageManifest::apply_to_runtime(&mut RuntimeConfig)` in place. There is
+    no `PackageSettings` handoff or pending-settings queue.
+  - Failed package loads do not apply manifest settings. `/reset` leaves
+    `RuntimeConfig` unchanged.
 - `/config` removal includes slash-command vocabulary, supervisor
   outcomes/handlers, config reload preparation, builder config loader callback,
   and script-engine prepared-reload hooks.

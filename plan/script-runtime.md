@@ -1,10 +1,10 @@
 # Script Runtime Ownership
 
-**Status:** implemented; updated for `plan/user-config.md` (startup-only user
-config, explicit package loading, package `[gmcp]`/`[shell]` settings).
-`ScriptedEngine` directly owns package manager/state and script/package
-lifecycle; the supervisor owns background package/globals preparation and apply
-scheduling; `/scripts load|reload` run inline through `ScriptedEngine`.
+**Status:** implemented; updated for the `UserConfig` / `RuntimeConfig` split.
+`ScriptedEngine` owns package manager/state and script/package lifecycle; the
+supervisor owns background package/globals preparation and apply scheduling and
+threads `&mut RuntimeConfig` through package apply; `/scripts load|reload` run
+inline through `ScriptedEngine`.
 **Last updated:** 2026-12-29
 **Related:** `plan/architecture.md`, `plan/package-management.md`,
 `plan/supervisor-async-job.md`, `plan/user-config.md`, `plan/backlog.md`
@@ -13,9 +13,9 @@ B-058/B-114/B-117/B-120
 ## Goal
 
 Make the VM facade (`ScriptedEngine`) the single owner of script management:
-script loading, globals, GMCP state, config/package lifecycle transitions, and
-package operations. The supervisor composes the VM and connection; it does not
-hold a second script/package coordinator above it.
+script loading, globals, GMCP state, package lifecycle transitions, and package
+operations. The supervisor composes the VM, connection, and mutable runtime
+configuration; it does not hold a second script/package coordinator above it.
 
 ## Implemented ownership
 
@@ -52,7 +52,10 @@ not own VM-side package state or background jobs.
 Dependency direction is now:
 
 ```text
-halbarad-script -> halbarad-package -> halbarad-environment
+halbarad-supervisor -> halbarad-config, halbarad-script
+halbarad-script -> halbarad-package
+halbarad-package -> halbarad-config, halbarad-environment
+halbarad-config -> halbarad-shell
 ```
 
 ## Invariants
@@ -66,7 +69,8 @@ halbarad-script -> halbarad-package -> halbarad-environment
 - Package preparation uses an owned `PackagePreparationInput` and returns an
   opaque `PreparedPackageOperation`. `PackagePreparationInput::prepare` owns its
   bounded total timeout (60s); `ScriptedEngine::apply_package_preparation`
-  applies the result on the event loop.
+  applies the result on the event loop and mutates `&mut RuntimeConfig` in
+  place.
 - The supervisor owns the singleton background job slot, busy refusal, worker
   thread, and completion wakeup. While a job is active, application slash
   commands other than `/quit` are refused; `/reset` cannot change the VM
@@ -82,8 +86,9 @@ halbarad-script -> halbarad-package -> halbarad-environment
   are inline and resolve/read their file on the event loop through
   `ScriptedEngine`.
 - `SessionLifecycle` owns endpoint, connection, journal, start clock, and the
-  `ScriptedEngine`; connection-facing GMCP sync and package-settings application
-  stay in the supervisor/event loop.
+  `ScriptedEngine`; the supervisor/event loop owns `&mut RuntimeConfig`, applies
+  package manifest settings to it in place, and syncs the resulting shell,
+  transcript, UI, and GMCP state.
 - `halbarad-slash-commands` keeps slash-command vocabulary, parsing, and usage
   only. The supervisor owns `/scripts`, `/globals`, and `/packages` handlers and
   package outcome formatting; handlers take `&mut ScriptedEngine<E>` directly.
@@ -116,6 +121,7 @@ impl<E> ScriptedEngine<E> {
     pub fn apply_package_preparation(
         &mut self,
         prepared: PreparedPackageOperation,
+        runtime_config: &mut RuntimeConfig,
     ) -> Vec<EngineAction>;
 
     // Inline script commands
@@ -126,7 +132,6 @@ impl<E> ScriptedEngine<E> {
     pub fn load_script(&mut self, path: impl AsRef<Path>) -> crate::Result<ScriptLoadOutcome>;
 
     // Package lifecycle
-    pub fn take_package_settings(&mut self) -> Vec<PackageSettings>;
     pub fn reset_vm(&mut self) -> crate::Result<bool>;
 }
 ```
@@ -145,10 +150,12 @@ load-time action filter.
   identities and notices and routes returned actions.
 - **Package operations:** package `add`/`add-local`/`load`/`reload`/`update`
   prepare off-loop and apply on-loop through `apply_package_preparation`.
-  Successful operations expose settings via `take_package_settings`; the event
-  loop applies `[gmcp]` baseline and `[shell]` overlays after user
-  config/defaults in load order (last writer wins). Reload reapplies settings as
-  newest writer; `/reset` leaves settings unchanged.
+  Successful operations call `PackageManifest::apply_to_runtime` on the
+  supervisor's `&mut RuntimeConfig`; package `[gmcp]` baseline and `[shell]`
+  overlays apply in load order (last writer wins). The event loop then syncs the
+  runtime config to transcript limits, UI shell config, and GMCP baseline.
+  Reload reapplies settings as newest writer; `/reset` leaves runtime config
+  unchanged.
 - **`/connect` and `/disconnect`:** the supervisor starts one `LifecycleSlot`
   transition on the event loop. `SessionLifecycle::prepare_connect` returns an
   owned attempt future; `apply_connected` installs the transport and runs
@@ -165,8 +172,9 @@ load-time action filter.
   `PackagePreparationInput::prepare` (registry/manifest/store I/O, Git work,
   package script source reads, and storage commits); completion is applied on
   the event loop through `apply_package_preparation` (Lua/script compilation,
-  load from prepared sources, load-state reconciliation, and direct
-  `EngineAction` output). Failed `add`/`update` applies report the error
+  load from prepared sources, load-state reconciliation, direct settings
+  mutation on `&mut RuntimeConfig`, and `EngineAction` output). Failed
+  `add`/`update` applies report the error
   and leave committed storage in place; failed adds remain registered as
   load-failed, and failed updates leave the new commit locked while old loaded
   scripts remain active until reload, reset, or removal.

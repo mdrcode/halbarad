@@ -1,10 +1,10 @@
 use std::io;
 use std::time::Duration;
 
+use halbarad_config::RuntimeConfig;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
-use halbarad_package::PackageSettings;
 use halbarad_protocol::ProtocolEvent;
-use halbarad_shell::{Notice, Shell, ShellAction, ShellConfig, ShellInput};
+use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, SubmittedLine, UserContext};
 use tokio::time::{MissedTickBehavior, interval};
@@ -41,7 +41,7 @@ pub(super) async fn run<S: Shell>(
     lifecycle: &mut LifecycleSlot,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
-    shell_config: &mut ShellConfig,
+    runtime_config: &mut RuntimeConfig,
 ) -> anyhow::Result<ShellOutcome> {
     let mut probe = LatencyProbe::default();
     let mut outbound = Outbound::default();
@@ -136,17 +136,17 @@ pub(super) async fn run<S: Shell>(
             }
             Wake::Job(result) => {
                 let completion = match result {
-                    Ok(completion) => completion.complete(session.engine_mut()),
+                    Ok(completion) => completion.complete(session.engine_mut(), runtime_config),
                     Err(error) => JobCompletion::Actions(vec![EngineAction::Error(format!(
                         "background command failed: {error}"
                     ))]),
                 };
-                let (actions, settings) = match completion {
-                    JobCompletion::Actions(actions) => (actions, Vec::new()),
-                    JobCompletion::Packages { actions, settings } => (actions, settings),
+                let (actions, packages) = match completion {
+                    JobCompletion::Actions(actions) => (actions, false),
+                    JobCompletion::Packages { actions } => (actions, true),
                 };
-                if !settings.is_empty() {
-                    apply_package_settings(settings, shell_config, ui, session, transcript)?;
+                if packages {
+                    sync_runtime_config(runtime_config, ui, session, transcript)?;
                     dirty = true;
                 }
                 apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;
@@ -305,30 +305,21 @@ fn apply_runtime_actions<S: Shell>(
     Ok(())
 }
 
-fn apply_package_settings<S: Shell>(
-    settings: Vec<PackageSettings>,
-    shell_config: &mut ShellConfig,
+fn sync_runtime_config<S: Shell>(
+    runtime_config: &RuntimeConfig,
     ui: &mut S,
     session: &mut SessionLifecycle,
     transcript: &mut Transcript,
 ) -> anyhow::Result<()> {
-    let mut gmcp_changed = false;
-    for settings in settings {
-        if let Some(modules) = settings.gmcp_modules() {
-            session.engine_mut().set_gmcp_baseline(Some(modules));
-            gmcp_changed = true;
-        }
-        settings
-            .apply_shell(shell_config)
-            .map_err(anyhow::Error::msg)?;
-    }
     transcript
-        .set_limits(shell_config.transcript_lines)
+        .set_limits(runtime_config.shell().transcript_lines)
         .map_err(|error| boxed_error(Box::new(error)))?;
-    ui.apply_config(shell_config.clone()).map_err(boxed_error)?;
-    if gmcp_changed {
-        session.sync_gmcp_modules();
-    }
+    ui.apply_config(runtime_config.shell().clone())
+        .map_err(boxed_error)?;
+    session
+        .engine_mut()
+        .set_gmcp_baseline(runtime_config.gmcp_modules());
+    session.sync_gmcp_modules();
     Ok(())
 }
 
@@ -369,6 +360,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    use halbarad_config::RuntimeConfig;
     use halbarad_engine::TelnetEngine;
     use halbarad_input::{InputLine, InputLineFragment};
     use halbarad_package::SystemGit;
@@ -517,8 +509,8 @@ mod tests {
         let mut context = ContextTracker::disconnected();
         let mut actions = Vec::new();
         let mut transcript = Transcript::default();
-        let mut shell_config = ShellConfig::default();
-        shell_config.banner = "User".to_owned();
+        let mut runtime_config = RuntimeConfig::from_shell(ShellConfig::default());
+        runtime_config.shell_mut().banner = "User".to_owned();
         let applied = Arc::new(Mutex::new(Vec::new()));
         let loaded = Arc::new(Notify::new());
         let mut shell = WaitForPackageShell {
@@ -544,7 +536,7 @@ mod tests {
                 &mut lifecycle,
                 &mut actions,
                 &mut transcript,
-                &mut shell_config,
+                &mut runtime_config,
             ),
         )
         .await
@@ -553,7 +545,7 @@ mod tests {
         assert!(matches!(outcome, ShellOutcome::Quit));
         assert!(session.engine().package_is_loaded("dev"));
         assert_eq!(session.engine().scripts().len(), 1);
-        assert_eq!(shell_config.banner, "Package ${endpoint}");
+        assert_eq!(runtime_config.shell().banner, "Package ${endpoint}");
         assert_eq!(transcript.max_lines(), 2);
         assert_eq!(session.engine().gmcp_modules(), ["Core 1", "Room 7"]);
         assert_eq!(
@@ -576,7 +568,7 @@ mod tests {
         let mut context = ContextTracker::disconnected();
         let mut actions = Vec::new();
         let mut transcript = Transcript::default();
-        let mut shell_config = ShellConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
         let handled = Arc::new(Mutex::new(Vec::new()));
         let mut shell = WaitForPackageShell {
             inputs: VecDeque::from(["look".to_owned(), "/quit".to_owned()]),
@@ -602,7 +594,7 @@ mod tests {
                 &mut lifecycle,
                 &mut actions,
                 &mut transcript,
-                &mut shell_config,
+                &mut runtime_config,
             ),
         )
         .await
@@ -623,7 +615,7 @@ mod tests {
         let mut context = ContextTracker::disconnected();
         let mut actions = Vec::new();
         let mut transcript = Transcript::default();
-        let mut shell_config = ShellConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
         let mut shell = WaitForPackageShell {
             inputs: VecDeque::new(),
             loaded: Arc::new(Notify::new()),
@@ -650,7 +642,7 @@ mod tests {
                 &mut lifecycle,
                 &mut actions,
                 &mut transcript,
-                &mut shell_config,
+                &mut runtime_config,
             ),
         )
         .await

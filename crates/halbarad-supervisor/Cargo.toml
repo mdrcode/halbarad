@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 halbarad-slash-commands = { path = "../halbarad-slash-commands" }
+halbarad-config = { path = "../halbarad-config" }
 halbarad-connection = { path = "../halbarad-connection" }
 halbarad-engine = { path = "../halbarad-engine" }
 halbarad-input = { path = "../halbarad-input" }

@@ -1,9 +1,9 @@
 # Architecture
 
 **Status:** design accepted; main-screen shell boundaries implemented
-**Last updated:** 2026-12-27
-**Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-shell`,
-`crates/halbarad-engine`, `crates/halbarad-script`,
+**Last updated:** 2026-12-29
+**Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-config`,
+`crates/halbarad-shell`, `crates/halbarad-engine`, `crates/halbarad-script`,
 `crates/halbarad-tui`, `crates/halbarad-transcript`,
 `crates/halbarad-input`, `crates/halbarad-text`, `crates/halbarad-telnet`,
 `crates/halbarad-protocol`, `crates/halbarad-connection`,
@@ -251,8 +251,9 @@ a no-op.
 - `halbarad-supervisor` is the composition root, holding long-lived subsystem
   objects and dispatching to them without owning their internal state machines.
   It owns the live `Transcript`: `supervisor.rs` outer shell lifecycle,
-  transcript ownership, startup notices, reset/package settings, and
-  `SupervisorConfig`; `event_loop.rs` inner input/tick/connection/package
+  transcript ownership, startup notices, borrowed `&UserConfig` / `&mut
+  RuntimeConfig`, and `SupervisorOptions`; `event_loop.rs` inner
+  input/tick/connection/package
   completion loop; `session.rs` connection/endpoint/journal, the
   `ScriptedEngine<TelnetEngine>` facade, and VM-reset lifecycle; `history.rs`
   context-keyed history load/record coordination; `actions.rs`
@@ -264,9 +265,14 @@ a no-op.
   and the notice/outcome/latency helpers. The event loop drives
   `EngineEvent::Tick`, package job completions, shell-variable polling, and the
   transcript borrow passed to shell/renderer operations.
-- The binary app (`src/`) owns CLI bootstrap (`main.rs`), config document
-  parsing (`src/config.rs`), diagnostics CLI/formatting (`src/diagnostics/`),
-  and tracing/log initialization (`src/telemetry.rs`).
+- `halbarad-config` owns the two config levels: immutable `UserConfig` and
+  mutable `RuntimeConfig` (the live `ShellConfig` plus GMCP baseline override).
+  It depends on `halbarad-shell` and has no dependency on package, script, or
+  supervisor crates.
+- The binary app (`src/`) owns CLI bootstrap (`main.rs`), TOML loading into
+  `UserConfig`/`RuntimeConfig` (`src/config.rs`), diagnostics
+  CLI/formatting (`src/diagnostics/`), and tracing/log initialization
+  (`src/telemetry.rs`).
 - `halbarad-engine` owns `TelnetEngine`, Telnet session policy: readiness,
   ECHO/SGA, prompt/secret/character-mode policy, GMCP lifecycle (ready/disabled
   state, `Core.KeepAlive` and `Core.Goodbye`), MSDP/MSSP parsing and logging,
@@ -297,15 +303,16 @@ a no-op.
   recording, and the async transport API. It consumes `halbarad-telnet` and
   `halbarad-protocol`.
 - `halbarad-package` owns package storage and domain logic: registry parsing,
-  manifest validation, Git fetching, immutable store materialization, and
-  package manager mutations. It does not depend on the script engine or own
-  runtime script state; storage/Git layers report domain errors without
+  manifest validation, in-place package manifest application to
+  `RuntimeConfig`, Git fetching, immutable store materialization, and package
+  manager mutations. It does not depend on the script engine or own runtime
+  script state; storage/Git layers report domain errors without
   slash-command UX strings.
 - `halbarad-script` owns the Luau VM/host, `ScriptedEngine`, and the embedded
   package runtime: triggers, aliases, timers, GMCP callbacks and
   desired-module registry, connection, user-context, completion Lua APIs, rule
   matching, output mutation, package command prepare/apply boundaries, and
-  config/package lifecycle transitions. `host.rs` owns VM/host
+  package lifecycle transitions. `host.rs` owns VM/host
   state, script loading, callback timeouts, actions, globals, and shell-variable
   reads; `host/api.rs` installs the Lua API tables and rules/timers, including
   `context.set_character`/`clear_character`; `host/changes.rs` owns sequential

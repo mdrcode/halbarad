@@ -784,6 +784,7 @@ name = "halbarad"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "halbarad-config",
  "halbarad-diagnostics",
  "halbarad-engine",
  "halbarad-environment",
@@ -809,6 +810,13 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "halbarad-config"
+version = "0.1.0"
+dependencies = [
+ "halbarad-shell",
 ]
 
 [[package]]
@@ -875,6 +883,7 @@ dependencies = [
 name = "halbarad-package"
 version = "0.1.0"
 dependencies = [
+ "halbarad-config",
  "halbarad-environment",
  "halbarad-protocol",
  "halbarad-shell",
@@ -902,6 +911,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "globset",
+ "halbarad-config",
  "halbarad-engine",
  "halbarad-package",
  "halbarad-protocol",
@@ -938,6 +948,7 @@ name = "halbarad-supervisor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "halbarad-config",
  "halbarad-connection",
  "halbarad-engine",
  "halbarad-input",

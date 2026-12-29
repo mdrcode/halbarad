@@ -1,8 +1,8 @@
 use std::future::Future;
 
+use halbarad_config::RuntimeConfig;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
-use halbarad_package::PackageSettings;
 use halbarad_script::{PreparedPackageOperation, ScriptedEngine};
 use halbarad_shell::{Notice, PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner};
@@ -26,18 +26,18 @@ pub(crate) enum CommandCompletion {
 
 pub(crate) enum JobCompletion {
     Actions(Vec<EngineAction>),
-    Packages {
-        actions: Vec<EngineAction>,
-        settings: Vec<PackageSettings>,
-    },
+    Packages { actions: Vec<EngineAction> },
 }
 
 impl CommandCompletion {
-    pub(crate) fn complete<E>(self, engine: &mut ScriptedEngine<E>) -> JobCompletion {
+    pub(crate) fn complete<E>(
+        self,
+        engine: &mut ScriptedEngine<E>,
+        runtime_config: &mut RuntimeConfig,
+    ) -> JobCompletion {
         match self {
             Self::Packages(prepared) => JobCompletion::Packages {
-                actions: engine.apply_package_preparation(prepared),
-                settings: engine.take_package_settings(),
+                actions: engine.apply_package_preparation(prepared, runtime_config),
             },
             Self::Globals(actions) => JobCompletion::Actions(actions),
         }

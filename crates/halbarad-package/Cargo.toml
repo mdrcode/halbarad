@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+halbarad-config = { path = "../halbarad-config" }
 halbarad-environment = { path = "../halbarad-environment" }
 halbarad-shell = { path = "../halbarad-shell" }
 serde.workspace = true

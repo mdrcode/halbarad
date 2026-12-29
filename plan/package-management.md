@@ -799,11 +799,12 @@ B-120 moved all `/packages` operations onto the supervisor's singleton
 `JobSlot`: validation/Git/network work, registry/manifest/store reads, package
 script source reads, and storage commits (`add`, `add-local`, `remove`,
 `update`) run through `PackagePreparationInput::prepare` on a dedicated worker
-thread with its own local Tokio runtime. The supervisor applies
-`PreparedPackageOperation` on the event loop through
-`ScriptedEngine::apply_package_preparation`, keeping Lua/script compilation and
-load from prepared sources, load-state reconciliation, and outcome routing
-on-loop. Package preparation self-enforces a 60s overall deadline.
+ thread with its own local Tokio runtime. The supervisor applies
+ `PreparedPackageOperation` on the event loop through
+ `ScriptedEngine::apply_package_preparation`, keeping Lua/script compilation,
+ load from prepared sources, load-state reconciliation, in-place `RuntimeConfig`
+ settings application, and outcome routing on-loop. Package preparation
+ self-enforces a 60s overall deadline.
 
 If on-loop script loading fails after an `add` or `update` storage commit,
 `apply_package_preparation` reports the error and leaves the committed storage

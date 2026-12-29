@@ -599,7 +599,8 @@ mod tests {
                 .package_preparation_input(PackageOperation::Load("dev".to_owned()))
                 .prepare(),
         );
-        let actions = engine.apply_package_preparation(prepared);
+        let actions = engine
+            .apply_package_preparation(prepared, &mut halbarad_config::RuntimeConfig::default());
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")

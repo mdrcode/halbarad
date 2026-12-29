@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use halbarad_config::RuntimeConfig;
 use halbarad_shell::ShellConfig;
 
 use crate::error::{ContextExt, Result, err};
@@ -21,29 +22,13 @@ pub struct PackageManifest {
 }
 
 impl PackageManifest {
-    pub fn settings(&self) -> PackageSettings {
-        PackageSettings {
-            gmcp_modules: self.gmcp_modules.clone(),
-            shell: self.shell.clone(),
-        }
-    }
-}
-
-/// MUD-specific settings contributed by a package.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PackageSettings {
-    pub gmcp_modules: Option<Vec<String>>,
-    pub shell: Option<toml::Table>,
-}
-
-impl PackageSettings {
-    pub fn gmcp_modules(&self) -> Option<&[String]> {
-        self.gmcp_modules.as_deref()
-    }
-
-    pub fn apply_shell(&self, config: &mut ShellConfig) -> std::result::Result<(), String> {
+    /// Apply this package's runtime settings in place.
+    pub fn apply_to_runtime(&self, runtime: &mut RuntimeConfig) -> std::result::Result<(), String> {
         if let Some(shell) = &self.shell {
-            config.apply_table(shell)?;
+            runtime.shell_mut().apply_table(shell)?;
+        }
+        if let Some(modules) = &self.gmcp_modules {
+            runtime.set_gmcp_modules(Some(modules.clone()));
         }
         Ok(())
     }

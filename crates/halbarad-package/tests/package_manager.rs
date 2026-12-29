@@ -190,12 +190,17 @@ fn manifest_parses_gmcp_and_shell_settings_and_rejects_endpoint() {
         manifest.gmcp_modules.as_deref(),
         Some(["Core 1".to_owned(), "Room 2".to_owned()].as_slice())
     );
-    let mut shell = halbarad_shell::ShellConfig::default();
-    manifest.settings().apply_shell(&mut shell).unwrap();
+    let mut runtime = halbarad_config::RuntimeConfig::default();
+    manifest.apply_to_runtime(&mut runtime).unwrap();
+    let shell = runtime.shell();
     assert_eq!(shell.banner, "Package ${endpoint}");
     assert_eq!(shell.transcript_lines, 42);
     assert_eq!(shell.dock.rows[2].left, "${mume_char_status}");
     assert_eq!(shell.dock.rows[1].fill, "─");
+    assert_eq!(
+        runtime.gmcp_modules(),
+        Some(["Core 1".to_owned(), "Room 2".to_owned()].as_slice())
+    );
 
     assert!(
         parse_manifest("schema = 1\nscripts = [\"main.luau\"]\nendpoint = \"host:1\"\n").is_err()
