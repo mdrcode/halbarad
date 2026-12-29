@@ -341,16 +341,15 @@ impl TelnetConnection {
         if line.is_empty() {
             self.flush_pending_prompt();
         }
-        // The client has moved past the displayed prompt. Clearing it here
-        // makes any server text appended to the old prompt a fresh generation
-        // instead of a same-generation prompt update.
-        self.output.clear();
+        // The client has moved past the displayed prompt. Clear only that
+        // prompt so in-progress streaming output is not discarded.
+        self.output.clear_visible_prompt();
         self.send_wire(line, false).await
     }
 
     /// Send a line that must not be echoed back by the adapter.
     pub async fn send_secret(&mut self, line: &str) -> io::Result<()> {
-        self.output.clear();
+        self.output.clear_visible_prompt();
         self.send_wire(line, true).await
     }
 
@@ -658,6 +657,63 @@ mod tests {
         assert!(connection.output.snapshot_prompt().is_some());
         let _ = connection.send_secret("hunter2").await;
         assert!(connection.output.snapshot_prompt().is_none());
+    }
+
+    #[tokio::test]
+    async fn send_line_preserves_in_progress_output() {
+        let mut connection = TelnetConnection::new();
+        connection.push_data(b"      Ettemo (Idle)\r\n   ".to_vec());
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ProtocolEvent::ServerLine(ServerLine {
+                text: "      Ettemo (Idle)".to_owned(),
+                generation: 1,
+            }))
+        );
+        let _ = connection.send_line("e").await;
+        connection.push_data(b"   Epona\r\n".to_vec());
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ProtocolEvent::ServerLine(ServerLine {
+                text: "      Epona".to_owned(),
+                generation: 2,
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn typeahead_output_after_prompt_starts_a_new_line() {
+        let mut connection = TelnetConnection::new();
+        connection.push_data(b"*#- cRsW>".to_vec());
+        connection
+            .handle_events(vec![TelnetEvent::Command(TelnetCommand::GoAhead)])
+            .await
+            .unwrap();
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ProtocolEvent::ServerPrompt(ServerPrompt {
+                text: "*#- cRsW>".to_owned(),
+                generation: 1,
+            }))
+        );
+        assert_eq!(connection.events.pop_front(), Some(ProtocolEvent::Ready));
+
+        connection.push_data(b"\x1b[32mMaster Road\x1b[0m\r\n".to_vec());
+
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ProtocolEvent::ServerLine(ServerLine {
+                text: "*#- cRsW>".to_owned(),
+                generation: 1,
+            }))
+        );
+        assert_eq!(
+            connection.events.pop_front(),
+            Some(ProtocolEvent::ServerLine(ServerLine {
+                text: "\x1b[32mMaster Road\x1b[0m".to_owned(),
+                generation: 2,
+            }))
+        );
     }
 
     #[tokio::test]

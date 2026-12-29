@@ -7,6 +7,10 @@ use halbarad_text::{ansi, char_width, display_width, grapheme_count};
 /// completes the existing line. Backspace and ANSI erase/edit controls modify
 /// the prompt. SGR sequences are preserved per cell; other ANSI controls are
 /// consumed. Cursor movement supports CSI C/D/G/H/f; CSI A/B are ignored.
+///
+/// Once a prompt has been snapshotted for display, later output content starts
+/// a new line instead of being glued to the displayed prompt. Prompt edits via
+/// CR, backspace, or cursor/erase controls still update that prompt in place.
 #[derive(Debug)]
 pub struct ServerOutputBuffer {
     cells: Vec<Cell>,
@@ -16,6 +20,8 @@ pub struct ServerOutputBuffer {
     csi: Vec<u8>,
     utf8: Vec<u8>,
     generation: u64,
+    prompt_visible: bool,
+    prompt_edited: bool,
 }
 
 /// A completed line from the prompt buffer and the prompt generation it came
@@ -43,6 +49,8 @@ impl Default for ServerOutputBuffer {
             csi: Vec::new(),
             utf8: Vec::new(),
             generation: 1,
+            prompt_visible: false,
+            prompt_edited: false,
         }
     }
 }
@@ -73,8 +81,15 @@ impl ServerOutputBuffer {
 
     /// Snapshot the current prompt together with its generation without
     /// consuming its cells, so later ANSI redraw can still edit the same line.
-    pub fn snapshot_prompt(&self) -> Option<ServerPromptSnapshot> {
-        (!self.cells.is_empty()).then(|| ServerPromptSnapshot {
+    pub fn snapshot_prompt(&mut self) -> Option<ServerPromptSnapshot> {
+        if self.cells.is_empty() {
+            self.prompt_visible = false;
+            self.prompt_edited = false;
+            return None;
+        }
+        self.prompt_visible = true;
+        self.prompt_edited = false;
+        Some(ServerPromptSnapshot {
             text: self.render(),
             generation: self.generation,
         })
@@ -91,6 +106,9 @@ impl ServerOutputBuffer {
                 State::Normal => match byte {
                     b'\r' => {
                         self.state = State::AfterCr;
+                        if self.prompt_visible {
+                            self.prompt_edited = true;
+                        }
                         index += 1;
                     }
                     b'\n' => {
@@ -99,6 +117,9 @@ impl ServerOutputBuffer {
                     }
                     0x08 => {
                         self.backspace();
+                        if self.prompt_visible {
+                            self.prompt_edited = true;
+                        }
                         index += 1;
                     }
                     0x1b => {
@@ -108,11 +129,13 @@ impl ServerOutputBuffer {
                     }
                     0x00..=0x1f | 0x7f => index += 1,
                     0x80..=0xff => {
+                        self.settle_visible_prompt(lines);
                         self.utf8.push(byte);
                         self.decode_utf8();
                         index += 1;
                     }
                     _ => {
+                        self.settle_visible_prompt(lines);
                         self.write_char(byte as char);
                         index += 1;
                     }
@@ -124,6 +147,9 @@ impl ServerOutputBuffer {
                         index += 1;
                     } else {
                         self.reset_prompt();
+                        if self.prompt_visible {
+                            self.prompt_edited = true;
+                        }
                         self.state = State::Normal;
                     }
                 }
@@ -144,7 +170,7 @@ impl ServerOutputBuffer {
                 },
                 State::Csi => {
                     if (0x40..=0x7e).contains(&byte) {
-                        self.finish_csi(byte);
+                        self.finish_csi(byte, lines);
                         self.state = State::Normal;
                     } else {
                         self.csi.push(byte);
@@ -175,10 +201,20 @@ impl ServerOutputBuffer {
     pub fn take_prompt(&mut self) -> Option<ServerLine> {
         let prompt = self.snapshot_prompt()?;
         self.reset_prompt();
+        self.prompt_visible = false;
+        self.prompt_edited = false;
         Some(ServerLine {
             text: prompt.text,
             generation: prompt.generation,
         })
+    }
+
+    /// Discard a displayed prompt when the client sends input, preserving any
+    /// in-progress output line that has not been shown as a prompt.
+    pub fn clear_visible_prompt(&mut self) {
+        if self.prompt_visible {
+            self.clear();
+        }
     }
 
     pub fn clear(&mut self) {
@@ -186,6 +222,8 @@ impl ServerOutputBuffer {
         self.state = State::Normal;
         self.csi.clear();
         self.utf8.clear();
+        self.prompt_visible = false;
+        self.prompt_edited = false;
     }
 
     fn reset_prompt(&mut self) {
@@ -195,12 +233,20 @@ impl ServerOutputBuffer {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    fn settle_visible_prompt(&mut self, lines: &mut Vec<ServerLine>) {
+        if self.prompt_visible && !self.prompt_edited && !self.cells.is_empty() {
+            self.emit_line(lines);
+        }
+    }
+
     fn emit_line(&mut self, lines: &mut Vec<ServerLine>) {
         lines.push(ServerLine {
             text: self.render(),
             generation: self.generation,
         });
         self.reset_prompt();
+        self.prompt_visible = false;
+        self.prompt_edited = false;
     }
 
     fn render(&self) -> String {
@@ -416,7 +462,10 @@ impl ServerOutputBuffer {
         self.cursor = start;
     }
 
-    fn finish_csi(&mut self, final_byte: u8) {
+    fn finish_csi(&mut self, final_byte: u8, lines: &mut Vec<ServerLine>) {
+        if final_byte == b'm' && self.prompt_visible && !self.prompt_edited {
+            self.emit_line(lines);
+        }
         match final_byte {
             b'm' => self.apply_sgr(),
             b'K' => self.erase_in_line(self.first_param(0)),
@@ -436,6 +485,11 @@ impl ServerOutputBuffer {
             }
             b'A' | b'B' => {}
             _ => {}
+        }
+        if self.prompt_visible
+            && matches!(final_byte, b'K' | b'J' | b'C' | b'D' | b'G' | b'H' | b'f')
+        {
+            self.prompt_edited = true;
         }
         self.csi.clear();
     }
@@ -646,5 +700,48 @@ mod tests {
         assert_eq!(buffer.render(), "a界b");
         feed(&mut buffer, b"\x1b[2G\x1b[0K");
         assert_eq!(buffer.render(), "a");
+    }
+
+    #[test]
+    fn output_after_snapshotted_prompt_starts_a_new_line() {
+        let mut buffer = ServerOutputBuffer::new();
+        let mut lines = Vec::new();
+        buffer.feed(b"*#- cRsW>", &mut lines);
+        let prompt = buffer.snapshot_prompt().unwrap();
+        assert_eq!(prompt.text, "*#- cRsW>");
+
+        buffer.feed(b"\x1b[32mMaster Road\x1b[0m\r\n", &mut lines);
+
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "*#- cRsW>");
+        assert_eq!(lines[0].generation, prompt.generation);
+        assert_eq!(lines[1].text, "\x1b[32mMaster Road\x1b[0m");
+        assert_eq!(lines[1].generation, prompt.generation + 1);
+    }
+
+    #[test]
+    fn send_boundary_preserves_partial_output_and_clears_only_visible_prompt() {
+        let mut buffer = ServerOutputBuffer::new();
+        let mut lines = Vec::new();
+        buffer.feed(b"first\r\n   ", &mut lines);
+        lines.clear();
+
+        buffer.clear_visible_prompt();
+        buffer.feed(b"   Epona\r\n", &mut lines);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            ["      Epona"]
+        );
+
+        lines.clear();
+        buffer.feed(b"prompt> ", &mut lines);
+        let prompt = buffer.snapshot_prompt().unwrap();
+        buffer.clear_visible_prompt();
+        buffer.feed(b"next\r\n", &mut lines);
+        assert_eq!(lines[0].text, "next");
+        assert!(lines[0].generation > prompt.generation);
     }
 }
