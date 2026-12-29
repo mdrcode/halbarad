@@ -13,13 +13,13 @@ const STORE_ENTRY_ESTIMATE: usize =
     std::mem::size_of::<(Arc<str>, i64)>() + std::mem::size_of::<(i64, Arc<str>)>();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CompletionConfig {
+struct CompleterOptions {
     pub min_word_graphemes: usize,
     /// Maximum number of preceding words used for sequence ranking; 0 disables it.
     pub max_sequence_words: usize,
 }
 
-impl Default for CompletionConfig {
+impl Default for CompleterOptions {
     fn default() -> Self {
         Self {
             min_word_graphemes: 3,
@@ -67,7 +67,7 @@ pub struct CompletionRequest<'a> {
 
 #[derive(Clone, Debug, Default)]
 pub struct Completer {
-    config: CompletionConfig,
+    options: CompleterOptions,
     words: LearnedStore,
     sequences: WordSequenceIndex,
     next_score: i64,
@@ -77,9 +77,9 @@ pub struct Completer {
 
 impl Completer {
     #[cfg(test)]
-    fn new(config: CompletionConfig) -> Self {
+    fn new(options: CompleterOptions) -> Self {
         Self {
-            config,
+            options,
             ..Self::default()
         }
     }
@@ -117,7 +117,7 @@ impl Completer {
             return 0;
         }
         let mut growth: usize = 0;
-        let max_sequence_words = self.config.max_sequence_words;
+        let max_sequence_words = self.options.max_sequence_words;
         for fragment in syntax.fragment_ranges(input_line) {
             let fragment_text = &input_line[fragment];
             let mut preceding: Vec<&str> = Vec::with_capacity(max_sequence_words);
@@ -200,7 +200,7 @@ impl Completer {
         let scope_command = preceding_command_word(syntax, text, cursor, range.start);
         let hint_texts = matching_hint_texts(hints, &folded_query, scope_command);
         let mut evidence: HashMap<String, (String, WordEvidence)> = HashMap::new();
-        let max_sequence_words = self.config.max_sequence_words;
+        let max_sequence_words = self.options.max_sequence_words;
         if max_sequence_words > 0
             && let Some(fragment) = syntax.fragment_range(text, cursor)
             && let Some(before) = text.get(fragment.start..range.start)
@@ -238,7 +238,7 @@ impl Completer {
 
         for candidate in self.words.matches(
             query,
-            Some(self.config.min_word_graphemes),
+            Some(self.options.min_word_graphemes),
             range.clone(),
             usize::MAX,
         ) {
@@ -337,7 +337,7 @@ impl Completer {
                 combined.push(hint.to_owned());
             }
         }
-        if self.config.max_sequence_words > 0 && words.len() <= self.config.max_sequence_words {
+        if self.options.max_sequence_words > 0 && words.len() <= self.options.max_sequence_words {
             let mut node = &self.sequences.root;
             let mut matched = true;
             for word in &words {
@@ -388,7 +388,7 @@ impl Completer {
             sequence_nodes,
             sequence_candidates,
             sequence_key_bytes,
-            max_sequence_words: self.config.max_sequence_words,
+            max_sequence_words: self.options.max_sequence_words,
         }
     }
 
@@ -1106,11 +1106,11 @@ mod tests {
 
     #[test]
     fn max_sequence_words_knob_defaults_to_four_and_zero_disables_sequence_ranking() {
-        assert_eq!(CompletionConfig::default().max_sequence_words, 4);
+        assert_eq!(CompleterOptions::default().max_sequence_words, 4);
 
-        let mut completer = Completer::new(CompletionConfig {
+        let mut completer = Completer::new(CompleterOptions {
             max_sequence_words: 0,
-            ..CompletionConfig::default()
+            ..CompleterOptions::default()
         });
         let syntax = syntax();
         completer.learn_history(["tell samwise do"], &syntax);
@@ -1348,9 +1348,9 @@ mod tests {
 
     #[test]
     fn hints_participate_in_trailing_space_completion_even_without_sequences() {
-        let completer = Completer::new(CompletionConfig {
+        let completer = Completer::new(CompleterOptions {
             max_sequence_words: 0,
-            ..CompletionConfig::default()
+            ..CompleterOptions::default()
         });
         let syntax = syntax();
         let hints = [CompletionHint {
