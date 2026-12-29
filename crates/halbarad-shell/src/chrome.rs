@@ -41,7 +41,7 @@ mod tests {
         input.set_text("loo");
         input.refresh_preview(
             &syntax,
-            halbarad_input::CompletionPreviewConfig::default(),
+            halbarad_input::CompletionConfig::default(),
             8,
             true,
         );

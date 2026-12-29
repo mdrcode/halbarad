@@ -55,10 +55,34 @@ pub fn parse_config(
         if let Some(value) = shell.get("notifications") {
             user_config.notifications = parse_notification_when(value)?;
         }
+        if let Some(value) = shell.get("completion_ghost") {
+            user_config.completion.ghost = bool_field(value, "shell.completion_ghost")?;
+        }
+        if let Some(value) = shell.get("completion_ghost_first_word_chars") {
+            user_config.completion.ghost_first_word_chars =
+                non_negative_count(value, "shell.completion_ghost_first_word_chars")?;
+        }
+        if let Some(value) = shell.get("completion_ghost_nth_word_chars") {
+            user_config.completion.ghost_nth_word_chars =
+                non_negative_count(value, "shell.completion_ghost_nth_word_chars")?;
+        }
+        if let Some(value) = shell.get("completion_carousel") {
+            user_config.completion.carousel = bool_field(value, "shell.completion_carousel")?;
+        }
+        if let Some(value) = shell.get("completion_carousel_chars") {
+            user_config.completion.carousel_chars =
+                non_negative_count(value, "shell.completion_carousel_chars")?;
+        }
     }
     let shell = ShellConfig::from_value(&value)?;
 
     Ok((user_config, RuntimeConfig::from_shell(shell)))
+}
+
+fn bool_field(value: &toml::Value, name: &str) -> Result<bool, String> {
+    value
+        .as_bool()
+        .ok_or_else(|| format!("{name} must be a boolean"))
 }
 
 fn non_negative_count(value: &toml::Value, name: &str) -> Result<usize, String> {
@@ -249,6 +273,57 @@ mod tests {
     }
 
     #[test]
+    fn parses_completion_settings_into_user_config() {
+        let defaults = parse_config("[shell]\ncompound_delimiter = \"|\"\n", None).unwrap();
+        assert!(defaults.0.completion.ghost);
+        assert_eq!(defaults.0.completion.ghost_first_word_chars, 2);
+        assert_eq!(defaults.0.completion.ghost_nth_word_chars, 1);
+        assert!(defaults.0.completion.carousel);
+        assert_eq!(defaults.0.completion.carousel_chars, 5);
+        assert_eq!(defaults.1.shell().compound_delimiter, '|');
+
+        let (user, runtime) = parse_config(
+            "[shell]\ncompletion_ghost = false\ncompletion_ghost_first_word_chars = 0\ncompletion_ghost_nth_word_chars = 0\ncompletion_carousel = false\ncompletion_carousel_chars = 0\n",
+            None,
+        )
+        .unwrap();
+        assert!(!user.completion.ghost);
+        assert_eq!(user.completion.ghost_first_word_chars, 0);
+        assert_eq!(user.completion.ghost_nth_word_chars, 0);
+        assert!(!user.completion.carousel);
+        assert_eq!(user.completion.carousel_chars, 0);
+        assert_eq!(runtime, RuntimeConfig::default());
+    }
+
+    #[test]
+    fn rejects_invalid_completion_settings() {
+        for (text, expected) in [
+            (
+                "[shell]\ncompletion_ghost = \"yes\"",
+                "shell.completion_ghost must be a boolean",
+            ),
+            (
+                "[shell]\ncompletion_carousel = 1",
+                "shell.completion_carousel must be a boolean",
+            ),
+            (
+                "[shell]\ncompletion_ghost_first_word_chars = -1",
+                "shell.completion_ghost_first_word_chars must be non-negative",
+            ),
+            (
+                "[shell]\ncompletion_ghost_nth_word_chars = 1.5",
+                "shell.completion_ghost_nth_word_chars must be an integer",
+            ),
+            (
+                "[shell]\ncompletion_carousel_chars = \"5\"",
+                "shell.completion_carousel_chars must be an integer",
+            ),
+        ] {
+            assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");
+        }
+    }
+
+    #[test]
     fn empty_config_uses_defaults() {
         let (user, runtime) = parse_config("", None).unwrap();
         assert_eq!(runtime, RuntimeConfig::default());
@@ -258,5 +333,6 @@ mod tests {
         assert_eq!(user.transcript_lines, 10_000);
         assert_eq!(user.resize_replay_lines, 5_000);
         assert_eq!(user.notifications, NotificationWhen::Background);
+        assert_eq!(user.completion, UserConfig::default().completion);
     }
 }

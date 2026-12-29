@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use halbarad_input::CompletionConfig;
 use halbarad_shell::{NotificationWhen, ShellConfig};
 
 const DEFAULT_TRANSCRIPT_LINES: usize = 10_000;
@@ -18,6 +19,8 @@ pub struct UserConfig {
     pub resize_replay_lines: usize,
     /// Desktop-notification policy.
     pub notifications: NotificationWhen,
+    /// Completion preview policy.
+    pub completion: CompletionConfig,
 }
 
 impl Default for UserConfig {
@@ -28,6 +31,7 @@ impl Default for UserConfig {
             transcript_lines: DEFAULT_TRANSCRIPT_LINES,
             resize_replay_lines: DEFAULT_RESIZE_REPLAY_LINES,
             notifications: NotificationWhen::default(),
+            completion: CompletionConfig::default(),
         }
     }
 }

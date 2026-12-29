@@ -278,6 +278,7 @@ mod tests {
             _config: ShellConfig,
             _resize_replay_lines: usize,
             _notifications: halbarad_shell::NotificationWhen,
+            _completion: halbarad_input::CompletionConfig,
             _transcript: &mut Transcript,
         ) -> Result<Self, ShellError> {
             unreachable!("tests drive handle_submit directly")

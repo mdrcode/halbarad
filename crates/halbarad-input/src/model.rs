@@ -12,7 +12,7 @@ use crate::{
 
 /// Automatic completion preview policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CompletionPreviewConfig {
+pub struct CompletionConfig {
     pub ghost: bool,
     pub ghost_first_word_chars: usize,
     pub ghost_nth_word_chars: usize,
@@ -20,7 +20,7 @@ pub struct CompletionPreviewConfig {
     pub carousel_chars: usize,
 }
 
-impl Default for CompletionPreviewConfig {
+impl Default for CompletionConfig {
     fn default() -> Self {
         Self {
             ghost: true,
@@ -334,7 +334,7 @@ impl InputModel {
     pub fn refresh_preview(
         &mut self,
         syntax: &InputSyntax,
-        preview: CompletionPreviewConfig,
+        preview: CompletionConfig,
         limit: usize,
         enabled: bool,
     ) {
@@ -537,8 +537,8 @@ mod tests {
         InputSyntax::new(';')
     }
 
-    fn preview_config(first: usize, nth: usize, carousel: usize) -> CompletionPreviewConfig {
-        CompletionPreviewConfig {
+    fn preview_config(first: usize, nth: usize, carousel: usize) -> CompletionConfig {
+        CompletionConfig {
             ghost: true,
             ghost_first_word_chars: first,
             ghost_nth_word_chars: nth,
@@ -608,16 +608,16 @@ mod tests {
         input.record_history("north", &syntax);
 
         input.set_text("n");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("no");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion.is_some());
 
         input.reset_transient();
         input.set_text("zzz");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion.is_none());
     }
 
@@ -802,18 +802,18 @@ mod tests {
         let syntax = syntax();
         input.record_history("north", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.cancel_completion(&syntax));
 
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nortx");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion.is_none());
 
         input.set_text("nort");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion.is_some());
     }
 
@@ -824,7 +824,7 @@ mod tests {
         input.record_history("north", &syntax);
         input.set_text("nort");
 
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, false);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, false);
         assert!(input.completion.is_none());
     }
 
@@ -834,7 +834,7 @@ mod tests {
         let syntax = syntax();
         input.record_history("north", &syntax);
         input.set_text("nort");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert_eq!(input.text(), "nort");
 
         input.tab(&syntax, 8);
@@ -847,7 +847,7 @@ mod tests {
         let syntax = syntax();
         input.record_history("your", &syntax);
         input.set_text("you");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
 
         let view = input.render("> ", 20);
         assert_eq!(view.lines, ["> you\x1b[2mr\x1b[0m"]);
@@ -861,13 +861,13 @@ mod tests {
         input.reset_transient();
         input.set_text("you");
         input.edit(|composer| composer.select_all());
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         let view = input.render("> ", 20);
         assert!(!view.lines.iter().any(|line| line.contains("\x1b[2m")));
 
         input.reset_transient();
         input.set_text("you");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         input.start_history_search();
         let view = input.render("> ", 20);
         assert!(!view.lines.iter().any(|line| line.contains("\x1b[2m")));
@@ -879,7 +879,7 @@ mod tests {
         let syntax = syntax();
         input.record_history("yourlongword", &syntax);
         input.set_text("you");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
 
         let view = input.render("> ", 6);
         assert_eq!(
@@ -911,7 +911,7 @@ mod tests {
         input.set_text("no");
         input.refresh_preview(
             &syntax,
-            CompletionPreviewConfig {
+            CompletionConfig {
                 ghost: false,
                 carousel: true,
                 ..preview_config(2, 1, 1)
@@ -927,7 +927,7 @@ mod tests {
         input.set_text("nort");
         input.refresh_preview(
             &syntax,
-            CompletionPreviewConfig {
+            CompletionConfig {
                 ghost: false,
                 carousel: false,
                 ..preview_config(2, 1, 5)
@@ -941,7 +941,7 @@ mod tests {
         input.set_text("nort");
         input.refresh_preview(
             &syntax,
-            CompletionPreviewConfig {
+            CompletionConfig {
                 ghost: true,
                 carousel: false,
                 ..preview_config(2, 1, 5)
@@ -1270,7 +1270,7 @@ mod tests {
         assert_eq!(input.history_search_query(), Some("Look n"));
         assert_eq!(displayed(&input), Some("look north"));
         assert_eq!(input.text(), "");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion.is_none());
 
         input.search_backspace();
@@ -1304,7 +1304,7 @@ mod tests {
         }];
         input.set_text("open h");
         input.replace_hints(hints.clone());
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion().is_some());
         input.tab(&syntax, 8);
         assert!(input.completion().is_some());
@@ -1328,12 +1328,12 @@ mod tests {
         }]);
         input.reload_completion(&syntax, Vec::<&str>::new());
         input.set_text("hi");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion().is_some());
 
         input.reset_session();
         input.set_text("hi");
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8, true);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8, true);
         assert!(input.completion().is_none());
         assert!(input.hints.is_empty());
     }

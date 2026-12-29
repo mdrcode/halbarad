@@ -5,7 +5,7 @@ mod view;
 use std::collections::BTreeMap;
 use std::error::Error;
 
-use halbarad_input::{CompletionHint, InputSyntax};
+use halbarad_input::{CompletionConfig, CompletionHint, InputSyntax};
 use halbarad_text::split_lines;
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
 use halbarad_tui::DockView;
@@ -28,6 +28,7 @@ pub(super) struct ShellState {
     endpoint: String,
     config: ShellConfig,
     notifications: NotificationWhen,
+    completion: CompletionConfig,
     pub(super) input: InputState,
     pub(super) view: ViewState,
     pending_prompt: Option<LivePrompt>,
@@ -41,6 +42,7 @@ impl ShellState {
         config: ShellConfig,
         resize_replay_lines: usize,
         notifications: NotificationWhen,
+        completion: CompletionConfig,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let shell_vars = ShellVars::new(&config);
         let mut state = Self {
@@ -52,6 +54,7 @@ impl ShellState {
             shell_vars,
             config,
             notifications,
+            completion,
         };
         state.reload_completion();
         state.refresh_title();
@@ -384,9 +387,8 @@ impl ShellState {
 
     pub(super) fn refresh_completion_preview(&mut self) {
         let syntax = self.input_syntax();
-        let preview = self.config.completion_preview;
         self.input
-            .refresh_preview(&syntax, preview, COMPLETION_LIMIT);
+            .refresh_preview(&syntax, self.completion, COMPLETION_LIMIT);
     }
 
     fn filter_hints(&self, hints: Vec<CompletionHint>) -> Vec<CompletionHint> {
@@ -609,6 +611,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -686,6 +689,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -724,6 +728,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -772,6 +777,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -826,6 +832,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -868,6 +875,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -907,6 +915,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -936,8 +945,14 @@ mod tests {
             completions: vec!["/prompt-echo".to_owned()],
             ..ShellConfig::default()
         };
-        let mut state =
-            ShellState::new("a:1", config, 5_000, crate::NotificationWhen::Background).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            config,
+            5_000,
+            crate::NotificationWhen::Background,
+            CompletionConfig::default(),
+        )
+        .unwrap();
         state.input.model.set_text("/pro");
         state.refresh_completion_preview();
         assert!(state.input.model.completion().is_some());
@@ -955,6 +970,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let syntax = InputSyntax::new(';');
@@ -976,8 +992,14 @@ mod tests {
     fn apply_config_preserves_session_state_and_updates_config() {
         let mut old = ShellConfig::default();
         old.dock.rows[0].left = "${old} ${keep}".to_owned();
-        let mut state =
-            ShellState::new("a:1", old, 5_000, crate::NotificationWhen::Background).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            old,
+            5_000,
+            crate::NotificationWhen::Background,
+            CompletionConfig::default(),
+        )
+        .unwrap();
         state.set_shell_vars(BTreeMap::from([
             ("old".to_owned(), "1".to_owned()),
             ("keep".to_owned(), "2".to_owned()),
@@ -998,8 +1020,6 @@ mod tests {
         new.dock.rows[0].left = "${keep} ${newvar}".to_owned();
         new.help = vec!["replacement".to_owned()];
         new.completions = vec!["local".to_owned()];
-        new.completion_preview.ghost_first_word_chars = 1;
-        new.completion_preview.carousel_chars = 1;
         new.banner = "New banner".to_owned();
         state.input.model.set_text("loc");
 
@@ -1034,6 +1054,7 @@ mod tests {
             config.clone(),
             1,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         assert_eq!(state.view.renderer.resize_replay_lines(), 1);
@@ -1049,6 +1070,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -1073,6 +1095,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let mut transcript = Transcript::default();
@@ -1126,6 +1149,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         state
@@ -1150,8 +1174,14 @@ mod tests {
             compound_delimiter: '|',
             ..ShellConfig::default()
         };
-        let mut state =
-            ShellState::new("a:1", config, 5_000, crate::NotificationWhen::Background).unwrap();
+        let mut state = ShellState::new(
+            "a:1",
+            config,
+            5_000,
+            crate::NotificationWhen::Background,
+            CompletionConfig::default(),
+        )
+        .unwrap();
         state
             .input
             .model
@@ -1170,6 +1200,7 @@ mod tests {
             ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            CompletionConfig::default(),
         )
         .unwrap();
         let syntax = InputSyntax::new(';');

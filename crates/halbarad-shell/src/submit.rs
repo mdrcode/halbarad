@@ -211,6 +211,7 @@ mod tests {
             crate::ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.prompt.receive(halbarad_protocol::ServerPrompt {
@@ -260,6 +261,7 @@ mod tests {
             crate::ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.record_history("look", &syntax());
@@ -290,6 +292,7 @@ mod tests {
             crate::ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.set_text(" look; score ; ;say hi ");
@@ -317,6 +320,7 @@ mod tests {
             crate::ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.record_history("look", &syntax());
@@ -335,6 +339,7 @@ mod tests {
             crate::ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.record_history("look", &syntax());
@@ -359,6 +364,7 @@ mod tests {
             crate::ShellConfig::default(),
             5_000,
             crate::NotificationWhen::Background,
+            halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.record_history("look", &syntax());

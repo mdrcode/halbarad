@@ -51,8 +51,9 @@ title = "${app_status}"
 
 ## `[shell]`
 
-`transcript_lines` and `resize_replay_lines` are startup-only user limits and
-cannot be overridden by package `[shell]` settings.
+`transcript_lines`, `resize_replay_lines`, and the `completion_*` keys are
+startup-only user settings and cannot be overridden by package `[shell]`
+settings.
 
 - `banner` — startup transcript text template.
 - `compound_delimiter` — single character used to split compound input;

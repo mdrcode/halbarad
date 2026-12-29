@@ -14,5 +14,5 @@ pub use completion::{
 pub use composer::{Composer, ComposerView, LiveCursor};
 pub use history::InputHistory;
 pub use line::{InputLine, InputLineFragment};
-pub use model::{CompletionPreviewConfig, InputModel};
+pub use model::{CompletionConfig, InputModel};
 pub use syntax::InputSyntax;

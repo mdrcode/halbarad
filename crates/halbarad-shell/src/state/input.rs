@@ -1,6 +1,6 @@
 //! Shell input state: input model plus prompt and terminal-mode ownership.
 
-use halbarad_input::{CompletionPreviewConfig, InputModel, InputSyntax};
+use halbarad_input::{CompletionConfig, InputModel, InputSyntax};
 
 use crate::prompt::PromptTracker;
 use crate::prompt_echo::PromptEchoPolicy;
@@ -41,7 +41,7 @@ impl InputState {
     pub(super) fn refresh_preview(
         &mut self,
         syntax: &InputSyntax,
-        preview: CompletionPreviewConfig,
+        preview: CompletionConfig,
         limit: usize,
     ) {
         let enabled = !self.secret && !self.character_mode;
@@ -77,12 +77,12 @@ mod tests {
         input.model.set_text("nort");
 
         input.secret = true;
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8);
         assert!(input.model.completion().is_none());
 
         input.secret = false;
         input.character_mode = true;
-        input.refresh_preview(&syntax, CompletionPreviewConfig::default(), 8);
+        input.refresh_preview(&syntax, CompletionConfig::default(), 8);
         assert!(input.model.completion().is_none());
     }
 }

@@ -7,13 +7,6 @@ scripts = ["scripts/context.luau", "scripts/target.luau", "scripts/room_chars.lu
 [gmcp]
 modules = ["Core 1", "Char 1", "Room 1"]
 
-[shell]
-completion_ghost = true
-completion_ghost_first_word_chars = 2
-completion_ghost_nth_word_chars = 0
-completion_carousel = true
-completion_carousel_chars = 5
-
 [shell.bindings]
 title = "${mume_app_title}"
 
