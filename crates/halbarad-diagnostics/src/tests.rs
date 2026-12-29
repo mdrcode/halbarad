@@ -225,7 +225,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_closes_open_sessions() {
         let directory = tempfile::tempdir().unwrap();
-        let url = crate::config::database_url_for_path(&directory.path().join("shutdown.db"));
+        let url = DiagnosticsPaths::from_directory(directory.path()).database_url;
         let diagnostics = Diagnostics::open(DiagnosticsOptions {
             database_url: url.clone(),
             ..config()
@@ -258,7 +258,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let blocker = directory.path().join("blocked");
         std::fs::write(&blocker, b"not a directory").unwrap();
-        let url = crate::config::database_url_for_path(&blocker.join("halbarad-diagnostics.db"));
+        let url = DiagnosticsPaths::from_directory(&blocker).database_url;
         let diagnostics = Diagnostics::start(DiagnosticsOptions {
             database_url: url,
             ..config()
@@ -376,11 +376,9 @@ mod file_tests {
     #[tokio::test]
     async fn creates_file_database() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory
-            .path()
-            .join("with space")
-            .join("halbarad-diagnostics.db");
-        let url = crate::config::database_url_for_path(&path);
+        let directory = directory.path().join("with space");
+        let path = directory.join("halbarad-diagnostics.db");
+        let url = DiagnosticsPaths::from_directory(&directory).database_url;
         let diagnostics = Diagnostics::open(DiagnosticsOptions {
             database_url: url,
             prune_on_startup: false,

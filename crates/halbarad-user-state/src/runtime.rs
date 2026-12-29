@@ -491,7 +491,7 @@ mod tests {
     #[tokio::test]
     async fn history_load_failure_returns_error_and_warns() {
         let directory = tempfile::tempdir().unwrap();
-        let config = UserStateConfig::from_path(directory.path().join("halbarad.db"));
+        let config = UserStateConfig::from_directory(directory.path());
         let store = Arc::new(UserState::open_reader(config).await.unwrap());
         let service = UserStateService::spawn_with_store(store);
         let handle = service.handle();
@@ -507,7 +507,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let blocking_home = directory.path().join("not-a-directory");
         std::fs::write(&blocking_home, "not a directory").unwrap();
-        let config = UserStateConfig::from_path(blocking_home.join("halbarad.db"));
+        let config = UserStateConfig::from_directory(&blocking_home);
         let (sender, receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let warning = Arc::new(Mutex::new(None));
         let worker_warning = Arc::clone(&warning);

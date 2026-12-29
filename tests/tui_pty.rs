@@ -179,7 +179,7 @@ fn no_endpoint_startup_persists_disconnected_history_without_mixing_endpoint_his
         .build()
         .unwrap();
     runtime.block_on(async {
-        let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
+        let store = UserState::open(UserStateConfig::from_directory(home.path()))
             .await
             .unwrap();
         let disconnected = UserContext::Disconnected;
@@ -2472,7 +2472,7 @@ fn input_history_persists_and_recalls_between_runs() -> termlens::Result<()> {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
+        let store = UserState::open(UserStateConfig::from_directory(home.path()))
             .await
             .unwrap();
         let context = UserContext::endpoint_only(common::echo_endpoint());
@@ -2517,7 +2517,7 @@ fn history_reloads_when_character_context_changes() -> termlens::Result<()> {
     let home = tempfile::tempdir().unwrap();
     write_context_script(home.path());
     block_on(async {
-        let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
+        let store = UserState::open(UserStateConfig::from_directory(home.path()))
             .await
             .unwrap();
         let endpoint_context = UserContext::endpoint_only(&endpoint);
@@ -2602,7 +2602,7 @@ fn context_switch_history_load_is_async_and_preserves_local_input() -> termlens:
     write_context_script(home.path());
     let db_path = home.path().join("halbarad.db");
     block_on(async {
-        let store = UserState::open(UserStateConfig::from_path(&db_path))
+        let store = UserState::open(UserStateConfig::from_directory(home.path()))
             .await
             .unwrap();
         let endpoint_context = UserContext::endpoint_only(&endpoint);
@@ -2692,7 +2692,9 @@ fn context_switch_history_load_is_async_and_preserves_local_input() -> termlens:
         locker.execute_unprepared("ROLLBACK").await.unwrap();
     });
     let observer = runtime
-        .block_on(UserState::open_reader(UserStateConfig::from_path(&db_path)))
+        .block_on(UserState::open_reader(UserStateConfig::from_directory(
+            home.path(),
+        )))
         .unwrap();
     let character_context = UserContext::endpoint_only(&endpoint).with_character("Helfric");
     let deadline = Instant::now() + StdDuration::from_secs(5);
@@ -2786,7 +2788,7 @@ fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
     }
 
     block_on(async {
-        let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
+        let store = UserState::open(UserStateConfig::from_directory(home.path()))
             .await
             .unwrap();
         let context = UserContext::endpoint_only(common::echo_endpoint());

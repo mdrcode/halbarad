@@ -4,6 +4,9 @@ use std::time::Duration;
 use halbarad_config::DiagnosticsConfig;
 use halbarad_environment::HalbaradDirectories;
 
+const DATABASE_FILE: &str = "halbarad-diagnostics.db";
+const LOG_FILE: &str = "halbarad-diagnostics.log";
+
 /// Resolved diagnostics paths for the current process.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticsPaths {
@@ -12,6 +15,15 @@ pub struct DiagnosticsPaths {
 }
 
 impl DiagnosticsPaths {
+    /// Resolve diagnostics leaves under `directory`.
+    pub fn from_directory(directory: impl AsRef<Path>) -> Self {
+        let directory = directory.as_ref();
+        Self {
+            database_url: database_url_for_path(&directory.join(DATABASE_FILE)),
+            log_path: directory.join(LOG_FILE),
+        }
+    }
+
     /// Resolve paths from user config and platform directories.
     pub fn resolve(config: &DiagnosticsConfig, directories: &HalbaradDirectories) -> Option<Self> {
         if !config.enabled {
@@ -21,10 +33,7 @@ impl DiagnosticsPaths {
             .directory
             .clone()
             .or_else(|| directories.diagnostics_dir().map(Path::to_path_buf))?;
-        Some(Self {
-            database_url: database_url_for_path(&directory.join("halbarad-diagnostics.db")),
-            log_path: directory.join("halbarad-diagnostics.log"),
-        })
+        Some(Self::from_directory(directory))
     }
 }
 

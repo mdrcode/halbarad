@@ -11,6 +11,8 @@ use crate::input::{self, HistoryEntry, SubmittedLineFragment};
 use crate::model::context::UserContext;
 use crate::model::migration::Migrator;
 
+const DATABASE_FILE: &str = "halbarad.db";
+
 /// Connection configuration for the durable user-state database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserStateConfig {
@@ -25,12 +27,13 @@ impl UserStateConfig {
             .directories
             .home_dir()
             .context("user home directory is unavailable")?;
-        Ok(Self::from_path(home.join("halbarad.db")))
+        Ok(Self::from_directory(home))
     }
 
-    pub fn from_path(path: impl AsRef<Path>) -> Self {
+    pub fn from_directory(directory: impl AsRef<Path>) -> Self {
+        let path = directory.as_ref().join(DATABASE_FILE);
         Self {
-            database_url: database_url_for_path(path.as_ref()),
+            database_url: database_url_for_path(&path),
         }
     }
 
@@ -182,7 +185,7 @@ mod tests {
     #[tokio::test]
     async fn file_database_persists_across_reopen() {
         let directory = tempfile::tempdir().unwrap();
-        let config = UserStateConfig::from_path(directory.path().join("halbarad.db"));
+        let config = UserStateConfig::from_directory(directory.path());
         let context = UserContext::endpoint_only("mume.org:4242").with_character("Helfric");
         let fragments = vec![fragment("look", 1, &["look"])];
 
