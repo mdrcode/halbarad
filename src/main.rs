@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
             if let Some(warning) = telemetry_warning {
                 eprintln!("halbarad: telemetry disabled: {warning}");
             }
-            let default_database_url = diagnostics_paths.map(|paths| paths.database_url);
+            let default_database_url = diagnostics_paths.map(|paths| paths.database_url());
             diagnostics::run::run(&args, default_database_url.as_deref()).await?
         }
         Invocation::Run(endpoint) => {

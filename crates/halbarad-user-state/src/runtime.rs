@@ -171,21 +171,6 @@ impl UserStateService {
         }
     }
 
-    /// Spawn a service whose persistence is unavailable at startup.
-    pub fn spawn_unavailable(error: impl Into<anyhow::Error>) -> Self {
-        let (sender, _receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
-        let warning = Arc::new(Mutex::new(None));
-        let worker_warning = Arc::clone(&warning);
-        let error = error.into();
-        let worker = tokio::spawn(async move {
-            report_startup_failure(error, &worker_warning);
-        });
-        Self {
-            handle: UserStateHandle { sender, warning },
-            worker,
-        }
-    }
-
     pub fn handle(&self) -> UserStateHandle {
         self.handle.clone()
     }

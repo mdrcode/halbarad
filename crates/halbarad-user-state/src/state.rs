@@ -1,7 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
-use halbarad_environment::{create_private_dir_all, create_private_file};
+use halbarad_environment::SqliteStorage;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 
@@ -16,20 +16,25 @@ const DATABASE_FILE: &str = "halbarad.db";
 /// Connection configuration for the durable user-state database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserStateConfig {
-    pub database_url: String,
+    pub storage: SqliteStorage,
 }
 
 impl UserStateConfig {
     pub fn from_directory(directory: impl AsRef<Path>) -> Self {
-        let path = directory.as_ref().join(DATABASE_FILE);
         Self {
-            database_url: database_url_for_path(&path),
+            storage: SqliteStorage::File(directory.as_ref().join(DATABASE_FILE)),
         }
     }
 
     pub fn in_memory() -> Self {
         Self {
-            database_url: "sqlite::memory:".to_owned(),
+            storage: SqliteStorage::InMemory,
+        }
+    }
+
+    pub fn disabled() -> Self {
+        Self {
+            storage: SqliteStorage::Disabled,
         }
     }
 }
@@ -99,44 +104,21 @@ impl UserState {
 }
 
 async fn open_connection(config: &UserStateConfig) -> Result<DatabaseConnection> {
-    prepare_storage(&config.database_url)?;
-    let mut options = ConnectOptions::new(config.database_url.clone());
+    let database_url = config
+        .storage
+        .read_write_url()
+        .context("user-state storage is disabled")?;
+    config
+        .storage
+        .prepare_storage()
+        .context("prepare user-state storage")?;
+    let mut options = ConnectOptions::new(database_url.clone());
     options.max_connections(1);
     let db = Database::connect(options)
         .await
-        .with_context(|| format!("connect {}", config.database_url))?;
+        .with_context(|| format!("connect {database_url}"))?;
     configure_db(&db).await?;
     Ok(db)
-}
-
-fn database_url_for_path(path: &Path) -> String {
-    format!("sqlite://{}?mode=rwc", path.display())
-}
-
-fn database_path(url: &str) -> Option<PathBuf> {
-    let path = url.strip_prefix("sqlite://")?;
-    let path = path.split('?').next().unwrap_or(path);
-    if path.is_empty() || path == ":memory:" {
-        None
-    } else {
-        Some(PathBuf::from(path))
-    }
-}
-
-fn prepare_storage(url: &str) -> Result<()> {
-    let Some(path) = database_path(url) else {
-        return Ok(());
-    };
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        create_private_dir_all(parent)
-            .with_context(|| format!("create user-state directory {}", parent.display()))?;
-    }
-    create_private_file(&path)
-        .with_context(|| format!("create user-state database {}", path.display()))?;
-    Ok(())
 }
 
 async fn configure_db(db: &DatabaseConnection) -> Result<()> {

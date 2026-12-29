@@ -13,8 +13,10 @@
 
 mod environment;
 mod path;
+mod sqlite;
 mod storage;
 
 pub use environment::HalbaradDirectories;
 pub use path::expand_tilde;
+pub use sqlite::SqliteStorage;
 pub use storage::{create_private_dir_all, create_private_file, open_private_append};

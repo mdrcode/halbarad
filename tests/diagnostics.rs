@@ -1,22 +1,23 @@
 use std::process::Command;
 
-use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions, SessionStore};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions, DiagnosticsPaths, SessionStore};
+use halbarad_environment::SqliteStorage;
 use halbarad_protocol::{
     Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
 };
 use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetCommand, TelnetOption};
 
-fn config(database_url: String) -> DiagnosticsOptions {
+fn config(paths: DiagnosticsPaths) -> DiagnosticsOptions {
     DiagnosticsOptions {
-        database_url,
+        storage: SqliteStorage::File(paths.database_path),
         max_queue_events: 1_000,
         prune_on_startup: false,
         ..DiagnosticsOptions::default()
     }
 }
 
-async fn seed(url: &str) -> String {
-    let diagnostics = Diagnostics::open(config(url.to_owned())).await.unwrap();
+async fn seed(paths: &DiagnosticsPaths) -> String {
+    let diagnostics = Diagnostics::open(config(paths.clone())).await.unwrap();
     let id = diagnostics
         .start_session(SessionStart {
             endpoint: "test:4000".to_owned(),
@@ -88,9 +89,9 @@ fn diagnostics(url: &str, args: &[&str]) -> std::process::Output {
 #[tokio::test]
 async fn renders_transcript_from_stored_session() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("replay.db");
-    let url = format!("sqlite://{}?mode=rwc", path.display());
-    let id = seed(&url).await;
+    let paths = DiagnosticsPaths::from_directory(directory.path());
+    let url = paths.database_url();
+    let id = seed(&paths).await;
 
     let output = diagnostics(&url, &["show", "--latest"]);
     assert!(
@@ -107,9 +108,9 @@ async fn renders_transcript_from_stored_session() {
 #[tokio::test]
 async fn lists_sessions() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("replay.db");
-    let url = format!("sqlite://{}?mode=rwc", path.display());
-    let id = seed(&url).await;
+    let paths = DiagnosticsPaths::from_directory(directory.path());
+    let url = paths.database_url();
+    let id = seed(&paths).await;
 
     let output = diagnostics(&url, &["list"]);
     assert!(output.status.success());
@@ -122,9 +123,9 @@ async fn lists_sessions() {
 #[tokio::test]
 async fn lists_sessions_as_json() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("replay.db");
-    let url = format!("sqlite://{}?mode=rwc", path.display());
-    let id = seed(&url).await;
+    let paths = DiagnosticsPaths::from_directory(directory.path());
+    let url = paths.database_url();
+    let id = seed(&paths).await;
 
     let output = diagnostics(&url, &["list", "--json"]);
     assert!(output.status.success());
@@ -137,9 +138,9 @@ async fn lists_sessions_as_json() {
 #[tokio::test]
 async fn emits_jsonl_without_payload_by_default() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("replay.db");
-    let url = format!("sqlite://{}?mode=rwc", path.display());
-    seed(&url).await;
+    let paths = DiagnosticsPaths::from_directory(directory.path());
+    let url = paths.database_url();
+    seed(&paths).await;
 
     let output = diagnostics(&url, &["show", "--latest", "--format", "json"]);
     assert!(output.status.success());
@@ -160,9 +161,9 @@ async fn round_trips_every_observation_variant() {
     }
 
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("roundtrip.db");
-    let url = format!("sqlite://{}?mode=rwc", path.display());
-    let journal = Diagnostics::open(config(url.clone())).await.unwrap();
+    let paths = DiagnosticsPaths::from_directory(directory.path());
+    let url = paths.database_url();
+    let journal = Diagnostics::open(config(paths.clone())).await.unwrap();
     let id = journal
         .start_session(SessionStart {
             endpoint: "test:4000".to_owned(),
@@ -383,9 +384,7 @@ async fn round_trips_every_observation_variant() {
     journal.flush().await;
     journal.shutdown().await;
 
-    let store = SessionStore::open_read_only(path.to_str().unwrap())
-        .await
-        .unwrap();
+    let store = SessionStore::open_read_only(&url).await.unwrap();
     let replay = store.load_session(&id).await.unwrap().unwrap();
     assert_eq!(replay.session.end_reason.as_deref(), Some("normal"));
     assert_eq!(replay.session.end_detail.as_deref(), Some("quit"));
@@ -454,9 +453,9 @@ async fn round_trips_every_observation_variant() {
 #[tokio::test]
 async fn unknown_session_fails() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("replay.db");
-    let url = format!("sqlite://{}?mode=rwc", path.display());
-    seed(&url).await;
+    let paths = DiagnosticsPaths::from_directory(directory.path());
+    let url = paths.database_url();
+    seed(&paths).await;
 
     let output = diagnostics(&url, &["show", "missing-session"]);
     assert!(!output.status.success());

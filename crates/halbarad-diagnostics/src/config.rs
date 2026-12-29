@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use halbarad_config::DiagnosticsConfig;
-use halbarad_environment::HalbaradDirectories;
+use halbarad_environment::{HalbaradDirectories, SqliteStorage};
 
 const DATABASE_FILE: &str = "halbarad-diagnostics.db";
 const LOG_FILE: &str = "halbarad-diagnostics.log";
@@ -10,7 +10,7 @@ const LOG_FILE: &str = "halbarad-diagnostics.log";
 /// Resolved diagnostics paths for the current process.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticsPaths {
-    pub database_url: String,
+    pub database_path: PathBuf,
     pub log_path: PathBuf,
 }
 
@@ -19,9 +19,15 @@ impl DiagnosticsPaths {
     pub fn from_directory(directory: impl AsRef<Path>) -> Self {
         let directory = directory.as_ref();
         Self {
-            database_url: database_url_for_path(&directory.join(DATABASE_FILE)),
+            database_path: directory.join(DATABASE_FILE),
             log_path: directory.join(LOG_FILE),
         }
+    }
+
+    pub fn database_url(&self) -> String {
+        SqliteStorage::File(self.database_path.clone())
+            .read_write_url()
+            .expect("file storage has a URL")
     }
 
     /// Resolve paths from user config and platform directories.
@@ -40,8 +46,7 @@ impl DiagnosticsPaths {
 /// Resolved diagnostics runtime configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticsOptions {
-    pub enabled: bool,
-    pub database_url: String,
+    pub storage: SqliteStorage,
     /// Bounded writer queue; overflow disables journaling for the session.
     pub max_queue_events: usize,
     pub retention_max_age: Duration,
@@ -53,8 +58,7 @@ impl Default for DiagnosticsOptions {
     fn default() -> Self {
         let config = DiagnosticsConfig::default();
         Self {
-            enabled: true,
-            database_url: "sqlite::memory:".to_owned(),
+            storage: SqliteStorage::InMemory,
             max_queue_events: config.max_queue_events,
             retention_max_age: Duration::from_secs(config.retention_days.saturating_mul(86_400)),
             retention_max_sessions: config.retention_sessions,
@@ -65,12 +69,12 @@ impl Default for DiagnosticsOptions {
 
 impl DiagnosticsOptions {
     pub fn from_config(config: &DiagnosticsConfig, paths: Option<&DiagnosticsPaths>) -> Self {
+        let storage = match (config.enabled, paths) {
+            (true, Some(paths)) => SqliteStorage::File(paths.database_path.clone()),
+            _ => SqliteStorage::Disabled,
+        };
         Self {
-            enabled: config.enabled && paths.is_some(),
-            database_url: paths.map_or_else(
-                || "sqlite::memory:".to_owned(),
-                |paths| paths.database_url.clone(),
-            ),
+            storage,
             max_queue_events: config.max_queue_events,
             retention_max_age: Duration::from_secs(config.retention_days.saturating_mul(86_400)),
             retention_max_sessions: config.retention_sessions,
@@ -80,14 +84,10 @@ impl DiagnosticsOptions {
 
     pub fn disabled() -> Self {
         Self {
-            enabled: false,
+            storage: SqliteStorage::Disabled,
             ..Self::default()
         }
     }
-}
-
-pub(crate) fn database_url_for_path(path: &Path) -> String {
-    format!("sqlite://{}?mode=rwc", path.display())
 }
 
 pub(crate) fn database_path(url: &str) -> Option<PathBuf> {
@@ -115,6 +115,9 @@ mod tests {
 
     #[test]
     fn disabled_config_is_disabled() {
-        assert!(!DiagnosticsOptions::disabled().enabled);
+        assert_eq!(
+            DiagnosticsOptions::disabled().storage,
+            SqliteStorage::Disabled
+        );
     }
 }

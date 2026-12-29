@@ -2,6 +2,7 @@
 mod tests {
     use std::sync::Arc;
 
+    use halbarad_environment::SqliteStorage;
     use halbarad_protocol::{
         Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
     };
@@ -12,7 +13,6 @@ mod tests {
 
     fn config() -> DiagnosticsOptions {
         DiagnosticsOptions {
-            database_url: "sqlite::memory:".to_owned(),
             prune_on_startup: false,
             ..DiagnosticsOptions::default()
         }
@@ -225,9 +225,10 @@ mod tests {
     #[tokio::test]
     async fn shutdown_closes_open_sessions() {
         let directory = tempfile::tempdir().unwrap();
-        let url = DiagnosticsPaths::from_directory(directory.path()).database_url;
+        let paths = DiagnosticsPaths::from_directory(directory.path());
+        let url = paths.database_url();
         let diagnostics = Diagnostics::open(DiagnosticsOptions {
-            database_url: url.clone(),
+            storage: SqliteStorage::File(paths.database_path),
             ..config()
         })
         .await
@@ -258,9 +259,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let blocker = directory.path().join("blocked");
         std::fs::write(&blocker, b"not a directory").unwrap();
-        let url = DiagnosticsPaths::from_directory(&blocker).database_url;
         let diagnostics = Diagnostics::start(DiagnosticsOptions {
-            database_url: url,
+            storage: SqliteStorage::File(DiagnosticsPaths::from_directory(&blocker).database_path),
             ..config()
         })
         .unwrap();
@@ -365,6 +365,7 @@ mod tests {
 
 #[cfg(test)]
 mod file_tests {
+    use halbarad_environment::SqliteStorage;
     use halbarad_protocol::{
         Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
     };
@@ -378,9 +379,10 @@ mod file_tests {
         let directory = tempfile::tempdir().unwrap();
         let directory = directory.path().join("with space");
         let path = directory.join("halbarad-diagnostics.db");
-        let url = DiagnosticsPaths::from_directory(&directory).database_url;
         let diagnostics = Diagnostics::open(DiagnosticsOptions {
-            database_url: url,
+            storage: SqliteStorage::File(
+                DiagnosticsPaths::from_directory(&directory).database_path,
+            ),
             prune_on_startup: false,
             ..DiagnosticsOptions::default()
         })
@@ -422,7 +424,6 @@ mod file_tests {
     #[tokio::test]
     async fn round_trips_utf8_text() {
         let diagnostics = Diagnostics::open(DiagnosticsOptions {
-            database_url: "sqlite::memory:".to_owned(),
             prune_on_startup: false,
             ..DiagnosticsOptions::default()
         })
@@ -460,7 +461,6 @@ mod file_tests {
     #[tokio::test]
     async fn shutdown_is_idempotent() {
         let diagnostics = Diagnostics::open(DiagnosticsOptions {
-            database_url: "sqlite::memory:".to_owned(),
             prune_on_startup: false,
             ..DiagnosticsOptions::default()
         })
@@ -497,7 +497,6 @@ mod end_to_end_tests {
         });
 
         let diagnostics = Diagnostics::open(DiagnosticsOptions {
-            database_url: "sqlite::memory:".to_owned(),
             prune_on_startup: false,
             ..DiagnosticsOptions::default()
         })

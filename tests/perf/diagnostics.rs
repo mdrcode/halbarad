@@ -10,7 +10,6 @@ const EVENTS: usize = 50_000;
 
 fn config() -> DiagnosticsOptions {
     DiagnosticsOptions {
-        database_url: "sqlite::memory:".to_owned(),
         max_queue_events: EVENTS * 2,
         prune_on_startup: false,
         ..DiagnosticsOptions::default()

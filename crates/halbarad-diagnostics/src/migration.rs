@@ -208,7 +208,7 @@ mod tests {
     #[tokio::test]
     async fn migrations_apply_and_rollback() {
         let directory = tempfile::tempdir().unwrap();
-        let url = crate::config::DiagnosticsPaths::from_directory(directory.path()).database_url;
+        let url = crate::config::DiagnosticsPaths::from_directory(directory.path()).database_url();
         let db = sea_orm::Database::connect(url).await.unwrap();
         Migrator::up(&db, None).await.unwrap();
         Migrator::up(&db, None).await.unwrap();

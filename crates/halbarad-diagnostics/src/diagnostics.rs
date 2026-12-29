@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
+use halbarad_environment::SqliteStorage;
 use halbarad_protocol::{ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
@@ -11,7 +12,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::config::{DiagnosticsOptions, database_path};
+use crate::config::DiagnosticsOptions;
 use crate::migration::Migrator;
 use crate::retention;
 use crate::util::now_micros;
@@ -54,7 +55,7 @@ impl Diagnostics {
     /// Disabled configurations return a no-op handle. Journal commands are
     /// queued while the worker opens the database and applies migrations.
     pub fn start(config: DiagnosticsOptions) -> Result<Self> {
-        if !config.enabled {
+        if matches!(config.storage, SqliteStorage::Disabled) {
             return Ok(Self { inner: None });
         }
         let (tx, rx) = mpsc::channel(config.max_queue_events.max(1));
@@ -300,12 +301,19 @@ fn run_worker(config: DiagnosticsOptions, rx: mpsc::Receiver<Command>, shared: A
 }
 
 async fn open_database(config: &DiagnosticsOptions) -> Result<DatabaseConnection> {
-    prepare_storage(&config.database_url)?;
-    let mut options = ConnectOptions::new(config.database_url.clone());
+    let database_url = config
+        .storage
+        .read_write_url()
+        .context("diagnostics storage is disabled")?;
+    config
+        .storage
+        .prepare_storage()
+        .context("prepare diagnostics storage")?;
+    let mut options = ConnectOptions::new(database_url.clone());
     options.max_connections(1);
     let db = Database::connect(options)
         .await
-        .with_context(|| format!("connect {}", config.database_url))?;
+        .with_context(|| format!("connect {database_url}"))?;
     configure_db(&db).await?;
     Migrator::up(&db, None).await?;
     Ok(db)
@@ -318,21 +326,5 @@ async fn configure_db(db: &DatabaseConnection) -> Result<()> {
     db.execute_unprepared("PRAGMA busy_timeout = 5000").await?;
     db.execute_unprepared("PRAGMA journal_mode = WAL").await?;
     db.execute_unprepared("PRAGMA synchronous = NORMAL").await?;
-    Ok(())
-}
-
-fn prepare_storage(url: &str) -> Result<()> {
-    let Some(path) = database_path(url) else {
-        return Ok(());
-    };
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        halbarad_environment::create_private_dir_all(parent)
-            .with_context(|| format!("create database directory {}", parent.display()))?;
-    }
-    halbarad_environment::create_private_file(&path)
-        .with_context(|| format!("create database {}", path.display()))?;
     Ok(())
 }

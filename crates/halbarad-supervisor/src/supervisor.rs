@@ -113,12 +113,12 @@ impl<'a> SupervisorBuilder<'a> {
         } else {
             ContextTracker::disconnected()
         };
-        let user_state = match options.user_state.take() {
-            Some(config) => UserStateService::spawn(config),
-            None => UserStateService::spawn_unavailable(anyhow::anyhow!(
-                "user home directory is unavailable"
-            )),
-        };
+        let user_state = UserStateService::spawn(
+            options
+                .user_state
+                .take()
+                .unwrap_or_else(UserStateConfig::disabled),
+        );
 
         Ok(Supervisor {
             user_config,
