@@ -112,7 +112,7 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
     assert!(shell.dock.rows[3].left.is_empty());
     assert_eq!(shell.dock.rows[3].right, "${mume_room_chars}");
     assert_eq!(
-        shell.notifications.when,
+        shell.notifications,
         halbarad_shell::NotificationWhen::Background
     );
 }

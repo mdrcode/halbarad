@@ -13,7 +13,7 @@ mod retention;
 mod util;
 mod writer;
 
-pub use config::{DiagnosticsConfig, QueueConfig, RetentionConfig};
+pub use config::{DiagnosticsConfig, RetentionConfig};
 pub use diagnostics::{Diagnostics, DiagnosticsStats};
 pub use entities::{protocol_logical, sessions};
 pub use read::{ReplaySession, SessionStore, SessionSummary};

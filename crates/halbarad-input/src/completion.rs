@@ -13,7 +13,7 @@ const STORE_ENTRY_ESTIMATE: usize =
     std::mem::size_of::<(Arc<str>, i64)>() + std::mem::size_of::<(i64, Arc<str>)>();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CompletionConfig {
+struct CompletionConfig {
     pub min_word_graphemes: usize,
     /// Maximum number of preceding words used for sequence ranking; 0 disables it.
     pub max_sequence_words: usize,
@@ -76,7 +76,8 @@ pub struct Completer {
 }
 
 impl Completer {
-    pub fn new(config: CompletionConfig) -> Self {
+    #[cfg(test)]
+    fn new(config: CompletionConfig) -> Self {
         Self {
             config,
             ..Self::default()

@@ -57,7 +57,7 @@ impl Diagnostics {
         if !config.enabled {
             return Ok(Self { inner: None });
         }
-        let (tx, rx) = mpsc::channel(config.queue.max_events.max(1));
+        let (tx, rx) = mpsc::channel(config.max_queue_events.max(1));
         let shared = Arc::new(Shared {
             db: Mutex::new(None),
             queued_commands: AtomicUsize::new(0),

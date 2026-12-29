@@ -1,8 +1,6 @@
 use std::process::Command;
 
-use halbarad_diagnostics::{
-    Diagnostics, DiagnosticsConfig, QueueConfig, RetentionConfig, SessionStore,
-};
+use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig, RetentionConfig, SessionStore};
 use halbarad_protocol::{
     Origin, ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart,
 };
@@ -11,7 +9,7 @@ use halbarad_telnet::{CharacterEncoding, Negotiation, TelnetCommand, TelnetOptio
 fn config(database_url: String) -> DiagnosticsConfig {
     DiagnosticsConfig {
         database_url,
-        queue: QueueConfig { max_events: 1_000 },
+        max_queue_events: 1_000,
         retention: RetentionConfig {
             prune_on_startup: false,
             ..RetentionConfig::default()

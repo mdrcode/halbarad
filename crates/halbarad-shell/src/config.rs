@@ -56,12 +56,6 @@ pub enum NotificationWhen {
     Always,
 }
 
-/// Desktop-notification policy.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NotificationConfig {
-    pub when: NotificationWhen,
-}
-
 /// Input-row leaders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputRow {
@@ -97,7 +91,7 @@ pub struct ShellConfig {
     /// Live-dock layout.
     pub dock: DockLayout,
     /// Desktop-notification policy.
-    pub notifications: NotificationConfig,
+    pub notifications: NotificationWhen,
     /// Ordered live-dock sections below the stream/help area.
     pub dock_order: DockOrder,
     /// Delimiter used to split compound input; defaults to `;`.
@@ -122,7 +116,7 @@ impl Default for ShellConfig {
             input: InputRow::default(),
             bindings: ShellBindings::default(),
             dock: DockLayout::default(),
-            notifications: NotificationConfig::default(),
+            notifications: NotificationWhen::default(),
             dock_order: DockOrder::default(),
             compound_delimiter: ';',
             transcript_lines: DEFAULT_TRANSCRIPT_MAX_LINES,
@@ -198,7 +192,7 @@ impl ShellConfig {
             apply_dock(value, self)?;
         }
         if let Some(value) = shell.get("notifications") {
-            apply_notification_config(value, &mut self.notifications)?;
+            self.notifications = parse_notification_when(value)?;
         }
         self.bindings.apply_shell_table(shell)?;
         self.keymap.apply_shell_table(shell)?;
@@ -356,26 +350,21 @@ fn apply_dock(value: &toml::Value, config: &mut ShellConfig) -> Result<(), Strin
     Ok(())
 }
 
-fn apply_notification_config(
-    value: &toml::Value,
-    config: &mut NotificationConfig,
-) -> Result<(), String> {
+fn parse_notification_when(value: &toml::Value) -> Result<NotificationWhen, String> {
     let table = value
         .as_table()
         .ok_or_else(|| "shell.notifications must be a table".to_owned())?;
-    if let Some(value) = table.get("when") {
-        config.when = match string_field(value, "shell.notifications.when")? {
-            "never" => NotificationWhen::Never,
-            "background" => NotificationWhen::Background,
-            "always" => NotificationWhen::Always,
-            other => {
-                return Err(format!(
-                    "shell.notifications.when must be never, background, or always; got {other}"
-                ));
-            }
-        };
+    let Some(value) = table.get("when") else {
+        return Ok(NotificationWhen::default());
+    };
+    match string_field(value, "shell.notifications.when")? {
+        "never" => Ok(NotificationWhen::Never),
+        "background" => Ok(NotificationWhen::Background),
+        "always" => Ok(NotificationWhen::Always),
+        other => Err(format!(
+            "shell.notifications.when must be never, background, or always; got {other}"
+        )),
     }
-    Ok(())
 }
 
 fn content_row(value: &toml::Value, mut row: ContentRow, name: &str) -> Result<ContentRow, String> {
@@ -729,7 +718,7 @@ mod tests {
             let value: toml::Value =
                 toml::from_str(&format!("[shell.notifications]\nwhen = \"{text}\"\n")).unwrap();
             assert_eq!(
-                ShellConfig::from_value(&value).unwrap().notifications.when,
+                ShellConfig::from_value(&value).unwrap().notifications,
                 expected
             );
         }
@@ -790,7 +779,7 @@ mod tests {
         let config = ShellConfig::default();
         assert_eq!(config.bindings, ShellBindings::default());
         assert_eq!(config.dock_order, DockOrder::default());
-        assert_eq!(config.notifications.when, NotificationWhen::Background);
+        assert_eq!(config.notifications, NotificationWhen::Background);
         assert!(config.dock.rows[0].left.contains("${prompt}"));
         assert!(config.dock.rows[0].right.contains("${completion}"));
         assert_eq!(config.dock.rows[1].fill, "─");

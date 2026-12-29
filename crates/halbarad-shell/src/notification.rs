@@ -2,7 +2,7 @@
 
 use std::env;
 
-use crate::config::{NotificationConfig, NotificationWhen};
+use crate::config::NotificationWhen;
 
 const MAX_NOTIFICATION_BYTES: usize = 2048;
 const DEFAULT_TITLE: &str = "Halbarad";
@@ -70,11 +70,11 @@ impl NotificationState {
 
     pub(crate) fn prepare(
         &mut self,
-        config: NotificationConfig,
+        policy: NotificationWhen,
         title: Option<&str>,
         body: &str,
     ) -> NotificationOutcome {
-        match config.when {
+        match policy {
             NotificationWhen::Never => return NotificationOutcome::Skipped(SkipReason::Disabled),
             NotificationWhen::Background => match self.focus {
                 FocusState::Backgrounded => {}
@@ -196,49 +196,37 @@ mod tests {
 
     #[test]
     fn background_policy_requires_lost_focus() {
-        let config = NotificationConfig {
-            when: NotificationWhen::Background,
-        };
         assert_eq!(
-            state(FocusState::Focused).prepare(config, None, "body"),
+            state(FocusState::Focused).prepare(NotificationWhen::Background, None, "body"),
             NotificationOutcome::Skipped(SkipReason::Focused)
         );
         assert_eq!(
-            state(FocusState::Unknown).prepare(config, None, "body"),
+            state(FocusState::Unknown).prepare(NotificationWhen::Background, None, "body"),
             NotificationOutcome::Skipped(SkipReason::UnknownFocus)
         );
         assert!(matches!(
-            state(FocusState::Backgrounded).prepare(config, None, "body"),
+            state(FocusState::Backgrounded).prepare(NotificationWhen::Background, None, "body"),
             NotificationOutcome::Sequence(_)
         ));
     }
 
     #[test]
     fn never_and_always_override_focus() {
-        let never = NotificationConfig {
-            when: NotificationWhen::Never,
-        };
         assert_eq!(
-            state(FocusState::Backgrounded).prepare(never, None, "body"),
+            state(FocusState::Backgrounded).prepare(NotificationWhen::Never, None, "body"),
             NotificationOutcome::Skipped(SkipReason::Disabled)
         );
 
-        let always = NotificationConfig {
-            when: NotificationWhen::Always,
-        };
         assert!(matches!(
-            state(FocusState::Focused).prepare(always, None, "body"),
+            state(FocusState::Focused).prepare(NotificationWhen::Always, None, "body"),
             NotificationOutcome::Sequence(_)
         ));
     }
 
     #[test]
     fn empty_notifications_are_skipped() {
-        let config = NotificationConfig {
-            when: NotificationWhen::Always,
-        };
         assert_eq!(
-            state(FocusState::Unknown).prepare(config, None, ""),
+            state(FocusState::Unknown).prepare(NotificationWhen::Always, None, ""),
             NotificationOutcome::Skipped(SkipReason::Empty)
         );
     }

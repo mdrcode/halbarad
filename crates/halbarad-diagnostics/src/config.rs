@@ -3,19 +3,7 @@ use std::path::{Path, PathBuf};
 use halbarad_environment::HalbaradEnvironment;
 use std::time::Duration;
 
-/// Bounded writer queue. Overflow disables journaling for the session.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QueueConfig {
-    pub max_events: usize,
-}
-
-impl Default for QueueConfig {
-    fn default() -> Self {
-        Self {
-            max_events: 100_000,
-        }
-    }
-}
+const DEFAULT_MAX_QUEUE_EVENTS: usize = 100_000;
 
 /// Whole-session retention policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,7 +28,8 @@ impl Default for RetentionConfig {
 pub struct DiagnosticsConfig {
     pub enabled: bool,
     pub database_url: String,
-    pub queue: QueueConfig,
+    /// Bounded writer queue; overflow disables journaling for the session.
+    pub max_queue_events: usize,
     pub retention: RetentionConfig,
 }
 
@@ -71,7 +60,7 @@ impl DiagnosticsConfig {
                     || "sqlite::memory:".to_owned(),
                     |path| database_url_for_path(&path),
                 ),
-            queue: QueueConfig::default(),
+            max_queue_events: DEFAULT_MAX_QUEUE_EVENTS,
             retention: RetentionConfig {
                 max_age: environment.retention_days.map_or(defaults.max_age, |days| {
                     Duration::from_secs(days.saturating_mul(86_400))

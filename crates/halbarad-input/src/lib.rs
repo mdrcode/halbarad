@@ -9,8 +9,7 @@ mod search;
 mod syntax;
 
 pub use completion::{
-    Completer, Completion, CompletionCandidate, CompletionConfig, CompletionHint,
-    CompletionRequest, CompletionScope,
+    Completer, Completion, CompletionCandidate, CompletionHint, CompletionRequest, CompletionScope,
 };
 pub use composer::{Composer, ComposerView, LiveCursor};
 pub use history::InputHistory;

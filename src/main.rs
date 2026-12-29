@@ -14,12 +14,7 @@ mod telemetry;
 #[derive(Debug, PartialEq, Eq)]
 enum Invocation {
     Diagnostics(Vec<String>),
-    Run(RunOptions),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct RunOptions {
-    endpoint: Option<String>,
+    Run(Option<String>),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -37,7 +32,7 @@ async fn main() -> anyhow::Result<()> {
             }
             diagnostics::run::run(&args).await?
         }
-        Invocation::Run(options) => run(options, telemetry_warning).await?,
+        Invocation::Run(endpoint) => run(endpoint, telemetry_warning).await?,
     }
     Ok(())
 }
@@ -57,10 +52,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
             anyhow::bail!("unexpected argument: {arg}");
         }
     }
-    Ok(Invocation::Run(RunOptions { endpoint }))
+    Ok(Invocation::Run(endpoint))
 }
 
-async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::Result<()> {
+async fn run(endpoint: Option<String>, telemetry_warning: Option<String>) -> anyhow::Result<()> {
     let mut startup_notices = Vec::new();
     if let Some(warning) = telemetry_warning {
         startup_notices.push(Notice::warning(format!("telemetry disabled: {warning}")));
@@ -86,7 +81,7 @@ async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::
             &user_config,
             &mut runtime_config,
             SupervisorOptions {
-                endpoint: options.endpoint,
+                endpoint,
                 package_home,
             },
         )
@@ -157,14 +152,9 @@ mod tests {
     fn parses_endpoint() {
         assert_eq!(
             parse(&["host:1"]).unwrap(),
-            Invocation::Run(RunOptions {
-                endpoint: Some("host:1".to_owned()),
-            })
+            Invocation::Run(Some("host:1".to_owned()))
         );
-        assert_eq!(
-            parse(&[]).unwrap(),
-            Invocation::Run(RunOptions { endpoint: None })
-        );
+        assert_eq!(parse(&[]).unwrap(), Invocation::Run(None));
         assert!(parse(&["a:1", "b:2"]).is_err());
         assert_eq!(
             parse(&["--config", "shell.toml"]).unwrap_err().to_string(),
