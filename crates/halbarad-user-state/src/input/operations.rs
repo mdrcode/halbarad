@@ -7,7 +7,7 @@ use sea_orm::{
 use crate::model::context::UserContext;
 use crate::model::input::{input_expansions, input_fragments, input_history};
 
-use super::{HistoryEntry, InputLimits, SubmittedLineFragment};
+use super::{HistoryEntry, MAX_EXPANSIONS_PER_SUBMISSION, MAX_LINE_BYTES, SubmittedLineFragment};
 #[cfg(any(test, feature = "test-support"))]
 use super::{StoredSubmittedLine, SubmittedLineExpansion};
 
@@ -18,9 +18,8 @@ pub(crate) async fn record_submitted_line(
     recalled_history: bool,
     repeat_count: u32,
     fragments: &[SubmittedLineFragment],
-    limits: InputLimits,
 ) -> Result<()> {
-    let max_line_bytes = limits.max_line_bytes;
+    let max_line_bytes = MAX_LINE_BYTES;
     let input_repeat_count = repeat_count_value(repeat_count, "input")?;
     if raw_input.trim().is_empty() {
         return Ok(());
@@ -49,11 +48,11 @@ pub(crate) async fn record_submitted_line(
         .iter()
         .map(|fragment| fragment.expansions.len())
         .fold(0usize, usize::saturating_add);
-    let store_expansions = expansion_count <= limits.max_expansions_per_submission;
+    let store_expansions = expansion_count <= MAX_EXPANSIONS_PER_SUBMISSION;
     if !store_expansions {
         tracing::warn!(
             expansions = expansion_count,
-            limit = limits.max_expansions_per_submission,
+            limit = MAX_EXPANSIONS_PER_SUBMISSION,
             "input submission exceeds expansion-row limit; persisting without expansions"
         );
     }
@@ -433,21 +432,28 @@ mod tests {
         config.max_expansions_per_submission = 2;
         let store = UserState::open(config).await.unwrap();
         let context = UserContext::endpoint_only("mume.org:4242");
+        let at_limit: Vec<String> = (0..MAX_EXPANSIONS_PER_SUBMISSION)
+            .map(|index| format!("a{index}"))
+            .collect();
+        let over_limit: Vec<String> = (0..=MAX_EXPANSIONS_PER_SUBMISSION)
+            .map(|index| format!("b{index}"))
+            .collect();
+        let at_limit_refs: Vec<&str> = at_limit.iter().map(String::as_str).collect();
 
         store
             .record_submitted_line(
                 &context,
-                "one",
+                "at-limit",
                 false,
                 1,
-                &[fragment("a", 1, &["a1", "a2"]), fragment("b", 1, &["b1"])],
+                &[fragment("a", 1, &at_limit_refs)],
             )
             .await
             .unwrap();
         store
             .record_submitted_line(
                 &context,
-                "two",
+                "over-limit",
                 false,
                 1,
                 &[fragment("a", 1, &["a1", "a2"])],
@@ -457,12 +463,15 @@ mod tests {
 
         let submissions = store.stored_submitted_lines(&context, 10).await.unwrap();
         assert_eq!(submissions.len(), 2);
-        assert_eq!(submissions[0].raw_input, "two");
-        assert_eq!(submissions[0].fragments[0].expansions.len(), 2);
-        assert_eq!(submissions[1].raw_input, "one");
-        assert_eq!(submissions[1].fragments.len(), 2);
-        assert!(submissions[1].fragments[0].expansions.is_empty());
-        assert!(submissions[1].fragments[1].expansions.is_empty());
+        assert_eq!(submissions[0].raw_input, "over-limit");
+        assert_eq!(submissions[0].fragments.len(), 2);
+        assert!(submissions[0].fragments[0].expansions.is_empty());
+        assert!(submissions[0].fragments[1].expansions.is_empty());
+        assert_eq!(submissions[1].raw_input, "at-limit");
+        assert_eq!(
+            submissions[1].fragments[0].expansions.len(),
+            MAX_EXPANSIONS_PER_SUBMISSION
+        );
     }
 
     #[tokio::test]
@@ -471,13 +480,14 @@ mod tests {
         config.max_line_bytes = 8;
         let store = UserState::open(config).await.unwrap();
         let context = UserContext::endpoint_only("mume.org:4242");
+        let oversized = "x".repeat(MAX_LINE_BYTES + 1);
 
         store
             .record_submitted_line(&context, "   ", false, 1, &[])
             .await
             .unwrap();
         store
-            .record_submitted_line(&context, "123456789", false, 1, &[])
+            .record_submitted_line(&context, &oversized, false, 1, &[])
             .await
             .unwrap();
         store
@@ -486,7 +496,7 @@ mod tests {
                 "ok",
                 false,
                 1,
-                &[fragment("ok", 1, &["too-long-expansion"])],
+                &[fragment("ok", 1, &[oversized.as_str()])],
             )
             .await
             .unwrap();

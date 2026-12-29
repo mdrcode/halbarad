@@ -1,13 +1,7 @@
 pub(crate) mod operations;
 
-pub(crate) const DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION: usize = 128;
-pub(crate) const DEFAULT_MAX_LINE_BYTES: usize = 64 * 1024;
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct InputLimits {
-    pub max_expansions_per_submission: usize,
-    pub max_line_bytes: usize,
-}
+pub(crate) const MAX_EXPANSIONS_PER_SUBMISSION: usize = 128;
+pub(crate) const MAX_LINE_BYTES: usize = 64 * 1024;
 
 /// One stored raw input-history entry.
 #[derive(Clone, Debug, PartialEq, Eq)]

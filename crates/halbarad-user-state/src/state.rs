@@ -7,19 +7,14 @@ use sea_orm_migration::MigratorTrait;
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::input::StoredSubmittedLine;
-use crate::input::{
-    self, DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION, DEFAULT_MAX_LINE_BYTES, HistoryEntry, InputLimits,
-    SubmittedLineFragment,
-};
+use crate::input::{self, HistoryEntry, SubmittedLineFragment};
 use crate::model::context::UserContext;
 use crate::model::migration::Migrator;
 
-/// Connection and write-safeguard configuration for the durable user-state database.
+/// Connection configuration for the durable user-state database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserStateConfig {
     pub database_url: String,
-    pub max_expansions_per_submission: usize,
-    pub max_line_bytes: usize,
 }
 
 impl UserStateConfig {
@@ -36,16 +31,12 @@ impl UserStateConfig {
     pub fn from_path(path: impl AsRef<Path>) -> Self {
         Self {
             database_url: database_url_for_path(path.as_ref()),
-            max_expansions_per_submission: DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION,
-            max_line_bytes: DEFAULT_MAX_LINE_BYTES,
         }
     }
 
     pub fn in_memory() -> Self {
         Self {
             database_url: "sqlite::memory:".to_owned(),
-            max_expansions_per_submission: DEFAULT_MAX_EXPANSIONS_PER_SUBMISSION,
-            max_line_bytes: DEFAULT_MAX_LINE_BYTES,
         }
     }
 }
@@ -53,7 +44,6 @@ impl UserStateConfig {
 /// Durable user-state facade.
 pub struct UserState {
     db: DatabaseConnection,
-    limits: InputLimits,
 }
 
 impl UserState {
@@ -61,10 +51,7 @@ impl UserState {
     pub async fn open(config: UserStateConfig) -> Result<Self> {
         let db = open_connection(&config).await?;
         Migrator::up(&db, None).await?;
-        Ok(Self {
-            db,
-            limits: input_limits(&config),
-        })
+        Ok(Self { db })
     }
 
     /// Open an additional connection without applying migrations.
@@ -73,10 +60,7 @@ impl UserState {
     /// available for tools and tests that need an independent connection.
     pub async fn open_reader(config: UserStateConfig) -> Result<Self> {
         let db = open_connection(&config).await?;
-        Ok(Self {
-            db,
-            limits: input_limits(&config),
-        })
+        Ok(Self { db })
     }
 
     /// Record one raw input line with its fragments and flushed expansions.
@@ -95,7 +79,6 @@ impl UserState {
             recalled_history,
             repeat_count,
             fragments,
-            self.limits,
         )
         .await
     }
@@ -119,13 +102,6 @@ impl UserState {
         limit: usize,
     ) -> Result<Vec<StoredSubmittedLine>> {
         input::operations::stored_submitted_lines(&self.db, context, limit).await
-    }
-}
-
-fn input_limits(config: &UserStateConfig) -> InputLimits {
-    InputLimits {
-        max_expansions_per_submission: config.max_expansions_per_submission,
-        max_line_bytes: config.max_line_bytes,
     }
 }
 
@@ -203,13 +179,6 @@ mod tests {
         entries.into_iter().map(|entry| entry.raw_input).collect()
     }
 
-    #[test]
-    fn default_expansion_cap_is_128() {
-        assert_eq!(
-            UserStateConfig::in_memory().max_expansions_per_submission,
-            128
-        );
-    }
 
     #[tokio::test]
     async fn file_database_persists_across_reopen() {

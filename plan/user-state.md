@@ -309,12 +309,14 @@ automation sends, not direct expansions of the raw input.
 - **Recall load limit:** fetch up to the most recent 10,000 raw rows for the
   current context on a context switch. This is a read limit only; it does not
   delete stored history.
-- **Maximum 128 expansion rows per submission.** This caps stored one-iteration
-  rows; repeat counts can still multiply effective sends. If exceeded, persist
-  the parent and fragments with no expansion rows and log a warning; do not
-  silently truncate training targets.
-- **Maximum 64 KiB per raw or expanded line.** Oversized submissions still
-  execute normally but are not persisted; service logs a warning.
+- **Maximum 128 expansion rows per submission.** Internal constant, not user
+  configuration. This caps stored one-iteration rows; repeat counts can still
+  multiply effective sends. If exceeded, persist the parent and fragments with
+  no expansion rows and log a warning; do not silently truncate training
+  targets.
+- **Maximum 64 KiB per raw or expanded line.** Internal constant, not user
+  configuration. Oversized submissions still execute normally but are not
+  persisted; service logs a warning.
 - Keep duplicates, including consecutive duplicates, in persisted rows. The
   in-memory `InputHistory` layers live session entries above restored
   persisted entries and collapses consecutive duplicates within each layer and
