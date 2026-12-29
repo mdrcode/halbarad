@@ -1,12 +1,13 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use halbarad::config;
 use halbarad_config::{RuntimeConfig, UserConfig};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions, DiagnosticsPaths};
-use halbarad_environment::HalbaradEnvironment;
+use halbarad_environment::HalbaradDirectories;
 use halbarad_shell::{Notice, TerminalShell};
 use halbarad_supervisor::{Supervisor, SupervisorOptions};
+use halbarad_user_state::UserStateConfig;
 
 mod diagnostics;
 mod telemetry;
@@ -21,12 +22,12 @@ enum Invocation {
 async fn main() -> anyhow::Result<()> {
     telemetry::install_panic_hook();
     let invocation = parse_args(std::env::args().skip(1))?;
-    let environment = HalbaradEnvironment::from_env();
-    let config_path = environment.directories.config_path();
+    let directories = HalbaradDirectories::from_env();
+    let home_directory = directories.home_dir().map(Path::to_path_buf);
+    let config_path = directories.config_path();
     let mut startup_notices = Vec::new();
     let (user_config, runtime_config) = load_config(config_path.as_deref(), &mut startup_notices)?;
-    let diagnostics_paths =
-        DiagnosticsPaths::resolve(&user_config.diagnostics, &environment.directories);
+    let diagnostics_paths = DiagnosticsPaths::resolve(&user_config.diagnostics, &directories);
     let (_telemetry, telemetry_warning) =
         match telemetry::init(&user_config.diagnostics, diagnostics_paths.as_ref()) {
             Ok(guard) => (guard, None),
@@ -49,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
                 startup_notices,
                 diagnostics_paths,
                 telemetry_warning,
+                home_directory,
             )
             .await?
         }
@@ -81,13 +83,14 @@ async fn run(
     mut startup_notices: Vec<Notice>,
     diagnostics_paths: Option<DiagnosticsPaths>,
     telemetry_warning: Option<String>,
+    home_directory: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     if let Some(warning) = telemetry_warning {
         startup_notices.push(Notice::warning(format!("telemetry disabled: {warning}")));
     }
 
-    let environment = HalbaradEnvironment::from_env();
-    let package_home = environment.directories.home_dir().map(Path::to_path_buf);
+    let package_home = home_directory.clone();
+    let user_state = home_directory.map(|directory| UserStateConfig::from_directory(directory));
 
     let diagnostics = match Diagnostics::start(DiagnosticsOptions::from_config(
         &user_config.diagnostics,
@@ -108,6 +111,7 @@ async fn run(
             SupervisorOptions {
                 endpoint,
                 package_home,
+                user_state,
             },
         )
         .with_journal(journal)

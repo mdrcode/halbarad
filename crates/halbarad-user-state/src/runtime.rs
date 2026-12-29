@@ -156,21 +156,29 @@ pub struct UserStateService {
 }
 
 impl UserStateService {
-    /// Spawn the default service immediately; environment resolution, database
-    /// open, and migrations run on the background worker.
-    pub fn spawn() -> Self {
+    /// Spawn the service immediately; database open and migrations run on the
+    /// background worker.
+    pub fn spawn(config: UserStateConfig) -> Self {
         let (sender, receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let warning = Arc::new(Mutex::new(None));
         let worker_warning = Arc::clone(&warning);
         let worker = tokio::spawn(async move {
-            let config = match UserStateConfig::from_env() {
-                Ok(config) => config,
-                Err(error) => {
-                    report_startup_failure(error, &worker_warning);
-                    return;
-                }
-            };
             open_and_serve(config, receiver, worker_warning).await;
+        });
+        Self {
+            handle: UserStateHandle { sender, warning },
+            worker,
+        }
+    }
+
+    /// Spawn a service whose persistence is unavailable at startup.
+    pub fn spawn_unavailable(error: impl Into<anyhow::Error>) -> Self {
+        let (sender, _receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
+        let warning = Arc::new(Mutex::new(None));
+        let worker_warning = Arc::clone(&warning);
+        let error = error.into();
+        let worker = tokio::spawn(async move {
+            report_startup_failure(error, &worker_warning);
         });
         Self {
             handle: UserStateHandle { sender, warning },

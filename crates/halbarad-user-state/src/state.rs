@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use halbarad_environment::{HalbaradEnvironment, create_private_dir_all, create_private_file};
+use halbarad_environment::{create_private_dir_all, create_private_file};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;
 
@@ -20,16 +20,6 @@ pub struct UserStateConfig {
 }
 
 impl UserStateConfig {
-    /// Resolve the database path under the resolved app home directory.
-    pub fn from_env() -> Result<Self> {
-        let environment = HalbaradEnvironment::from_env();
-        let home = environment
-            .directories
-            .home_dir()
-            .context("user home directory is unavailable")?;
-        Ok(Self::from_directory(home))
-    }
-
     pub fn from_directory(directory: impl AsRef<Path>) -> Self {
         let path = directory.as_ref().join(DATABASE_FILE);
         Self {

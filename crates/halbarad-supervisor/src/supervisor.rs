@@ -9,7 +9,7 @@ use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell};
 use halbarad_transcript::Transcript;
-use halbarad_user_state::{ContextTracker, UserStateService};
+use halbarad_user_state::{ContextTracker, UserStateConfig, UserStateService};
 
 use super::boxed_error;
 use super::commands::CommandCompletion;
@@ -24,13 +24,25 @@ use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
 use super::startup;
 
-#[derive(Default)]
 pub struct SupervisorOptions {
     /// Startup endpoint. Consumed and cleared by the supervisor; the live
     /// endpoint is owned by `SessionLifecycle`.
     pub endpoint: Option<String>,
     /// App home used for package registry/store storage. `None` disables package storage.
     pub package_home: Option<PathBuf>,
+    /// User-state database configuration. Defaults to an in-memory database;
+    /// `None` starts with persistence unavailable.
+    pub user_state: Option<UserStateConfig>,
+}
+
+impl Default for SupervisorOptions {
+    fn default() -> Self {
+        Self {
+            endpoint: None,
+            package_home: None,
+            user_state: Some(UserStateConfig::in_memory()),
+        }
+    }
 }
 
 pub struct Supervisor<'a> {
@@ -112,6 +124,12 @@ impl<'a> SupervisorBuilder<'a> {
         } else {
             ContextTracker::disconnected()
         };
+        let user_state = match options.user_state.take() {
+            Some(config) => UserStateService::spawn(config),
+            None => UserStateService::spawn_unavailable(anyhow::anyhow!(
+                "user home directory is unavailable"
+            )),
+        };
 
         Ok(Supervisor {
             user_config,
@@ -121,7 +139,7 @@ impl<'a> SupervisorBuilder<'a> {
             pending_notices,
             pending_actions,
             transcript,
-            user_state: UserStateService::spawn(),
+            user_state,
         })
     }
 }
@@ -1131,7 +1149,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
-            user_state: UserStateService::spawn(),
+            user_state: UserStateService::spawn(UserStateConfig::in_memory()),
         };
 
         assert!(supervisor.session.connect(&unreachable).await.is_err());
@@ -1256,7 +1274,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
-            user_state: UserStateService::spawn(),
+            user_state: UserStateService::spawn(UserStateConfig::in_memory()),
         };
 
         supervisor.session.connect(&endpoint).await.unwrap();
@@ -1333,7 +1351,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
-            user_state: UserStateService::spawn(),
+            user_state: UserStateService::spawn(UserStateConfig::in_memory()),
         };
         supervisor.session.connect(&endpoint).await.unwrap();
         let _ = tokio::time::timeout(
@@ -1380,7 +1398,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
-            user_state: UserStateService::spawn(),
+            user_state: UserStateService::spawn(UserStateConfig::in_memory()),
         };
 
         supervisor.session.connect(&endpoint).await.unwrap();

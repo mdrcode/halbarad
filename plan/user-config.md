@@ -70,7 +70,8 @@ loaded automatically.
     RuntimeConfig` and threads it through the event loop and package apply
     path. `shell_config` is therefore just `runtime_config.shell`.
   - `SupervisorOptions` carries only bootstrap inputs (`endpoint`,
-    `package_home`); startup notices are emitted by the binary loader.
+    `package_home`, and the resolved `user_state` database config); startup
+    notices are emitted by the binary loader.
   - Successful package load/reload/add/update calls
     `PackageManifest::apply_to_runtime(&mut RuntimeConfig)` in place. There is
     no `PackageSettings` handoff or pending-settings queue.

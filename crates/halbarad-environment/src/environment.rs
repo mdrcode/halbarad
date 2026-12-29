@@ -6,21 +6,6 @@ use std::path::{Path, PathBuf};
 
 use directories::{BaseDirs, UserDirs};
 
-/// Resolved Halbarad environment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HalbaradEnvironment {
-    pub directories: HalbaradDirectories,
-}
-
-impl HalbaradEnvironment {
-    /// Read all Halbarad environment settings.
-    pub fn from_env() -> Self {
-        Self {
-            directories: HalbaradDirectories::from_env(),
-        }
-    }
-}
-
 /// Resolved Halbarad directory locations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HalbaradDirectories {

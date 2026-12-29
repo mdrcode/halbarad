@@ -5,7 +5,7 @@ observation vocabulary, and read-only diagnostics CLI (`list`/`show`)
 **Last updated:** 2026-12-23
 **Related:** `plan/backlog.md` B-044/B-045/B-047/B-055/B-056/B-057, `plan/archive/diagnostics-performance.md`, `plan/architecture.md`
 **Crate:** `crates/halbarad-diagnostics`
-**Environment:** `crates/halbarad-environment` (`HalbaradDirectories`, `HalbaradEnvironment`)
+**Environment:** `crates/halbarad-environment` (`HalbaradDirectories`)
 **User docs:** `helpdocs/files-and-directories.md`
 
 ## Goal
