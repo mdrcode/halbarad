@@ -126,32 +126,33 @@ fn source_and_alias_validation() {
 }
 
 #[test]
-fn manifest_is_strict_and_contains_scripts() {
+fn manifest_parses_scripts_and_ignores_unknown_fields() {
     assert_eq!(
-        parse_manifest("schema = 1\nscripts = [\"main.luau\"]\n")
+        parse_manifest("scripts = [\"main.luau\"]\n")
             .unwrap()
             .scripts,
         ["main.luau"]
     );
     assert_eq!(
-        parse_manifest("schema = 1\nscripts = [\"main.luau\", \"ui.luau\"]\n")
+        parse_manifest("scripts = [\"main.luau\", \"ui.luau\"]\n")
             .unwrap()
             .scripts,
         ["main.luau", "ui.luau"]
     );
     assert!(
-        parse_manifest("schema = 1\nscripts = [\"main.luau\"]\nversion = \"1.0.0\"\n").is_err()
+        parse_manifest(
+            "schema = 99\nscripts = [\"main.luau\"]\nversion = \"1.0.0\"\nunknown = true\n"
+        )
+        .is_ok()
     );
-    assert!(parse_manifest("schema = 2\nscripts = [\"main.luau\"]\n").is_err());
-    assert!(parse_manifest("schema = 1\nentry = \"main.luau\"\n").is_err());
-    assert!(parse_manifest("schema = 1\nscripts = []\n").is_err());
-    assert!(parse_manifest("schema = 1\nscripts = [\"main.luau\", \"main.luau\"]\n").is_err());
-    assert!(parse_manifest("schema = 1\nscripts = [\"../main.luau\"]\n").is_err());
+    assert!(parse_manifest("scripts = []\n").is_err());
+    assert!(parse_manifest("scripts = [\"main.luau\", \"main.luau\"]\n").is_err());
+    assert!(parse_manifest("scripts = [\"../main.luau\"]\n").is_err());
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("halbarad-package.toml"),
-        "schema = 1\nscripts = [\"main.luau\", \"ui.luau\"]\n",
+        "scripts = [\"main.luau\", \"ui.luau\"]\n",
     )
     .unwrap();
     assert!(read_manifest(dir.path()).is_err());
@@ -168,18 +169,22 @@ fn manifest_is_strict_and_contains_scripts() {
 }
 
 #[test]
-fn manifest_parses_gmcp_and_shell_settings_and_rejects_endpoint() {
+fn manifest_parses_gmcp_and_shell_settings_and_ignores_unknown_fields() {
     let manifest = parse_manifest(
         r#"
-            schema = 1
             scripts = ["main.luau"]
+            endpoint = "ignored"
+            unknown_top_level = true
 
             [gmcp]
             modules = ["Core 1", "Room 2"]
+            unknown_gmcp_key = []
 
             [shell]
             banner = "Package ${endpoint}"
-            transcript_lines = 42
+            unknown_shell_key = true
+            transcript_lines = 5
+            resize_replay_lines = 5
 
             [shell.dock.content3]
             left = "${mume_char_status}"
@@ -194,7 +199,6 @@ fn manifest_parses_gmcp_and_shell_settings_and_rejects_endpoint() {
     manifest.apply_to_runtime(&mut runtime).unwrap();
     let shell = runtime.shell();
     assert_eq!(shell.banner, "Package ${endpoint}");
-    assert_eq!(shell.transcript_lines, 42);
     assert_eq!(shell.dock.rows[2].left, "${mume_char_status}");
     assert_eq!(shell.dock.rows[1].fill, "─");
     assert_eq!(
@@ -203,22 +207,7 @@ fn manifest_parses_gmcp_and_shell_settings_and_rejects_endpoint() {
     );
 
     assert!(
-        parse_manifest("schema = 1\nscripts = [\"main.luau\"]\nendpoint = \"host:1\"\n").is_err()
-    );
-    assert!(
-        parse_manifest(
-            "schema = 1\nscripts = [\"main.luau\"]\n[shell]\nunknown_shell_key = true\n"
-        )
-        .is_err()
-    );
-    assert!(
-        parse_manifest(
-            "schema = 1\nscripts = [\"main.luau\"]\n[shell]\ncompound_delimiter = \"::\"\n"
-        )
-        .is_err()
-    );
-    assert!(
-        parse_manifest("schema = 1\nscripts = [\"main.luau\"]\n[gmcp]\nunknown_gmcp_key = []\n")
+        parse_manifest("scripts = [\"main.luau\"]\n[shell]\ncompound_delimiter = \"::\"\n")
             .is_err()
     );
 }
@@ -229,7 +218,7 @@ fn manifest_rejects_duplicate_canonical_script_paths() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("halbarad-package.toml"),
-        "schema = 1\nscripts = [\"main.luau\", \"link.luau\"]\n",
+        "scripts = [\"main.luau\", \"link.luau\"]\n",
     )
     .unwrap();
     std::fs::write(dir.path().join("main.luau"), "x = 1").unwrap();

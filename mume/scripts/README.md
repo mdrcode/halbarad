@@ -115,7 +115,7 @@ so the initial handshake includes them.
 
 Lua globals can feed shell surfaces without changing Rust. User config at
 `<app home>/config.toml` is a normal TOML document with `scripts` and `[shell]`
-settings; unknown sections/keys produce warning notices. Package manifests such
+settings; unknown sections/keys are ignored. Package manifests such
 as `mume/halbarad-package.toml` may also provide `[gmcp]` and `[shell]`
 settings; package settings overwrite shared user-config fields in load order
 (last writer wins). `[shell.dock]` owns the
@@ -132,12 +132,14 @@ threshold for subsequent words, default `1`; `0` also ghosts next-word
 completion after a trailing space), `completion_carousel` (enable automatic
 carousel display, default `true`), `completion_carousel_chars` (grapheme
 threshold for automatic carousel display, default `5`),
-`transcript_lines` (maximum retained logical transcript lines before
-terminal-width wrapping, default `10000`; lines longer than 10,000 bytes are
-truncated), and `resize_replay_lines` (maximum newest logical transcript lines
-replayed after a terminal resize, default `5000`; each logical line may wrap
-into multiple terminal rows). Zero disables resize replay, while transcript
-retention requires at least one line. For completion thresholds zero is a real
+`transcript_lines` (startup-only user limit; maximum retained logical
+transcript lines before terminal-width wrapping, default `10000`; lines longer
+than 10,000 bytes are truncated), and `resize_replay_lines` (startup-only user
+limit; maximum newest logical transcript lines replayed after a terminal
+resize, default `5000`; each logical line may wrap into multiple terminal
+rows). Package `[shell]` settings cannot override these two limits. Zero
+disables resize replay, while transcript retention requires at least one line.
+For completion thresholds zero is a real
 threshold, not a disable value; use the boolean keys to disable automatic
 preview surfaces. Explicit Tab and Shift-Tab completion always remains
 available.

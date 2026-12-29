@@ -58,8 +58,9 @@ is screen ownership, not retained vs. immediate.
   native scrollback exactly once.
 - **Logical transcript** — app-owned finished logical lines retained in memory
   as committed, before terminal-width wrapping; bounded by
-  `[shell] transcript_lines` (default 10,000).
-- **Resize replay window** — newest `[shell] resize_replay_lines` logical
+  `UserConfig.transcript_lines` (TOML `[shell] transcript_lines`, default
+  10,000).
+- **Resize replay window** — newest `UserConfig.resize_replay_lines` logical
   transcript lines (default 5,000) re-emitted after a resize; wrapping may
   produce more terminal rows than this count.
 
@@ -149,8 +150,9 @@ Terminal scrollback is the user-facing history, but it is not queryable by the
 app. The supervisor owns the live bounded `Transcript` from
 `halbarad-transcript`: finished typed `TranscriptLine`s as committed, before
 width wrapping, with monotonic `LineId`s and wall-clock binding timestamps.
-Retention is bounded by `[shell] transcript_lines` (default 10,000 logical
-lines), with oldest-first eviction. Lines retain their semantic `LineKind`,
+Retention is bounded by `UserConfig.transcript_lines` (TOML
+`[shell] transcript_lines`, default 10,000 logical lines), with oldest-first
+eviction. Lines retain their semantic `LineKind`,
 SGR/OSC sequences, and binding metadata so replay and future readers can query
 them. The live dock, stream partials, and secret input are never part of the
 transcript. Individual lines over 10,000 bytes are truncated at shell ingestion
@@ -164,8 +166,8 @@ projection cursor and replays retained history when a resize is pending. On a
 terminal size
 change, the renderer defers work until the next render,
 then clears the viewport and scrollback (`CSI 3J`), replays at most the newest
-`[shell] resize_replay_lines` retained transcript lines (default 5,000) at the
-new width, and redraws the dock and cursor in one synchronized frame. Each
+`UserConfig.resize_replay_lines` retained transcript lines (default 5,000) at
+the new width, and redraws the dock and cursor in one synchronized frame. Each
 logical line may wrap into multiple terminal rows, so replay can emit more than
 `resize_replay_lines` rows. Older retained transcript lines remain available to
 supervisor-side query/snapshot access and future consumers but are not written
@@ -173,9 +175,7 @@ back into terminal scrollback after a resize. This intentionally drops terminal
 scrollback that predates Halbarad; the transcript survives `/connect`,
 `/disconnect`, and `/reset` for the lifetime of the app.
 
-Package `[shell]` settings can update both limits when loaded: shrinking
-`transcript_lines` evicts oldest retained transcript lines immediately, while
-changes to `resize_replay_lines` take effect on the next resize replay.
+Both limits are startup-only `UserConfig` values; packages cannot override them.
 
 **No resize, no scrollback clear.** `CSI 3J` is emitted only by deferred resize
 replay. If the terminal dimensions never change, history output and transcript
@@ -265,10 +265,11 @@ a no-op.
   and the notice/outcome/latency helpers. The event loop drives
   `EngineEvent::Tick`, package job completions, shell-variable polling, and the
   transcript borrow passed to shell/renderer operations.
-- `halbarad-config` owns the two config levels: immutable `UserConfig` and
-  mutable `RuntimeConfig` (the live `ShellConfig` plus GMCP baseline override).
-  It depends on `halbarad-shell` and has no dependency on package, script, or
-  supervisor crates.
+- `halbarad-config` owns the two config levels: immutable `UserConfig`
+  (startup scripts and transcript/resize limits) and mutable `RuntimeConfig`
+  (the live `ShellConfig` plus GMCP baseline override). It depends on
+  `halbarad-shell` and has no dependency on package, script, or supervisor
+  crates.
 - The binary app (`src/`) owns CLI bootstrap (`main.rs`), TOML loading into
   `UserConfig`/`RuntimeConfig` (`src/config.rs`), diagnostics
   CLI/formatting (`src/diagnostics/`), and tracing/log initialization

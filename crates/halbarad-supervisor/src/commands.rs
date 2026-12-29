@@ -276,6 +276,7 @@ mod tests {
         fn open(
             _endpoint: &str,
             _config: ShellConfig,
+            _resize_replay_lines: usize,
             _transcript: &mut Transcript,
         ) -> Result<Self, ShellError> {
             unreachable!("tests drive handle_submit directly")

@@ -146,7 +146,7 @@ pub(super) async fn run<S: Shell>(
                     JobCompletion::Packages { actions } => (actions, true),
                 };
                 if packages {
-                    sync_runtime_config(runtime_config, ui, session, transcript)?;
+                    sync_runtime_config(runtime_config, ui, session)?;
                     dirty = true;
                 }
                 apply_runtime_actions(ui, context, actions, &mut outbound, &mut dirty, transcript)?;
@@ -309,11 +309,7 @@ fn sync_runtime_config<S: Shell>(
     runtime_config: &RuntimeConfig,
     ui: &mut S,
     session: &mut SessionLifecycle,
-    transcript: &mut Transcript,
 ) -> anyhow::Result<()> {
-    transcript
-        .set_limits(runtime_config.shell().transcript_lines)
-        .map_err(|error| boxed_error(Box::new(error)))?;
     ui.apply_config(runtime_config.shell().clone())
         .map_err(boxed_error)?;
     session
@@ -388,6 +384,7 @@ mod tests {
         fn open(
             _endpoint: &str,
             _config: ShellConfig,
+            _resize_replay_lines: usize,
             _transcript: &mut Transcript,
         ) -> Result<Self, halbarad_shell::ShellError> {
             unreachable!("tests drive event_loop directly")
@@ -494,7 +491,6 @@ mod tests {
 
                 [shell]
                 banner = "Package ${endpoint}"
-                transcript_lines = 2
             "#,
         )
         .unwrap();
@@ -546,7 +542,6 @@ mod tests {
         assert!(session.engine().package_is_loaded("dev"));
         assert_eq!(session.engine().scripts().len(), 1);
         assert_eq!(runtime_config.shell().banner, "Package ${endpoint}");
-        assert_eq!(transcript.max_lines(), 2);
         assert_eq!(session.engine().gmcp_modules(), ["Core 1", "Room 7"]);
         assert_eq!(
             applied

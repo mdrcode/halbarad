@@ -12,22 +12,18 @@ use crate::source::{normalize_https_source, validate_alias, validate_commit};
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct GitEntry {
     pub source: String,
     pub commit: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct LocalEntry {
     pub path: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RegistryDocument {
-    schema: i64,
     #[serde(default)]
     git: BTreeMap<String, GitEntry>,
     #[serde(default)]
@@ -36,7 +32,6 @@ struct RegistryDocument {
 
 #[derive(Serialize)]
 struct RenderedRegistry<'a> {
-    schema: i64,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     git: &'a BTreeMap<String, GitEntry>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -53,12 +48,6 @@ impl Registry {
     pub(crate) fn parse(text: &str) -> Result<Self> {
         let document: RegistryDocument =
             toml::from_str(text).map_err(|error| err(format!("parse packages.toml: {error}")))?;
-        if document.schema != 1 {
-            return Err(err(format!(
-                "unsupported packages.toml schema {} (expected 1)",
-                document.schema
-            )));
-        }
 
         let mut registry = Registry::default();
         for (alias, entry) in document.git {
@@ -107,7 +96,6 @@ impl Registry {
 
     pub fn render(&self) -> Result<String> {
         let document = RenderedRegistry {
-            schema: 1,
             git: &self.git,
             local: &self.local,
         };
@@ -194,9 +182,9 @@ mod tests {
     const COMMIT_B: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
     #[test]
-    fn registry_round_trips_and_rejects_unknown_fields() {
+    fn registry_round_trips_and_ignores_unknown_fields() {
         let text = format!(
-            "schema = 1\n\n[git.\"acme/mume-tools\"]\nsource = \"https://example.test/acme/mume-tools\"\ncommit = \"{COMMIT_A}\"\n\n[local.\"dev\"]\npath = \"/tmp/dev\"\n"
+            "unknown = true\nschema = 99\n\n[git.\"acme/mume-tools\"]\nsource = \"https://example.test/acme/mume-tools\"\ncommit = \"{COMMIT_A}\"\n\n[local.\"dev\"]\npath = \"/tmp/dev\"\n"
         );
         let registry = Registry::parse(&text).expect("valid registry");
         assert_eq!(
@@ -211,11 +199,9 @@ mod tests {
             Registry::parse(&registry.render().unwrap()).unwrap(),
             registry
         );
-        assert!(Registry::parse("schema = 1\nunknown = true\n").is_err());
-        assert!(Registry::parse("schema = 2\n").is_err());
         assert!(
             Registry::parse(&format!(
-                "schema = 1\n\n[git.\"same\"]\nsource = \"https://example.test/a/b\"\ncommit = \"{COMMIT_A}\"\n\n[local.\"same\"]\npath = \"/tmp/same\"\n"
+                "\n[git.\"same\"]\nsource = \"https://example.test/a/b\"\ncommit = \"{COMMIT_A}\"\n\n[local.\"same\"]\npath = \"/tmp/same\"\n"
             ))
             .is_err()
         );

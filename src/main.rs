@@ -130,13 +130,10 @@ fn load_config(
     }
     let text =
         std::fs::read_to_string(path).with_context(|| format!("load config {}", path.display()))?;
-    let (user_config, runtime_config, unknown_keys) = config::parse_config(&text, Some(path))
+    let (user_config, runtime_config) = config::parse_config(&text, Some(path))
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("load config {}", path.display()))?;
     notices.push(Notice::info(format!("Loaded: {}", path.display())));
-    for key in &unknown_keys {
-        notices.push(Notice::warning(format!("config: unknown key `{key}`")));
-    }
     Ok((user_config, runtime_config))
 }
 
@@ -196,11 +193,7 @@ mod tests {
         assert_eq!(runtime_config, RuntimeConfig::default());
         assert_eq!(
             notices,
-            [
-                Notice::info(format!("Loaded: {}", path.display())),
-                Notice::warning("config: unknown key `bogus`"),
-                Notice::warning("config: unknown key `shell.bogus_key`"),
-            ]
+            [Notice::info(format!("Loaded: {}", path.display()))]
         );
     }
 

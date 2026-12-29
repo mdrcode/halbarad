@@ -41,9 +41,7 @@ pub struct PackageScript {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ManifestDocument {
-    schema: i64,
     scripts: Vec<String>,
     #[serde(default)]
     gmcp: Option<GmcpDocument>,
@@ -52,7 +50,6 @@ struct ManifestDocument {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct GmcpDocument {
     #[serde(default)]
     modules: Option<Vec<String>>,
@@ -61,12 +58,6 @@ struct GmcpDocument {
 pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
     let document: ManifestDocument =
         toml::from_str(text).map_err(|error| err(format!("parse {MANIFEST_FILE}: {error}")))?;
-    if document.schema != 1 {
-        return Err(err(format!(
-            "unsupported {MANIFEST_FILE} schema {} (expected 1)",
-            document.schema
-        )));
-    }
     if document.scripts.is_empty() {
         return Err(err(format!("{MANIFEST_FILE}: `scripts` must not be empty")));
     }
@@ -82,13 +73,6 @@ pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
         scripts.push(script);
     }
     if let Some(shell) = &document.shell {
-        let unknown = ShellConfig::unknown_table_keys(shell);
-        if !unknown.is_empty() {
-            return Err(err(format!(
-                "{MANIFEST_FILE}: unknown shell key(s): {}",
-                unknown.join(", ")
-            )));
-        }
         ShellConfig::default()
             .apply_table(shell)
             .map_err(|error| err(format!("{MANIFEST_FILE}: shell: {error}")))?;

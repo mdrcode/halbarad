@@ -42,9 +42,10 @@ impl ViewState {
     pub(crate) fn new(
         endpoint: &str,
         config: &ShellConfig,
+        resize_replay_lines: usize,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         Ok(Self {
-            renderer: Renderer::new(CrosstermSurface::new(), config.resize_replay_lines)?,
+            renderer: Renderer::new(CrosstermSurface::new(), resize_replay_lines)?,
             help: HelpPane::new(config.help.clone()),
             script_output: OutputLineBuffer::new(),
             status: AppStatus::Connection,
@@ -54,10 +55,6 @@ impl ViewState {
             busy_ticks: 0,
             title: None,
         })
-    }
-
-    pub(super) fn set_replay_lines(&mut self, config: &ShellConfig) {
-        self.renderer.set_replay_lines(config.resize_replay_lines);
     }
 
     pub(crate) fn reset_session(&mut self, endpoint: &str) {

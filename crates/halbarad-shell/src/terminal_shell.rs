@@ -29,11 +29,12 @@ impl<S: TerminalSession> Shell for TerminalShell<S> {
     fn open(
         endpoint: &str,
         config: ShellConfig,
+        resize_replay_lines: usize,
         transcript: &mut Transcript,
     ) -> Result<Self, ShellError> {
         tracing::info!(endpoint = %endpoint, "shell starting");
         let session = S::enter()?;
-        let mut state = ShellState::new(endpoint, config)?;
+        let mut state = ShellState::new(endpoint, config, resize_replay_lines)?;
         let banner = state.banner_text();
         state.push_text(&banner, LineKind::ClientBanner, transcript)?;
         Ok(Self { state, session })

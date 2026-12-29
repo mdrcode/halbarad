@@ -12,7 +12,7 @@ use halbarad_shell::ShellConfig;
 pub fn parse_config(
     text: &str,
     source_path: Option<&Path>,
-) -> Result<(UserConfig, RuntimeConfig, Vec<String>), String> {
+) -> Result<(UserConfig, RuntimeConfig), String> {
     let value: toml::Value = toml::from_str(text).map_err(|error| error.to_string())?;
     let mut scripts = match value.get("scripts") {
         Some(value) => value
@@ -36,26 +36,41 @@ pub fn parse_config(
             }
         }
     }
-    let shell = ShellConfig::from_value(&value)?;
-    let mut unknown_keys = Vec::new();
-    if let Some(table) = value.as_table() {
-        for key in table.keys() {
-            if !matches!(key.as_str(), "scripts" | "shell") {
-                unknown_keys.push(key.clone());
-            }
+    let mut user_config = UserConfig {
+        scripts,
+        script_root,
+        ..UserConfig::default()
+    };
+    if let Some(shell) = value.get("shell") {
+        let shell = shell
+            .as_table()
+            .ok_or_else(|| "shell must be a table".to_owned())?;
+        if let Some(value) = shell.get("transcript_lines") {
+            user_config.transcript_lines = positive_count(value, "shell.transcript_lines")?;
+        }
+        if let Some(value) = shell.get("resize_replay_lines") {
+            user_config.resize_replay_lines =
+                non_negative_count(value, "shell.resize_replay_lines")?;
         }
     }
-    unknown_keys.extend(ShellConfig::unknown_keys(&value));
-    unknown_keys.sort();
+    let shell = ShellConfig::from_value(&value)?;
 
-    Ok((
-        UserConfig {
-            scripts,
-            script_root,
-        },
-        RuntimeConfig::from_shell(shell),
-        unknown_keys,
-    ))
+    Ok((user_config, RuntimeConfig::from_shell(shell)))
+}
+
+fn non_negative_count(value: &toml::Value, name: &str) -> Result<usize, String> {
+    let count = value
+        .as_integer()
+        .ok_or_else(|| format!("{name} must be an integer"))?;
+    usize::try_from(count).map_err(|_| format!("{name} must be non-negative"))
+}
+
+fn positive_count(value: &toml::Value, name: &str) -> Result<usize, String> {
+    let count = non_negative_count(value, name)?;
+    if count == 0 {
+        return Err(format!("{name} must be at least 1"));
+    }
+    Ok(count)
 }
 
 #[cfg(test)]
@@ -64,8 +79,8 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn parses_scripts_shell_and_unknown_keys() {
-        let (user, runtime, unknown_keys) = parse_config(
+    fn parses_scripts_and_shell_and_ignores_unknown_keys() {
+        let (user, runtime) = parse_config(
             r#"
                 scripts = ["scripts/shell_vars.luau"]
                 endpoint = "localhost:4242"
@@ -94,32 +109,21 @@ mod tests {
         assert_eq!(runtime.shell().bindings.title, "${title}");
         assert_eq!(runtime.shell().dock.rows[2].left, "${mume_char_status}");
         assert!(runtime.gmcp_modules().is_none());
-        assert_eq!(
-            unknown_keys,
-            [
-                "endpoint",
-                "future",
-                "shell.bindings.future_binding",
-                "shell.dock.content3.future_row_key",
-                "shell.future_shell_key",
-            ]
-        );
     }
 
     #[test]
     fn resolves_relative_scripts_against_config_file_parent() {
         let path = Path::new("/app/config.toml");
-        let (user, runtime, unknown_keys) =
+        let (user, runtime) =
             parse_config("scripts = [\"scripts/vars.luau\"]\n", Some(path)).unwrap();
         assert_eq!(user.scripts, [PathBuf::from("/app/scripts/vars.luau")]);
         assert_eq!(user.script_root.as_deref(), Some(Path::new("/app")));
         assert_eq!(runtime.shell(), &ShellConfig::default());
-        assert!(unknown_keys.is_empty());
     }
 
     #[test]
     fn parses_shell_appearance_keys() {
-        let (_, runtime, unknown_keys) = parse_config(
+        let (_, runtime) = parse_config(
             r#"
                 [shell]
                 banner = "B ${endpoint}"
@@ -152,16 +156,52 @@ mod tests {
         assert_eq!(shell.dock.rows[0].left, "${prompt}");
         assert_eq!(shell.dock_order.slots().len(), 5);
         assert_eq!(shell.bindings.title, "${title}");
-        assert!(unknown_keys.is_empty());
+    }
+
+    #[test]
+    fn parses_transcript_and_resize_replay_limits_into_user_config() {
+        let (user, runtime) = parse_config(
+            "[shell]\ntranscript_lines = 5\nresize_replay_lines = 3\n",
+            None,
+        )
+        .unwrap();
+        assert_eq!(user.transcript_lines, 5);
+        assert_eq!(user.resize_replay_lines, 3);
+        assert_eq!(runtime.shell(), &ShellConfig::default());
+    }
+
+    #[test]
+    fn rejects_invalid_transcript_and_resize_replay_limits() {
+        for (text, expected) in [
+            (
+                "[shell]\ntranscript_lines = -1",
+                "shell.transcript_lines must be non-negative",
+            ),
+            (
+                "[shell]\ntranscript_lines = 0",
+                "shell.transcript_lines must be at least 1",
+            ),
+            (
+                "[shell]\nresize_replay_lines = 1.5",
+                "shell.resize_replay_lines must be an integer",
+            ),
+            (
+                "[shell]\nresize_replay_lines = \"5\"",
+                "shell.resize_replay_lines must be an integer",
+            ),
+        ] {
+            assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");
+        }
     }
 
     #[test]
     fn empty_config_uses_defaults() {
-        let (user, runtime, unknown_keys) = parse_config("", None).unwrap();
+        let (user, runtime) = parse_config("", None).unwrap();
         assert_eq!(runtime, RuntimeConfig::default());
         assert_eq!(runtime.shell(), &ShellConfig::default());
         assert!(user.scripts.is_empty());
         assert!(user.script_root.is_none());
-        assert!(unknown_keys.is_empty());
+        assert_eq!(user.transcript_lines, 10_000);
+        assert_eq!(user.resize_replay_lines, 5_000);
     }
 }

@@ -43,20 +43,21 @@ loaded automatically.
   - present but unreadable, malformed, or failing validation: fatal startup
     error naming the config path and error; exits non-zero without starting the
     shell/TUI and does not fall back to defaults
-  - unknown sections/keys: warning notice(s) per unknown key path; loading
-    continues. Policy revisit tracked by `B-113`.
+  - unknown sections/keys are ignored.
 - User config schema:
   - root `scripts`: ordered user-wide startup Luau scripts, resolved relative to
     the config file
-  - `[shell]`: user-wide shell settings (same shape as `ShellConfig`)
+  - `[shell]`: user-wide runtime shell settings (`ShellConfig`) plus startup
+    limits `transcript_lines` and `resize_replay_lines`
   - no root `endpoint`; endpoint is CLI-only
   - no `[gmcp] modules`; no user-config GMCP baseline
 - Config levels:
   - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
-  - `UserConfig` is immutable after startup and owns `scripts` plus
-    `script_root`. The supervisor borrows it as `&UserConfig` for startup script
-    loading and other user-only settings.
+  - `UserConfig` is immutable after startup and owns `scripts`, `script_root`,
+    `transcript_lines`, and `resize_replay_lines`. The supervisor borrows it as
+    `&UserConfig` for startup script loading, transcript limits, shell replay
+    limits, and other user-only settings. Packages cannot override these limits.
   - `RuntimeConfig` is mutable and owns `shell: ShellConfig` plus
     `gmcp_modules: Option<Vec<String>>`. The supervisor borrows it as `&mut
     RuntimeConfig` and threads it through the event loop and package apply
@@ -74,13 +75,15 @@ loaded automatically.
 - Startup package loading: explicit only. Startup loads user-config scripts but
   does not auto-load installed packages; package operations remain explicit via
   `/packages`.
-- Package TOML (still schema 1 `halbarad-package.toml`) supports:
+- Package TOML (`halbarad-package.toml`) supports:
   - `scripts`
   - `[gmcp] modules`
-  - `[shell]` using the same field shapes/validation as user config
+  - `[shell]` using the runtime `ShellConfig` shape/validation; user-only
+    `transcript_lines` and `resize_replay_lines` have no runtime target and are
+    ignored
   - no `endpoint`
-  - unknown keys/fields rejected by the package manifest parser; invalid shell
-    settings are rejected at manifest parse
+  - unknown keys/fields are ignored; known invalid shell settings are rejected
+    at manifest parse
 - Package settings order: user config (or defaults) always loads first. Loaded
   packages overwrite the shared fields they specify in load order; last writer
   wins; unspecified fields retain their previous value.
@@ -101,7 +104,9 @@ loaded automatically.
 
 ## Deferred / follow-up
 
-- Revisit unknown-key policy (`B-113`): currently warning notices.
+- Revisit strict schema/key validation later (`B-113`): unknown keys and fields
+  are currently ignored in user configs, package manifests, and the package
+  registry.
 - Package removal guard while VM is loaded (`B-130`).
 - Future automatic package loading policy, if any.
 - Package settings schema evolution if future MUD settings need fields beyond

@@ -34,6 +34,7 @@ pub struct SupervisorOptions {
 }
 
 pub struct Supervisor<'a> {
+    user_config: &'a UserConfig,
     runtime_config: &'a mut RuntimeConfig,
     session: SessionLifecycle,
     context: ContextTracker,
@@ -43,15 +44,15 @@ pub struct Supervisor<'a> {
     user_state: UserStateService,
 }
 
-pub struct SupervisorBuilder<'u, 'r> {
-    user_config: &'u UserConfig,
-    runtime_config: &'r mut RuntimeConfig,
+pub struct SupervisorBuilder<'a> {
+    user_config: &'a UserConfig,
+    runtime_config: &'a mut RuntimeConfig,
     options: SupervisorOptions,
     journal: Option<Arc<dyn ProtocolJournal>>,
     startup_notices: Vec<Notice>,
 }
 
-impl<'u, 'r> SupervisorBuilder<'u, 'r> {
+impl<'a> SupervisorBuilder<'a> {
     pub fn with_journal(mut self, journal: Option<Arc<dyn ProtocolJournal>>) -> Self {
         self.journal = journal;
         self
@@ -63,7 +64,7 @@ impl<'u, 'r> SupervisorBuilder<'u, 'r> {
         self
     }
 
-    pub async fn build(self) -> anyhow::Result<Supervisor<'r>> {
+    pub async fn build(self) -> anyhow::Result<Supervisor<'a>> {
         let Self {
             user_config,
             runtime_config,
@@ -87,7 +88,7 @@ impl<'u, 'r> SupervisorBuilder<'u, 'r> {
         };
         let mut session = SessionLifecycle::new(engine, journal);
         help::apply(runtime_config.shell_mut());
-        let transcript = Transcript::new(runtime_config.shell().transcript_lines)?;
+        let transcript = Transcript::new(user_config.transcript_lines)?;
         let mut pending_notices = startup_notices;
         let mut pending_actions = Vec::new();
         pending_actions.extend(startup::load_startup_scripts(
@@ -113,6 +114,7 @@ impl<'u, 'r> SupervisorBuilder<'u, 'r> {
         };
 
         Ok(Supervisor {
+            user_config,
             runtime_config,
             session,
             context,
@@ -125,11 +127,11 @@ impl<'u, 'r> SupervisorBuilder<'u, 'r> {
 }
 
 impl<'a> Supervisor<'a> {
-    pub fn builder<'u, 'r>(
-        user_config: &'u UserConfig,
-        runtime_config: &'r mut RuntimeConfig,
+    pub fn builder<'b>(
+        user_config: &'b UserConfig,
+        runtime_config: &'b mut RuntimeConfig,
         options: SupervisorOptions,
-    ) -> SupervisorBuilder<'u, 'r> {
+    ) -> SupervisorBuilder<'b> {
         SupervisorBuilder {
             user_config,
             runtime_config,
@@ -247,6 +249,7 @@ impl<'a> Supervisor<'a> {
         let mut ui = match S::open(
             self.session.endpoint(),
             self.runtime_config.shell().clone(),
+            self.user_config.resize_replay_lines,
             &mut self.transcript,
         ) {
             Ok(ui) => ui,
@@ -535,6 +538,7 @@ mod tests {
         fn open(
             endpoint: &str,
             _config: ShellConfig,
+            _resize_replay_lines: usize,
             _transcript: &mut halbarad_transcript::Transcript,
         ) -> Result<Self, halbarad_shell::ShellError> {
             let recorder = TEST_RECORDER
@@ -716,6 +720,7 @@ mod tests {
         let user_config = UserConfig {
             scripts: vec![script],
             script_root: Some(dir.path().to_path_buf()),
+            ..UserConfig::default()
         };
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
@@ -753,7 +758,7 @@ mod tests {
     #[tokio::test]
     async fn malformed_package_registry_is_reported_without_blocking_startup() {
         let home = tempfile::tempdir().unwrap();
-        std::fs::write(home.path().join("packages.toml"), "schema = 2\n").unwrap();
+        std::fs::write(home.path().join("packages.toml"), "git = 1\n").unwrap();
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
@@ -1112,8 +1117,10 @@ mod tests {
         });
 
         let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
+        let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let mut supervisor = Supervisor {
+            user_config: &user_config,
             runtime_config: &mut runtime_config,
             session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
@@ -1235,8 +1242,10 @@ mod tests {
             bytes
         });
 
+        let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let mut supervisor = Supervisor {
+            user_config: &user_config,
             runtime_config: &mut runtime_config,
             session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
@@ -1310,8 +1319,10 @@ mod tests {
             bytes
         });
 
+        let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let mut supervisor = Supervisor {
+            user_config: &user_config,
             runtime_config: &mut runtime_config,
             session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
@@ -1355,8 +1366,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         });
         let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
+        let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let mut supervisor = Supervisor {
+            user_config: &user_config,
             runtime_config: &mut runtime_config,
             session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),

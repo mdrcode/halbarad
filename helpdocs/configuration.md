@@ -4,9 +4,9 @@ Halbarad reads one user-wide TOML configuration file at `<app home>/config.toml`
 (see [Files and directories](files-and-directories.md)). It is discovered and
 loaded automatically at startup. Halbarad displays `Loaded: <path>` when the
 config loads, or `No config found, using defaults...` when absent. Unknown
-sections and keys produce a warning notice. If the config exists but cannot be
-read or fails TOML/schema validation, Halbarad exits with a startup error that
-names the config path and error instead of falling back to defaults. After
+sections and keys are ignored. If the config exists but cannot be read or fails
+TOML parsing or known-setting validation, Halbarad exits with a startup error
+that names the config path and error instead of falling back to defaults. After
 changing the config file, restart Halbarad to apply the changes.
 
 ## Loading configuration
@@ -50,6 +50,9 @@ title = "${app_status}"
 - The connection endpoint is supplied on the command line, not in the config.
 
 ## `[shell]`
+
+`transcript_lines` and `resize_replay_lines` are startup-only user limits and
+cannot be overridden by package `[shell]` settings.
 
 - `banner` — startup transcript text template.
 - `compound_delimiter` — single character used to split compound input;

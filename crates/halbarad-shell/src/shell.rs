@@ -17,6 +17,7 @@ pub trait Shell {
     fn open(
         endpoint: &str,
         config: ShellConfig,
+        resize_replay_lines: usize,
         transcript: &mut Transcript,
     ) -> Result<Self, ShellError>
     where

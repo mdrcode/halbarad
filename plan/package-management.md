@@ -1,6 +1,6 @@
 # Package Management
 
-**Status:** v1 multi-script package support implemented (manifest schema 1 now also supports `[gmcp]` and `[shell]` settings); runtime states and B-114 conflict policy landed; user-config package settings/startup-explicit loading landed; remaining test coverage tracked by B-122
+**Status:** v1 multi-script package support implemented (manifest now also supports `[gmcp]` and `[shell]` settings); runtime states and B-114 conflict policy landed; user-config package settings/startup-explicit loading landed; schema validation temporarily removed; remaining test coverage tracked by B-122
 **Branch:** `feat/package-management`  
 **Crates:** `halbarad-package` (storage/Git/registry); `halbarad-script` (`ScriptedEngine` owns the embedded package runtime)
 **Related:** `plan/backlog.md` B-058, B-119, B-122, `plan/user-state.md`,
@@ -164,7 +164,7 @@ Accepted direction as of 2026-12-26:
    configuration (decision 14). `add-local` remains the escape hatch when Git
    auth is unavailable or the source is private or unusual (decision 5).
 2. **One installation-global lockfile is authoritative.** Halbarad owns and
-   atomically rewrites `<data>/packages.toml` (schema in decision 13); users do
+   atomically rewrites `<data>/packages.toml` (layout in decision 13); users do
    not hand-edit it. It records all installed packages for the current
    installation: published entries (alias, exact HTTPS source, resolved commit)
    and local entries (alias, checkout path). Keep it free of credentials and
@@ -251,12 +251,12 @@ Accepted direction as of 2026-12-26:
     alias + source + locked commit (or canonical local path for local packages);
     display uses source/commit. Git tags, semver labels, and version-based
     update notes are deferred.
-13. **`packages.toml` is minimal and strict.** Top-level `schema = 1`;
-    `[git."<alias>"]` entries require declared canonical HTTPS `source` and full
-    lowercase `commit`; `[local."<alias>"]` entries require absolute `path`.
-    Aliases share one namespace across sections. No manifest fields or derived
-    state are stored, unknown fields/unsupported schemas fail visibly, and
-    writes are generated, stable-sorted, and atomic.
+13. **`packages.toml` is minimal.** `[git."<alias>"]` entries carry declared
+    canonical HTTPS `source` and full lowercase `commit`; `[local."<alias>"]`
+    entries carry absolute `path`. Aliases share one namespace across sections.
+    No manifest fields or derived state are stored; writes are generated,
+    stable-sorted, and atomic. Unknown fields are currently ignored while schema
+    validation is deferred.
 14. **Git delegation principle.** Halbarad uses the user's system `git`
     executable and defers as much as possible to that instance's configuration,
     policy, and behavior. Git owns transport, auth, network/TLS, ref resolution,
@@ -517,7 +517,7 @@ Pitfalls and footguns the design must avoid:
   to re-resolve default branches; hand-editing or non-atomic writes corrupt state;
   storing credentials, absolute store paths, or OS-specific paths makes it
   non-portable; merge conflicts must be recovered by re-resolving through the
-  normal tool, not by guessing. Keep schema versioned and stable-sorted.
+  normal tool, not by guessing. Keep stable-sorted.
 - **Dependency graph traps:** mutable branch dependencies, cycles, duplicate
   versions, eager recursive fetching, and executing plugin code during
   resolution (fundle's init-time dependency discovery) are fragile. Prefer
@@ -643,11 +643,9 @@ complete resolved state:
 - trust/permission decisions that affect loading once capability-bearing APIs
   exist (future schema addition; not in v1)
 
-The v1 schema is:
+The v1 format is:
 
 ```toml
-schema = 1
-
 [git."acme/mume-tools"]
 source = "https://github.com/acme/mume-tools"
 commit = "0123456789abcdef0123456789abcdef01234567"
@@ -659,9 +657,9 @@ path = "/Users/me/code/private-tools"
 Missing `[git]`/`[local]` sections mean empty. The manifest in the store or
 local checkout owns entrypoint and other package metadata. Mirror/store paths,
 check results, load state, timestamps, and profile selection are derived or
-runtime state, not registry fields. Parse strictly: reject unknown fields,
-wrong types, invalid aliases, credentials in URLs, and unsupported schema
-versions without silently rewriting the file.
+ runtime state, not registry fields. Unknown fields are currently ignored;
+ wrong types, invalid aliases, credentials in URLs, and unsafe paths still fail
+ without silently rewriting the file.
 
 Rules:
 
@@ -676,7 +674,7 @@ Rules:
 - Startup, restore, reconnect, and script loading never re-resolve refs or
   advance commits.
 - The lockfile is generated and atomically rewritten by Halbarad, never
-  hand-edited, human-readable, schema-versioned, and stable-sorted. It contains
+  hand-edited, human-readable, and stable-sorted. It contains
   no credentials or absolute store paths; local checkout paths appear only in
   local entries. Published entries remain portable across machines.
 - `source` records the declared canonical input URL, never system Git's
@@ -887,10 +885,9 @@ shared commits and couple cleanup/provenance to global aliases.
 ### Package manifest and loading
 
 Each package repository carries a root `halbarad-package.toml` manifest.
-There is one current schema, numbered 1, with no legacy schema branches:
+There is one current manifest format:
 
 ```toml
-schema = 1
 scripts = ["main.luau", "ui.luau"]
 ```
 
@@ -903,12 +900,14 @@ auto-loaded or importable until module loading exists.
 
 User-config direction (`plan/user-config.md`) extends package TOML beyond
 `scripts` to support MUD-specific `[gmcp]` and `[shell]` sections using the
-same field shapes and parsing/validation rules as user config; packages declare
-no `endpoint`. When packages are loaded, their specified settings overwrite the
-corresponding fields from user config/defaults in load order (last writer wins);
-unspecified fields retain their previous values. Reload reapplies the package's
-settings as newest writer, `/reset` leaves settings unchanged, and packages are
-loaded manually (no automatic package loading).
+same runtime `ShellConfig` parsing/validation rules as user config; user-only
+`transcript_lines` and `resize_replay_lines` limits are not package settings;
+packages declare no `endpoint`. When packages are loaded, their specified
+settings overwrite the corresponding fields from user config/defaults in load
+order (last writer wins); unspecified fields retain their previous values.
+Reload reapplies the package's settings as newest writer, `/reset` leaves
+settings unchanged, and packages are loaded manually (no automatic package
+loading).
 
 Manifests have no `name`, `version`, or permissions fields yet. Future
 capability declarations will be a schema addition once external capabilities
@@ -931,7 +930,7 @@ script lists and does not change the lock/store contract.
 ### Packages, scripts, and VM lifecycle
 
 A package is a distribution/trust/lifecycle wrapper around an ordered list of
-root scripts from its schema 1 `scripts = [...]` array. Every script path is
+root scripts from its `scripts = [...]` array. Every script path is
 relative to the package root, validated to have no absolute path, no `..`, no
 symlink escape, and must resolve to a regular file. Additional `.luau` files
 are not auto-loaded and cannot be imported until the module system exists.
@@ -1239,7 +1238,7 @@ Potential delight features after the core works:
    cache, immutable store materialization, global lockfile write/read,
    list/add/remove/load/reload, explicit local package registration loaded
    from worktree without touching lock (private-repo clones and local
-   development), ordered multi-script package units (manifest schema 1),
+   development), ordered multi-script package units,
    `/scripts` list/load/reload, top-level `/reset`, clean-VM removal; no
    permission prompt until capability-bearing APIs are introduced.
 3. **Manual checks, explicit updates, reproducibility:** manual `/packages check`
@@ -1260,7 +1259,7 @@ Potential delight features after the core works:
 
 First candidates after the v1 core lands:
 
-- **Multi-script packages (implemented in manifest schema 1):** ordered manifest
+- **Multi-script packages (implemented):** ordered manifest
   script list, package ownership of multiple script units, one shared script
   identity, explicit runtime loaded state, deterministic load order, sequential
   script-set load/reload/update that stops on first failure, and B-114 startup

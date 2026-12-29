@@ -4,11 +4,29 @@ use std::path::PathBuf;
 
 use halbarad_shell::ShellConfig;
 
+const DEFAULT_TRANSCRIPT_LINES: usize = 10_000;
+const DEFAULT_RESIZE_REPLAY_LINES: usize = 5_000;
+
 /// User-level configuration loaded once at startup.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserConfig {
     pub scripts: Vec<PathBuf>,
     pub script_root: Option<PathBuf>,
+    /// Maximum retained logical transcript lines.
+    pub transcript_lines: usize,
+    /// Maximum newest logical transcript lines replayed after resize.
+    pub resize_replay_lines: usize,
+}
+
+impl Default for UserConfig {
+    fn default() -> Self {
+        Self {
+            scripts: Vec::new(),
+            script_root: None,
+            transcript_lines: DEFAULT_TRANSCRIPT_LINES,
+            resize_replay_lines: DEFAULT_RESIZE_REPLAY_LINES,
+        }
+    }
 }
 
 /// Effective configuration used by the running application.
