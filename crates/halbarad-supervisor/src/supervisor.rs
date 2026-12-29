@@ -30,19 +30,8 @@ pub struct SupervisorOptions {
     pub endpoint: Option<String>,
     /// App home used for package registry/store storage. `None` disables package storage.
     pub package_home: Option<PathBuf>,
-    /// User-state database configuration. Defaults to an in-memory database;
-    /// `None` starts with persistence unavailable.
+    /// User-state database configuration. `None` starts with persistence unavailable.
     pub user_state: Option<UserStateConfig>,
-}
-
-impl Default for SupervisorOptions {
-    fn default() -> Self {
-        Self {
-            endpoint: None,
-            package_home: None,
-            user_state: Some(UserStateConfig::in_memory()),
-        }
-    }
 }
 
 pub struct Supervisor<'a> {
@@ -712,8 +701,9 @@ mod tests {
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
+            endpoint: None,
             package_home: Some(home.path().to_path_buf()),
-            ..SupervisorOptions::default()
+            user_state: Some(UserStateConfig::in_memory()),
         };
         let supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
             .build()
@@ -747,7 +737,8 @@ mod tests {
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
             endpoint: Some(endpoint),
-            ..SupervisorOptions::default()
+            package_home: None,
+            user_state: Some(UserStateConfig::in_memory()),
         };
 
         let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
@@ -784,8 +775,9 @@ mod tests {
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
+            endpoint: None,
             package_home: Some(home.path().to_path_buf()),
-            ..SupervisorOptions::default()
+            user_state: Some(UserStateConfig::in_memory()),
         };
         let supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
             .build()
@@ -807,8 +799,9 @@ mod tests {
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
+            endpoint: None,
             package_home: Some(home.path().to_path_buf()),
-            ..SupervisorOptions::default()
+            user_state: Some(UserStateConfig::in_memory()),
         };
         let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
             .build()
@@ -869,8 +862,9 @@ mod tests {
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
+            endpoint: None,
             package_home: Some(home.path().to_path_buf()),
-            ..SupervisorOptions::default()
+            user_state: Some(UserStateConfig::in_memory()),
         };
         let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
             .build()
@@ -949,7 +943,11 @@ mod tests {
     fn supervisor_drives_one_recording_shell_through_disconnect_and_quit() {
         let events = run_with_inputs::<RecordingShell>(
             ["/disconnect".to_owned(), "/quit".to_owned()],
-            SupervisorOptions::default(),
+            SupervisorOptions {
+                endpoint: None,
+                package_home: None,
+                user_state: Some(UserStateConfig::in_memory()),
+            },
             test_runtime("B ${endpoint}"),
         );
 
@@ -984,7 +982,11 @@ mod tests {
         Supervisor::builder(
             &user_config,
             &mut runtime_config,
-            SupervisorOptions::default(),
+            SupervisorOptions {
+                endpoint: None,
+                package_home: None,
+                user_state: Some(UserStateConfig::in_memory()),
+            },
         )
         .build()
         .await
@@ -1019,7 +1021,11 @@ mod tests {
         drop(listener);
         let events = run_with_inputs::<RecordingShell>(
             [format!("/connect {endpoint}"), "/quit".to_owned()],
-            SupervisorOptions::default(),
+            SupervisorOptions {
+                endpoint: None,
+                package_home: None,
+                user_state: Some(UserStateConfig::in_memory()),
+            },
             RuntimeConfig::default(),
         );
         assert_eq!(&events[..2], ["open:disconnected", "clear_history"]);
@@ -1041,7 +1047,11 @@ mod tests {
     fn reset_runs_inline_and_finalizes_local_submission() {
         let (events, recorder) = run_with_inputs_and_recorder::<RecordingShell>(
             ["/reset".to_owned(), "/quit".to_owned()],
-            SupervisorOptions::default(),
+            SupervisorOptions {
+                endpoint: None,
+                package_home: None,
+                user_state: Some(UserStateConfig::in_memory()),
+            },
             RuntimeConfig::default(),
         );
         assert!(
@@ -1094,7 +1104,8 @@ mod tests {
             &mut runtime_config,
             SupervisorOptions {
                 endpoint: Some(endpoint),
-                ..SupervisorOptions::default()
+                package_home: None,
+                user_state: Some(UserStateConfig::in_memory()),
             },
         )
         .build()
