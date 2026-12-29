@@ -119,13 +119,7 @@ fn resolve_logs_dir<F>(lookup: &F) -> Option<PathBuf>
 where
     F: Fn(&str) -> Option<OsString>,
 {
-    resolve_with_overrides(
-        lookup,
-        &["HALBARAD_LOGS_DIR"],
-        None,
-        "",
-        default_logs_dir(),
-    )
+    resolve_with_overrides(lookup, &["HALBARAD_LOGS_DIR"], None, "", default_logs_dir())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -219,7 +213,6 @@ fn default_logs_dir() -> Option<PathBuf> {
         .or_else(|| BaseDirs::new().map(|dirs| dirs.home_dir().join("Documents")))?;
     Some(documents.join("halbarad").join("logs"))
 }
-
 
 #[cfg(test)]
 mod tests {

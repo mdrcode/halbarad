@@ -839,6 +839,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytes",
+ "halbarad-config",
  "halbarad-connection",
  "halbarad-environment",
  "halbarad-protocol",

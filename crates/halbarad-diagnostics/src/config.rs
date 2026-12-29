@@ -6,7 +6,31 @@ use halbarad_environment::HalbaradDirectories;
 
 /// Resolved diagnostics paths for the current process.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DiagnosticsConfig {
+pub struct DiagnosticsPaths {
+    pub database_url: String,
+    pub log_path: PathBuf,
+}
+
+impl DiagnosticsPaths {
+    /// Resolve paths from user config and platform directories.
+    pub fn resolve(config: &DiagnosticsConfig, directories: &HalbaradDirectories) -> Option<Self> {
+        if !config.enabled {
+            return None;
+        }
+        let directory = config
+            .directory
+            .clone()
+            .or_else(|| directories.diagnostics_dir().map(Path::to_path_buf))?;
+        Some(Self {
+            database_url: database_url_for_path(&directory.join("halbarad-diagnostics.db")),
+            log_path: directory.join("halbarad-diagnostics.log"),
+        })
+    }
+}
+
+/// Resolved diagnostics runtime configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiagnosticsOptions {
     pub enabled: bool,
     pub database_url: String,
     /// Bounded writer queue; overflow disables journaling for the session.
@@ -30,16 +54,8 @@ impl Default for DiagnosticsOptions {
     }
 }
 
-impl DiagnosticsConfig {
-    /// Build configuration from environment overrides.
-    ///
-    /// `HALBARAD_DIAGNOSTICS=0` disables diagnostics. `HALBARAD_DIAGNOSTICS_DIR`
-    /// selects the diagnostics directory for the database and log.
-    pub fn from_env() -> Self {
-        Self::from_environment(&HalbaradEnvironment::from_env())
-    }
-
-    fn from_environment(environment: &HalbaradEnvironment) -> Self {
+impl DiagnosticsOptions {
+    pub fn from_config(config: &DiagnosticsConfig, paths: Option<&DiagnosticsPaths>) -> Self {
         Self {
             enabled: config.enabled && paths.is_some(),
             database_url: paths.map_or_else(

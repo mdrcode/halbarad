@@ -41,6 +41,50 @@ pub fn parse_config(
         script_root,
         ..UserConfig::default()
     };
+    if let Some(diagnostics) = value.get("diagnostics") {
+        let diagnostics = diagnostics
+            .as_table()
+            .ok_or_else(|| "diagnostics must be a table".to_owned())?;
+        if let Some(value) = diagnostics.get("enabled") {
+            user_config.diagnostics.enabled = bool_field(value, "diagnostics.enabled")?;
+        }
+        if let Some(value) = diagnostics.get("directory") {
+            let directory = string_field(value, "diagnostics.directory")?;
+            if directory.trim().is_empty() {
+                return Err("diagnostics.directory must not be empty".to_owned());
+            }
+            let directory = PathBuf::from(directory);
+            user_config.diagnostics.directory = Some(if directory.is_relative() {
+                let root = source_path.and_then(Path::parent).ok_or_else(|| {
+                    "diagnostics.directory must be absolute when no config path is available"
+                        .to_owned()
+                })?;
+                root.join(directory)
+            } else {
+                directory
+            });
+        }
+        if let Some(value) = diagnostics.get("max_queue_events") {
+            user_config.diagnostics.max_queue_events =
+                positive_count(value, "diagnostics.max_queue_events")?;
+        }
+        if let Some(value) = diagnostics.get("retention_days") {
+            user_config.diagnostics.retention_days =
+                non_negative_u64(value, "diagnostics.retention_days")?;
+        }
+        if let Some(value) = diagnostics.get("retention_sessions") {
+            user_config.diagnostics.retention_sessions =
+                non_negative_count(value, "diagnostics.retention_sessions")?;
+        }
+        if let Some(value) = diagnostics.get("prune_on_startup") {
+            user_config.diagnostics.prune_on_startup =
+                bool_field(value, "diagnostics.prune_on_startup")?;
+        }
+        if let Some(value) = diagnostics.get("log_filter") {
+            user_config.diagnostics.log_filter =
+                string_field(value, "diagnostics.log_filter")?.to_owned();
+        }
+    }
     if let Some(shell) = value.get("shell") {
         let shell = shell
             .as_table()
@@ -424,5 +468,9 @@ mod tests {
         assert_eq!(user.resize_replay_lines, 5_000);
         assert_eq!(user.notifications, NotificationWhen::Background);
         assert_eq!(user.completion, UserConfig::default().completion);
+        assert_eq!(
+            user.diagnostics,
+            halbarad_config::DiagnosticsConfig::default()
+        );
     }
 }

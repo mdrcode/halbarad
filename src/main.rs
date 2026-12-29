@@ -20,6 +20,18 @@ enum Invocation {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     telemetry::install_panic_hook();
+    let invocation = parse_args(std::env::args().skip(1))?;
+    let environment = HalbaradEnvironment::from_env();
+    let config_path = environment.directories.config_path();
+    let mut startup_notices = Vec::new();
+    let (user_config, runtime_config) = load_config(config_path.as_deref(), &mut startup_notices)?;
+    let diagnostics_paths =
+        DiagnosticsPaths::resolve(&user_config.diagnostics, &environment.directories);
+    let (_telemetry, telemetry_warning) =
+        match telemetry::init(&user_config.diagnostics, diagnostics_paths.as_ref()) {
+            Ok(guard) => (guard, None),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
 
     match invocation {
         Invocation::Diagnostics(args) => {

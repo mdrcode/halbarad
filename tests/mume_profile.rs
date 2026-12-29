@@ -102,6 +102,10 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
     manifest.apply_to_runtime(&mut runtime).unwrap();
     let shell = runtime.shell();
     assert_eq!(
+        shell.dock.layout.rows[0].left,
+        "\u{1b}[0m${prompt}\u{1b}[0m"
+    );
+    assert_eq!(
         shell.dock.layout.rows[0].right,
         "${mume_char_critical} ${completion}"
     );

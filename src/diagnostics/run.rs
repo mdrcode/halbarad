@@ -15,7 +15,11 @@ pub async fn run(args: &[String], default_database_url: Option<&str>) -> anyhow:
     let cli = DiagnosticsCli::parse(args)?;
     let store = match cli.db.as_deref() {
         Some(db) => SessionStore::open_read_only(db).await?,
-        None => SessionStore::open_default().await?,
+        None => {
+            let db = default_database_url
+                .context("diagnostics storage is disabled or unavailable; pass --db <path|url>")?;
+            SessionStore::open_read_only(db).await?
+        }
     };
     let mut out = io::stdout().lock();
 
