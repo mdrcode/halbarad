@@ -50,9 +50,9 @@ right = "${mume_room_chars}"
 leader = "\u001b[36m❯\u001b[0m "
 secret_leader = "\u001b[35m\uf023\u001b[0m "
 busy_leader = [
-    "\u001b[36m○\u001b[0m",
-    "\u001b[36m◎\u001b[0m",
-    "\u001b[36m○\u001b[0m",
+    "\u001b[36m○\u001b[0m ",
+    "\u001b[36m◎\u001b[0m ",
+    "\u001b[36m○\u001b[0m ",
 ]
 
 

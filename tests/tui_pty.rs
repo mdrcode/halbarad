@@ -724,7 +724,7 @@ fn tab_completes_history_words_and_escape_cancels() -> termlens::Result<()> {
         screen.row_text(20).contains("loot")
             && !screen.row_text(19).contains("look")
             && row == 20
-            && col == 7
+            && col == 6
     })?;
 
     // Subsequent Tab presses cycle candidates and reveal the carousel.
@@ -1543,7 +1543,7 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
 
     terminal.wait_until(|screen| screen.contains("\u{f023}"))?;
     let (_, lock_col) = terminal.screen().find("\u{f023}").unwrap();
-    assert_eq!(lock_col, 1);
+    assert_eq!(lock_col, 0);
     terminal.send_str("abc")?;
     terminal.wait_until(|screen| screen.contains("\u{f023}") && screen.contains("***"))?;
     assert!(terminal.screen().full_text().contains("By what name"));
@@ -1711,12 +1711,12 @@ fn busy_spinner_tracks_server_readiness() -> termlens::Result<()> {
     let first = spinner(&terminal.screen()).unwrap();
     let input_row = terminal.screen().row_text(20);
     assert!(input_row.contains(first));
-    assert!(input_row.contains('❯'));
+    assert!(!input_row.contains('❯'));
     assert!(!terminal.screen().row_text(21).contains(first));
     terminal.wait_until(|screen| spinner(screen) != Some(first))?;
 
     advance.send(()).unwrap();
-    terminal.wait_until(|screen| !busy(screen))?;
+    terminal.wait_until(|screen| !busy(screen) && screen.row_text(20).contains('❯'))?;
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
     assert!(terminal.wait_exit()?.success());

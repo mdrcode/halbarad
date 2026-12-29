@@ -133,7 +133,7 @@ right = "${mume_room_chars}"
 [shell.dock.input]
 leader = "> "
 secret_leader = "* "
-busy_leader = ["○", "◎", "○"]
+busy_leader = ["○ ", "◎ ", "○ "]
 ```
 
 - `order` must contain exactly one `input` slot; content slots are
@@ -144,7 +144,10 @@ busy_leader = ["○", "◎", "○"]
   when needed. `hide_if_empty = true` omits a row whose fill and slots are
   empty.
 - `[shell.dock.input]` accepts `leader` for normal input, `secret_leader` for
-  masked input, and `busy_leader` as an array of animation frames.
+  masked input, and `busy_leader` as an array of animation frames shown in
+  place of `leader` while waiting for the server. Leader strings are rendered
+  verbatim; include any desired leading or trailing spacing in the strings
+  themselves.
 
 ## `[shell.keys]`
 

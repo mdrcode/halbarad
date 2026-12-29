@@ -172,20 +172,16 @@ impl ViewState {
         config: &ShellConfig,
         shell_vars: &BTreeMap<String, String>,
     ) -> String {
-        let activity = if self.ready {
-            None
-        } else {
-            config
+        if !self.ready {
+            if let Some(frame) = config
                 .input
                 .busy_leader
                 .get(self.busy_frame % config.input.busy_leader.len().max(1))
-                .map(String::as_str)
-        };
-        format!(
-            "{}{}",
-            activity.unwrap_or(" "),
-            self.expand(&config.input.leader, endpoint, input, shell_vars, &[])
-        )
+            {
+                return frame.clone();
+            }
+        }
+        self.expand(&config.input.leader, endpoint, input, shell_vars, &[])
     }
 
     pub(super) fn banner_text(
@@ -208,15 +204,12 @@ impl ViewState {
         let size = self.renderer.size();
         let width = size.cols as usize;
         let leader = if input.secret {
-            format!(
-                " {}",
-                self.expand(
-                    &config.input.secret_leader,
-                    endpoint,
-                    input,
-                    shell_vars,
-                    &[]
-                )
+            self.expand(
+                &config.input.secret_leader,
+                endpoint,
+                input,
+                shell_vars,
+                &[],
             )
         } else {
             self.input_leader_text(endpoint, input, config, shell_vars)

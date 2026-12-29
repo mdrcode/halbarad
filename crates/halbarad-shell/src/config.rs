@@ -63,6 +63,7 @@ pub struct NotificationConfig {
 pub struct InputRow {
     pub leader: String,
     pub secret_leader: String,
+    /// Frames shown in place of `leader` while the server is not ready.
     pub busy_leader: Vec<String>,
 }
 
@@ -73,7 +74,7 @@ impl Default for InputRow {
             secret_leader: "\x1b[35m\u{f023}\x1b[0m ".to_owned(),
             busy_leader: "○◎○"
                 .chars()
-                .map(|frame| format!("\x1b[36m{frame}\x1b[0m"))
+                .map(|frame| format!("\x1b[36m{frame}\x1b[0m "))
                 .collect(),
         }
     }
