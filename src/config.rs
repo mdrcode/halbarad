@@ -6,14 +6,14 @@ use anyhow::Context;
 use halbarad_shell::ShellConfig;
 use halbarad_supervisor::SupervisorConfig;
 
-/// Parsed config document. Unknown sections and keys are ignored.
+/// Parsed user-wide config document. Unknown sections and keys are collected so
+/// startup can report them as warnings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigDocument {
     pub source_path: Option<PathBuf>,
-    pub endpoint: Option<String>,
     pub shell: ShellConfig,
     pub scripts: Vec<PathBuf>,
-    pub gmcp_modules: Option<Vec<String>>,
+    pub unknown_keys: Vec<String>,
 }
 
 impl ConfigDocument {
@@ -43,15 +43,6 @@ impl ConfigDocument {
 
     pub fn from_toml(text: &str) -> Result<Self, String> {
         let value: toml::Value = toml::from_str(text).map_err(|error| error.to_string())?;
-        let endpoint = match value.get("endpoint") {
-            Some(value) => Some(
-                value
-                    .as_str()
-                    .ok_or_else(|| "endpoint must be a string".to_owned())?
-                    .to_owned(),
-            ),
-            None => None,
-        };
         let scripts = match value.get("scripts") {
             Some(value) => value
                 .as_array()
@@ -66,28 +57,23 @@ impl ConfigDocument {
                 .collect::<Result<Vec<_>, _>>()?,
             None => Vec::new(),
         };
-        let gmcp_modules = match value.get("gmcp").and_then(|gmcp| gmcp.get("modules")) {
-            Some(value) => Some(
-                value
-                    .as_array()
-                    .ok_or_else(|| "gmcp.modules must be an array".to_owned())?
-                    .iter()
-                    .map(|module| {
-                        module
-                            .as_str()
-                            .map(str::to_owned)
-                            .ok_or_else(|| "GMCP modules must be strings".to_owned())
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-            None => None,
-        };
+        let shell = ShellConfig::from_value(&value)?;
+        let mut unknown_keys = Vec::new();
+        if let Some(table) = value.as_table() {
+            for key in table.keys() {
+                if !matches!(key.as_str(), "scripts" | "shell") {
+                    unknown_keys.push(key.clone());
+                }
+            }
+        }
+        unknown_keys.extend(ShellConfig::unknown_keys(&value));
+        unknown_keys.sort();
+
         Ok(Self {
             source_path: None,
-            endpoint,
-            shell: ShellConfig::from_value(&value)?,
+            shell,
             scripts,
-            gmcp_modules,
+            unknown_keys,
         })
     }
 }
@@ -102,9 +88,7 @@ pub fn make_supervisor_config(document: &ConfigDocument) -> SupervisorConfig {
         shell: document.shell.clone(),
         scripts: document.scripts.clone(),
         script_root,
-        gmcp_modules: document.gmcp_modules.clone(),
-        config_path: document.source_path.clone(),
-        endpoint: document.endpoint.clone(),
+        endpoint: None,
         package_home: halbarad_environment::HalbaradEnvironment::from_env()
             .directories
             .home_dir()
@@ -117,36 +101,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_endpoint_and_bindings() {
+    fn parses_scripts_shell_and_unknown_keys() {
         let document = ConfigDocument::from_toml(
             r#"
-                endpoint = "localhost:4242"
                 scripts = ["scripts/shell_vars.luau"]
+                endpoint = "localhost:4242"
 
                 [future]
                 ignored = true
 
+                [shell]
+                banner = "B ${endpoint}"
+                future_shell_key = true
+
                 [shell.bindings]
                 title = "${title}"
+                future_binding = "x"
 
                 [shell.dock.content3]
                 left = "${mume_char_status}"
+                future_row_key = 1
             "#,
         )
         .unwrap();
-        assert_eq!(document.endpoint.as_deref(), Some("localhost:4242"));
         assert_eq!(document.scripts, [PathBuf::from("scripts/shell_vars.luau")]);
+        assert_eq!(document.shell.banner, "B ${endpoint}");
         assert_eq!(document.shell.bindings.title, "${title}");
         assert_eq!(document.shell.dock.rows[2].left, "${mume_char_status}");
+        assert_eq!(
+            document.unknown_keys,
+            [
+                "endpoint",
+                "future",
+                "shell.bindings.future_binding",
+                "shell.dock.content3.future_row_key",
+                "shell.future_shell_key",
+            ]
+        );
     }
 
     #[test]
-    fn parses_shell_appearance_keys_and_gmcp_modules() {
+    fn parses_shell_appearance_keys() {
         let document = ConfigDocument::from_toml(
             r#"
-                [gmcp]
-                modules = ["Core 1", "Char 1", "Room.Chars 1"]
-
                 [shell]
                 banner = "B ${endpoint}"
 
@@ -176,39 +173,24 @@ mod tests {
         assert_eq!(document.shell.dock.rows[0].left, "${prompt}");
         assert_eq!(document.shell.dock_order.slots().len(), 5);
         assert_eq!(document.shell.bindings.title, "${title}");
-        assert_eq!(
-            document.gmcp_modules,
-            Some(vec![
-                "Core 1".to_owned(),
-                "Char 1".to_owned(),
-                "Room.Chars 1".to_owned()
-            ])
-        );
+        assert!(document.unknown_keys.is_empty());
     }
 
     #[test]
     fn make_supervisor_config_keeps_source_metadata() {
         let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join("shell.toml");
-        std::fs::write(
-            &config_path,
-            "endpoint = \"telnet://host:1\"\nscripts = [\"script.luau\"]\n",
-        )
-        .unwrap();
+        let config_path = dir.path().join("config.toml");
+        std::fs::write(&config_path, "scripts = [\"script.luau\"]\n").unwrap();
 
         let document = ConfigDocument::from_file(&config_path).unwrap();
-        assert_eq!(document.endpoint.as_deref(), Some("telnet://host:1"));
+        assert_eq!(document.source_path.as_deref(), Some(config_path.as_path()));
         let supervisor_config = make_supervisor_config(&document);
-        assert_eq!(
-            supervisor_config.endpoint.as_deref(),
-            Some("telnet://host:1")
-        );
+        assert_eq!(supervisor_config.endpoint, None);
         assert_eq!(supervisor_config.script_root.as_deref(), Some(dir.path()));
         assert_eq!(
             supervisor_config.scripts,
             vec![dir.path().join("script.luau")]
         );
-        assert_eq!(supervisor_config.config_path, Some(config_path));
     }
 
     #[test]
@@ -220,11 +202,10 @@ mod tests {
     }
 
     #[test]
-    fn missing_endpoint_and_bindings_are_empty() {
-        let document = ConfigDocument::from_toml("[future]\nenabled = true").unwrap();
-        assert_eq!(document.endpoint, None);
+    fn empty_config_uses_defaults() {
+        let document = ConfigDocument::from_toml("").unwrap();
         assert_eq!(document.shell, ShellConfig::default());
         assert!(document.scripts.is_empty());
-        assert_eq!(document.gmcp_modules, None);
+        assert!(document.unknown_keys.is_empty());
     }
 }

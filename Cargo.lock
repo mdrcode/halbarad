@@ -788,6 +788,7 @@ dependencies = [
  "halbarad-engine",
  "halbarad-environment",
  "halbarad-input",
+ "halbarad-package",
  "halbarad-protocol",
  "halbarad-script",
  "halbarad-shell",
@@ -876,6 +877,7 @@ version = "0.1.0"
 dependencies = [
  "halbarad-environment",
  "halbarad-protocol",
+ "halbarad-shell",
  "serde",
  "sha2",
  "tempfile",

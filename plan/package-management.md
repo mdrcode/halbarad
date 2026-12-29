@@ -1,6 +1,6 @@
 # Package Management
 
-**Status:** v1 multi-script package support implemented (manifest schema 1); runtime states and B-114 conflict policy landed; PKG-T05 supervisor/PTY/config lifecycle coverage landed; remaining test coverage tracked by B-122
+**Status:** v1 multi-script package support implemented (manifest schema 1 now also supports `[gmcp]` and `[shell]` settings); runtime states and B-114 conflict policy landed; user-config package settings/startup-explicit loading landed; remaining test coverage tracked by B-122
 **Branch:** `feat/package-management`  
 **Crates:** `halbarad-package` (storage/Git/registry); `halbarad-script` (`ScriptedEngine` owns the embedded package runtime)
 **Related:** `plan/backlog.md` B-058, B-119, B-122, `plan/user-state.md`,
@@ -63,9 +63,10 @@ implemented behavior yet; it captures the intended user experience.
    `/packages` then shows `mume-tools installed`; the user never sees a lockfile,
    checkout directory, or Git command.
 
-3. **Restarting and going offline.** On restart, packages load immediately
-   from the locally locked commits in the immutable store. No network access is
-   required for startup; the lockfile is maintained automatically.
+3. **Restarting and going offline.** On restart, installed packages remain
+   registered in the lockfile but do not load automatically. Explicitly load a
+   package with `/packages load <alias>`; no network access is required to load
+   it from the locally locked commit in the immutable store.
 
 4. **Checking for an upstream update.** The user runs `/packages check
    mume-tools` (there are no automatic checks in v1). It performs a read-only
@@ -750,9 +751,10 @@ local development checkouts:
   failure stops processing, reports the error, and leaves earlier changes and
   unaffected old units in place. Once capability-bearing APIs exist, expansion
   requires re-approval.
-- No file watching or automatic reload in v1: local edits take effect on
-  explicit `/packages reload <alias>` or at the next process invocation/startup.
-  Existing `/packages` commands cover local UX; no extra local commands.
+- No file watching, automatic reload, or startup auto-loading in v1: local edits
+  take effect on explicit `/packages reload <alias>`, and installed packages
+  must be loaded explicitly after each startup. Existing `/packages` commands
+  cover local UX; no extra local commands.
 - Git update checks/updates skip local records; the user updates a private/local
   clone with their own Git tooling. v1 packages are self-contained; dependency
   declarations and resolution are deferred.
@@ -812,8 +814,8 @@ loaded scripts remain active until a later reload, reset, or removal. There is
 no inline `execute_sync` package path.
 
 While a job is active, application slash commands other than `/quit` are
-refused immediately; there is no queue or `/cancel`. `/reset` and `/config` are
-also refused while busy, so no stale-result generation is needed. Dropping the
+refused immediately; there is no queue or `/cancel`. `/reset` is also refused
+while busy, so no stale-result generation is needed. Dropping the
 supervisor or quitting the process detaches the worker; Git children use
 `kill_on_drop` and package preparation owns its timeout. General config/script
 I/O offload remains tracked by `B-120`. There is no automatic startup/periodic
@@ -898,6 +900,15 @@ are rejected. Scripts load as independent script units in manifest order; this
 is not a module/`require` system, so additional `.luau` files are still not
 auto-loaded or importable until module loading exists.
 
+User-config direction (`plan/user-config.md`) extends package TOML beyond
+`scripts` to support MUD-specific `[gmcp]` and `[shell]` sections using the
+same field shapes and parsing/validation rules as user config; packages declare
+no `endpoint`. When packages are loaded, their specified settings overwrite the
+corresponding fields from user config/defaults in load order (last writer wins);
+unspecified fields retain their previous values. Reload reapplies the package's
+settings as newest writer, `/reset` leaves settings unchanged, and packages are
+loaded manually (no automatic package loading).
+
 Manifests have no `name`, `version`, or permissions fields yet. Future
 capability declarations will be a schema addition once external capabilities
 exist. Semantic/labeled packaging versions are out of scope; identity is
@@ -936,11 +947,11 @@ Script sources:
 
 Loading and ownership:
 
-- Load order is deterministic: config scripts in configured order, then
-  installed packages in deterministic package order, and each package's script
-  list in manifest order. Startup load happens before connecting so GMCP
-  registrations are available for the initial handshake; dynamic loads resync
-  GMCP without reconnecting.
+- Load order is deterministic: user-config startup scripts load at startup in
+  configured order before connecting. Installed packages are not auto-loaded;
+  explicit package load/reload applies units in manifest order and package
+  settings (`[gmcp]`/`[shell]`) after user config/defaults in load order (last
+  writer wins). Dynamic loads resync GMCP without reconnecting.
 - Every script has one default display identity, used in conflict warnings,
   `/scripts`, lifecycle notices, and package failure details: a raw/config/ad-hoc
   script is `<path>`; a package-owned script is `<alias> (<path>)`. A package's
@@ -970,8 +981,8 @@ Loading and ownership:
   loaded/not loaded, and failures are reported by the failing command rather
   than persisted. `/reset` clears loaded script state without touching the
   registry.
-- Startup and `/config` reload check every manifest script path before loading
-  a package. If any path is already loaded, emit a warning with its script
+- Package load and reload check every manifest script path before loading a
+  package. If any path is already loaded, emit a warning with its script
   identity and skip the entire package without adopting ownership.
   `/packages load` keeps an explicit conflict error. Retry with `/packages load`
   after `/reset`; no failure state is stored.
@@ -990,8 +1001,9 @@ Commands and VM lifecycle:
 - `/reset` is top-level: replace the VM with an empty one without disconnecting,
   clearing all scripts/globals/callbacks/timers/GMCP desires and script-owned
   session state, while leaving package registry entries intact.
-- After `/reset`, `/config` reloads config scripts and installed package entries,
-  or `/packages load <alias>` attaches one installed package.
+- After `/reset`, the VM is empty. Restart Halbarad to reload user-config
+  startup scripts, or use `/packages load <alias>` to attach one installed
+  package.
 
 ### Trust and capabilities
 
@@ -1186,14 +1198,13 @@ reload of a package entry redirects there. Removed: `/scripts reset` and
 Replaces the script VM with an empty one without disconnecting. Clears all
 scripts, Lua globals/tables, triggers, aliases, timers, GMCP/connection callbacks,
 and script-owned session state. Package registry entries remain.
-`/config` restores config scripts and installed packages, or `/packages load
-<alias>` attaches one package. `/packages remove` is permitted only while the VM
-is clean.
+Restart Halbarad to reload user-config startup scripts, or use `/packages load
+<alias>` to attach one installed package. `/packages remove` is permitted only
+while the VM is clean.
 
 ### Existing commands unchanged
 
 ```text
-/config [path]
 /connect <endpoint>
 /disconnect
 /quit
@@ -1289,10 +1300,10 @@ the remaining gaps are:
 - **PKG-T05 — Supervisor/PTY/config lifecycle (remaining):** mixed
   `/packages update --all` outcomes and mixed `/packages check` local/Git/errors.
   Covered: event-loop and PTY `/packages add-local`/listing, busy rejection,
-  connected `/config` reload with packages, one failing package not blocking
-  startup of others, duplicate config/package entry paths, `/reset` clearing
-  package ownership before `/packages load`, and package-path protection/identity
-  across `/scripts load`/listing. There is no supervisor cancellation protocol
+  explicit package loading, package `[gmcp]`/`[shell]` settings application,
+  duplicate config/package entry paths, `/reset` clearing package ownership
+  before `/packages load`, and package-path protection/identity across
+  `/scripts load`/listing. There is no supervisor cancellation protocol
   (`plan/supervisor-async-job.md`); `/quit` drops pending jobs.
 - **PKG-T06 — Direct script replacement tests:** temporal registration order
   after replacing an earlier script with later scripts present, rejecting

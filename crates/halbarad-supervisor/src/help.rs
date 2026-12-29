@@ -36,7 +36,6 @@ mod tests {
         let mut shell = ShellConfig::default();
         apply(&mut shell);
         for expected in [
-            "/config",
             "/connect",
             "/disconnect",
             "/globals",
@@ -78,7 +77,7 @@ mod tests {
         assert!(
             shell.help[commands_heading..]
                 .iter()
-                .any(|line| line.contains("/config"))
+                .any(|line| line.contains("/scripts"))
         );
     }
 

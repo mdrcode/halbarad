@@ -548,7 +548,7 @@ mod tests {
         store
             .record_submitted_line(
                 &UserContext::Disconnected,
-                "/config mume.toml",
+                "/scripts load mume/scripts/context.luau",
                 false,
                 1,
                 &[],
@@ -571,7 +571,7 @@ mod tests {
                 .load_history(&UserContext::Disconnected)
                 .await
                 .unwrap(),
-            ["/config mume.toml"]
+            ["/scripts load mume/scripts/context.luau"]
         );
         service.shutdown().await;
     }

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
-use halbarad_script::{PreparedConfigLoad, ScriptedEngine};
+use halbarad_script::ScriptedEngine;
 
 use super::connection::{ConnectionSlot, connect_owned};
 
@@ -53,23 +53,6 @@ impl SessionLifecycle {
         started: Instant,
     ) -> Self {
         Self::from_parts(engine, journal, started)
-    }
-
-    #[cfg(test)]
-    pub(super) fn from_parts_for_test(
-        endpoint: String,
-        connection: ConnectionSlot,
-        journal: Option<Arc<dyn ProtocolJournal>>,
-        engine: ScriptedEngine<TelnetEngine>,
-        started: Instant,
-    ) -> Self {
-        Self {
-            endpoint,
-            connection,
-            journal,
-            engine,
-            started,
-        }
     }
 
     pub(super) fn endpoint(&self) -> &str {
@@ -166,35 +149,6 @@ impl SessionLifecycle {
     /// hooks or changing session state.
     pub(super) async fn close_transport(&mut self, detail: SessionEndDetail) -> io::Result<()> {
         self.connection.close_with_detail(detail).await
-    }
-
-    /// Reset the VM, load prepared config scripts/packages, and sync GMCP modules.
-    pub(super) fn reload_config_connected(
-        &mut self,
-        gmcp_modules: Option<&[String]>,
-        prepared: PreparedConfigLoad,
-    ) -> anyhow::Result<Vec<EngineAction>> {
-        let outcome = self
-            .engine
-            .reload_config_connected_prepared(gmcp_modules, prepared)
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        self.sync_gmcp_modules();
-        Ok(outcome)
-    }
-
-    /// Replace the disconnected VM and load prepared config scripts/packages.
-    pub(super) fn reload_config_disconnected(
-        &mut self,
-        gmcp_modules: Option<&[String]>,
-        prepared: PreparedConfigLoad,
-    ) -> anyhow::Result<Vec<EngineAction>> {
-        let outcome = self
-            .engine
-            .reload_config_disconnected_prepared(gmcp_modules, prepared)
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        self.endpoint = "disconnected".to_owned();
-        self.started = Instant::now();
-        Ok(outcome)
     }
 
     /// Reset the VM to empty, clear script/package load state, and reactivate

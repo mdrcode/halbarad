@@ -167,6 +167,57 @@ fn manifest_is_strict_and_contains_scripts() {
     assert_eq!(scripts[1].path, root.join("ui.luau"));
 }
 
+#[test]
+fn manifest_parses_gmcp_and_shell_settings_and_rejects_endpoint() {
+    let manifest = parse_manifest(
+        r#"
+            schema = 1
+            scripts = ["main.luau"]
+
+            [gmcp]
+            modules = ["Core 1", "Room 2"]
+
+            [shell]
+            banner = "Package ${endpoint}"
+            transcript_lines = 42
+
+            [shell.dock.content3]
+            left = "${mume_char_status}"
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        manifest.gmcp_modules.as_deref(),
+        Some(["Core 1".to_owned(), "Room 2".to_owned()].as_slice())
+    );
+    let mut shell = halbarad_shell::ShellConfig::default();
+    manifest.settings().apply_shell(&mut shell).unwrap();
+    assert_eq!(shell.banner, "Package ${endpoint}");
+    assert_eq!(shell.transcript_lines, 42);
+    assert_eq!(shell.dock.rows[2].left, "${mume_char_status}");
+    assert_eq!(shell.dock.rows[1].fill, "─");
+
+    assert!(
+        parse_manifest("schema = 1\nscripts = [\"main.luau\"]\nendpoint = \"host:1\"\n").is_err()
+    );
+    assert!(
+        parse_manifest(
+            "schema = 1\nscripts = [\"main.luau\"]\n[shell]\nunknown_shell_key = true\n"
+        )
+        .is_err()
+    );
+    assert!(
+        parse_manifest(
+            "schema = 1\nscripts = [\"main.luau\"]\n[shell]\ncompound_delimiter = \"::\"\n"
+        )
+        .is_err()
+    );
+    assert!(
+        parse_manifest("schema = 1\nscripts = [\"main.luau\"]\n[gmcp]\nunknown_gmcp_key = []\n")
+            .is_err()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn manifest_rejects_duplicate_canonical_script_paths() {

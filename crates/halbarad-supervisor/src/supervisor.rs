@@ -1,5 +1,5 @@
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
@@ -11,10 +11,7 @@ use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, UserStateService};
 
 use super::boxed_error;
-use super::commands::{CommandCompletion, start_command_job};
-use super::config_commands::{
-    ConfigLoader, ConfigPreparationInput, PreparedConfigLoadCommand, PreparedConfigReady,
-};
+use super::commands::CommandCompletion;
 use super::connection::{ConnectionSlot, normalize_endpoint};
 use super::event_loop;
 use super::help;
@@ -24,16 +21,15 @@ use super::lifecycle::LifecycleSlot;
 use super::notice::{already_connected_notice, apply_notice};
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
+use super::startup;
 
 #[derive(Default)]
 pub struct SupervisorConfig {
     pub shell: ShellConfig,
     pub scripts: Vec<PathBuf>,
     pub script_root: Option<PathBuf>,
-    pub gmcp_modules: Option<Vec<String>>,
-    pub config_path: Option<PathBuf>,
-    /// Startup/configuration endpoint. Consumed and cleared by the supervisor;
-    /// the live endpoint is owned by `SessionLifecycle`.
+    /// Startup endpoint. Consumed and cleared by the supervisor; the live
+    /// endpoint is owned by `SessionLifecycle`.
     pub endpoint: Option<String>,
     /// App home used for package registry/store storage. `None` disables package storage.
     pub package_home: Option<PathBuf>,
@@ -41,7 +37,6 @@ pub struct SupervisorConfig {
 
 pub struct Supervisor {
     config: SupervisorConfig,
-    config_loader: Option<ConfigLoader>,
     session: SessionLifecycle,
     context: ContextTracker,
     pending_notices: Vec<Notice>,
@@ -53,7 +48,6 @@ pub struct Supervisor {
 pub struct SupervisorBuilder {
     config: SupervisorConfig,
     journal: Option<Arc<dyn ProtocolJournal>>,
-    config_loader: Option<ConfigLoader>,
     startup_notices: Vec<Notice>,
 }
 
@@ -69,24 +63,14 @@ impl SupervisorBuilder {
         self
     }
 
-    pub fn with_config_loader<L>(mut self, loader: L) -> Self
-    where
-        L: Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync + 'static,
-    {
-        self.config_loader = Some(Arc::new(loader));
-        self
-    }
-
     pub async fn build(self) -> anyhow::Result<Supervisor> {
         let Self {
             mut config,
             journal,
-            config_loader,
             startup_notices,
         } = self;
         let mut engine =
             ScriptedEngine::new(TelnetEngine::new()).map_err(|error| anyhow::anyhow!("{error}"))?;
-        engine.set_gmcp_baseline(config.gmcp_modules.as_deref());
 
         let endpoint = config
             .endpoint
@@ -104,14 +88,11 @@ impl SupervisorBuilder {
         let transcript = Transcript::new(config.shell.transcript_lines)?;
         let mut pending_notices = startup_notices;
         let mut pending_actions = Vec::new();
-        if let Some(path) = &config.config_path {
-            pending_notices.push(Notice::info(format!("Loaded: {}", path.display())));
-        }
-        pending_actions.extend(
-            session
-                .engine_mut()
-                .load_startup(&config.scripts, config.script_root.as_deref()),
-        );
+        pending_actions.extend(startup::load_startup_scripts(
+            session.engine_mut(),
+            &config.scripts,
+            config.script_root.as_deref(),
+        ));
         if let Some(error) = package_error {
             pending_notices.push(Notice::error(error));
         }
@@ -131,7 +112,6 @@ impl SupervisorBuilder {
 
         Ok(Supervisor {
             config,
-            config_loader,
             session,
             context,
             pending_notices,
@@ -147,7 +127,6 @@ impl Supervisor {
         SupervisorBuilder {
             config,
             journal: None,
-            config_loader: None,
             startup_notices: Vec::new(),
         }
     }
@@ -255,79 +234,6 @@ impl Supervisor {
         Ok(())
     }
 
-    fn handle_show_config(&mut self) {
-        match &self.config.config_path {
-            Some(path) => self
-                .pending_notices
-                .push(Notice::info(format!("Config: {}", path.display()))),
-            None => self
-                .pending_notices
-                .push(Notice::warning("no config loaded")),
-        }
-    }
-
-    fn config_preparation_input(&self, path: PathBuf) -> ConfigPreparationInput {
-        ConfigPreparationInput::new(
-            path,
-            self.config_loader.clone(),
-            self.config.package_home.clone(),
-            self.session.engine().config_preparation_input(),
-        )
-    }
-
-    fn apply_loaded_config<S: Shell>(
-        &mut self,
-        ui: &mut S,
-        prepared: PreparedConfigLoadCommand,
-    ) -> anyhow::Result<()> {
-        let PreparedConfigReady {
-            path,
-            config: new_config,
-            prepared: prepared_scripts,
-        } = match prepared {
-            Ok(ready) => *ready,
-            Err(notice) => {
-                self.pending_notices.push(Notice::error(notice));
-                return Ok(());
-            }
-        };
-        let outcome = if self.session.is_connected() {
-            match self
-                .session
-                .reload_config_connected(new_config.gmcp_modules.as_deref(), prepared_scripts)
-            {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    self.pending_notices
-                        .push(Notice::error(format!("reset failed: {error:#}")));
-                    return Ok(());
-                }
-            }
-        } else {
-            match self
-                .session
-                .reload_config_disconnected(new_config.gmcp_modules.as_deref(), prepared_scripts)
-            {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    self.pending_notices
-                        .push(Notice::error(format!("engine failed: {error}")));
-                    return Ok(());
-                }
-            }
-        };
-        self.config = new_config;
-        self.transcript
-            .set_limits(self.config.shell.transcript_lines)?;
-        ui.apply_config(self.config.shell.clone())
-            .map_err(boxed_error)?;
-        self.pending_notices
-            .push(Notice::info(format!("Reloaded: {}", path.display())));
-        self.pending_actions.extend(outcome);
-        self.repoll_shell_vars(ui);
-        Ok(())
-    }
-
     async fn run_loop<S: Shell>(&mut self) -> anyhow::Result<()> {
         let mut history = HistoryCoordinator::new(self.user_state.handle());
         let mut ui = match S::open(
@@ -368,32 +274,11 @@ impl Supervisor {
                     &mut lifecycle,
                     &mut self.pending_actions,
                     &mut self.transcript,
+                    &mut self.config.shell,
                 )
                 .await?;
                 match outcome {
                     ShellOutcome::Quit => break Ok(()),
-                    ShellOutcome::ShowConfig => {
-                        self.handle_show_config();
-                    }
-                    ShellOutcome::LoadConfig(path) => {
-                        let input = self.config_preparation_input(path);
-                        if let Err(error) =
-                            start_command_job(&mut jobs, "config reload", async move {
-                                CommandCompletion::Config(input.prepare().await)
-                            })
-                        {
-                            self.pending_notices.push(Notice::error(error));
-                        }
-                    }
-                    ShellOutcome::ConfigLoaded(prepared) => {
-                        if lifecycle.is_busy() {
-                            self.pending_notices.push(Notice::warning(
-                                "config reload skipped while connection state is transitioning",
-                            ));
-                        } else {
-                            self.apply_loaded_config(&mut ui, prepared)?;
-                        }
-                    }
                     ShellOutcome::Connect(new_endpoint) => {
                         let new_endpoint = normalize_endpoint(&new_endpoint);
                         if self.session.is_connected() {
@@ -473,16 +358,14 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
-    use halbarad_engine::{Engine, EngineEvent};
+    use halbarad_engine::Engine;
     use halbarad_input::{InputLine, InputLineFragment, InputSyntax};
-    use halbarad_package::{PackageManager, SystemGit};
-    use halbarad_protocol::{ProtocolEvent, TerminalSize};
+    use halbarad_package::{PackageManager, PackageSettings, SystemGit};
+    use halbarad_protocol::TerminalSize;
     use halbarad_script::PackageOperation;
     use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
-    use halbarad_transcript::{LineId, LineKind, Timestamp, TranscriptLine};
 
     use super::*;
-    use crate::connection::connect_owned;
 
     async fn execute_package_operation(
         engine: &mut halbarad_script::ScriptedEngine<halbarad_engine::TelnetEngine>,
@@ -490,6 +373,115 @@ mod tests {
     ) -> Vec<EngineAction> {
         let prepared = engine.package_preparation_input(operation).prepare().await;
         engine.apply_package_preparation(prepared)
+    }
+
+    async fn execute_package_operation_with_settings(
+        engine: &mut halbarad_script::ScriptedEngine<halbarad_engine::TelnetEngine>,
+        operation: PackageOperation,
+    ) -> (Vec<EngineAction>, Vec<PackageSettings>) {
+        let prepared = engine.package_preparation_input(operation).prepare().await;
+        let actions = engine.apply_package_preparation(prepared);
+        (actions, engine.take_package_settings())
+    }
+
+    fn write_package(dir: &tempfile::TempDir, manifest: &str) {
+        std::fs::write(dir.path().join("halbarad-package.toml"), manifest).unwrap();
+        std::fs::write(dir.path().join("main.luau"), "marker = true").unwrap();
+    }
+
+    #[tokio::test]
+    async fn package_settings_apply_in_load_order_and_reload_wins() {
+        let home = tempfile::tempdir().unwrap();
+        let package_a = tempfile::tempdir().unwrap();
+        let package_b = tempfile::tempdir().unwrap();
+        write_package(
+            &package_a,
+            r#"
+                schema = 1
+                scripts = ["main.luau"]
+
+                [gmcp]
+                modules = ["Core 1", "Group 1"]
+
+                [shell]
+                banner = "A"
+
+                [shell.dock.content3]
+                left = "A-left"
+            "#,
+        );
+        write_package(
+            &package_b,
+            r#"
+                schema = 1
+                scripts = ["main.luau"]
+
+                [shell]
+                banner = "B"
+            "#,
+        );
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager.add_local(package_a.path(), Some("a")).unwrap();
+        manager.add_local(package_b.path(), Some("b")).unwrap();
+        drop(manager);
+
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
+            .unwrap();
+        let mut shell = ShellConfig::default();
+        shell.banner = "User".to_owned();
+        shell.dock.rows[2].left = "User-left".to_owned();
+
+        let (_, settings_a) = execute_package_operation_with_settings(
+            &mut engine,
+            PackageOperation::Load("a".to_owned()),
+        )
+        .await;
+        assert_eq!(
+            settings_a[0]
+                .gmcp_modules()
+                .map(|modules| modules.iter().map(String::as_str).collect::<Vec<_>>()),
+            Some(vec!["Core 1", "Group 1"])
+        );
+        for settings in &settings_a {
+            settings.apply_shell(&mut shell).unwrap();
+        }
+        assert_eq!(shell.banner, "A");
+        assert_eq!(shell.dock.rows[2].left, "A-left");
+
+        let (_, settings_b) = execute_package_operation_with_settings(
+            &mut engine,
+            PackageOperation::Load("b".to_owned()),
+        )
+        .await;
+        assert_eq!(settings_b[0].gmcp_modules(), None);
+        for settings in &settings_b {
+            settings.apply_shell(&mut shell).unwrap();
+        }
+        assert_eq!(shell.banner, "B");
+        assert_eq!(shell.dock.rows[2].left, "A-left");
+
+        write_package(
+            &package_a,
+            r#"
+                schema = 1
+                scripts = ["main.luau"]
+
+                [shell]
+                banner = "A2"
+            "#,
+        );
+        let (_, reloaded_a) = execute_package_operation_with_settings(
+            &mut engine,
+            PackageOperation::Reload("a".to_owned()),
+        )
+        .await;
+        for settings in &reloaded_a {
+            settings.apply_shell(&mut shell).unwrap();
+        }
+        assert_eq!(shell.banner, "A2");
+        assert_eq!(shell.dock.rows[2].left, "A-left");
     }
 
     fn local_package(script: &str) -> tempfile::TempDir {
@@ -508,7 +500,6 @@ mod tests {
         events: Mutex<Vec<String>>,
         inputs: Mutex<VecDeque<String>>,
         finish_submits: Mutex<Vec<bool>>,
-        config_applied: tokio::sync::Notify,
         connection_finished: tokio::sync::Notify,
     }
 
@@ -539,7 +530,6 @@ mod tests {
 
     struct RecordingShell {
         recorder: Arc<Recorder>,
-        wait_for_config_apply: bool,
         wait_for_connection: bool,
         connected: bool,
     }
@@ -558,7 +548,6 @@ mod tests {
             recorder.push(format!("open:{endpoint}"));
             Ok(Self {
                 recorder,
-                wait_for_config_apply: false,
                 wait_for_connection: false,
                 connected: endpoint != "disconnected",
             })
@@ -567,7 +556,6 @@ mod tests {
         fn apply_config(&mut self, config: ShellConfig) -> Result<(), halbarad_shell::ShellError> {
             self.recorder
                 .push(format!("apply_config:{}", config.banner));
-            self.recorder.config_applied.notify_one();
             Ok(())
         }
 
@@ -589,18 +577,11 @@ mod tests {
         fn restore_history(&mut self, _entries: Vec<String>) {}
 
         async fn next_input(&mut self) -> Option<io::Result<Self::InputEvent>> {
-            if self.wait_for_config_apply {
-                self.recorder.config_applied.notified().await;
-                self.wait_for_config_apply = false;
-            }
             if self.wait_for_connection {
                 self.recorder.connection_finished.notified().await;
                 self.wait_for_connection = false;
             }
             let input = self.recorder.inputs.lock().unwrap().pop_front()?;
-            self.wait_for_config_apply = input
-                .strip_prefix("/config ")
-                .is_some_and(|path| !path.trim().is_empty());
             self.wait_for_connection = input
                 .strip_prefix("/connect ")
                 .is_some_and(|endpoint| !endpoint.trim().is_empty())
@@ -692,7 +673,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_loads_registered_local_package_entries() {
+    async fn startup_opens_package_runtime_without_auto_loading() {
         let home = tempfile::tempdir().unwrap();
         let package = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -713,18 +694,54 @@ mod tests {
         };
         let supervisor = Supervisor::builder(config).build().await.unwrap();
         assert!(supervisor.session.engine().package_is_configured());
-        assert!(supervisor.session.engine().package_is_loaded("dev-tools"));
+        assert!(!supervisor.session.engine().package_is_loaded("dev-tools"));
+        assert!(supervisor.session.engine().scripts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn startup_scripts_load_before_connect_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("connect.luau");
+        std::fs::write(
+            &script,
+            r#"connection.on_connect(function() print("hook") end)"#,
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let accept = tokio::spawn(async move {
+            let _ = listener.accept().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        let config = SupervisorConfig {
+            scripts: vec![script],
+            script_root: Some(dir.path().to_path_buf()),
+            endpoint: Some(endpoint),
+            ..SupervisorConfig::default()
+        };
+
+        let mut supervisor = Supervisor::builder(config).build().await.unwrap();
+
+        assert!(supervisor.session.is_connected());
         assert_eq!(supervisor.session.engine().scripts().len(), 1);
-        assert_eq!(
+        assert!(
             supervisor
-                .session
-                .engine()
-                .global_json("pkg_marker")
-                .unwrap()
-                .unwrap()
-                .value,
-            serde_json::json!("loaded")
+                .pending_actions
+                .contains(&EngineAction::Notice("Loaded: connect.luau".to_owned()))
         );
+        assert!(
+            supervisor
+                .pending_actions
+                .contains(&EngineAction::ScriptOutput("hook".to_owned()))
+        );
+
+        supervisor
+            .session
+            .close_transport(SessionEndDetail::Closed)
+            .await
+            .unwrap();
+        accept.abort();
+        supervisor.user_state.shutdown().await;
     }
 
     #[tokio::test]
@@ -742,117 +759,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_package_failure_does_not_block_other_packages() {
-        let home = tempfile::tempdir().unwrap();
-        let good = local_package("good_marker = true");
-        let broken = local_package("function (");
-        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
-        manager.add_local(good.path(), Some("good")).unwrap();
-        manager.add_local(broken.path(), Some("broken")).unwrap();
-        drop(manager);
-
-        let config = SupervisorConfig {
-            package_home: Some(home.path().to_path_buf()),
-            ..SupervisorConfig::default()
-        };
-        let supervisor = Supervisor::builder(config).build().await.unwrap();
-        assert!(supervisor.session.engine().package_is_loaded("good"));
-        assert!(!supervisor.session.engine().package_is_loaded("broken"));
-        assert_eq!(
-            supervisor
-                .session
-                .engine()
-                .global_json("good_marker")
-                .unwrap()
-                .unwrap()
-                .value,
-            serde_json::json!(true)
-        );
-        assert!(supervisor.pending_actions.iter().any(|action| {
-            matches!(
-                action,
-                EngineAction::Error(text) if text.contains("package broken failed:")
-            )
-        }));
-        supervisor.user_state.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn startup_conflict_warns_and_skips_package() {
-        let home = tempfile::tempdir().unwrap();
-        let package = tempfile::tempdir().unwrap();
-        std::fs::write(
-            package.path().join("halbarad-package.toml"),
-            "schema = 1\nscripts = [\"main.luau\", \"extra.luau\"]\n",
-        )
-        .unwrap();
-        let main = package.path().canonicalize().unwrap().join("main.luau");
-        let extra = package.path().canonicalize().unwrap().join("extra.luau");
-        std::fs::write(&main, "main_loaded = true").unwrap();
-        std::fs::write(&extra, "extra_loaded = true").unwrap();
-        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
-        manager
-            .add_local(package.path(), Some("dev-tools"))
-            .unwrap();
-        drop(manager);
-
-        let config = SupervisorConfig {
-            scripts: vec![extra.clone()],
-            package_home: Some(home.path().to_path_buf()),
-            ..SupervisorConfig::default()
-        };
-        let mut supervisor = Supervisor::builder(config).build().await.unwrap();
-        assert_eq!(supervisor.session.engine().scripts().len(), 1);
-        assert!(
-            supervisor
-                .session
-                .engine()
-                .global_json("main_loaded")
-                .unwrap()
-                .is_none()
-        );
-        assert!(supervisor.pending_actions.iter().any(|action| {
-            matches!(
-                action,
-                EngineAction::Warning(text)
-                    if text.contains("package dev-tools not loaded: script already loaded:")
-                        && text.contains(&extra.display().to_string())
-                        && text.contains("/reset then /packages load dev-tools")
-            )
-        }));
-        assert!(!supervisor.session.engine().package_is_loaded("dev-tools"));
-        let actions =
-            execute_package_operation(supervisor.session.engine_mut(), PackageOperation::List)
-                .await;
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("dev-tools local ")
-                && !text.contains("(loaded)")
-        )));
-        let actions = execute_package_operation(
-            supervisor.session.engine_mut(),
-            PackageOperation::Info("dev-tools".to_owned()),
-        )
-        .await;
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.contains("state: not loaded")
-        )));
-
-        supervisor.session.reset_script_vm().unwrap();
-        let actions = execute_package_operation(
-            supervisor.session.engine_mut(),
-            PackageOperation::Load("dev-tools".to_owned()),
-        )
-        .await;
-        assert!(actions.iter().any(|action| matches!(
-            action,
-            EngineAction::Notice(text) if text.starts_with("Loaded: dev-tools (")
-        )));
-        assert_eq!(supervisor.session.engine().scripts().len(), 2);
-    }
-
-    #[tokio::test]
     async fn reset_clears_package_ownership_and_load_restores_it() {
         let home = tempfile::tempdir().unwrap();
         let package = local_package("pkg_marker = 1");
@@ -865,6 +771,18 @@ mod tests {
             ..SupervisorConfig::default()
         };
         let mut supervisor = Supervisor::builder(config).build().await.unwrap();
+        assert!(!supervisor.session.engine().package_is_loaded("dev"));
+        assert!(supervisor.session.engine().scripts().is_empty());
+
+        let actions = execute_package_operation(
+            supervisor.session.engine_mut(),
+            PackageOperation::Load("dev".to_owned()),
+        )
+        .await;
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: dev (")
+        )));
         assert!(supervisor.session.engine().package_is_loaded("dev"));
         assert_eq!(supervisor.session.engine().scripts().len(), 1);
 
@@ -888,7 +806,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_conflict_between_packages_names_existing_package_identity() {
+    async fn package_load_conflict_names_existing_package_identity() {
         let home = tempfile::tempdir().unwrap();
         let package = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -907,46 +825,50 @@ mod tests {
             package_home: Some(home.path().to_path_buf()),
             ..SupervisorConfig::default()
         };
-        let supervisor = Supervisor::builder(config).build().await.unwrap();
+        let mut supervisor = Supervisor::builder(config).build().await.unwrap();
+        let actions = execute_package_operation(
+            supervisor.session.engine_mut(),
+            PackageOperation::Load("alpha".to_owned()),
+        )
+        .await;
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Notice(text) if text.starts_with("Loaded: alpha (")
+        )));
         assert!(supervisor.session.engine().package_is_loaded("alpha"));
-        assert_eq!(supervisor.session.engine().scripts().len(), 1);
         let expected = format!("alpha ({})", main.display());
-        assert!(supervisor.pending_actions.iter().any(|action| {
+        let actions = execute_package_operation(
+            supervisor.session.engine_mut(),
+            PackageOperation::Load("beta".to_owned()),
+        )
+        .await;
+        assert!(actions.iter().any(|action| {
             matches!(
                 action,
-                EngineAction::Warning(text)
-                    if text.contains("package beta not loaded: script already loaded:")
+                EngineAction::Error(text)
+                    if text.contains("cannot load package beta: script already loaded:")
                         && text.contains(&expected)
             )
         }));
         assert!(!supervisor.session.engine().package_is_loaded("beta"));
+        supervisor.user_state.shutdown().await;
     }
 
-    fn test_config(
-        config_path: &Path,
-        endpoint: Option<String>,
-        banner: &str,
-        scripts: Vec<PathBuf>,
-        gmcp_modules: Option<Vec<String>>,
-    ) -> SupervisorConfig {
+    fn test_config(endpoint: Option<String>, banner: &str) -> SupervisorConfig {
         let shell = ShellConfig {
             banner: banner.to_owned(),
             ..ShellConfig::default()
         };
         SupervisorConfig {
             shell,
-            scripts,
-            script_root: config_path.parent().map(Path::to_path_buf),
-            gmcp_modules,
-            config_path: Some(config_path.to_path_buf()),
             endpoint,
-            package_home: None,
+            ..SupervisorConfig::default()
         }
     }
 
     fn run_with_inputs_and_recorder<S: Shell>(
         inputs: impl IntoIterator<Item = String>,
-        loader: impl Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync + 'static,
+        config: SupervisorConfig,
     ) -> (Vec<String>, Arc<Recorder>) {
         let recorder = install_recorder(inputs);
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -954,8 +876,7 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            Supervisor::builder(SupervisorConfig::default())
-                .with_config_loader(loader)
+            Supervisor::builder(config)
                 .build()
                 .await
                 .unwrap()
@@ -964,40 +885,21 @@ mod tests {
                 .unwrap();
         });
         TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
-        let events = recorder.events();
-        (events, recorder)
+        (recorder.events(), recorder)
     }
 
     fn run_with_inputs<S: Shell>(
         inputs: impl IntoIterator<Item = String>,
-        loader: impl Fn(&Path) -> anyhow::Result<SupervisorConfig> + Send + Sync + 'static,
+        config: SupervisorConfig,
     ) -> Vec<String> {
-        run_with_inputs_and_recorder::<S>(inputs, loader).0
+        run_with_inputs_and_recorder::<S>(inputs, config).0
     }
 
     #[test]
-    fn supervisor_drives_one_recording_shell_through_config_and_disconnect() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("shell.toml");
-        let loader_config = config.clone();
-        let loader = move |requested: &Path| {
-            assert_eq!(requested, loader_config.as_path());
-            Ok(test_config(
-                &loader_config,
-                None,
-                "B ${endpoint}",
-                Vec::new(),
-                None,
-            ))
-        };
+    fn supervisor_drives_one_recording_shell_through_disconnect_and_quit() {
         let events = run_with_inputs::<RecordingShell>(
-            [
-                format!("/config {}", config.display()),
-                "/config".to_owned(),
-                "/disconnect".to_owned(),
-                "/quit".to_owned(),
-            ],
-            loader,
+            ["/disconnect".to_owned(), "/quit".to_owned()],
+            test_config(None, "B ${endpoint}"),
         );
 
         assert_eq!(
@@ -1005,9 +907,6 @@ mod tests {
             [
                 "open:disconnected".to_owned(),
                 "clear_history".to_owned(),
-                "apply_config:B ${endpoint}".to_owned(),
-                format!("notice:Reloaded: {}", config.display()),
-                format!("notice:Config: {}", config.display()),
                 "notice:not connected".to_owned(),
                 "finish".to_owned(),
             ]
@@ -1063,7 +962,7 @@ mod tests {
         drop(listener);
         let events = run_with_inputs::<RecordingShell>(
             [format!("/connect {endpoint}"), "/quit".to_owned()],
-            |_| panic!("config loader must not run for /connect"),
+            SupervisorConfig::default(),
         );
         assert_eq!(&events[..2], ["open:disconnected", "clear_history"]);
         assert!(
@@ -1084,7 +983,7 @@ mod tests {
     fn reset_runs_inline_and_finalizes_local_submission() {
         let (events, recorder) = run_with_inputs_and_recorder::<RecordingShell>(
             ["/reset".to_owned(), "/quit".to_owned()],
-            |_| panic!("config loader must not run for /reset"),
+            SupervisorConfig::default(),
         );
         assert!(
             events
@@ -1128,7 +1027,7 @@ mod tests {
             }
             bytes
         });
-        let recorder = install_recorder(["look;/config".to_owned(), "/quit".to_owned()]);
+        let recorder = install_recorder(["look;/quit".to_owned()]);
         let config = SupervisorConfig {
             endpoint: Some(endpoint),
             ..SupervisorConfig::default()
@@ -1147,92 +1046,7 @@ mod tests {
             received.contains("look\r\n"),
             "prior fragment was not flushed: {received:?}"
         );
-        let events = recorder.events();
-        assert!(
-            events
-                .iter()
-                .any(|event| event == "notice:no config loaded"),
-            "{events:?}"
-        );
-        assert_eq!(recorder.finish_submits(), [true, false]);
-    }
-
-    #[test]
-    fn bare_config_without_loaded_path_reports_notice_only() {
-        let events =
-            run_with_inputs::<RecordingShell>(["/config".to_owned(), "/quit".to_owned()], |_| {
-                panic!("config loader must not run for bare /config")
-            });
-
-        assert_eq!(
-            events,
-            [
-                "open:disconnected".to_owned(),
-                "clear_history".to_owned(),
-                "notice:no config loaded".to_owned(),
-                "finish".to_owned(),
-            ]
-        );
-    }
-
-    #[test]
-    fn config_reload_ignores_endpoint_and_orders_notices() {
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("script.luau");
-        std::fs::write(&script, r#"print("script output\n")"#).unwrap();
-        let config = dir.path().join("shell.toml");
-        let loader_config = config.clone();
-        let loader_script = script.clone();
-        let loader = move |requested: &Path| {
-            assert_eq!(requested, loader_config.as_path());
-            Ok(test_config(
-                &loader_config,
-                Some("ignored.example:4242".to_owned()),
-                "B ${endpoint}",
-                vec![loader_script.clone()],
-                None,
-            ))
-        };
-        let events = run_with_inputs::<RecordingShell>(
-            [format!("/config {}", config.display()), "/quit".to_owned()],
-            loader,
-        );
-
-        assert_eq!(
-            &events[..3],
-            [
-                "open:disconnected",
-                "clear_history",
-                "apply_config:B ${endpoint}"
-            ]
-        );
-        let reloaded = events
-            .iter()
-            .position(|event| event.starts_with("notice:Reloaded: "))
-            .expect("Reloaded notice");
-        let script_output = events
-            .iter()
-            .position(|event| event == "script:script output")
-            .expect("script output stream");
-        let loaded = events
-            .iter()
-            .position(|event| event == "notice:Loaded: script.luau")
-            .expect("script loaded notice");
-        assert!(reloaded < script_output && script_output < loaded);
-        assert!(
-            !events.iter().any(|event| {
-                event.starts_with("notice:connect failed: ") || event.starts_with("reset_session:")
-            }),
-            "{events:?}"
-        );
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| *event == "clear_history")
-                .count(),
-            1
-        );
-        assert_eq!(events.last().map(String::as_str), Some("finish"));
+        assert_eq!(recorder.finish_submits(), [true]);
     }
 
     #[tokio::test]
@@ -1263,7 +1077,6 @@ mod tests {
         let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
-            config_loader: None,
             session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1386,7 +1199,6 @@ mod tests {
 
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
-            config_loader: None,
             session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1461,7 +1273,6 @@ mod tests {
 
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
-            config_loader: None,
             session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1490,307 +1301,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connected_config_reload_reloads_packages_without_reconnecting() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = tempfile::tempdir().unwrap();
-        let package = local_package("pkg_marker = 1");
-        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
-        manager.add_local(package.path(), Some("dev")).unwrap();
-        drop(manager);
-        let config_path = dir.path().join("profile.toml");
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = listener.local_addr().unwrap().to_string();
-        let server = tokio::spawn(async move {
-            use tokio::io::AsyncReadExt;
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut buffer = [0u8; 64];
-            while stream.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
-        });
-        let loader_config = config_path.clone();
-        let loader = move |requested: &Path| {
-            assert_eq!(requested, loader_config.as_path());
-            Ok(test_config(
-                &loader_config,
-                None,
-                "RELOADED",
-                Vec::new(),
-                None,
-            ))
-        };
-        let config = SupervisorConfig {
-            endpoint: Some(endpoint.clone()),
-            package_home: Some(home.path().to_path_buf()),
-            ..SupervisorConfig::default()
-        };
-        let mut supervisor = Supervisor::builder(config)
-            .with_config_loader(loader)
-            .build()
-            .await
-            .unwrap();
-        assert!(supervisor.session.is_connected());
-        assert!(supervisor.session.engine().package_is_loaded("dev"));
-        assert_eq!(
-            supervisor
-                .session
-                .engine()
-                .global_json("pkg_marker")
-                .unwrap()
-                .unwrap()
-                .value,
-            serde_json::json!(1)
-        );
-
-        std::fs::write(package.path().join("main.luau"), "pkg_marker = 2").unwrap();
-        let mut shell = RecordingShell {
-            recorder: Arc::new(Recorder::default()),
-            wait_for_config_apply: false,
-            wait_for_connection: false,
-            connected: true,
-        };
-        let prepared = supervisor
-            .config_preparation_input(config_path)
-            .prepare()
-            .await;
-        supervisor
-            .apply_loaded_config(&mut shell, prepared)
-            .unwrap();
-        assert!(supervisor.session.is_connected());
-        assert_eq!(supervisor.session.endpoint(), endpoint);
-        assert!(supervisor.session.engine().package_is_loaded("dev"));
-        assert_eq!(
-            supervisor
-                .session
-                .engine()
-                .global_json("pkg_marker")
-                .unwrap()
-                .unwrap()
-                .value,
-            serde_json::json!(2)
-        );
-        assert!(
-            supervisor
-                .pending_notices
-                .iter()
-                .any(|notice| { notice.text.starts_with("Reloaded: ") })
-        );
-        supervisor
-            .session
-            .close_transport(SessionEndDetail::Closed)
-            .await
-            .unwrap();
-        server.abort();
-        supervisor.user_state.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn connected_config_load_keeps_connection_and_routes_runtime_hook_actions() {
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("marker.luau");
-        std::fs::write(
-            &script,
-            r#"
-                gmcp.register("Group")
-                send("load-send")
-                notify("load-notify")
-                connection.on_connect(function()
-                    send("connect-send")
-                    notify("connect-body")
-                    completions.replace_hints({ { text = "connect-hint" } })
-                end)
-                gmcp.on_ready(function()
-                    send("ready-send")
-                    notify("ready-body")
-                    completions.replace_hints({ { text = "ready-hint" } })
-                end)
-            "#,
-        )
-        .unwrap();
-        let config_path = dir.path().join("profile.toml");
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = listener.local_addr().unwrap().to_string();
-        let server = tokio::spawn(async move {
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            let (mut stream, _) = listener.accept().await.unwrap();
-            stream.write_all(&[255, 251, 201]).await.unwrap();
-            let mut bytes = Vec::new();
-            let mut buffer = [0u8; 512];
-            let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
-            while tokio::time::Instant::now() < deadline {
-                match tokio::time::timeout(
-                    tokio::time::Duration::from_millis(100),
-                    stream.read(&mut buffer),
-                )
-                .await
-                {
-                    Ok(Ok(0)) => break,
-                    Ok(Ok(read)) => {
-                        bytes.extend_from_slice(&buffer[..read]);
-                        if bytes
-                            .windows(b"\"Group 1\"".len())
-                            .any(|w| w == b"\"Group 1\"")
-                        {
-                            break;
-                        }
-                    }
-                    Ok(Err(_)) => break,
-                    Err(_) => {}
-                }
-            }
-            bytes
-        });
-
-        let mut connection = connect_owned(endpoint.clone(), None, Some(Vec::new()))
-            .await
-            .unwrap();
-        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        loop {
-            let event =
-                tokio::time::timeout(tokio::time::Duration::from_secs(2), connection.next_event())
-                    .await
-                    .unwrap()
-                    .unwrap();
-            let ready = matches!(event, ProtocolEvent::GmcpReady { .. });
-            engine.apply(EngineEvent::Connection(event));
-            if ready {
-                break;
-            }
-        }
-        engine.connection_connected();
-
-        let loader_script = script.clone();
-        let loader_config = config_path.clone();
-        let loader = move |requested: &Path| {
-            assert_eq!(requested, loader_config.as_path());
-            Ok(test_config(
-                &loader_config,
-                Some("ignored.example:4242".to_owned()),
-                "MUTATED",
-                vec![loader_script.clone()],
-                None,
-            ))
-        };
-        let mut supervisor = Supervisor {
-            config: SupervisorConfig::default(),
-            config_loader: Some(Arc::new(loader)),
-            session: SessionLifecycle::from_parts_for_test(
-                endpoint.clone(),
-                connection,
-                None,
-                engine,
-                Instant::now(),
-            ),
-            context: ContextTracker::disconnected(),
-            pending_notices: Vec::new(),
-            pending_actions: Vec::new(),
-            transcript: Transcript::default(),
-            user_state: UserStateService::spawn(),
-        };
-        let mut shell = RecordingShell {
-            recorder: Arc::new(Recorder::default()),
-            wait_for_config_apply: false,
-            wait_for_connection: false,
-            connected: false,
-        };
-
-        let mut history = HistoryCoordinator::new(supervisor.user_state.handle());
-        let prepared = supervisor
-            .config_preparation_input(config_path.clone())
-            .prepare()
-            .await;
-        supervisor
-            .apply_loaded_config(&mut shell, prepared)
-            .unwrap();
-        assert!(supervisor.session.is_connected());
-        assert_eq!(supervisor.session.endpoint(), endpoint);
-        let notices = supervisor
-            .pending_notices
-            .iter()
-            .map(|notice| notice.text.as_str())
-            .collect::<Vec<_>>();
-        assert!(notices.iter().any(|text| text.starts_with("Reloaded: ")));
-        assert!(supervisor.config.endpoint.is_none());
-        assert!(
-            !notices
-                .iter()
-                .any(|text| text.contains("ignored.example:4242"))
-        );
-        assert!(
-            !notices
-                .iter()
-                .any(|text| text.contains("connect-send") || text.contains("ready-send"))
-        );
-        assert_eq!(
-            supervisor.pending_actions,
-            [
-                EngineAction::ClearCharacter,
-                EngineAction::SubmitInput("load-send".to_owned()),
-                EngineAction::Notify {
-                    title: None,
-                    body: "load-notify".to_owned(),
-                },
-                EngineAction::SubmitInput("connect-send".to_owned()),
-                EngineAction::Notify {
-                    title: None,
-                    body: "connect-body".to_owned(),
-                },
-                EngineAction::ReplaceHints(vec![halbarad_engine::CompletionHint {
-                    text: "connect-hint".to_owned(),
-                    commands: Vec::new(),
-                }]),
-                EngineAction::Notice("Loaded: marker.luau".to_owned()),
-                EngineAction::SubmitInput("ready-send".to_owned()),
-                EngineAction::Notify {
-                    title: None,
-                    body: "ready-body".to_owned(),
-                },
-                EngineAction::ReplaceHints(vec![halbarad_engine::CompletionHint {
-                    text: "ready-hint".to_owned(),
-                    commands: Vec::new(),
-                }]),
-                EngineAction::SendGmcp(
-                    "Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]".to_owned(),
-                ),
-            ]
-        );
-
-        let mut jobs = JobSlot::<CommandCompletion>::new();
-        let mut lifecycle = LifecycleSlot::new();
-        let outcome = event_loop::run(
-            &mut shell,
-            &mut supervisor.session,
-            &mut supervisor.context,
-            &mut history,
-            &mut jobs,
-            &mut lifecycle,
-            &mut supervisor.pending_actions,
-            &mut supervisor.transcript,
-        )
-        .await
-        .unwrap();
-        assert!(matches!(outcome, ShellOutcome::Quit));
-        assert!(supervisor.pending_actions.is_empty());
-
-        let bytes = tokio::time::timeout(tokio::time::Duration::from_secs(5), server)
-            .await
-            .unwrap()
-            .unwrap();
-        let bytes = String::from_utf8_lossy(&bytes);
-        assert!(bytes.contains("Core.Supports.Set [\"Core 1\",\"Char 1\",\"Room 1\",\"Group 1\"]"));
-        assert!(bytes.contains("load-send"));
-        assert!(bytes.contains("connect-send"));
-        assert!(bytes.contains("ready-send"));
-
-        supervisor
-            .session
-            .close_transport(SessionEndDetail::Closed)
-            .await
-            .unwrap();
-        supervisor.user_state.shutdown().await;
-    }
-
-    #[tokio::test]
     async fn connect_reuses_existing_engine() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("marker.luau");
@@ -1807,7 +1317,6 @@ mod tests {
         let old_epoch = Instant::now() - std::time::Duration::from_secs(5);
         let mut supervisor = Supervisor {
             config: SupervisorConfig::default(),
-            config_loader: None,
             session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1836,63 +1345,6 @@ mod tests {
             .await
             .unwrap();
         accept.abort();
-        supervisor.user_state.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn load_config_updates_transcript_limits_and_preserves_history() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join("profile.toml");
-        let loader_path = config_path.clone();
-        let loader = move |requested: &Path| {
-            assert_eq!(requested, loader_path.as_path());
-            let mut config = test_config(&loader_path, None, "B", Vec::new(), None);
-            config.shell.transcript_lines = 2;
-            Ok(config)
-        };
-        let mut supervisor = Supervisor::builder(SupervisorConfig::default())
-            .with_config_loader(loader)
-            .build()
-            .await
-            .unwrap();
-        let timestamp = Timestamp::from_unix_millis(42);
-        supervisor
-            .transcript
-            .push_at(
-                TranscriptLine::new("one", LineKind::ServerOutput),
-                timestamp,
-            )
-            .unwrap();
-        supervisor
-            .transcript
-            .push_at(
-                TranscriptLine::new("two", LineKind::ServerOutput),
-                timestamp,
-            )
-            .unwrap();
-
-        let mut shell = RecordingShell {
-            recorder: Arc::new(Recorder::default()),
-            wait_for_config_apply: false,
-            wait_for_connection: false,
-            connected: false,
-        };
-        let prepared = supervisor
-            .config_preparation_input(config_path)
-            .prepare()
-            .await;
-        supervisor
-            .apply_loaded_config(&mut shell, prepared)
-            .unwrap();
-
-        assert_eq!(supervisor.transcript.max_lines(), 2);
-        let lines = supervisor.transcript.lines().collect::<Vec<_>>();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].text(), "one");
-        assert_eq!(lines[0].id().map(LineId::get), Some(1));
-        assert_eq!(lines[0].timestamp(), Some(timestamp));
-        assert_eq!(lines[1].text(), "two");
-        assert_eq!(lines[1].id().map(LineId::get), Some(2));
         supervisor.user_state.shutdown().await;
     }
 }

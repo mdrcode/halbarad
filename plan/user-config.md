@@ -1,0 +1,96 @@
+# User Config
+
+**Status:** implemented (2026-12-29)
+**Last updated:** 2026-12-29
+**Related:** `plan/user-state.md`, `plan/cli-args.md`, `plan/package-management.md`,
+`helpdocs/configuration.md`, `helpdocs/files-and-directories.md`
+**Code:** `src/config.rs`, `src/main.rs`, `crates/halbarad-environment`,
+`crates/halbarad-shell/src/config.rs`, `crates/halbarad-package/src/manifest.rs`,
+`crates/halbarad-supervisor/src/startup.rs`,
+`crates/halbarad-supervisor/src/event_loop.rs`,
+`crates/halbarad-supervisor/src/supervisor.rs`
+
+## Goal
+
+Halbarad has one user-wide configuration file that is discovered and loaded
+automatically at startup. The user does not pass a config path on the command
+line. User-wide settings apply across all MUDs.
+
+Per-MUD settings belong to MUD packages, not to the user-wide config. MUD
+packages are loaded explicitly after startup; there is no automatic package
+loading.
+
+Typical startup:
+
+```sh
+halbarad mume.org:4242
+```
+
+The endpoint comes from the command line. The user config is discovered and
+loaded automatically.
+
+## Implemented behavior
+
+- User config location: `<app_home>/config.toml`, resolved through
+  `HalbaradDirectories::home_dir()` / `HalbaradDirectories::config_path()`.
+  Deleting app home removes the config file along with managed app state.
+- No `--config <path>` CLI option and no `/config` slash command. Config is
+  loaded once at startup; edit the file and restart the app.
+- Startup behavior:
+  - valid config present: `Loaded: <path>` notice
+  - config absent: `No config found, using defaults...` notice
+  - present but unreadable, malformed, or failing validation: fatal startup
+    error naming the config path and error; exits non-zero without starting the
+    shell/TUI and does not fall back to defaults
+  - unknown sections/keys: warning notice(s) per unknown key path; loading
+    continues. Policy revisit tracked by `B-113`.
+- User config schema:
+  - root `scripts`: ordered user-wide startup Luau scripts, resolved relative to
+    the config file
+  - `[shell]`: user-wide shell settings (same shape as `ShellConfig`)
+  - no root `endpoint`; endpoint is CLI-only
+  - no `[gmcp] modules`; no user-config GMCP baseline
+- `SupervisorConfig.config_path` removed; startup notices are emitted from the
+  binary startup path. `SupervisorConfig` no longer carries config-provided
+  GMCP baseline.
+- `/config` removal includes slash-command vocabulary, supervisor
+  outcomes/handlers, config reload preparation, builder config loader callback,
+  and script-engine prepared-reload hooks.
+- Startup package loading: explicit only. Startup loads user-config scripts but
+  does not auto-load installed packages; package operations remain explicit via
+  `/packages`.
+- Package TOML (still schema 1 `halbarad-package.toml`) supports:
+  - `scripts`
+  - `[gmcp] modules`
+  - `[shell]` using the same field shapes/validation as user config
+  - no `endpoint`
+  - unknown keys/fields rejected by the package manifest parser; invalid shell
+    settings are rejected at manifest parse
+- Package settings order: user config (or defaults) always loads first. Loaded
+  packages overwrite the shared fields they specify in load order; last writer
+  wins; unspecified fields retain their previous value.
+- Package reload continues last-writer-wins: the reloaded package reapplies its
+  settings as newest writer; no recomputation from earlier history; omitted
+  fields retain current values.
+- `/reset` clears the script VM only; it does not revert user config or
+  package-provided shell/GMCP settings.
+- `/packages remove <alias>` remains uninstall-only: it removes the registry
+  entry, does not mutate a live VM or applied settings, and leaves loaded
+  scripts active until `/reset`. Applied package settings remain for the current
+  session; restart stops loading the removed package. A future guard to refuse
+  removal with a loaded VM is tracked by `B-130`.
+- `mume/mume.toml` migrated to `mume/halbarad-package.toml` as a MUD package
+  containing scripts, `[gmcp]`, and `[shell]`; endpoint dropped.
+- User-facing docs updated to describe auto-discovery, app-home config, startup
+  notices/fatal invalid config, no `/config`, and explicit package loading.
+
+## Deferred / follow-up
+
+- Revisit unknown-key policy (`B-113`): currently warning notices.
+- Package removal guard while VM is loaded (`B-130`).
+- Future automatic package loading policy, if any.
+- Package settings schema evolution if future MUD settings need fields beyond
+  `scripts`, `[gmcp]`, and `[shell]`.
+- `plan/package-management.md` and other active design docs still contain
+  historical `/config`/startup-autoload descriptions where noted; update as
+  their designs are next revised.

@@ -1,14 +1,14 @@
 # Script Runtime Ownership
 
-**Status:** implemented on `feat/package-management`; `ScriptedEngine` directly
-owns package manager/state and config/script/package lifecycle, while the
-supervisor owns background preparation and apply scheduling for packages,
-globals export, and config reload; `/scripts load|reload` run inline through
-`ScriptedEngine`
-**Branch:** `feat/package-management`  
-**Last updated:** 2026-12-27  
+**Status:** implemented; updated for `plan/user-config.md` (startup-only user
+config, explicit package loading, package `[gmcp]`/`[shell]` settings).
+`ScriptedEngine` directly owns package manager/state and script/package
+lifecycle; the supervisor owns background package/globals preparation and apply
+scheduling; `/scripts load|reload` run inline through `ScriptedEngine`.
+**Last updated:** 2026-12-29
 **Related:** `plan/architecture.md`, `plan/package-management.md`,
-`plan/supervisor-async-job.md`, `plan/backlog.md` B-058/B-114/B-117/B-120
+`plan/supervisor-async-job.md`, `plan/user-config.md`, `plan/backlog.md`
+B-058/B-114/B-117/B-120
 
 ## Goal
 
@@ -31,13 +31,13 @@ flowchart TB
 ```
 
 `halbarad-script` owns `ScriptedEngine`, `ScriptHost`, shared outcome types
-(`outcome.rs`), and the script/package helper modules (`engine/config_load.rs`,
-`host/changes.rs`, `packages.rs`, and `packages/{operations,state}.rs`).
+(`outcome.rs`), and the script/package helper modules (`host/changes.rs`,
+`packages.rs`, and `packages/{operations,state}.rs`).
 `ScriptedEngine` owns `Option<PackageManager>`; it has no background-job, busy,
 generation, or cancellation state. Package operations
 expose ordinary prepare/apply methods and return `EngineAction` values directly;
 `halbarad-slash-commands` parses vocabulary, and the supervisor owns background
-job scheduling plus package/script/globals/config command policy and formatting.
+job scheduling plus package/script/globals command policy and formatting.
 
 `halbarad-package` is storage/domain only:
 
@@ -57,9 +57,9 @@ halbarad-script -> halbarad-package -> halbarad-environment
 
 ## Invariants
 
-- All script and VM mutations go through `ScriptedEngine`: config scripts,
-  package load/reload/update/remove, ad-hoc `/scripts` load/reload, `/reset`,
-  `/config` reload, and GMCP reset/activation.
+- All script and VM mutations go through `ScriptedEngine`: startup config
+  scripts, package load/reload/update/remove, ad-hoc `/scripts` load/reload,
+  `/reset`, and GMCP reset/activation.
 - `ScriptedEngine` owns package storage configuration and package-script
   reconciliation directly; package command helpers operate on `ScriptHost` and
   engine-owned state without an intermediate runtime trait or object.
@@ -69,21 +69,21 @@ halbarad-script -> halbarad-package -> halbarad-environment
   applies the result on the event loop.
 - The supervisor owns the singleton background job slot, busy refusal, worker
   thread, and completion wakeup. While a job is active, application slash
-  commands other than `/quit` are refused; `/reset` and `/config` cannot change
-  the VM mid-job, so no result generation is needed.
+  commands other than `/quit` are refused; `/reset` cannot change the VM
+  mid-job, so no result generation is needed.
 - Runtime connect, disconnect, and connection-loss cleanup use a separate
   supervisor `LifecycleSlot` polled by the event loop. `SessionLifecycle`
   exposes prepare/apply connection methods; a pending transition refuses
   application slash commands except `/quit` while normal input, ticks, history,
   rendering, and server events continue.
-- Prepared package and config values carry canonical sources and resolved
-  package/script data, so on-loop apply performs only Lua VM and UI work. The
-  supervisor worker performs command-path package/config filesystem and Git
-  I/O. `/scripts load|reload` are inline and resolve/read their file on the
-  event loop through `ScriptedEngine`.
+- Prepared package values carry canonical sources and resolved package/script
+  data, so on-loop apply performs only Lua VM and UI work. The supervisor worker
+  performs command-path package filesystem and Git I/O. `/scripts load|reload`
+  are inline and resolve/read their file on the event loop through
+  `ScriptedEngine`.
 - `SessionLifecycle` owns endpoint, connection, journal, start clock, and the
-  `ScriptedEngine`; connection-facing GMCP sync and config-load action routing
-  stay in the supervisor.
+  `ScriptedEngine`; connection-facing GMCP sync and package-settings application
+  stay in the supervisor/event loop.
 - `halbarad-slash-commands` keeps slash-command vocabulary, parsing, and usage
   only. The supervisor owns `/scripts`, `/globals`, and `/packages` handlers and
   package outcome formatting; handlers take `&mut ScriptedEngine<E>` directly.
@@ -122,48 +122,33 @@ impl<E> ScriptedEngine<E> {
     pub fn load_script_command(&mut self, path: &str) -> Vec<EngineAction>;
     pub fn reload_script_command(&mut self, path: &str) -> Vec<EngineAction>;
 
-    // Config/package lifecycle
-    pub fn config_preparation_input(&self) -> ConfigPreparationInput;
-    pub fn load_startup(
-        &mut self,
-        config_scripts: &[PathBuf],
-        script_root: Option<&Path>,
-    ) -> Vec<EngineAction>;
-    pub fn reload_config_connected_prepared(
-        &mut self,
-        gmcp_modules: Option<&[String]>,
-        prepared: PreparedConfigLoad,
-    ) -> crate::Result<Vec<EngineAction>>;
-    pub fn reload_config_disconnected_prepared(
-        &mut self,
-        gmcp_modules: Option<&[String]>,
-        prepared: PreparedConfigLoad,
-    ) -> crate::Result<Vec<EngineAction>>;
+    // Generic script loading
+    pub fn load_script(&mut self, path: impl AsRef<Path>) -> crate::Result<ScriptLoadOutcome>;
+
+    // Package lifecycle
+    pub fn take_package_settings(&mut self) -> Vec<PackageSettings>;
     pub fn reset_vm(&mut self) -> crate::Result<bool>;
 }
 ```
 
-Config and package loading return ordered `EngineAction`s directly, and the
-supervisor extends `pending_actions` without a separate load-time action filter.
+Startup script loading and package loading return ordered `EngineAction`s
+directly, and the supervisor extends `pending_actions` without a separate
+load-time action filter.
 
 ## Operation flows
 
 - **Startup:** `SupervisorBuilder` creates `ScriptedEngine`, configures package
-  storage through `open_package_runtime`, creates `SessionLifecycle`, then
-  calls `engine.load_startup(config scripts)`. Config scripts load before
-  packages; the supervisor routes returned actions.
-- **`/config` reload:** the supervisor runs the config loader, validation,
-  config script reads, and package manifest/script preparation in the worker
-  via `ConfigPreparationInput::prepare`. On completion,
-  `Supervisor::apply_loaded_config` runs synchronously on the event loop;
-  `SessionLifecycle` delegates to
-  `ScriptedEngine::reload_config_connected_prepared` or
-  `reload_config_disconnected_prepared`, applies prepared scripts/packages,
-  updates shell/transcript config, and routes ordered effects. `/config` ignores
-  the configured endpoint and never changes connection state. `/config` is
-  refused while another job is active. If a config completion arrives while a
-  connection lifecycle transition is pending, the reload is skipped with a
-  warning notice.
+  storage through `open_package_runtime`, creates `SessionLifecycle`, then loads
+  each configured startup script through the supervisor's startup helper using
+  `ScriptedEngine::load_script`. User-config startup scripts load at startup;
+  installed packages are not auto-loaded. The supervisor formats startup
+  identities and notices and routes returned actions.
+- **Package operations:** package `add`/`add-local`/`load`/`reload`/`update`
+  prepare off-loop and apply on-loop through `apply_package_preparation`.
+  Successful operations expose settings via `take_package_settings`; the event
+  loop applies `[gmcp]` baseline and `[shell]` overlays after user
+  config/defaults in load order (last writer wins). Reload reapplies settings as
+  newest writer; `/reset` leaves settings unchanged.
 - **`/connect` and `/disconnect`:** the supervisor starts one `LifecycleSlot`
   transition on the event loop. `SessionLifecycle::prepare_connect` returns an
   owned attempt future; `apply_connected` installs the transport and runs

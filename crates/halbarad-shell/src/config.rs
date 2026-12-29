@@ -20,23 +20,27 @@ pub struct ShellBindings {
 impl ShellBindings {
     /// Extract bindings from an already-parsed config document.
     pub fn from_value(value: &toml::Value) -> Result<Self, String> {
-        let Some(shell_value) = value.get("shell") else {
-            return Ok(Self::default());
-        };
-        let shell = shell_value
-            .as_table()
-            .ok_or_else(|| "shell must be a table".to_owned())?;
+        let mut bindings = Self::default();
+        if let Some(shell_value) = value.get("shell") {
+            let shell = shell_value
+                .as_table()
+                .ok_or_else(|| "shell must be a table".to_owned())?;
+            bindings.apply_shell_table(shell)?;
+        }
+        Ok(bindings)
+    }
+
+    pub(crate) fn apply_shell_table(&mut self, shell: &toml::Table) -> Result<(), String> {
         let Some(bindings_value) = shell.get("bindings") else {
-            return Ok(Self::default());
+            return Ok(());
         };
         let table = bindings_value
             .as_table()
             .ok_or_else(|| "shell.bindings must be a table".to_owned())?;
-        let title = match table.get("title") {
-            Some(value) => string_field(value, "shell.bindings.title")?.to_owned(),
-            None => String::new(),
-        };
-        Ok(Self { title })
+        if let Some(value) = table.get("title") {
+            self.title = string_field(value, "shell.bindings.title")?.to_owned();
+        }
+        Ok(())
     }
 }
 
@@ -136,57 +140,163 @@ impl ShellConfig {
     /// Apply a `[shell]` table over the default configuration.
     pub fn from_value(value: &toml::Value) -> Result<Self, String> {
         let mut config = Self::default();
+        config.apply_value(value)?;
+        Ok(config)
+    }
+
+    /// Apply a `[shell]` table over this configuration, leaving unspecified
+    /// fields unchanged.
+    pub fn apply_value(&mut self, value: &toml::Value) -> Result<(), String> {
         let Some(shell_value) = value.get("shell") else {
-            return Ok(config);
+            return Ok(());
         };
         let shell = shell_value
             .as_table()
             .ok_or_else(|| "shell must be a table".to_owned())?;
+        self.apply_table(shell)
+    }
 
+    /// Apply a shell table over this configuration, leaving unspecified fields
+    /// unchanged.
+    pub fn apply_table(&mut self, shell: &toml::Table) -> Result<(), String> {
         if let Some(value) = shell.get("compound_delimiter") {
             let delimiter = string_field(value, "shell.compound_delimiter")?;
             let mut chars = delimiter.chars();
-            config.compound_delimiter = match (chars.next(), chars.next()) {
+            self.compound_delimiter = match (chars.next(), chars.next()) {
                 (Some(delimiter), None) => delimiter,
                 _ => return Err("shell.compound_delimiter must be one character".to_owned()),
             };
         }
         if let Some(value) = shell.get("completion_ghost") {
-            config.completion_preview.ghost = bool_field(value, "shell.completion_ghost")?;
+            self.completion_preview.ghost = bool_field(value, "shell.completion_ghost")?;
         }
         if let Some(value) = shell.get("completion_ghost_first_word_chars") {
-            config.completion_preview.ghost_first_word_chars =
+            self.completion_preview.ghost_first_word_chars =
                 non_negative_count(value, "shell.completion_ghost_first_word_chars")?;
         }
         if let Some(value) = shell.get("completion_ghost_nth_word_chars") {
-            config.completion_preview.ghost_nth_word_chars =
+            self.completion_preview.ghost_nth_word_chars =
                 non_negative_count(value, "shell.completion_ghost_nth_word_chars")?;
         }
         if let Some(value) = shell.get("completion_carousel") {
-            config.completion_preview.carousel = bool_field(value, "shell.completion_carousel")?;
+            self.completion_preview.carousel = bool_field(value, "shell.completion_carousel")?;
         }
         if let Some(value) = shell.get("completion_carousel_chars") {
-            config.completion_preview.carousel_chars =
+            self.completion_preview.carousel_chars =
                 non_negative_count(value, "shell.completion_carousel_chars")?;
         }
         if let Some(value) = shell.get("transcript_lines") {
-            config.transcript_lines = positive_count(value, "shell.transcript_lines")?;
+            self.transcript_lines = positive_count(value, "shell.transcript_lines")?;
         }
         if let Some(value) = shell.get("resize_replay_lines") {
-            config.resize_replay_lines = non_negative_count(value, "shell.resize_replay_lines")?;
+            self.resize_replay_lines = non_negative_count(value, "shell.resize_replay_lines")?;
         }
         if let Some(value) = shell.get("banner") {
-            config.banner = string_field(value, "shell.banner")?.to_owned();
+            self.banner = string_field(value, "shell.banner")?.to_owned();
         }
         if let Some(value) = shell.get("dock") {
-            apply_dock(value, &mut config)?;
+            apply_dock(value, self)?;
         }
         if let Some(value) = shell.get("notifications") {
-            config.notifications = notification_config(value)?;
+            apply_notification_config(value, &mut self.notifications)?;
         }
-        config.bindings = ShellBindings::from_value(value)?;
-        config.keymap = Keymap::from_value(value)?;
-        Ok(config)
+        self.bindings.apply_shell_table(shell)?;
+        self.keymap.apply_shell_table(shell)?;
+        Ok(())
+    }
+
+    /// Return dotted paths for unrecognized keys in the `[shell]` section.
+    pub fn unknown_keys(value: &toml::Value) -> Vec<String> {
+        value
+            .get("shell")
+            .and_then(|value| value.as_table())
+            .map(Self::unknown_table_keys)
+            .unwrap_or_default()
+    }
+
+    /// Return dotted paths for unrecognized keys in a shell table.
+    pub fn unknown_table_keys(shell: &toml::Table) -> Vec<String> {
+        const SHELL_KEYS: &[&str] = &[
+            "banner",
+            "bindings",
+            "compound_delimiter",
+            "completion_carousel",
+            "completion_carousel_chars",
+            "completion_ghost",
+            "completion_ghost_first_word_chars",
+            "completion_ghost_nth_word_chars",
+            "dock",
+            "keys",
+            "notifications",
+            "resize_replay_lines",
+            "transcript_lines",
+        ];
+        const DOCK_KEYS: &[&str] = &[
+            "content1", "content2", "content3", "content4", "input", "order",
+        ];
+        const CONTENT_ROW_KEYS: &[&str] = &[
+            "base_style",
+            "center",
+            "fill",
+            "hide_if_empty",
+            "left",
+            "right",
+        ];
+        const INPUT_KEYS: &[&str] = &["busy_leader", "leader", "secret_leader"];
+
+        let mut unknown = Vec::new();
+        for key in shell.keys() {
+            if !SHELL_KEYS.contains(&key.as_str()) {
+                unknown.push(format!("shell.{key}"));
+            }
+        }
+        if let Some(dock) = shell.get("dock").and_then(|value| value.as_table()) {
+            for (key, value) in dock {
+                if !DOCK_KEYS.contains(&key.as_str()) {
+                    unknown.push(format!("shell.dock.{key}"));
+                    continue;
+                }
+                if matches!(
+                    key.as_str(),
+                    "content1" | "content2" | "content3" | "content4"
+                ) && let Some(row) = value.as_table()
+                {
+                    for row_key in row.keys() {
+                        if !CONTENT_ROW_KEYS.contains(&row_key.as_str()) {
+                            unknown.push(format!("shell.dock.{key}.{row_key}"));
+                        }
+                    }
+                }
+                if key == "input"
+                    && let Some(row) = value.as_table()
+                {
+                    for row_key in row.keys() {
+                        if !INPUT_KEYS.contains(&row_key.as_str()) {
+                            unknown.push(format!("shell.dock.input.{row_key}"));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(notifications) = shell
+            .get("notifications")
+            .and_then(|value| value.as_table())
+        {
+            for key in notifications.keys() {
+                if key != "when" {
+                    unknown.push(format!("shell.notifications.{key}"));
+                }
+            }
+        }
+        if let Some(bindings) = shell.get("bindings").and_then(|value| value.as_table()) {
+            for key in bindings.keys() {
+                if key != "title" {
+                    unknown.push(format!("shell.bindings.{key}"));
+                }
+            }
+        }
+        unknown.sort();
+        unknown
     }
 
     pub(crate) fn variable_names(&self) -> Vec<String> {
@@ -246,11 +356,13 @@ fn apply_dock(value: &toml::Value, config: &mut ShellConfig) -> Result<(), Strin
     Ok(())
 }
 
-fn notification_config(value: &toml::Value) -> Result<NotificationConfig, String> {
+fn apply_notification_config(
+    value: &toml::Value,
+    config: &mut NotificationConfig,
+) -> Result<(), String> {
     let table = value
         .as_table()
         .ok_or_else(|| "shell.notifications must be a table".to_owned())?;
-    let mut config = NotificationConfig::default();
     if let Some(value) = table.get("when") {
         config.when = match string_field(value, "shell.notifications.when")? {
             "never" => NotificationWhen::Never,
@@ -263,7 +375,7 @@ fn notification_config(value: &toml::Value) -> Result<NotificationConfig, String
             }
         };
     }
-    Ok(config)
+    Ok(())
 }
 
 fn content_row(value: &toml::Value, mut row: ContentRow, name: &str) -> Result<ContentRow, String> {
@@ -694,5 +806,74 @@ mod tests {
         assert!(config.help.is_empty());
         assert_eq!(config.transcript_lines, 10_000);
         assert_eq!(config.resize_replay_lines, 5_000);
+    }
+
+    #[test]
+    fn apply_table_overwrites_only_specified_fields() {
+        let mut config = ShellConfig::default();
+        config.banner = "user".to_owned();
+        config.transcript_lines = 123;
+        config.dock.rows[2].left = "user-left".to_owned();
+        config.bindings.title = "user-title".to_owned();
+
+        let value: toml::Value = toml::from_str(
+            r#"
+                [shell]
+                banner = "package"
+
+                [shell.dock.content3]
+                left = "package-left"
+
+                [shell.dock.content4]
+                right = "package-right"
+            "#,
+        )
+        .unwrap();
+        config.apply_value(&value).unwrap();
+
+        assert_eq!(config.banner, "package");
+        assert_eq!(config.transcript_lines, 123);
+        assert_eq!(config.dock.rows[2].left, "package-left");
+        assert_eq!(config.dock.rows[2].right, "${app_status}");
+        assert_eq!(config.dock.rows[3].right, "package-right");
+        assert_eq!(config.bindings.title, "user-title");
+    }
+
+    #[test]
+    fn unknown_table_keys_reports_nested_paths() {
+        let value: toml::Value = toml::from_str(
+            r#"
+                [shell]
+                banner = "ok"
+                extra = 1
+
+                [shell.dock]
+                order = ["content1", "input", "content2", "content3", "content4"]
+                mystery = true
+
+                [shell.dock.content1]
+                left = "ok"
+                rogue = true
+
+                [shell.notifications]
+                when = "background"
+                extra = "x"
+
+                [shell.bindings]
+                title = "ok"
+                extra = "x"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            ShellConfig::unknown_keys(&value),
+            [
+                "shell.bindings.extra",
+                "shell.dock.content1.rogue",
+                "shell.dock.mystery",
+                "shell.extra",
+                "shell.notifications.extra",
+            ]
+        );
     }
 }

@@ -23,6 +23,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 halbarad-input = { path = "crates/halbarad-input" }
+halbarad-package = { path = "crates/halbarad-package" }
 halbarad-protocol = { path = "crates/halbarad-protocol" }
 halbarad-text = { path = "crates/halbarad-text" }
 halbarad-transcript = { path = "crates/halbarad-transcript" }

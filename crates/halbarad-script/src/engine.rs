@@ -19,19 +19,16 @@ use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_package::{GitBackend, PackageManager};
 use halbarad_protocol::ProtocolEvent;
 
-mod config_load;
-
-pub use self::config_load::{ConfigPreparationInput, PreparedConfigLoad};
-
 /// Engine decorator that owns the script VM/host and package manager.
 pub struct ScriptedEngine<E> {
     engine: E,
     host: ScriptHost,
     package_manager: Option<PackageManager>,
+    pending_package_settings: Vec<halbarad_package::PackageSettings>,
 }
 
 impl<E> ScriptedEngine<E> {
-    /// Load a config-provided script if it is not already loaded.
+    /// Load a script if it is not already loaded.
     pub fn load_script(&mut self, path: impl AsRef<Path>) -> crate::Result<ScriptLoadOutcome> {
         self.load_script_inner(path.as_ref(), false)
     }
@@ -132,14 +129,6 @@ impl<E> ScriptedEngine<E> {
         }
     }
 
-    pub(crate) fn load_prepared_script_if_needed(
-        &mut self,
-        canonical: PathBuf,
-        source: String,
-    ) -> crate::Result<ScriptLoadOutcome> {
-        self.load_prepared_script(canonical, source, false)
-    }
-
     fn reload_prepared_script(
         &mut self,
         canonical: PathBuf,
@@ -182,6 +171,7 @@ impl<E> ScriptedEngine<E> {
             engine,
             host: ScriptHost::new(0).map_err(|error| boxed_error(error.to_string()))?,
             package_manager: None,
+            pending_package_settings: Vec::new(),
         })
     }
 
@@ -209,11 +199,6 @@ impl<E> ScriptedEngine<E> {
         self.package_manager.is_some()
     }
 
-    /// Owned input for background config script/package file preparation.
-    pub fn config_preparation_input(&self) -> ConfigPreparationInput {
-        ConfigPreparationInput::new(self.package_manager.clone())
-    }
-
     pub fn script_identity(&self, path: &Path) -> String {
         script_identity(path, self.host.package_for_path(path))
     }
@@ -235,11 +220,18 @@ impl<E> ScriptedEngine<E> {
         &mut self,
         prepared: PreparedPackageOperation,
     ) -> Vec<EngineAction> {
-        operations::apply(
+        let (actions, settings) = operations::apply(
             prepared.into_inner(),
             &mut self.package_manager,
             &mut self.host,
-        )
+        );
+        self.pending_package_settings.extend(settings);
+        actions
+    }
+
+    /// Drain settings contributed by package operations applied since the last call.
+    pub fn take_package_settings(&mut self) -> Vec<halbarad_package::PackageSettings> {
+        std::mem::take(&mut self.pending_package_settings)
     }
 
     #[cfg(test)]

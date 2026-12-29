@@ -1,48 +1,35 @@
 # Configuration
 
-Halbarad reads a TOML configuration file. Unknown sections and keys are ignored;
-invalid values for recognized keys fail configuration loading. At startup, a
-missing or invalid config leaves the default configuration active and displays a
-`config failed:` notice in the shell; `/config` can apply a corrected file.
+Halbarad reads one user-wide TOML configuration file at `<app home>/config.toml`
+(see [Files and directories](files-and-directories.md)). It is discovered and
+loaded automatically at startup. Halbarad displays `Loaded: <path>` when the
+config loads, or `No config found, using defaults...` when absent. Unknown
+sections and keys produce a warning notice. If the config exists but cannot be
+read or fails TOML/schema validation, Halbarad exits with a startup error that
+names the config path and error instead of falling back to defaults. After
+changing the config file, restart Halbarad to apply the changes.
 
 ## Loading configuration
 
-Startup accepts an explicit config path:
+Startup loads `<app home>/config.toml` automatically; Halbarad no longer takes a
+config path on the command line:
 
 ```sh
-halbarad --config profiles/mume.toml [endpoint]
+halbarad [endpoint]
 ```
 
-A positional endpoint overrides `endpoint` from the config file. Startup
-options are a convenience for the initial config and connection setup; a failed
-startup connection leaves the shell running disconnected with a `connect
-failed:` notice, and `/connect` can retry later. Halbarad does not yet
-auto-discover a config file in the app home; pass one with `--config`.
+The positional endpoint supplies the server connection target. A failed startup
+connection leaves the shell running disconnected with a `connect failed:`
+notice, and `/connect` can retry later.
 
-At runtime:
-
-| Command | Effect |
-|---|---|
-| `/config` | Show the currently loaded config path, or `no config loaded` |
-| `/config <path>` | Apply the config file |
-| `/scripts ...` | Load, reload, or list scripts in the current VM |
-
-`/config <path>` applies shell configuration and replaces the VM and scripts
-while preserving the current connection state. The config's `endpoint` is
-ignored; `endpoint` is applied only during startup configuration.
-
-Script paths in the config are resolved relative to the config file. A failed
-config load leaves the previous configuration intact. Bare `/config` does not
-reload anything.
+Configuration is loaded once at startup; there is no runtime config-reload
+command. Script paths in the config are resolved relative to the config file.
+See [Scripting](scripting.md) for `/scripts ...` management of loaded scripts.
 
 ## Top-level keys
 
 ```toml
-endpoint = "localhost:4242"
 scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
-
-[gmcp]
-modules = ["Core 1", "Char 1", "Room 1"]
 
 [shell]
 compound_delimiter = ";"
@@ -53,21 +40,21 @@ resize_replay_lines = 5000
 when = "background"
 
 [shell.bindings]
-title = "${mume_app_title}"
+title = "${app_status}"
 ```
 
-- `endpoint` — default server endpoint. A CLI endpoint overrides it.
-- `scripts` — ordered list of Luau script paths loaded by startup and `/config`.
-- `[gmcp] modules` — baseline GMCP module specs advertised to the server. The
-  default is `["Core 1", "Char 1", "Room 1"]`; script registrations are merged
-  with this baseline. See [Scripting](scripting.md).
+- `scripts` — ordered list of user-wide Luau script paths loaded at startup.
+  MUD-specific scripts belong to MUD packages.
+- There is no user-config GMCP baseline; the built-in baseline and script
+  registrations define advertised GMCP modules. See [Scripting](scripting.md).
+- The connection endpoint is supplied on the command line, not in the config.
 
 ## `[shell]`
 
 - `banner` — startup transcript text template.
 - `compound_delimiter` — single character used to split compound input;
   default `;`. Fragments run in order. A lifecycle command that exits the
-  session loop (`/config`, `/connect`, `/disconnect`, `/quit`) stops remaining
+  session loop (`/connect`, `/disconnect`, `/quit`) stops remaining
   fragments after output already queued by earlier fragments is sent.
 - `transcript_lines` — maximum retained logical transcript lines before
   terminal-width wrapping; default `10000`. Individual lines longer than

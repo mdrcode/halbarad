@@ -78,7 +78,7 @@ and never collides with an endpoint context. Contexts are constructed through
   state, otherwise it stays endpoint-only. The installed MUME profile uses
   `mume/scripts/context.luau` for this lifecycle.
 - **Disconnected history:** no endpoint means `UserContext::Disconnected`. Input
-  submitted while disconnected, including `/config` and `/connect`, is
+  submitted while disconnected, including `/connect` and `/scripts`, is
   persisted and recalled under that empty scope. Connecting or disconnecting
   switches scopes without mixing disconnected rows with endpoint history.
   `/disconnect` submitted while connected belongs to the endpoint context at
@@ -250,8 +250,8 @@ input_expansions:
 - A local-only alias (`t goblin`) produces a fragment with zero expansions.
 - App/engine slash commands are stored in raw history and as fragments like
   other submitted lines (matching in-memory history), with expansions only for
-  lines that actually flush to the server. `/quit`, `/config`, `/connect`,
-  `/disconnect` have no outbound expansion.
+  lines that actually flush to the server. `/quit`, `/connect`, `/disconnect`,
+  and `/scripts` have no outbound expansion.
 - Secret inputs are never stored. Future commands with secret-bearing
   arguments must be explicitly excluded or redacted before persistence.
 
@@ -293,8 +293,9 @@ These are not recorded in `input_history` / `input_fragments` /
 - Secret input.
 - Trigger-, timer-, and script-generated outbound sends with no user
   submission.
-- Expansion rows for queued outbound lines that were not actually flushed (for
-  example a compound command aborted by `/config` or `/connect` before flush);
+- Expansion rows for queued outbound lines that were not actually flushed
+  (for example a compound command aborted by `/quit` or `/connect` before
+  flush);
   the parent submission and fragments still exist with those expansions absent.
 - Empty/whitespace-only submissions.
 

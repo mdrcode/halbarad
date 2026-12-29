@@ -5,18 +5,19 @@ Halbarad scripts are written in [Luau](https://luau.org/). A script is a single
 handle GMCP, and publish values for shell templates.
 
 This guide covers the scripting basics. For complete working examples, see the
-scripts in `mume/scripts/` and their configuration in `mume/mume.toml`.
+scripts in `mume/scripts/`.
 
 ## Loading scripts
 
-Config files can load scripts automatically:
+The user config can declare user-wide startup scripts:
 
 ```toml
 scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
 ```
 
-Script paths in config are resolved relative to the config file. `/scripts load`
-paths are absolute or relative to the client process's working directory.
+Script paths in the user config are resolved relative to the config file.
+`/scripts load` paths are absolute or relative to the client process's working
+directory. MUD-specific scripts belong to MUD packages rather than user config.
 
 | Command | Effect |
 |---|---|
@@ -30,14 +31,9 @@ paths are absolute or relative to the client process's working directory.
 | `/globals clear <name>` | Remove a script-defined global |
 
 There is no per-script unload. `/reset` clears the whole VM without
-disconnecting; `/config <path>` installs a fresh VM from the config's `scripts`
-list.
-
-`/config <path>` loads the config's `scripts` list into a fresh VM and applies
-shell configuration while preserving the current connection state. The config's
-`endpoint` is ignored; `endpoint` is applied only during startup configuration.
-Bare `/config` only reports the loaded config path. Scripts loaded with `/scripts
-load` are not part of `config.scripts`.
+disconnecting. Scripts listed in the user config load at startup; restart
+Halbarad after changing the config. Scripts loaded with `/scripts load` are not
+part of the startup script list.
 
 ## Packages
 
@@ -58,6 +54,9 @@ Installed scripts can also be managed as packages:
 Package-managed entries can be reloaded only through `/packages reload <alias>`;
 their lifecycle is tied to the package rather than raw `/scripts` paths. Scripts
 do not have a module system or `require`.
+
+Installed packages are not loaded automatically at startup. After startup, load
+an installed package explicitly with `/packages load <alias>`.
 
 ### Package troubleshooting
 
@@ -235,13 +234,13 @@ accepts.
 `completions.replace_hints({})` clears the session's hints. The latest call
 replaces the whole snapshot; an identical replacement preserves active Tab and
 carousel state. Hints are cleared on session reset/disconnect, but `/reset`,
-`/scripts reload`, `/packages reload`, and `/config` do not currently clear an
-existing snapshot; call `completions.replace_hints({})` when you need an
-explicit reset. Malformed table shapes raise a script error; entries containing
-whitespace are ignored with a warning, and entries containing the configured
-compound delimiter are ignored by the shell with a warning. Hints are session
-memory only: submitting a line that uses a hint still learns that token through
-normal history completion.
+`/scripts reload` and `/packages reload` do not currently clear an existing
+snapshot; call `completions.replace_hints({})` when you need an explicit reset.
+Malformed table shapes raise a script error; entries containing whitespace are
+ignored with a warning, and entries containing the configured compound
+delimiter are ignored by the shell with a warning. Hints are session memory
+only: submitting a line that uses a hint still learns that token through normal
+history completion.
 
 Script load-time actions, including `send` and `notify`, execute normally when
 the script loads.
@@ -274,7 +273,7 @@ local raw = gmcp.get_raw("Char.Vitals")
 
 `gmcp.register(module)` and `gmcp.unregister(module)` declare generation-owned
 module desires and may be called at load time or runtime. The host combines the
-configured baseline with all script desires and advertises the effective list
+built-in baseline with all script desires and advertises the effective list
 with a full `Core.Supports.Set` whenever it changes. `gmcp.on_ready` runs
 immediately if GMCP is already ready when the script loads; otherwise it runs on
 the next GMCP-ready event. `gmcp.is_ready()` reports readiness for callbacks and
@@ -301,8 +300,7 @@ been reset, so callbacks observe
 connect attempts and `/quit` do not fire `on_disconnect`. Hooks belong to the
 script generation and are removed on reload or VM replacement. `/reset` clears
 the VM while preserving the current connection; `/disconnect` keeps the VM and
-scripts while closing the transport; `/config <path>` replaces the VM and its
-hooks, keeping the current connection when connected.
+scripts while closing the transport.
 
 ## Globals and communication between scripts
 
@@ -316,9 +314,9 @@ to one script execution and reset when the script is reloaded.
 - A script reload re-executes the file from scratch. Rebuild visible outputs
   from durable globals or cached GMCP data during load; do not rely on the next
   server event to restore them.
-- `/reset` and `/config <path>` start a fresh VM with no script globals.
-  `/connect` and `/disconnect` keep the current VM and scripts; use `/reset` or
-  `/config` to clear or replace profile state.
+- `/reset` starts a fresh VM with no script globals. `/connect` and
+  `/disconnect` keep the current VM and scripts; use `/reset` to clear script
+  state, or restart Halbarad to load changed config scripts.
 - String, number, and boolean globals can be read by shell templates as
   `${name}` variables.
 

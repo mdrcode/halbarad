@@ -171,9 +171,9 @@ logical line may wrap into multiple terminal rows, so replay can emit more than
 supervisor-side query/snapshot access and future consumers but are not written
 back into terminal scrollback after a resize. This intentionally drops terminal
 scrollback that predates Halbarad; the transcript survives `/connect`,
-`/disconnect`, `/reset`, and `/config` for the lifetime of the app.
+`/disconnect`, and `/reset` for the lifetime of the app.
 
-`/config` applies both limits in place to the live app: shrinking
+Package `[shell]` settings can update both limits when loaded: shrinking
 `transcript_lines` evicts oldest retained transcript lines immediately, while
 changes to `resize_replay_lines` take effect on the next resize replay.
 
@@ -251,7 +251,7 @@ a no-op.
 - `halbarad-supervisor` is the composition root, holding long-lived subsystem
   objects and dispatching to them without owning their internal state machines.
   It owns the live `Transcript`: `supervisor.rs` outer shell lifecycle,
-  transcript ownership, startup notices, config reload/reset, and
+  transcript ownership, startup notices, reset/package settings, and
   `SupervisorConfig`; `event_loop.rs` inner input/tick/connection/package
   completion loop; `session.rs` connection/endpoint/journal, the
   `ScriptedEngine<TelnetEngine>` facade, and VM-reset lifecycle; `history.rs`
@@ -311,8 +311,7 @@ a no-op.
   `context.set_character`/`clear_character`; `host/changes.rs` owns sequential
   script-set changes; `host/gmcp.rs` owns GMCP baseline/desired specs, cache
   seeding, ready transitions, and `Core.Supports.Set` emission; `host/json.rs`
-  owns budgeted Lua/JSON conversion; `engine/config_load.rs` owns config/package
-  load transitions and reports effect origins; `outcome.rs` owns script-load
+  owns budgeted Lua/JSON conversion; `outcome.rs` owns script-load
   outcomes and batch change inputs, while `engine.rs` owns action mapping;
   `packages.rs` exposes opaque package preparation/apply inputs, while
   `packages/operations.rs`, `packages/result.rs`, and `packages/state.rs` hold
@@ -336,7 +335,7 @@ a no-op.
   active endpoint, `ConnectionSlot`, `ScriptedEngine<TelnetEngine>`, journal,
   and start clock;
   `ConnectionSlot` holds `Option<Box<TelnetConnection>>` directly with no
-  in-memory production transport. Startup/config connection failures become
+  in-memory production transport. Startup connection failures become
   notices and leave the shell running and disconnected; `/disconnect` and
   connection loss reset the shell session without ending the shell.
 - `ServerOutputBuffer` in `halbarad-telnet` owns prompt replacement, cursor/cell

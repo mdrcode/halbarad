@@ -18,6 +18,7 @@ impl LifecycleSlot {
         Self { active: None }
     }
 
+    #[cfg(test)]
     pub(super) fn is_busy(&self) -> bool {
         self.active.is_some()
     }

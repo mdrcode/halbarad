@@ -1,8 +1,8 @@
 use std::future::Future;
-use std::path::PathBuf;
 
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_input::InputLine;
+use halbarad_package::PackageSettings;
 use halbarad_script::{PreparedPackageOperation, ScriptedEngine};
 use halbarad_shell::{Notice, PromptEchoPolicy, Shell};
 use halbarad_slash_commands::{Command, CommandOwner};
@@ -22,22 +22,24 @@ use super::session::SessionLifecycle;
 pub(crate) enum CommandCompletion {
     Packages(PreparedPackageOperation),
     Globals(Vec<EngineAction>),
-    Config(crate::config_commands::PreparedConfigLoadCommand),
 }
 
 pub(crate) enum JobCompletion {
     Actions(Vec<EngineAction>),
-    ConfigLoaded(crate::config_commands::PreparedConfigLoadCommand),
+    Packages {
+        actions: Vec<EngineAction>,
+        settings: Vec<PackageSettings>,
+    },
 }
 
 impl CommandCompletion {
     pub(crate) fn complete<E>(self, engine: &mut ScriptedEngine<E>) -> JobCompletion {
         match self {
-            Self::Packages(prepared) => {
-                JobCompletion::Actions(engine.apply_package_preparation(prepared))
-            }
+            Self::Packages(prepared) => JobCompletion::Packages {
+                actions: engine.apply_package_preparation(prepared),
+                settings: engine.take_package_settings(),
+            },
             Self::Globals(actions) => JobCompletion::Actions(actions),
-            Self::Config(prepared) => JobCompletion::ConfigLoaded(prepared),
         }
     }
 }
@@ -122,15 +124,6 @@ pub(super) fn handle_submit<S: Shell>(
                 continue;
             }
             match command {
-                Command::Config => {
-                    if args.is_empty() {
-                        return Ok((Some(ShellOutcome::ShowConfig), submitted_line));
-                    }
-                    return Ok((
-                        Some(ShellOutcome::LoadConfig(PathBuf::from(args))),
-                        submitted_line,
-                    ));
-                }
                 Command::Connect => {
                     if session.is_connected() {
                         apply_notice(ui, already_connected_notice(session.endpoint()), transcript)?;
@@ -404,15 +397,7 @@ mod tests {
     fn app_commands_parse_from_the_shared_registry() {
         assert_eq!(
             Command::parse_for(CommandOwner::App, "/config shell.toml"),
-            Some((Command::Config, "shell.toml"))
-        );
-        assert_eq!(
-            Command::parse_for(CommandOwner::App, "/config a/b c.toml"),
-            Some((Command::Config, "a/b c.toml"))
-        );
-        assert_eq!(
-            Command::parse_for(CommandOwner::App, "/config"),
-            Some((Command::Config, ""))
+            None
         );
         assert_eq!(
             Command::parse_for(CommandOwner::App, "/configuration shell.toml"),
@@ -449,8 +434,6 @@ mod tests {
             "/globals show mume_state",
             "/globals export mume_state /tmp/state.json",
             "/reset",
-            "/config",
-            "/config profile.toml",
             "/connect host:1",
             "/password",
         ] {
@@ -467,7 +450,7 @@ mod tests {
             .unwrap();
             assert!(outcome.is_none());
         }
-        assert_eq!(shell.notices.len(), 13);
+        assert_eq!(shell.notices.len(), 11);
         assert!(shell.notices.iter().all(|notice| {
             notice == "package operation is still in progress; wait for it to finish"
         }));
@@ -538,19 +521,6 @@ mod tests {
             assert!(outcome.is_none());
             assert_eq!(shell.notices.last().map(String::as_str), Some(expected));
         }
-
-        let (outcome, _) = handle_submit(
-            &mut shell,
-            &mut context,
-            &mut session,
-            &mut jobs,
-            &lifecycle,
-            input_line(&["/config"]),
-            &mut outbound,
-            &mut transcript,
-        )
-        .unwrap();
-        assert!(matches!(outcome, Some(ShellOutcome::ShowConfig)));
 
         let (outcome, _) = handle_submit(
             &mut shell,

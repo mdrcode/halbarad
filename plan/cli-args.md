@@ -6,6 +6,11 @@
 `src/diagnostics/run.rs`, `helpdocs/configuration.md`,
 `runbook/diagnostics-cli.md`, `plan/backlog.md`
 
+**User-config update:** `plan/user-config.md` is implemented: config is
+auto-discovered at `<app_home>/config.toml`, loaded once at startup, and changed
+only by restarting the app; `--config` and `/config` were removed. The
+current-behavior notes below predate that change.
+
 ## Purpose
 
 Capture the CLI/help findings from the help-docs audit so we can design the

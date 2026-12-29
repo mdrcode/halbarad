@@ -5,15 +5,48 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use halbarad_shell::ShellConfig;
+
 use crate::error::{ContextExt, Result, err};
 use crate::path::validate_relative_path;
 
 pub const MANIFEST_FILE: &str = "halbarad-package.toml";
 const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PackageManifest {
     pub scripts: Vec<String>,
+    pub gmcp_modules: Option<Vec<String>>,
+    pub shell: Option<toml::Table>,
+}
+
+impl PackageManifest {
+    pub fn settings(&self) -> PackageSettings {
+        PackageSettings {
+            gmcp_modules: self.gmcp_modules.clone(),
+            shell: self.shell.clone(),
+        }
+    }
+}
+
+/// MUD-specific settings contributed by a package.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PackageSettings {
+    pub gmcp_modules: Option<Vec<String>>,
+    pub shell: Option<toml::Table>,
+}
+
+impl PackageSettings {
+    pub fn gmcp_modules(&self) -> Option<&[String]> {
+        self.gmcp_modules.as_deref()
+    }
+
+    pub fn apply_shell(&self, config: &mut ShellConfig) -> std::result::Result<(), String> {
+        if let Some(shell) = &self.shell {
+            config.apply_table(shell)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +60,17 @@ pub struct PackageScript {
 struct ManifestDocument {
     schema: i64,
     scripts: Vec<String>,
+    #[serde(default)]
+    gmcp: Option<GmcpDocument>,
+    #[serde(default)]
+    shell: Option<toml::Table>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GmcpDocument {
+    #[serde(default)]
+    modules: Option<Vec<String>>,
 }
 
 pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
@@ -52,7 +96,23 @@ pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
         }
         scripts.push(script);
     }
-    Ok(PackageManifest { scripts })
+    if let Some(shell) = &document.shell {
+        let unknown = ShellConfig::unknown_table_keys(shell);
+        if !unknown.is_empty() {
+            return Err(err(format!(
+                "{MANIFEST_FILE}: unknown shell key(s): {}",
+                unknown.join(", ")
+            )));
+        }
+        ShellConfig::default()
+            .apply_table(shell)
+            .map_err(|error| err(format!("{MANIFEST_FILE}: shell: {error}")))?;
+    }
+    Ok(PackageManifest {
+        scripts,
+        gmcp_modules: document.gmcp.and_then(|gmcp| gmcp.modules),
+        shell: document.shell,
+    })
 }
 
 pub fn read_manifest(root: &Path) -> Result<(PackageManifest, Vec<PackageScript>)> {

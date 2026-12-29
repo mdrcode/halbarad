@@ -1,10 +1,9 @@
 # Supervisor Async Jobs
 
 **Status:** Phases 1–4 and runtime connection lifecycle transitions implemented;
-startup preparation and config-time connection remain deferred pending a
+startup preparation and startup endpoint connection remain deferred pending a
 config/startup scheme review
-**Branch:** `feat/package-management`  
-**Last updated:** 2026-12-28
+**Last updated:** 2026-12-29
 **Baseline:** `a7d3817` on `feat/package-management`  
 **Related:** `plan/archive/architecture-iter5.md`, `plan/script-runtime.md`,
 `plan/package-management.md`, `plan/backlog.md` B-120
@@ -47,8 +46,7 @@ Busy refusal is enforced centrally before dispatch:
 - `/quit` remains available so the process can exit.
 - Normal MUD input, server events, ticks, rendering, and session transport
   events are not gated by the job slot.
-- `/config` reload and `/reset` are ordinary commands and are refused while a
-  job is active.
+- `/reset` is an ordinary command and is refused while a job is active.
 - There is no command queue. A refused command is not replayed when the job
   finishes.
 - Compound input lines dispatch fragments sequentially without a pre-scan.
@@ -66,9 +64,9 @@ unnecessary for now:
   refused or when the supervisor is dropped.
 - `/quit` exits the process; an in-flight worker thread does not need explicit
   cancellation.
-- Because `/reset` and `/config` are refused while busy, the VM cannot be
-  reset or reconfigured mid-job. Job generations, stale-result rejection, and
-  `invalidate_package_job` disappear from `halbarad-script`.
+- Because `/reset` is refused while busy, the VM cannot be reset mid-job. Job
+  generations, stale-result rejection, and `invalidate_package_job` disappear
+  from `halbarad-script`.
 
 If a job is dropped with the supervisor, its completion receiver disappears;
 any later result from the detached worker is discarded.
@@ -293,7 +291,7 @@ reports the error and leaves committed storage in place; automatic rollback was
 later removed to keep the job slot to one prepare/apply cycle.
 `plan/package-management.md` and `plan/script-runtime.md` were updated.
 
-### Phase 3 — scripts, globals, and config I/O
+### Phase 3 — scripts, globals, and package I/O
 
 Move command filesystem/network work into background prepare methods while
 keeping VM and UI work on the loop:
@@ -303,26 +301,20 @@ keeping VM and UI work on the loop:
   `ScriptHost` on the loop. `/scripts list` remains inline.
 - `/globals show|export`: capture the JSON-ready snapshot on the loop, then
   serialize/write/remove files in the background; list/clear remain inline.
-- `/config` reload: run the config loader and config validation/file discovery
-  in the background; reset/reload VM, load prepared scripts/packages, apply
-  shell/transcript config, and route effects on the loop.
-- Keep `/config` show and `/reset` inline but subject to the busy gate.
+- Keep `/reset` inline but subject to the busy gate.
 
-After Phase 3, no command path should perform package/config/script filesystem
-or Git network I/O on the event-loop thread.
+After Phase 3, no command path should perform package/script filesystem or Git
+network I/O on the event-loop thread.
 
 **Phase 3 implemented:** `/scripts load|reload` prepare canonical paths,
 package ownership checks, and script sources on the worker; `apply` compiles
 and loads on-loop. `/globals show|export` capture a `GlobalSnapshot` on-loop,
 then serialize and write/remove export files on the worker; `list`/`clear`
-remain inline. `/config` reload prepares the loader result, validation,
-config scripts, and package script sources on the worker;
-`Supervisor::apply_loaded_config` resets/reloads the VM, applies shell and
-transcript config, and routes effects on-loop without changing connection state.
-Package `add`, `update`, `load`, `reload`, and config package loading also read
-script sources during prepare and apply them on-loop. `/config` show and
-`/reset` remain inline and busy-gated. Startup/lifecycle loading remains tracked
-under `B-120`.
+remain inline. Package `add`, `update`, `load`, and `reload` read script sources
+during prepare and apply them on-loop. Package settings are applied on-loop by
+the event loop after user config/defaults in load order (last writer wins).
+`/config` was removed by `plan/user-config.md`; `/reset` remains inline and
+busy-gated. Startup/lifecycle loading remains tracked under `B-120`.
 
 **Simplification:** the prepared script plan was later removed. `/scripts
 load|reload` now canonicalize, check package ownership, and read the file
@@ -353,8 +345,6 @@ command job slot and run on the event-loop runtime:
   are refused with the shared busy message; other application commands,
   normal MUD input, ticks, history, rendering, and server events continue.
   `/quit` drops the pending future.
-- A config reload job that completes while a lifecycle transition is pending
-  is skipped with a warning notice.
 - Deferred pending a config/startup scheme review: startup config/package/script
   preparation still runs synchronously on the main thread, and startup endpoint
   connection still awaits `SessionLifecycle::connect` inline rather than using
@@ -377,10 +367,10 @@ command job slot and run on the event-loop runtime:
   domain apply method; result/effect ordering matches the prior behavior.
 - A failed, timed-out, or panicked background job clears the slot and informs
   the user; only a hung job method can keep it busy.
-- `/reset` and `/config` cannot run while a job is active; stale-result
-  generation logic is gone.
-- Package/script/config methods remain unaware of the supervisor slot and
-  worker runtime.
+- `/reset` cannot run while a job is active; stale-result generation logic is
+  gone.
+- Package/script methods remain unaware of the supervisor slot and worker
+  runtime.
 - Existing command behavior, package manager tests, and PTY behavior remain
   covered, with new supervisor tests for slot busy/completion/error handling.
 

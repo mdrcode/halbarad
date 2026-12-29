@@ -1,10 +1,15 @@
 # Sample scripts
 
-`mume/mume.toml` auto-loads all ten sample scripts with the MUME profile:
+`mume/halbarad-package.toml` is a MUD package that loads all ten sample scripts
+plus the MUME shell/GMCP settings. Start Halbarad, then install and load it
+explicitly from the repo root:
 
 ```text
-cargo run -- --config mume/mume.toml
+cargo run -- localhost:4242
+/packages add-local mume as mume
 ```
+
+After a restart, load the installed package explicitly with `/packages load mume`.
 
 Load them manually from the repo root:
 
@@ -24,7 +29,7 @@ Load them manually from the repo root:
 Most files are standalone; load any subset. `shell_vars.luau` requires
 `room_chars.luau` to be loaded first, and `completion_hints.luau` requires
 `exits.luau` to be loaded first. `comms.luau` relies on `shell_vars.luau`
-enabling the advertised channels in the MUME profile. `/scripts load` rejects an
+enabling the advertised channels in the MUME package. `/scripts load` rejects an
 already-loaded path; use `/scripts reload <path>` to reload it. `/reset` clears
 the VM and all loaded scripts without disconnecting. `/scripts load` paths are
 relative to the client process working directory; config script paths are
@@ -102,16 +107,18 @@ desire. The host preserves baseline and other scripts' modules and advertises
 the effective list with a full `Core.Supports.Set` message. `gmcp.on_ready`
 observes the ready transition, `gmcp.is_ready()` queries the current connection,
 and `gmcp.on_ready` runs immediately when GMCP is already ready. The MUME
-profile keeps only the generic Core/Char/Room baseline in `mume/mume.toml`;
-profile scripts declare their modules at load time so the initial handshake
-includes them.
+package keeps only the generic Core/Char/Room baseline in
+`mume/halbarad-package.toml`; package scripts declare their modules at load time
+so the initial handshake includes them.
 
 ## Shell dock and bindings
 
-Lua globals can feed shell surfaces without changing Rust. The config file is a
-normal TOML document; unknown sections are ignored. Today `endpoint`, `scripts`,
-`[gmcp]`, `[shell]`, `[shell.dock]`, `[shell.keys]`, `[shell.bindings]`, and
-`[shell.notifications]` are understood. `[shell.dock]` owns the
+Lua globals can feed shell surfaces without changing Rust. User config at
+`<app home>/config.toml` is a normal TOML document with `scripts` and `[shell]`
+settings; unknown sections/keys produce warning notices. Package manifests such
+as `mume/halbarad-package.toml` may also provide `[gmcp]` and `[shell]`
+settings; package settings overwrite shared user-config fields in load order
+(last writer wins). `[shell.dock]` owns the
 ordered `content1` through `content4` rows and the `input` row. Each content row
 has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
 `base_style` is an ANSI SGR prefix applied to the whole row; individual slots
@@ -134,23 +141,17 @@ retention requires at least one line. For completion thresholds zero is a real
 threshold, not a disable value; use the boolean keys to disable automatic
 preview surfaces. Explicit Tab and Shift-Tab completion always remains
 available.
-`mume/mume.toml` enables the MUME bindings and auto-loads the GMCP provider:
+The MUME package enables the MUME bindings and loads the GMCP provider and
+sample scripts when the package is loaded:
 
 ```text
-cargo run -- --config mume/mume.toml
+cargo run -- localhost:4242
+/packages add-local mume as mume
 ```
 
-Or at runtime, disconnected or connected:
-
-```text
-/config mume/mume.toml
-```
-
-Script paths are resolved relative to the config file. Running
-`/config mume/mume.toml` loads the listed scripts into a fresh VM. While
-connected it applies the shell config and scripts in place, keeps the current
-connection, and ignores the configured endpoint with a notice. Use `/scripts
-reload` to replace an individual loaded script.
+Package script paths are resolved relative to the package root. Package
+settings and scripts apply when the package is loaded; use `/scripts reload`
+to replace an individual loaded script.
 
 ```lua
 mume_char_status = "poisoned"
@@ -217,14 +218,14 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Script load-time actions, including `send` and `notify`, execute normally when
   the script loads.
-- `mume/mume.toml` auto-loads all ten sample scripts; `/config mume/mume.toml`
-  installs a fresh VM and loads them from the config, preserving a live
-  connection when already connected. A fresh VM clears the active character
-  context until a script republishes it.
+- `mume/halbarad-package.toml` loads all ten sample scripts and the MUME
+  settings when the package is explicitly loaded; startup does not auto-load
+  packages. A fresh VM clears the active character context until a script
+  republishes it.
 
 ## Tests
 
-The shipped MUME profile and scripts are treated as product content covered by
+The shipped MUME package and scripts are treated as product content covered by
 `tests/mume_profile.rs`. When changing user-visible sample-script behavior,
 update those integration assertions. Crate unit tests use generic fixtures and
 must not depend on `mume/`.

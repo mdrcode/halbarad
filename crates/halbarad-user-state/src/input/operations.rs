@@ -316,10 +316,10 @@ mod tests {
         store
             .record_submitted_line(
                 &disconnected,
-                "/config mume/mume.toml",
+                "/scripts load mume/scripts/context.luau",
                 false,
                 1,
-                &[fragment("/config mume/mume.toml", 1, &[])],
+                &[fragment("/scripts load mume/scripts/context.luau", 1, &[])],
             )
             .await
             .unwrap();
@@ -336,7 +336,7 @@ mod tests {
 
         assert_eq!(
             raw_inputs(store.recent_raw_history(&disconnected, 10).await.unwrap()),
-            ["/config mume/mume.toml"]
+            ["/scripts load mume/scripts/context.luau"]
         );
         assert_eq!(
             raw_inputs(store.recent_raw_history(&endpoint, 10).await.unwrap()),
@@ -347,10 +347,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(submissions.len(), 1);
-        assert_eq!(submissions[0].raw_input, "/config mume/mume.toml");
+        assert_eq!(
+            submissions[0].raw_input,
+            "/scripts load mume/scripts/context.luau"
+        );
         assert_eq!(
             submissions[0].fragments[0].fragment,
-            "/config mume/mume.toml"
+            "/scripts load mume/scripts/context.luau"
         );
     }
 

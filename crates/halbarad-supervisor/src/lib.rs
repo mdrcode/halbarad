@@ -2,7 +2,6 @@
 
 mod actions;
 mod commands;
-mod config_commands;
 mod connection;
 mod error;
 mod event_loop;
@@ -16,6 +15,7 @@ mod outcome;
 mod package_commands;
 mod script_commands;
 mod session;
+mod startup;
 mod supervisor;
 
 pub use supervisor::{Supervisor, SupervisorBuilder, SupervisorConfig};

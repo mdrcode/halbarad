@@ -47,6 +47,12 @@ fn builder() -> termlens::TerminalBuilder {
     builder_with_home(&home)
 }
 
+fn write_home_config(home: &Path, text: &str) -> PathBuf {
+    let path = home.join("config.toml");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
 fn harness() -> termlens::Result<Terminal> {
     echo_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
@@ -61,9 +67,9 @@ fn silent_harness() -> termlens::Result<Terminal> {
         .spawn(env!("CARGO_BIN_EXE_halbarad"))
 }
 
-fn write_context_script(dir: &Path) -> PathBuf {
+fn write_context_script(home: &Path) {
     std::fs::write(
-        dir.join("context.luau"),
+        home.join("context.luau"),
         r#"
             gmcp.receive("Char.Name", function(data, raw)
                 if raw == "" then
@@ -83,9 +89,7 @@ fn write_context_script(dir: &Path) -> PathBuf {
         "#,
     )
     .unwrap();
-    let config = dir.join("context.toml");
-    std::fs::write(&config, "scripts = [\"context.luau\"]\n").unwrap();
-    config
+    std::fs::write(home.join("config.toml"), "scripts = [\"context.luau\"]\n").unwrap();
 }
 
 fn wait_for_recalled_composer(terminal: &mut Terminal, expected: &str) -> termlens::Result<()> {
@@ -196,7 +200,7 @@ fn no_endpoint_startup_persists_disconnected_history_without_mixing_endpoint_his
 }
 
 #[test]
-fn disconnected_history_recalls_config_after_disconnect_and_restart() -> termlens::Result<()> {
+fn disconnected_history_recalls_connect_after_disconnect_and_restart() -> termlens::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap();
     let (release, hold) = std::sync::mpsc::channel();
@@ -204,27 +208,21 @@ fn disconnected_history_recalls_config_after_disconnect_and_restart() -> termlen
         let _stream = listener.accept().unwrap();
         let _ = hold.recv();
     });
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(&config, format!("endpoint = \"{endpoint}\"\n")).unwrap();
     let home = tempfile::tempdir().unwrap();
-    let config_line = format!("/config {}", config.display());
+    let connect_line = format!("/connect {endpoint}");
 
     {
         let mut terminal = plain_builder_with_home(home.path())
             .size(120, 24)
             .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
         terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-        terminal.send_str(&config_line)?;
-        terminal.send(Key::Enter)?;
-        terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
-        terminal.send_str(&format!("/connect {endpoint}"))?;
+        terminal.send_str(&connect_line)?;
         terminal.send(Key::Enter)?;
         terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
         terminal.send_str("/disconnect")?;
         terminal.send(Key::Enter)?;
         terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-        wait_for_recalled_composer(&mut terminal, &config_line)?;
+        wait_for_recalled_composer(&mut terminal, &connect_line)?;
         terminal.send(Key::Ctrl('c'))?;
         assert!(terminal.wait_exit()?.success());
     }
@@ -234,7 +232,7 @@ fn disconnected_history_recalls_config_after_disconnect_and_restart() -> termlen
             .size(120, 24)
             .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
         terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-        wait_for_recalled_composer(&mut terminal, &config_line)?;
+        wait_for_recalled_composer(&mut terminal, &connect_line)?;
         terminal.send(Key::Ctrl('c'))?;
         assert!(terminal.wait_exit()?.success());
     }
@@ -631,22 +629,11 @@ fn diagnostics_retains_raw_lines_when_scripts_mutate_server_output() -> termlens
 #[test]
 fn diagnostics_journals_connection_started_without_initial_endpoint() -> termlens::Result<()> {
     let diagnostics_dir = tempfile::tempdir().unwrap();
-    let config_dir = tempfile::tempdir().unwrap();
-    let config = config_dir.path().join("shell.toml");
-    std::fs::write(
-        &config,
-        format!("endpoint = \"{}\"\n", common::echo_endpoint()),
-    )
-    .unwrap();
-
     let mut terminal = builder()
         .env("HALBARAD_DIAGNOSTICS_DIR", diagnostics_dir.path())
         .env("HALBARAD_DIAGNOSTICS", "1")
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-    terminal.send_str(&format!("/config {}", config.display()))?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
     terminal.send_str(&format!("/connect {}", common::echo_endpoint()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| {
@@ -782,15 +769,13 @@ fn shift_tab_cycles_completion_candidates_backwards() -> termlens::Result<()> {
 
 #[test]
 fn tab_completes_using_preceding_words_and_resets_after_compound() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(&config, "[shell]\ncompletion_ghost_first_word_chars = 1\n").unwrap();
-    let mut terminal = plain_builder_with_home(&fresh_home_dir())
-        .args([
-            "--config",
-            config.to_str().unwrap(),
-            common::echo_endpoint(),
-        ])
+    let home = tempfile::tempdir().unwrap();
+    write_home_config(
+        home.path(),
+        "[shell]\ncompletion_ghost_first_word_chars = 1\n",
+    );
+    let mut terminal = plain_builder_with_home(home.path())
+        .arg(common::echo_endpoint())
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
@@ -928,19 +913,13 @@ fn editing_a_recalled_history_entry_disables_tab_history_mode() -> termlens::Res
 
 #[test]
 fn accepting_ghost_preview_does_not_open_carousel_until_cycling() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(
-        &config,
+    let home = tempfile::tempdir().unwrap();
+    write_home_config(
+        home.path(),
         "[shell]\ncompletion_ghost = true\ncompletion_ghost_first_word_chars = 2\ncompletion_ghost_nth_word_chars = 1\ncompletion_carousel = true\ncompletion_carousel_chars = 5\n",
-    )
-    .unwrap();
-    let mut terminal = plain_builder_with_home(&fresh_home_dir())
-        .args([
-            "--config",
-            config.to_str().unwrap(),
-            common::echo_endpoint(),
-        ])
+    );
+    let mut terminal = plain_builder_with_home(home.path())
+        .arg(common::echo_endpoint())
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
@@ -1090,10 +1069,9 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
         }
     });
 
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("mume.toml");
-    std::fs::write(
-        &config,
+    let home = tempfile::tempdir().unwrap();
+    write_home_config(
+        home.path(),
         r#"
             [shell.bindings]
             title = "${mume_app_title}"
@@ -1105,18 +1083,16 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
             [shell.dock.content4]
             right = "${mume_room_chars}"
         "#,
-    )
-    .unwrap();
+    );
     let room_chars =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume/scripts/room_chars.luau");
     let script =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mume/scripts/shell_vars.luau");
     let endpoint = address.to_string();
-    let mut terminal = builder()
+    let mut terminal = plain_builder_with_home(home.path())
         .size(80, 24)
-        .env("TERM", "xterm-256color")
         .timeout(Duration::from_secs(10))
-        .args(["--config", config.to_str().unwrap(), endpoint.as_str()])
+        .arg(endpoint.as_str())
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
@@ -1351,17 +1327,12 @@ fn shrink_resize_replays_transcript_without_stale_dock_row() -> termlens::Result
 
 #[test]
 fn configured_resize_replay_limit_bounds_history_after_resize() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(&config, "[shell]\nresize_replay_lines = 2\n").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    write_home_config(home.path(), "[shell]\nresize_replay_lines = 2\n");
 
-    let mut terminal = builder()
+    let mut terminal = plain_builder_with_home(home.path())
         .size(100, 30)
-        .args([
-            "--config",
-            config.to_str().unwrap(),
-            common::echo_endpoint(),
-        ])
+        .arg(common::echo_endpoint())
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
@@ -1857,23 +1828,17 @@ fn tracing_writes_to_the_diagnostics_directory() -> termlens::Result<()> {
 
 #[test]
 fn transcript_uses_configured_input_leader() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(
-        &config,
+    let home = tempfile::tempdir().unwrap();
+    write_home_config(
+        home.path(),
         r#"
             [shell.dock.input]
             leader = "LEAD> "
         "#,
-    )
-    .unwrap();
+    );
 
-    let mut terminal = builder()
-        .args([
-            "--config",
-            config.to_str().unwrap(),
-            common::echo_endpoint(),
-        ])
+    let mut terminal = plain_builder_with_home(home.path())
+        .arg(common::echo_endpoint())
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str("hello")?;
@@ -1887,10 +1852,9 @@ fn transcript_uses_configured_input_leader() -> termlens::Result<()> {
 
 #[test]
 fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let bindings = dir.path().join("shell.toml");
-    std::fs::write(
-        &bindings,
+    let home = tempfile::tempdir().unwrap();
+    write_home_config(
+        home.path(),
         r#"
             [shell.bindings]
             title = "T:${mume_app_title}:${endpoint}"
@@ -1902,9 +1866,8 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
             [shell.dock.content4]
             right = "${mume_room_chars}"
         "#,
-    )
-    .unwrap();
-    let script = dir.path().join("vars.luau");
+    );
+    let script = home.path().join("vars.luau");
     std::fs::write(
         &script,
         r#"
@@ -1916,11 +1879,9 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     .unwrap();
 
     let mut terminal =
-        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+        plain_builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-    terminal.send_str(&format!("/config {}", bindings.display()))?;
-    terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("VAR:"))?;
     terminal.send_str(&format!("/scripts load {}", script.display()))?;
     terminal.send(Key::Enter)?;
@@ -2141,56 +2102,6 @@ fn disconnect_while_disconnected_is_noop_and_notice_only() -> termlens::Result<(
 }
 
 #[test]
-fn config_path_while_connected_applies_shell_and_scripts() -> termlens::Result<()> {
-    let active = common::echo_endpoint().to_string();
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("marker.luau");
-    std::fs::write(
-        &script,
-        r#"
-            connection.on_connect(function() print("config connect hook\n") end)
-            trigger_literal("echo: marker", function() print("config script ran\n") end)
-        "#,
-    )
-    .unwrap();
-    let config = dir.path().join("other.toml");
-    std::fs::write(
-        &config,
-        r#"
-            endpoint = "other.example:4242"
-            scripts = ["marker.luau"]
-
-            [shell.dock.content3]
-            left = "MUTATED"
-
-            [shell.bindings]
-            title = "MUTATED"
-        "#,
-    )
-    .unwrap();
-
-    let mut terminal = harness()?;
-    terminal.wait_until(|screen| screen.contains(&format!("Connection: {active}")))?;
-
-    terminal.send_str(&format!("/config {}", config.display()))?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("Reloaded:"))?;
-    terminal.wait_until(|screen| screen.contains("MUTATED"))?;
-    assert!(terminal.screen().title().contains("MUTATED"));
-    assert!(!terminal.screen().full_text().contains("config endpoint"));
-
-    terminal.wait_until(|screen| screen.contains("config connect hook"))?;
-    terminal.send_str("echo: marker")?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("config script ran"))?;
-
-    terminal.send_str("/quit")?;
-    terminal.send(Key::Enter)?;
-    assert!(terminal.wait_exit()?.success());
-    Ok(())
-}
-
-#[test]
 fn reset_restores_live_server_prompt() -> termlens::Result<()> {
     let endpoint = common::prompt_endpoint().to_string();
     let mut terminal = plain_builder_with_home(&fresh_home_dir())
@@ -2262,118 +2173,19 @@ fn reset_clears_scripts_without_disconnecting() -> termlens::Result<()> {
 }
 
 #[test]
-fn config_reload_with_endpoint_does_not_connect() -> termlens::Result<()> {
-    use std::io::{ErrorKind, Read, Write};
-    use std::net::TcpListener;
-    use std::thread;
-    use std::time::{Duration as StdDuration, Instant};
+fn invalid_startup_config_is_fatal() -> termlens::Result<()> {
+    let home = tempfile::tempdir().unwrap();
+    write_home_config(home.path(), "scripts = 1\n");
 
-    let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = reserved.local_addr().unwrap();
-    drop(reserved);
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("gmcp.luau");
-    std::fs::write(
-        &script,
-        r#"
-            send_gmcp("Char.Vitals {}")
-            connection.on_connect(function() print("config connect hook\n") end)
-            gmcp.on_ready(function()
-                print("prepared gmcp ready\n")
-            end)
-        "#,
-    )
-    .unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(
-        &config,
-        format!("endpoint = \"{endpoint}\"\nscripts = [\"gmcp.luau\"]\n"),
-    )
-    .unwrap();
-
-    let mut terminal =
-        plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
-    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-
-    terminal.send_str(&format!("/config {}", config.display()))?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("Loaded: gmcp.luau"))?;
-    let text = terminal.screen().full_text();
-    assert!(text.contains("Connection: disconnected"));
-    assert!(!text.contains("connect failed:"));
-    assert!(!text.contains("config connect hook"));
-    assert!(!text.contains("ignored during config load"));
-    assert_eq!(text.matches("Halbarad shell").count(), 1);
-
-    let listener = TcpListener::bind(endpoint).unwrap();
-    let server = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        socket.write_all(&[255, 251, 201]).unwrap(); // WILL GMCP
-        socket
-            .set_read_timeout(Some(StdDuration::from_millis(100)))
-            .unwrap();
-        let deadline = Instant::now() + StdDuration::from_secs(10);
-        let mut buffer = [0u8; 64];
-        while Instant::now() < deadline {
-            match socket.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(_) => break,
-            }
-        }
-    });
-
-    terminal.send_str(&format!("/connect {endpoint}"))?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains(&format!("Connection: {endpoint}")))?;
-    terminal.wait_until(|screen| screen.contains("config connect hook"))?;
-    terminal.wait_until(|screen| screen.contains("prepared gmcp ready"))?;
-
-    terminal.send_str("/quit")?;
-    terminal.send(Key::Enter)?;
-    assert!(terminal.wait_exit()?.success());
-    server.join().unwrap();
-    Ok(())
-}
-
-#[test]
-fn telemetry_failure_leaves_shell_running_with_notice() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let blocked = dir.path().join("blocked");
-    std::fs::write(&blocked, "not a directory").unwrap();
-
-    let mut terminal = plain_builder_with_home(&fresh_home_dir())
-        .env("HALBARAD_DIAGNOSTICS_DIR", blocked.join("diagnostics"))
-        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
-
-    terminal.wait_until(|screen| {
-        screen.contains("Halbarad shell") && screen.contains("telemetry disabled")
-    })?;
-    terminal.send_str("/quit")?;
-    terminal.send(Key::Enter)?;
-    assert!(terminal.wait_exit()?.success());
-    Ok(())
-}
-
-#[test]
-fn failed_startup_config_leaves_shell_running() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let missing = dir.path().join("missing.toml");
-
-    let mut terminal = plain_builder_with_home(&fresh_home_dir())
-        .args(["--config", missing.to_str().unwrap()])
-        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
-
-    terminal.wait_until(|screen| {
-        screen.contains("Halbarad shell")
-            && screen.contains("config failed:")
-            && screen.contains("Connection: disconnected")
-    })?;
-    terminal.send_str("/quit")?;
-    terminal.send(Key::Enter)?;
-    assert!(terminal.wait_exit()?.success());
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_halbarad"))
+        .env("HALBARAD_HOME_DIR", home.path())
+        .env("HALBARAD_DIAGNOSTICS", "0")
+        .env("HALBARAD_DIAGNOSTICS_DIR", "0")
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("load config"), "{stderr}");
+    assert!(stderr.contains("scripts must be an array"), "{stderr}");
     Ok(())
 }
 
@@ -2384,18 +2196,13 @@ fn failed_startup_endpoint_leaves_shell_running() -> termlens::Result<()> {
     let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = reserved.local_addr().unwrap();
     drop(reserved);
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("startup.luau");
+    let home = tempfile::tempdir().unwrap();
+    let script = home.path().join("startup.luau");
     std::fs::write(&script, r#"print("startup script loaded\n")"#).unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(
-        &config,
-        format!("endpoint = \"{endpoint}\"\nscripts = [\"startup.luau\"]\n"),
-    )
-    .unwrap();
+    write_home_config(home.path(), "scripts = [\"startup.luau\"]\n");
 
-    let mut terminal = plain_builder_with_home(&fresh_home_dir())
-        .args(["--config", config.to_str().unwrap()])
+    let mut terminal = plain_builder_with_home(home.path())
+        .arg(endpoint.to_string())
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| {
@@ -2420,19 +2227,14 @@ fn failed_startup_endpoint_leaves_shell_running() -> termlens::Result<()> {
 }
 
 #[test]
-fn config_failure_notice_is_rendered() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let missing = dir.path().join("missing.toml");
+fn missing_config_notice_is_rendered() -> termlens::Result<()> {
     let mut terminal =
         plain_builder_with_home(&fresh_home_dir()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
-    terminal.wait_until(|screen| screen.contains("Connection: disconnected"))?;
-    terminal.send_str("/config")?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("no config loaded"))?;
-    terminal.send_str(&format!("/config {}", missing.display()))?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("config failed:"))?;
+    terminal.wait_until(|screen| {
+        screen.contains("No config found, using defaults...")
+            && screen.contains("Connection: disconnected")
+    })?;
 
     terminal.send_str("/quit")?;
     terminal.send(Key::Enter)?;
@@ -2441,11 +2243,10 @@ fn config_failure_notice_is_rendered() -> termlens::Result<()> {
 }
 
 #[test]
-fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(
-        &config,
+fn user_config_loads_bindings_at_startup() -> termlens::Result<()> {
+    let home = tempfile::tempdir().unwrap();
+    let config = write_home_config(
+        home.path(),
         r#"
             [shell.bindings]
             title = "T:${mume_app_title}:${endpoint}"
@@ -2457,9 +2258,8 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
             [shell.dock.content4]
             right = "${mume_room_chars}"
         "#,
-    )
-    .unwrap();
-    let script = dir.path().join("vars.luau");
+    );
+    let script = home.path().join("vars.luau");
     std::fs::write(
         &script,
         r#"
@@ -2470,18 +2270,15 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
     )
     .unwrap();
 
-    let mut terminal = builder()
+    let mut terminal = plain_builder_with_home(home.path())
         .size(80, 24)
-        .env("TERM", "xterm-256color")
-        .args([
-            "--config",
-            config.to_str().unwrap(),
-            common::echo_endpoint(),
-        ])
+        .arg(common::echo_endpoint())
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
+    let config_notice = format!("Loaded: {}", config.display());
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains(&config_notice))?;
     terminal.send_str(&format!("/scripts load {}", script.display()))?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| screen.contains("Loaded:"))?;
@@ -2498,8 +2295,8 @@ fn config_flag_loads_bindings_at_startup() -> termlens::Result<()> {
 
 #[test]
 fn config_scripts_load_and_reload() -> termlens::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("vars.luau");
+    let home = tempfile::tempdir().unwrap();
+    let script = home.path().join("vars.luau");
     std::fs::write(
         &script,
         r#"
@@ -2511,9 +2308,8 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         "#,
     )
     .unwrap();
-    let config = dir.path().join("shell.toml");
-    std::fs::write(
-        &config,
+    let config = write_home_config(
+        home.path(),
         r#"
             scripts = ["vars.luau"]
 
@@ -2526,17 +2322,11 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
             [shell.dock.content4]
             right = "${mume_room_chars}"
         "#,
-    )
-    .unwrap();
+    );
 
-    let mut terminal = builder()
+    let mut terminal = plain_builder_with_home(home.path())
         .size(80, 24)
-        .env("TERM", "xterm-256color")
-        .args([
-            "--config",
-            config.to_str().unwrap(),
-            common::echo_endpoint(),
-        ])
+        .arg(common::echo_endpoint())
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
@@ -2569,13 +2359,12 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         "#,
     )
     .unwrap();
-    let config_show = format!("Config: {}", config.display());
-    terminal.send_str("/config")?;
-    terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains(&config_show))?;
-    let text = terminal.screen().full_text();
-    assert!(!text.contains(&format!("Reloaded: {}", config.display())));
-    assert!(!text.contains("auto script reloaded"));
+    assert!(
+        !terminal
+            .screen()
+            .full_text()
+            .contains("auto script reloaded")
+    );
     assert_eq!(terminal.screen().title(), "T:Auto");
     terminal.send_str(&format!("/scripts reload {}", script.display()))?;
     terminal.send(Key::Enter)?;
@@ -2592,7 +2381,7 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
 }
 
 #[test]
-fn config_endpoint_auto_connects() -> termlens::Result<()> {
+fn cli_endpoint_auto_connects() -> termlens::Result<()> {
     use std::io::Read;
     use std::net::TcpListener;
     use std::thread;
@@ -2616,24 +2405,18 @@ fn config_endpoint_auto_connects() -> termlens::Result<()> {
         }
     });
 
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("hook.luau");
+    let home = tempfile::tempdir().unwrap();
+    let script = home.path().join("hook.luau");
     std::fs::write(
         &script,
         r#"connection.on_connect(function() print("startup hook connected\n") end)"#,
     )
     .unwrap();
-    let config = dir.path().join("mume.toml");
-    std::fs::write(
-        &config,
-        format!("endpoint = \"{address}\"\nscripts = [\"hook.luau\"]\n"),
-    )
-    .unwrap();
+    write_home_config(home.path(), "scripts = [\"hook.luau\"]\n");
 
-    let mut terminal = builder()
+    let mut terminal = plain_builder_with_home(home.path())
         .size(80, 24)
-        .env("TERM", "xterm-256color")
-        .args(["--config", config.to_str().unwrap()])
+        .arg(address.to_string())
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
@@ -2718,8 +2501,7 @@ fn history_reloads_when_character_context_changes() -> termlens::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap().to_string();
     let home = tempfile::tempdir().unwrap();
-    let config_dir = tempfile::tempdir().unwrap();
-    let config = write_context_script(config_dir.path());
+    write_context_script(home.path());
     block_on(async {
         let store = UserState::open(UserStateConfig::from_path(home.path().join("halbarad.db")))
             .await
@@ -2774,7 +2556,7 @@ fn history_reloads_when_character_context_changes() -> termlens::Result<()> {
     });
 
     let mut terminal = builder_with_home(home.path())
-        .args(["--config", config.to_str().unwrap(), endpoint.as_str()])
+        .arg(endpoint.as_str())
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains("context switched"))?;
@@ -2803,8 +2585,7 @@ fn context_switch_history_load_is_async_and_preserves_local_input() -> termlens:
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = listener.local_addr().unwrap().to_string();
     let home = tempfile::tempdir().unwrap();
-    let config_dir = tempfile::tempdir().unwrap();
-    let config = write_context_script(config_dir.path());
+    write_context_script(home.path());
     let db_path = home.path().join("halbarad.db");
     block_on(async {
         let store = UserState::open(UserStateConfig::from_path(&db_path))
@@ -2863,7 +2644,7 @@ fn context_switch_history_load_is_async_and_preserves_local_input() -> termlens:
     });
 
     let mut terminal = builder_with_home(home.path())
-        .args(["--config", config.to_str().unwrap(), endpoint.as_str()])
+        .arg(endpoint.as_str())
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
 

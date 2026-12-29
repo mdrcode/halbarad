@@ -1,7 +1,9 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use anyhow::Context;
 use halbarad::config::{self, ConfigDocument};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsConfig};
+use halbarad_environment::HalbaradEnvironment;
 use halbarad_shell::{Notice, TerminalShell};
 use halbarad_supervisor::Supervisor;
 
@@ -16,7 +18,6 @@ enum Invocation {
 
 #[derive(Debug, PartialEq, Eq)]
 struct RunOptions {
-    config_path: Option<PathBuf>,
     endpoint: Option<String>,
 }
 
@@ -47,24 +48,15 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
         return Ok(Invocation::Diagnostics(args.collect()));
     }
 
-    let mut config_path = None;
     let mut endpoint = None;
-    while let Some(arg) = args.next() {
-        if arg == "--config" {
-            config_path =
-                Some(PathBuf::from(args.next().ok_or_else(|| {
-                    anyhow::anyhow!("--config requires a path")
-                })?));
-        } else if endpoint.is_none() {
+    for arg in args {
+        if endpoint.is_none() {
             endpoint = Some(arg);
         } else {
             anyhow::bail!("unexpected argument: {arg}");
         }
     }
-    Ok(Invocation::Run(RunOptions {
-        config_path,
-        endpoint,
-    }))
+    Ok(Invocation::Run(RunOptions { endpoint }))
 }
 
 async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::Result<()> {
@@ -72,23 +64,11 @@ async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::
     if let Some(warning) = telemetry_warning {
         startup_notices.push(Notice::warning(format!("telemetry disabled: {warning}")));
     }
-    let config_doc = match options.config_path {
-        Some(path) => match ConfigDocument::from_file(&path) {
-            Ok(config_doc) => config_doc,
-            Err(error) => {
-                tracing::error!(
-                    path = %path.display(),
-                    error = %format!("{error:#}"),
-                    "config load failed"
-                );
-                startup_notices.push(Notice::error(format!("config failed: {error:#}")));
-                ConfigDocument::default()
-            }
-        },
-        None => ConfigDocument::default(),
-    };
+
+    let config_path = HalbaradEnvironment::from_env().directories.config_path();
+    let config_doc = load_config(config_path.as_deref(), &mut startup_notices)?;
     let mut supervisor_config = config::make_supervisor_config(&config_doc);
-    supervisor_config.endpoint = options.endpoint.or(supervisor_config.endpoint);
+    supervisor_config.endpoint = options.endpoint;
 
     let diagnostics = match Diagnostics::start(DiagnosticsConfig::from_env()) {
         Ok(diagnostics) => Some(diagnostics),
@@ -101,10 +81,6 @@ async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::
 
     let result = async {
         let supervisor = Supervisor::builder(supervisor_config)
-            .with_config_loader(|path: &Path| {
-                let config_doc = ConfigDocument::from_file(path)?;
-                Ok(config::make_supervisor_config(&config_doc))
-            })
             .with_journal(journal)
             .with_startup_notices(startup_notices)
             .build()
@@ -122,6 +98,37 @@ async fn run(options: RunOptions, telemetry_warning: Option<String>) -> anyhow::
     result
 }
 
+fn load_config(path: Option<&Path>, notices: &mut Vec<Notice>) -> anyhow::Result<ConfigDocument> {
+    let Some(path) = path else {
+        notices.push(Notice::info("No config found, using defaults..."));
+        return Ok(ConfigDocument::default());
+    };
+    let exists = match path.try_exists() {
+        Ok(exists) => exists,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            false
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("inspect config {}", path.display()));
+        }
+    };
+    if !exists {
+        notices.push(Notice::info("No config found, using defaults..."));
+        return Ok(ConfigDocument::default());
+    }
+    let document = ConfigDocument::from_file(path)?;
+    notices.push(Notice::info(format!("Loaded: {}", path.display())));
+    for key in &document.unknown_keys {
+        notices.push(Notice::warning(format!("config: unknown key `{key}`")));
+    }
+    Ok(document)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,15 +138,22 @@ mod tests {
     }
 
     #[test]
-    fn parses_config_and_endpoint() {
+    fn parses_endpoint() {
         assert_eq!(
-            parse(&["--config", "shell.toml", "host:1"]).unwrap(),
+            parse(&["host:1"]).unwrap(),
             Invocation::Run(RunOptions {
-                config_path: Some(PathBuf::from("shell.toml")),
                 endpoint: Some("host:1".to_owned()),
             })
         );
-        assert!(parse(&["--config"]).is_err());
+        assert_eq!(
+            parse(&[]).unwrap(),
+            Invocation::Run(RunOptions { endpoint: None })
+        );
+        assert!(parse(&["a:1", "b:2"]).is_err());
+        assert_eq!(
+            parse(&["--config", "shell.toml"]).unwrap_err().to_string(),
+            "unexpected argument: shell.toml"
+        );
     }
 
     #[test]
@@ -148,5 +162,47 @@ mod tests {
             parse(&["diagnostics", "list", "10"]).unwrap(),
             Invocation::Diagnostics(vec!["list".to_owned(), "10".to_owned()])
         );
+    }
+
+    #[test]
+    fn missing_config_uses_defaults_with_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut notices = Vec::new();
+        let document = load_config(Some(&path), &mut notices).unwrap();
+        assert_eq!(document, ConfigDocument::default());
+        assert_eq!(
+            notices,
+            [Notice::info("No config found, using defaults...")]
+        );
+    }
+
+    #[test]
+    fn valid_config_loads_with_notices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "bogus = 1\n[shell]\nbogus_key = true\n").unwrap();
+        let mut notices = Vec::new();
+        let document = load_config(Some(&path), &mut notices).unwrap();
+        assert_eq!(document.source_path.as_deref(), Some(path.as_path()));
+        assert_eq!(
+            notices,
+            [
+                Notice::info(format!("Loaded: {}", path.display())),
+                Notice::warning("config: unknown key `bogus`"),
+                Notice::warning("config: unknown key `shell.bogus_key`"),
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_config_is_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "scripts = 1\n").unwrap();
+        let mut notices = Vec::new();
+        let error = load_config(Some(&path), &mut notices).unwrap_err();
+        assert!(format!("{error:#}").contains(&path.display().to_string()));
+        assert!(notices.is_empty());
     }
 }

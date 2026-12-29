@@ -329,7 +329,7 @@ mod tests {
     use halbarad_engine::{Engine, EngineEvent, TelnetEngine};
     use halbarad_package::{PackageManager, SystemGit};
     use halbarad_protocol::{ProtocolEvent, ServerLine};
-    use halbarad_script::ScriptedEngine;
+    use halbarad_script::{PackageOperation, ScriptedEngine};
     use halbarad_slash_commands::CommandOwner;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -589,7 +589,17 @@ mod tests {
         engine
             .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
             .unwrap();
-        let actions = engine.load_startup(&[], None);
+        assert!(!engine.package_is_loaded("dev"));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let prepared = runtime.block_on(
+            engine
+                .package_preparation_input(PackageOperation::Load("dev".to_owned()))
+                .prepare(),
+        );
+        let actions = engine.apply_package_preparation(prepared);
         assert!(actions.iter().any(|action| matches!(
             action,
             EngineAction::Notice(text) if text.starts_with("Loaded: dev (")

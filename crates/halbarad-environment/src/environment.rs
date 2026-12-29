@@ -79,6 +79,11 @@ impl HalbaradDirectories {
         self.diagnostics_file("halbarad-diagnostics.log")
     }
 
+    /// The auto-discovered user config path.
+    pub fn config_path(&self) -> Option<PathBuf> {
+        self.home_dir().map(|dir| dir.join("config.toml"))
+    }
+
     fn diagnostics_file(&self, name: &str) -> Option<PathBuf> {
         self.diagnostics_dir.as_ref().map(|dir| dir.join(name))
     }
@@ -274,6 +279,17 @@ mod tests {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.clone())
         }
+    }
+
+    #[test]
+    fn config_path_lives_in_app_home() {
+        let home = abs("halbarad-home");
+        let directories =
+            HalbaradDirectories::from_lookup(lookup(&[("HALBARAD_HOME_DIR", home.as_str())]));
+        assert_eq!(
+            directories.config_path(),
+            Some(Path::new(&home).join("config.toml"))
+        );
     }
 
     #[test]

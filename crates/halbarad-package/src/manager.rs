@@ -65,7 +65,7 @@ impl PackageKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedPackage {
     pub alias: String,
     pub kind: PackageKind,
@@ -82,7 +82,7 @@ pub struct UpdateCheck {
     pub update_available: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UpdateOutcome {
     pub alias: String,
     pub old_commit: String,

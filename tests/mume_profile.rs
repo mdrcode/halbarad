@@ -1,14 +1,16 @@
 //! Integration coverage for the shipped MUME profile and sample scripts.
 //!
 //! Crate unit tests use generic fixtures; these tests intentionally assert
-//! behavior of `mume/mume.toml` and `mume/scripts/*.luau` as product content.
+//! behavior of `mume/halbarad-package.toml` and `mume/scripts/*.luau` as
+//! product content.
 
 use std::path::{Path, PathBuf};
 
-use halbarad::config::ConfigDocument;
 use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
+use halbarad_package::read_manifest;
 use halbarad_protocol::{ProtocolEvent, ServerLine, ServerPrompt};
 use halbarad_script::ScriptedEngine;
+use halbarad_shell::ShellConfig;
 
 fn gmcp_ready() -> EngineEvent {
     EngineEvent::Connection(ProtocolEvent::GmcpReady {
@@ -66,20 +68,23 @@ fn print_lines(actions: &[EngineAction]) -> Vec<String> {
 }
 
 #[test]
-fn mume_profile_parses_with_modules_and_relative_scripts() {
+fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .canonicalize()
         .unwrap();
-    let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
+    let (manifest, scripts) = read_manifest(&root.join("mume")).unwrap();
     assert_eq!(
-        document
+        manifest
             .gmcp_modules
-            .as_ref()
+            .as_deref()
             .map(|modules| modules.iter().map(String::as_str).collect::<Vec<_>>()),
         Some(vec!["Core 1", "Char 1", "Room 1"])
     );
     assert_eq!(
-        document.scripts,
+        scripts
+            .iter()
+            .map(|script| script.path.clone())
+            .collect::<Vec<_>>(),
         [
             root.join("mume/scripts/context.luau"),
             root.join("mume/scripts/target.luau"),
@@ -93,21 +98,20 @@ fn mume_profile_parses_with_modules_and_relative_scripts() {
             root.join("mume/scripts/comms.luau"),
         ]
     );
+    let mut shell = ShellConfig::default();
+    manifest.settings().apply_shell(&mut shell).unwrap();
+    assert_eq!(shell.dock.rows[0].left, "\u{1b}[0m${prompt}\u{1b}[0m");
     assert_eq!(
-        document.shell.dock.rows[0].left,
-        "\u{1b}[0m${prompt}\u{1b}[0m"
-    );
-    assert_eq!(
-        document.shell.dock.rows[0].right,
+        shell.dock.rows[0].right,
         "${mume_char_critical} ${completion}"
     );
-    assert_eq!(document.shell.dock.rows[2].left, "${mume_target_status}");
-    assert_eq!(document.shell.dock.rows[2].right, "${mume_char_status}");
-    assert_eq!(document.shell.dock.rows[2].base_style, "\u{1b}[2m");
-    assert!(document.shell.dock.rows[3].left.is_empty());
-    assert_eq!(document.shell.dock.rows[3].right, "${mume_room_chars}");
+    assert_eq!(shell.dock.rows[2].left, "${mume_target_status}");
+    assert_eq!(shell.dock.rows[2].right, "${mume_char_status}");
+    assert_eq!(shell.dock.rows[2].base_style, "\u{1b}[2m");
+    assert!(shell.dock.rows[3].left.is_empty());
+    assert_eq!(shell.dock.rows[3].right, "${mume_room_chars}");
     assert_eq!(
-        document.shell.notifications.when,
+        shell.notifications.when,
         halbarad_shell::NotificationWhen::Background
     );
 }
@@ -117,10 +121,11 @@ fn mume_profile_scripts_register_gmcp_modules_at_load_time() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .canonicalize()
         .unwrap();
-    let document = ConfigDocument::from_file(root.join("mume/mume.toml")).unwrap();
+    let (manifest, scripts) = read_manifest(&root.join("mume")).unwrap();
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-    for script in &document.scripts {
-        engine.load_script(script).unwrap();
+    engine.set_gmcp_baseline(manifest.gmcp_modules.as_deref());
+    for script in &scripts {
+        engine.load_script(&script.path).unwrap();
     }
 
     let modules = engine.gmcp_modules();

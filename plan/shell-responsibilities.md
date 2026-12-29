@@ -40,7 +40,7 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 - Commit into the supervisor-owned `Transcript` through `Transcript` binding/ID assignment, in display order.
 - Keep commits terminal-side-effect-free; `Shell::render` owns composing and drawing the live frame.
 - Truncate individual logical lines above the transcript line byte cap with a fast byte-length check and token/grapheme-aware slow path.
-- Preserve transcript across `/connect`, `/disconnect`, `/scripts reset`, `/config`; flush pending output where appropriate.
+- Preserve transcript across `/connect`, `/disconnect`, and `/scripts reset`; flush pending output where appropriate.
 
 ### 5. Presentation actions and notices
 - Apply `ShellAction`s: server prompts/lines, readiness, secret, character mode, script output, engine output, notices, notifications, completion hints.

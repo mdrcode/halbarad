@@ -179,16 +179,22 @@ impl Default for Keymap {
 
 impl Keymap {
     /// Apply `[shell.keys]` entries over the default bindings.
+    #[cfg(test)]
     pub(crate) fn from_value(value: &toml::Value) -> Result<Self, String> {
         let mut keymap = Self::default();
-        let Some(shell_value) = value.get("shell") else {
-            return Ok(keymap);
-        };
-        let shell = shell_value
-            .as_table()
-            .ok_or_else(|| "shell must be a table".to_owned())?;
+        if let Some(shell_value) = value.get("shell") {
+            let shell = shell_value
+                .as_table()
+                .ok_or_else(|| "shell must be a table".to_owned())?;
+            keymap.apply_shell_table(shell)?;
+        }
+        Ok(keymap)
+    }
+
+    /// Apply `[shell.keys]` entries over the current bindings.
+    pub(crate) fn apply_shell_table(&mut self, shell: &toml::Table) -> Result<(), String> {
         let Some(keys_value) = shell.get("keys") else {
-            return Ok(keymap);
+            return Ok(());
         };
         let keys = keys_value
             .as_table()
@@ -205,9 +211,9 @@ impl Keymap {
                 parse_key(spec).ok_or_else(|| format!("unknown key binding: {spec}"))?;
             custom.push(KeyBinding::new(code, modifiers, action, ContextFilter::Any));
         }
-        custom.extend(keymap.bindings);
-        keymap.bindings = custom;
-        Ok(keymap)
+        custom.extend(std::mem::take(&mut self.bindings));
+        self.bindings = custom;
+        Ok(())
     }
 
     pub(super) fn input_action(

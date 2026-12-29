@@ -6,7 +6,6 @@ pub enum CommandOwner {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
-    Config,
     Connect,
     Disconnect,
     Globals,
@@ -48,13 +47,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "/quit",
         args: "",
         description: "quit",
-    },
-    CommandSpec {
-        command: Command::Config,
-        owner: CommandOwner::App,
-        name: "/config",
-        args: "[path]",
-        description: "show loaded config or load a config file",
     },
     CommandSpec {
         command: Command::Connect,
@@ -144,10 +136,6 @@ mod tests {
             Some((Command::Password, ""))
         );
         assert_eq!(
-            Command::parse_for(CommandOwner::App, "/config a/b c.toml"),
-            Some((Command::Config, "a/b c.toml"))
-        );
-        assert_eq!(
             Command::parse_for(CommandOwner::App, "/disconnect"),
             Some((Command::Disconnect, ""))
         );
@@ -188,6 +176,10 @@ mod tests {
             Command::parse_for(CommandOwner::App, "/configuration shell.toml"),
             None
         );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/config shell.toml"),
+            None
+        );
         assert_eq!(Command::parse_for(CommandOwner::Engine, "/scripts"), None);
         assert_eq!(
             Command::parse_for(CommandOwner::App, "/connect host:1"),
@@ -212,7 +204,6 @@ mod tests {
             Command::PromptEcho.usage(),
             "/prompt-echo inline|separate|off"
         );
-        assert_eq!(Command::Config.usage(), "/config [path]");
         assert_eq!(Command::Connect.usage(), "/connect <endpoint>");
         assert_eq!(Command::Disconnect.usage(), "/disconnect");
         assert_eq!(
