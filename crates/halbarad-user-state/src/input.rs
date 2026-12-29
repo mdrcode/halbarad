@@ -1,8 +1,5 @@
 pub(crate) mod operations;
 
-pub(crate) const MAX_EXPANSIONS_PER_SUBMISSION: usize = 128;
-pub(crate) const MAX_LINE_BYTES: usize = 64 * 1024;
-
 /// One stored raw input-history entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {

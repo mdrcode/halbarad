@@ -7,9 +7,12 @@ use sea_orm::{
 use crate::model::context::UserContext;
 use crate::model::input::{input_expansions, input_fragments, input_history};
 
-use super::{HistoryEntry, MAX_EXPANSIONS_PER_SUBMISSION, MAX_LINE_BYTES, SubmittedLineFragment};
+use super::{HistoryEntry, SubmittedLineFragment};
 #[cfg(any(test, feature = "test-support"))]
 use super::{StoredSubmittedLine, SubmittedLineExpansion};
+
+const MAX_EXPANSIONS_PER_SUBMISSION: usize = 128;
+const MAX_LINE_BYTES: usize = 64 * 1024;
 
 pub(crate) async fn record_submitted_line(
     db: &DatabaseConnection,
