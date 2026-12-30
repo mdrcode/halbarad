@@ -110,7 +110,7 @@ fn env_positive_usize(name: &str, default: usize) -> usize {
 }
 
 fn replay_line_counts() -> Vec<usize> {
-    let Some(raw) = std::env::var("HALBARAD_PERF_RESIZE_LINES").ok() else {
+    let Some(raw) = std::env::var("HALBARAD_TEST_PERF_RESIZE_LINES").ok() else {
         return DEFAULT_REPLAY_LINES
             .split(',')
             .filter_map(|value| value.trim().parse().ok())
@@ -131,7 +131,7 @@ fn replay_line_counts() -> Vec<usize> {
 }
 
 fn replay_styles() -> Vec<LineStyle> {
-    let Some(raw) = std::env::var("HALBARAD_PERF_RESIZE_STYLES").ok() else {
+    let Some(raw) = std::env::var("HALBARAD_TEST_PERF_RESIZE_STYLES").ok() else {
         return DEFAULT_REPLAY_STYLES
             .split(',')
             .filter_map(LineStyle::parse)
@@ -253,7 +253,7 @@ fn report_durations(label: &str, durations: &mut [u64], extra: &str) {
 #[serial]
 #[ignore = "manual resize replay benchmark"]
 fn measures_resize_replay() {
-    let samples = env_positive_usize("HALBARAD_PERF_RESIZE_SAMPLES", DEFAULT_REPLAY_SAMPLES);
+    let samples = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_SAMPLES", DEFAULT_REPLAY_SAMPLES);
     for line_count in replay_line_counts() {
         for style in replay_styles() {
             let (terminal, state) = CountingSurface::new(Size {
@@ -301,8 +301,8 @@ fn measures_resize_replay() {
 #[serial]
 #[ignore = "manual resize storm benchmark"]
 fn measures_resize_storm() {
-    let events = env_positive_usize("HALBARAD_PERF_RESIZE_STORM_EVENTS", DEFAULT_STORM_EVENTS);
-    let line_count = env_positive_usize("HALBARAD_PERF_RESIZE_STORM_LINES", DEFAULT_STORM_LINES);
+    let events = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_STORM_EVENTS", DEFAULT_STORM_EVENTS);
+    let line_count = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_STORM_LINES", DEFAULT_STORM_LINES);
     let (terminal, state) = CountingSurface::new(Size {
         cols: 100,
         rows: 30,
@@ -373,7 +373,7 @@ fn measures_resize_storm() {
 #[ignore = "manual transcript recording overhead measurement"]
 fn measures_transcript_push() {
     let count = env_positive_usize(
-        "HALBARAD_PERF_TRANSCRIPT_LINES",
+        "HALBARAD_TEST_PERF_TRANSCRIPT_LINES",
         DEFAULT_TRANSCRIPT_PUSH_LINES,
     );
     let mut transcript = Transcript::default();
@@ -418,11 +418,11 @@ fn measures_transcript_push() {
 #[ignore = "manual transcript retention truncation overhead measurement"]
 fn measures_transcript_retention_truncation() {
     let retention = env_positive_usize(
-        "HALBARAD_PERF_TRANSCRIPT_RETENTION_LINES",
+        "HALBARAD_TEST_PERF_TRANSCRIPT_RETENTION_LINES",
         DEFAULT_TRANSCRIPT_MAX_LINES,
     );
     let churn = env_positive_usize(
-        "HALBARAD_PERF_TRANSCRIPT_CHURN_LINES",
+        "HALBARAD_TEST_PERF_TRANSCRIPT_CHURN_LINES",
         DEFAULT_TRANSCRIPT_PUSH_LINES,
     );
     let line = |index: usize| {
@@ -480,9 +480,9 @@ fn measures_transcript_retention_truncation() {
 #[serial]
 #[ignore = "manual resize replay long-line stress measurement"]
 fn measures_resize_long_line() {
-    let bytes = env_positive_usize("HALBARAD_PERF_RESIZE_STRESS_BYTES", DEFAULT_LONG_LINE_BYTES);
+    let bytes = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_STRESS_BYTES", DEFAULT_LONG_LINE_BYTES);
     let cols = u16::try_from(env_positive_usize(
-        "HALBARAD_PERF_RESIZE_STRESS_COLS",
+        "HALBARAD_TEST_PERF_RESIZE_STRESS_COLS",
         DEFAULT_LONG_LINE_COLS as usize,
     ))
     .unwrap_or(DEFAULT_LONG_LINE_COLS)

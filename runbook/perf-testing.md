@@ -31,7 +31,7 @@ defaults to debug.
 ```
 
 Use `--debug` to select debug explicitly. The flood smoke is short by default;
-`HALBARAD_PERF_SAMPLES` does not change its sample count.
+`HALBARAD_TEST_PERF_SAMPLES` does not change its sample count.
 
 ## Synthetic benchmark
 
@@ -43,11 +43,11 @@ cargo test --test perf measures_keypress_to_render_timing -- --ignored --nocaptu
 ```
 
 The synthetic and trace benchmarks default to 1,000 samples. Set
-`HALBARAD_PERF_SAMPLES` to increase the sample count for more stable tail
+`HALBARAD_TEST_PERF_SAMPLES` to increase the sample count for more stable tail
 percentiles:
 
 ```sh
-HALBARAD_PERF_SAMPLES=30000 \
+HALBARAD_TEST_PERF_SAMPLES=30000 \
   cargo test --release --test perf measures_keypress_to_render_timing \
   -- --ignored --nocapture
 ```
@@ -72,22 +72,22 @@ cargo test --release --test perf measures_protocol_event_overhead -- --ignored -
 Keypress latency under server flood:
 
 ```sh
-HALBARAD_PERF_FLOOD_RATES=10,100,1000 \
-HALBARAD_PERF_FLOOD_SAMPLES=100 \
+HALBARAD_TEST_PERF_FLOOD_RATES=10,100,1000 \
+HALBARAD_TEST_PERF_FLOOD_SAMPLES=100 \
   cargo test --release --test perf measures_keypress_to_render_under_server_flood \
   -- --ignored --nocapture
 ```
 
 This separate test floods the session with server lines at each rate in
-`HALBARAD_PERF_FLOOD_RATES` (comma-separated lines/s, default `1000`) and
+`HALBARAD_TEST_PERF_FLOOD_RATES` (comma-separated lines/s, default `1000`) and
 reports `pty_keypress_to_render_load_diagnostics_on_<rate>hz` and
 `pty_keypress_to_render_load_diagnostics_off_<rate>hz`. It is not a
 `halbarad::latency` trace metric.
 
 The flood smoke defaults to 100 samples per mode. Set
-`HALBARAD_PERF_FLOOD_SAMPLES` to change it. Large flood sample counts are
+`HALBARAD_TEST_PERF_FLOOD_SAMPLES` to change it. Large flood sample counts are
 expensive in debug; use release for stable tails. Set
-`HALBARAD_PERF_FLOOD_P99_BUDGET_US` to turn the report into a pass/fail check
+`HALBARAD_TEST_PERF_FLOOD_P99_BUDGET_US` to turn the report into a pass/fail check
 against that p99 budget; when sweeping multiple rates, use a budget that is
 valid for every rate or gate a single rate. The flood starts only after the
 shell has rendered its first prompt, so startup backlog is not included.
@@ -112,9 +112,9 @@ logical line count.
 ### Replay cost
 
 ```sh
-HALBARAD_PERF_RESIZE_LINES=0,100,1000,10000,50000,100000 \
-HALBARAD_PERF_RESIZE_STYLES=plain,ansi \
-HALBARAD_PERF_RESIZE_SAMPLES=10 \
+HALBARAD_TEST_PERF_RESIZE_LINES=0,100,1000,10000,50000,100000 \
+HALBARAD_TEST_PERF_RESIZE_STYLES=plain,ansi \
+HALBARAD_TEST_PERF_RESIZE_SAMPLES=10 \
   cargo test --release --test perf measures_resize_replay \
   -- --ignored --nocapture
 ```
@@ -157,8 +157,8 @@ realloc call counts, and allocated bytes per line.
 ### Transcript retention truncation
 
 ```sh
-HALBARAD_PERF_TRANSCRIPT_RETENTION_LINES=10000 \
-HALBARAD_PERF_TRANSCRIPT_CHURN_LINES=100000 \
+HALBARAD_TEST_PERF_TRANSCRIPT_RETENTION_LINES=10000 \
+HALBARAD_TEST_PERF_TRANSCRIPT_CHURN_LINES=100000 \
   cargo test --release --test perf measures_transcript_retention_truncation \
   -- --ignored --nocapture
 ```
@@ -174,14 +174,14 @@ positive growth delta from reallocations.
 ### Long-line stress
 
 ```sh
-HALBARAD_PERF_RESIZE_STRESS_BYTES=262144 \
-HALBARAD_PERF_RESIZE_STRESS_COLS=20 \
+HALBARAD_TEST_PERF_RESIZE_STRESS_BYTES=262144 \
+HALBARAD_TEST_PERF_RESIZE_STRESS_COLS=20 \
   cargo test --release --test perf measures_resize_long_line \
   -- --ignored --nocapture
 ```
 
 The default stress case is a 256 KiB single line replayed at 20 columns. Set
-`HALBARAD_PERF_RESIZE_STRESS_BYTES` to probe larger long-line replay cost.
+`HALBARAD_TEST_PERF_RESIZE_STRESS_BYTES` to probe larger long-line replay cost.
 The transcript retention budget is count-only, and normal shell ingestion
 truncates lines over 10,000 bytes, but this harness feeds a transcript directly.
 The replay limit counts logical lines, so one long logical line still replays
@@ -332,10 +332,10 @@ line.
 
 `tests/perf/pty.rs::measures_trace_latency` drives N commands through the echo
 fixture (`line`) and N through the prompt fixture (`prompt`) with tracing
-enabled and reports these metrics. Set `HALBARAD_PERF_SAMPLES` for N:
+enabled and reports these metrics. Set `HALBARAD_TEST_PERF_SAMPLES` for N:
 
 ```sh
-HALBARAD_PERF_SAMPLES=30000 \
+HALBARAD_TEST_PERF_SAMPLES=30000 \
   cargo test --release --test perf measures_trace_latency \
   -- --ignored --nocapture
 ```
@@ -395,7 +395,7 @@ trace n=1000 submissions per fixture). All values are microseconds:
 | `shell_server_event_to_render:prompt` | 993 | 77 | 169 | 207 | 424 |
 | `shell_submit_to_send` | 2000 | 5 | 10 | 26 | 75 |
 
-Earlier reference run (2026-12-13; `HALBARAD_PERF_SAMPLES=10000`; flood smoke at
+Earlier reference run (2026-12-13; `HALBARAD_TEST_PERF_SAMPLES=10000`; flood smoke at
 100 samples, 1,000 lines/s):
 
 | Metric | Debug n | Debug p50 | Debug p95 | Debug p99 | Debug max | Release n | Release p50 | Release p95 | Release p99 | Release max |
@@ -467,7 +467,7 @@ The debug 1,000 Hz case shows keypress starvation: p50 ~67–109 ms and p99
 for all three rates. This is why large flood sample counts belong in release;
 debug flood is a short stress smoke.
 
-Use `HALBARAD_PERF_SAMPLES=10000` for a more stable p99 and `30000` for stable
+Use `HALBARAD_TEST_PERF_SAMPLES=10000` for a more stable p99 and `30000` for stable
 tail percentiles of the synthetic and trace metrics. Do not compare values
 across profiles.
 

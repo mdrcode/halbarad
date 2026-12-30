@@ -22,7 +22,7 @@ fn harness(home: &Path) -> termlens::Result<Terminal> {
 }
 
 fn sample_count() -> usize {
-    std::env::var("HALBARAD_PERF_SAMPLES")
+    std::env::var("HALBARAD_TEST_PERF_SAMPLES")
         .ok()
         .and_then(|value| value.parse().ok())
         .filter(|&value| value > 0)
@@ -30,7 +30,7 @@ fn sample_count() -> usize {
 }
 
 fn flood_rates() -> Vec<u64> {
-    std::env::var("HALBARAD_PERF_FLOOD_RATES")
+    std::env::var("HALBARAD_TEST_PERF_FLOOD_RATES")
         .ok()
         .map(|value| {
             value
@@ -44,7 +44,7 @@ fn flood_rates() -> Vec<u64> {
 }
 
 fn flood_sample_count() -> usize {
-    std::env::var("HALBARAD_PERF_FLOOD_SAMPLES")
+    std::env::var("HALBARAD_TEST_PERF_FLOOD_SAMPLES")
         .ok()
         .and_then(|value| value.parse().ok())
         .filter(|&value| value > 0)
@@ -52,7 +52,7 @@ fn flood_sample_count() -> usize {
 }
 
 fn flood_budget_us() -> Option<u64> {
-    std::env::var("HALBARAD_PERF_FLOOD_P99_BUDGET_US")
+    std::env::var("HALBARAD_TEST_PERF_FLOOD_P99_BUDGET_US")
         .ok()
         .and_then(|value| value.parse().ok())
 }

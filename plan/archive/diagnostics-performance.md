@@ -58,7 +58,7 @@ cargo test --release --test perf measures_protocol_event_overhead -- --ignored -
 Keypress latency under server flood:
 
 ```bash
-HALBARAD_PERF_SAMPLES=30000 \
+HALBARAD_TEST_PERF_SAMPLES=30000 \
   cargo test --release --test perf measures_keypress_to_render_under_server_flood \
   -- --ignored --nocapture
 ```

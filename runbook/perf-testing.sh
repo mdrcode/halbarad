@@ -52,7 +52,7 @@ if [ "$PROFILE" = debug ]; then
 else
     RESIZE_LINES="0,100,1000,10000,50000,100000"
 fi
-HALBARAD_PERF_RESIZE_LINES="$RESIZE_LINES" \
+HALBARAD_TEST_PERF_RESIZE_LINES="$RESIZE_LINES" \
     cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_resize_replay \
     -- --ignored --nocapture 2>&1 \
     | sed -n '/^renderer_resize_replay:/p'
