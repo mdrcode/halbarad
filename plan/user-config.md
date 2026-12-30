@@ -61,7 +61,7 @@ loaded automatically.
 - Config levels:
   - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
-  - `UserConfig` is immutable after startup and owns `scripts`, `script_root`,
+  - `UserConfig` is immutable after startup and owns `scripts`,
     `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
     `completion: CompletionConfig`, `diagnostics: DiagnosticsConfig`, and
     `play_logs: PlayLogsConfig`. The

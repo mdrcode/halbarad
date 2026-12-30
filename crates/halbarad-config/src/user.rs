@@ -63,7 +63,6 @@ impl Default for PlayLogsConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserConfig {
     pub scripts: Vec<PathBuf>,
-    pub script_root: Option<PathBuf>,
     /// Maximum retained logical transcript lines.
     pub lines_transcript_memory: usize,
     /// Maximum newest logical transcript lines replayed after resize.
@@ -82,7 +81,6 @@ impl Default for UserConfig {
     fn default() -> Self {
         Self {
             scripts: Vec::new(),
-            script_root: None,
             lines_transcript_memory: DEFAULT_LINES_TRANSCRIPT_MEMORY,
             lines_resize_replay: DEFAULT_LINES_RESIZE_REPLAY,
             notifications: NotificationWhen::default(),

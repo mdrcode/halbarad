@@ -2214,6 +2214,7 @@ fn failed_startup_endpoint_leaves_shell_running() -> termlens::Result<()> {
     let script = home.path().join("startup.luau");
     std::fs::write(&script, r#"print("startup script loaded\n")"#).unwrap();
     write_home_config(home.path(), "scripts = [\"startup.luau\"]\n");
+    let script_notice = format!("Loaded: {}", script.display());
 
     let mut terminal = plain_builder_with_home(home.path())
         .arg(endpoint.to_string())
@@ -2223,7 +2224,7 @@ fn failed_startup_endpoint_leaves_shell_running() -> termlens::Result<()> {
         screen.contains("Connection: disconnected")
             && screen.contains("connect failed:")
             && screen.contains("startup script loaded")
-            && screen.contains("Loaded: startup.luau")
+            && screen.contains(&script_notice)
     })?;
     assert_eq!(
         terminal
@@ -2339,20 +2340,19 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
     );
 
     let mut terminal = plain_builder_with_home(home.path())
-        .size(80, 24)
+        .size(160, 24)
         .arg(common::echo_endpoint())
         .timeout(Duration::from_secs(10))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     let config_notice = format!("Loaded: {}", config.display());
+    let script_notice = format!("Loaded: {} [auto]", script.display());
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.wait_until(|screen| screen.contains(&config_notice))?;
-    terminal.wait_until(|screen| screen.contains("Loaded: vars.luau [auto]"))?;
+    terminal.wait_until(|screen| screen.contains(&script_notice))?;
     let text = terminal.screen().full_text();
     let config_at = text.find(&config_notice).expect("config notice");
-    let script_at = text
-        .find("Loaded: vars.luau [auto]")
-        .expect("script notice");
+    let script_at = text.find(&script_notice).expect("script notice");
     assert!(
         config_at < script_at,
         "config notice should precede script notices"

@@ -27,8 +27,7 @@ pub fn parse_config(
             .collect::<Result<Vec<_>, _>>()?,
         None => Vec::new(),
     };
-    let script_root = source_path.and_then(Path::parent).map(Path::to_path_buf);
-    if let Some(root) = &script_root {
+    if let Some(root) = source_path.and_then(Path::parent) {
         for script in &mut scripts {
             if script.is_relative() {
                 *script = root.join(&*script);
@@ -37,7 +36,6 @@ pub fn parse_config(
     }
     let mut user_config = UserConfig {
         scripts,
-        script_root,
         ..UserConfig::default()
     };
     if let Some(diagnostics) = value.get("diagnostics") {
@@ -234,7 +232,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(user.scripts, [PathBuf::from("scripts/shell_vars.luau")]);
-        assert!(user.script_root.is_none());
         assert_eq!(runtime.banner, "B ${endpoint}");
         assert_eq!(runtime.shell_bindings.title, "${title}");
         assert_eq!(runtime.dock.layout.rows[2].left, "${mume_char_status}");
@@ -247,7 +244,6 @@ mod tests {
         let (user, runtime) =
             parse_config("scripts = [\"scripts/vars.luau\"]\n", Some(path)).unwrap();
         assert_eq!(user.scripts, [PathBuf::from("/app/scripts/vars.luau")]);
-        assert_eq!(user.script_root.as_deref(), Some(Path::new("/app")));
         assert_eq!(runtime, RuntimeConfig::default());
     }
 
@@ -549,7 +545,6 @@ mod tests {
         let (user, runtime) = parse_config("", None).unwrap();
         assert_eq!(runtime, RuntimeConfig::default());
         assert!(user.scripts.is_empty());
-        assert!(user.script_root.is_none());
         assert_eq!(user.lines_transcript_memory, 10_000);
         assert_eq!(user.lines_resize_replay, 5_000);
         assert_eq!(user.notifications, NotificationWhen::Background);

@@ -217,7 +217,6 @@ mod tests {
         let mut notices = Vec::new();
         let (user_config, runtime_config) = load_config(Some(&path), &mut notices).unwrap();
         assert!(user_config.scripts.is_empty());
-        assert_eq!(user_config.script_root.as_deref(), Some(dir.path()));
         assert_eq!(runtime_config, RuntimeConfig::default());
         assert_eq!(
             notices,

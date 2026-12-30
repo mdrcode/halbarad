@@ -95,7 +95,6 @@ impl<'a> SupervisorBuilder<'a> {
         pending_actions.extend(startup::load_startup_scripts(
             session.engine_mut(),
             &user_config.scripts,
-            user_config.script_root.as_deref(),
         ));
         if let Some(error) = package_error {
             pending_notices.push(Notice::error(error));
@@ -732,9 +731,9 @@ mod tests {
             let _ = listener.accept().await;
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         });
+        let script_notice = format!("Loaded: {}", script.display());
         let user_config = UserConfig {
             scripts: vec![script],
-            script_root: Some(dir.path().to_path_buf()),
             ..UserConfig::default()
         };
         let mut runtime_config = RuntimeConfig::default();
@@ -754,7 +753,7 @@ mod tests {
         assert!(
             supervisor
                 .pending_actions
-                .contains(&EngineAction::Notice("Loaded: connect.luau".to_owned()))
+                .contains(&EngineAction::Notice(script_notice))
         );
         assert!(
             supervisor

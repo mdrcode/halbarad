@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use halbarad_engine::EngineAction;
 use halbarad_script::{ScriptedEngine, lifecycle_notice};
@@ -6,11 +6,10 @@ use halbarad_script::{ScriptedEngine, lifecycle_notice};
 pub(super) fn load_startup_scripts<E>(
     engine: &mut ScriptedEngine<E>,
     scripts: &[PathBuf],
-    script_root: Option<&Path>,
 ) -> Vec<EngineAction> {
     let mut actions = Vec::new();
     for script in scripts {
-        let identity = display_script_path(script, script_root);
+        let identity = script.display().to_string();
         match engine.load_script(script) {
             Ok(outcome) if outcome.loaded => {
                 actions.extend(outcome.actions);
@@ -25,20 +24,6 @@ pub(super) fn load_startup_scripts<E>(
         }
     }
     actions
-}
-
-fn display_script_path(path: &Path, script_root: Option<&Path>) -> String {
-    if let Some(root) = script_root
-        && let Ok(relative) = path.strip_prefix(root)
-    {
-        return relative.display().to_string();
-    }
-    std::env::current_dir()
-        .ok()
-        .and_then(|cwd| path.strip_prefix(&cwd).ok().map(Path::to_path_buf))
-        .unwrap_or_else(|| path.to_path_buf())
-        .display()
-        .to_string()
 }
 
 #[cfg(test)]
@@ -64,15 +49,15 @@ mod tests {
         let second = write_script(&dir, "second.luau", r#"print("two")"#);
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
 
-        let actions = load_startup_scripts(&mut engine, &[first, second], Some(dir.path()));
+        let actions = load_startup_scripts(&mut engine, &[first.clone(), second.clone()]);
 
         assert_eq!(
             actions,
             [
                 EngineAction::ScriptOutput("one".to_owned()),
-                EngineAction::Notice("Loaded: first.luau [first]".to_owned()),
+                EngineAction::Notice(format!("Loaded: {} [first]", first.display())),
                 EngineAction::ScriptOutput("two".to_owned()),
-                EngineAction::Notice("Loaded: second.luau".to_owned()),
+                EngineAction::Notice(format!("Loaded: {}", second.display())),
             ]
         );
         assert_eq!(engine.scripts().len(), 2);
@@ -84,12 +69,14 @@ mod tests {
         let script = write_script(&dir, "once.luau", "marker = true");
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
 
-        let actions =
-            load_startup_scripts(&mut engine, &[script.clone(), script], Some(dir.path()));
+        let actions = load_startup_scripts(&mut engine, &[script.clone(), script.clone()]);
 
         assert_eq!(
             actions,
-            [EngineAction::Notice("Loaded: once.luau".to_owned())]
+            [EngineAction::Notice(format!(
+                "Loaded: {}",
+                script.display()
+            ))]
         );
         assert_eq!(engine.scripts().len(), 1);
     }
@@ -101,8 +88,7 @@ mod tests {
         let script = write_script(&dir, "ok.luau", "marker = true");
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
 
-        let actions =
-            load_startup_scripts(&mut engine, &[missing.clone(), script], Some(dir.path()));
+        let actions = load_startup_scripts(&mut engine, &[missing.clone(), script.clone()]);
 
         assert_eq!(actions.len(), 2);
         assert!(matches!(
@@ -113,7 +99,7 @@ mod tests {
         ));
         assert_eq!(
             actions[1],
-            EngineAction::Notice("Loaded: ok.luau".to_owned())
+            EngineAction::Notice(format!("Loaded: {}", script.display()))
         );
         assert_eq!(engine.scripts().len(), 1);
     }
