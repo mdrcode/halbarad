@@ -146,10 +146,16 @@ async fn prepare_operation(
             ))]),
         },
         PackageOperation::Load(alias) => {
-            let resolved = manager
-                .resolve(&alias)
-                .map(PreparedPackage::prepare)
-                .map_err(|error| error.to_string());
+            let resolved = if manager.has_alias(&alias) {
+                manager
+                    .resolve(&alias)
+                    .map(PreparedPackage::prepare)
+                    .map_err(|error| error.to_string())
+            } else {
+                Err(format!(
+                    "package not found: {alias}; you may need to install it with /packages add <url> or /packages add-local <path>"
+                ))
+            };
             PackagePreparation::Load { alias, resolved }
         }
         PackageOperation::Reload(alias) => {
@@ -993,7 +999,10 @@ mod tests {
         let actions = execute(PackageOperation::Load("missing".to_owned()), &mut engine).await;
         assert!(matches!(
             actions.as_slice(),
-            [EngineAction::Error(text)] if text.contains("package not found")
+            [EngineAction::Error(text)]
+                if text.contains("load failed: package not found: missing")
+                    && text.contains("/packages add")
+                    && text.contains("/packages add-local")
         ));
         assert!(!engine.package_is_loaded("missing"));
     }
