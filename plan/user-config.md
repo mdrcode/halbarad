@@ -62,7 +62,7 @@ loaded automatically.
     player-readable play logs directory override (`directory`) via
     `PlayLogsConfig`; relative paths resolve against the config file
   - no root `endpoint`; endpoint is CLI-only
-  - no user-config GMCP baseline; no `[gmcp] modules`
+  - no config GMCP baseline and no `[gmcp]` section; GMCP modules come from script registrations plus protocol defaults
 - Config levels:
   - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
@@ -76,9 +76,8 @@ loaded automatically.
     cannot override these fields.
   - `RuntimeConfig` is mutable and directly owns the shell settings
     (`shell_bindings`, `dock`, `compound_delimiter`, `completions`, `banner`, `help`,
-    `keymap`) plus `gmcp_modules: Option<Vec<String>>`. The supervisor borrows
-    it as `&mut RuntimeConfig` and passes it directly to the shell trait and
-    package apply path.
+    `keymap`). The supervisor borrows it as `&mut RuntimeConfig` and passes it
+    directly to the shell trait and package apply path.
   - `SupervisorOptions` carries only bootstrap inputs (`endpoint`,
     `package_home`, and the resolved `user_state` database config); startup
     notices are emitted by the binary loader.
@@ -95,13 +94,13 @@ loaded automatically.
   `/packages`.
 - Package TOML (`halbarad-package.toml`) supports:
   - `scripts`
-  - `gmcp_modules = [...]`
   - top-level runtime shell settings (`banner`, `compound_delimiter`,
     `[shell_bindings]`, `[dock]`, `[keymap]`) using the same
     `RuntimeConfig` validation; user-only top-level settings
     (`lines_transcript_memory`, `lines_resize_replay`, `[notifications]`,
     `[completion]`) have no runtime target and are ignored
   - no `endpoint`
+  - no `gmcp_modules`; GMCP modules come from script `gmcp.register`/`gmcp.unregister` state
   - unknown keys/fields are ignored; known invalid runtime shell settings are
     rejected at manifest parse
 - Package settings order: user config (or defaults) always loads first. Loaded
@@ -115,15 +114,14 @@ loaded automatically.
   settings as newest writer; no recomputation from earlier history; omitted
   nodes and fields retain current values.
 - `/reset` clears the script VM only; it does not revert user config or
-  package-provided shell/GMCP settings.
+  package-provided shell settings.
 - `/packages remove <alias>` remains uninstall-only: it removes the registry
   entry, does not mutate a live VM or applied settings, and leaves loaded
   scripts active until `/reset`. Applied package settings remain for the current
   session; restart stops loading the removed package. A future guard to refuse
   removal with a loaded VM is tracked by `B-130`.
 - `mume/mume.toml` migrated to `mume/halbarad-package.toml` as a MUD package
-  containing `scripts`, `gmcp_modules`, and top-level runtime shell settings;
-  endpoint dropped.
+  containing `scripts` and top-level runtime shell settings; endpoint dropped.
 - User-facing docs updated to describe auto-discovery, app-home config, startup
   notices/fatal invalid config, no `/config`, and explicit package loading.
 
@@ -135,7 +133,7 @@ loaded automatically.
 - Package removal guard while VM is loaded (`B-130`).
 - Future automatic package loading policy, if any.
 - Package settings schema evolution if future MUD settings need fields beyond
-  `scripts`, `gmcp_modules`, and the runtime shell settings.
+  `scripts` and the runtime shell settings.
 - `plan/package-management.md` and other active design docs still contain
   historical `/config`/startup-autoload descriptions where noted; update as
   their designs are next revised.

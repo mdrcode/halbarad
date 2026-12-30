@@ -3,9 +3,6 @@
 #   /packages load mume
 scripts = ["scripts/context.luau", "scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau", "scripts/exits.luau", "scripts/completion_hints.luau", "scripts/combat.luau", "scripts/herbs.luau", "scripts/xp_per_kill.luau", "scripts/comms.luau"]
 
-# Generic GMCP baseline. MUME-specific modules are declared by the profile scripts.
-gmcp_modules = ["Core 1", "Char 1", "Room 1"]
-
 [shell_bindings]
 title = "${mume_app_title}"
 

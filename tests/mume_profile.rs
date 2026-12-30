@@ -73,13 +73,6 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
         .unwrap();
     let (manifest, scripts) = read_manifest(&root.join("mume")).unwrap();
     assert_eq!(
-        manifest
-            .gmcp_modules
-            .as_deref()
-            .map(|modules| modules.iter().map(String::as_str).collect::<Vec<_>>()),
-        Some(vec!["Core 1", "Char 1", "Room 1"])
-    );
-    assert_eq!(
         scripts
             .iter()
             .map(|script| script.path.clone())
@@ -120,9 +113,8 @@ fn mume_profile_scripts_register_gmcp_modules_at_load_time() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .canonicalize()
         .unwrap();
-    let (manifest, scripts) = read_manifest(&root.join("mume")).unwrap();
+    let (_, scripts) = read_manifest(&root.join("mume")).unwrap();
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-    engine.set_gmcp_baseline(manifest.gmcp_modules.as_deref());
     for script in &scripts {
         engine.load_script(&script.path).unwrap();
     }

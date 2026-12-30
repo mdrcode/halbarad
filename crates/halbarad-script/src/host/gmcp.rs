@@ -19,19 +19,6 @@ const GMCP_RESERVED_KEYS: &[&str] = &[
 ];
 
 impl ScriptHost {
-    /// Replace the host-owned GMCP baseline modules (full module specs).
-    pub(crate) fn set_gmcp_baseline(&mut self, specs: &[String]) {
-        let mut state = self.state.borrow_mut();
-        state.gmcp_baseline_specs = specs.to_vec();
-        state.gmcp_supports_dirty = true;
-        drop(state);
-        self.flush_gmcp_supports();
-    }
-
-    pub(crate) fn gmcp_baseline_specs(&self) -> Vec<String> {
-        self.state.borrow().gmcp_baseline_specs.clone()
-    }
-
     /// Effective desired GMCP modules from the baseline and all script owners.
     #[cfg(test)]
     pub(crate) fn effective_gmcp_modules(&self) -> Vec<String> {
@@ -287,7 +274,7 @@ fn gmcp_spec_name(spec: &str) -> String {
 }
 
 fn effective_gmcp_specs_from_state(state: &HostState) -> Vec<String> {
-    let mut specs = state.gmcp_baseline_specs.clone();
+    let mut specs = default_gmcp_baseline_specs();
     let mut known = specs
         .iter()
         .map(|spec| gmcp_spec_name(spec))
@@ -301,8 +288,7 @@ fn effective_gmcp_specs_from_state(state: &HostState) -> Vec<String> {
 }
 
 fn desired_gmcp_set(state: &HostState) -> BTreeSet<String> {
-    let mut desired = state
-        .gmcp_baseline_specs
+    let mut desired = default_gmcp_baseline_specs()
         .iter()
         .map(|spec| gmcp_spec_name(spec))
         .collect::<BTreeSet<_>>();

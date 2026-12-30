@@ -88,7 +88,7 @@ halbarad-config -> halbarad-shell
 - `SessionLifecycle` owns endpoint, connection, journal, start clock, and the
   `ScriptedEngine`; the supervisor/event loop owns `&mut RuntimeConfig`, applies
   package manifest settings to it in place, and syncs the resulting shell,
-  transcript, UI, and GMCP state.
+  transcript, and UI state; script registrations drive effective GMCP supports.
 - `halbarad-slash-commands` keeps slash-command vocabulary, parsing, and usage
   only. The supervisor owns `/scripts`, `/globals`, and `/packages` handlers and
   package outcome formatting; handlers take `&mut ScriptedEngine<E>` directly.
@@ -151,11 +151,11 @@ load-time action filter.
 - **Package operations:** package `add`/`add-local`/`load`/`reload`/`update`
   prepare off-loop and apply on-loop through `apply_package_preparation`.
   Successful operations call `PackageManifest::apply_to_runtime` on the
-  supervisor's `&mut RuntimeConfig`; package `gmcp_modules` baseline and runtime
-  shell setting overlays apply in load order (last writer wins), using each
-  node's merge/replace policy with atomic-on-error merging. The event loop then
-  syncs the runtime config to transcript limits, UI shell config, and GMCP
-  baseline.
+  supervisor's `&mut RuntimeConfig`; package runtime shell setting overlays
+  apply in load order (last writer wins), using each node's merge/replace
+  policy with atomic-on-error merging. Package scripts declare GMCP modules via
+  `gmcp.register`/`gmcp.unregister`; the event loop then syncs transcript limits
+  and UI shell config.
   Reload reapplies settings as newest writer; `/reset` leaves runtime config
   unchanged.
 - **`/connect` and `/disconnect`:** the supervisor starts one `LifecycleSlot`

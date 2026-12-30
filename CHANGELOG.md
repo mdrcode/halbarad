@@ -53,10 +53,13 @@
   runtime owners: `lines_transcript_memory`, `lines_resize_replay`,
   `compound_delimiter`, `banner`, `[completion]`, `[notifications]`,
   `[shell_bindings]`, `[dock]`, and `[keymap]`. Package manifests use the same
-  top-level runtime shell settings and top-level `gmcp_modules`.
+  top-level runtime shell settings.
+- Removed `gmcp_modules` configuration from user and package TOML; GMCP
+  subscriptions come from protocol defaults and script `gmcp.register` /
+  `gmcp.unregister` state.
 - Diagnostics session retention now defaults to 30 days and 512 sessions.
 - GMCP package terminology is unified as module across the connection, engine,
-  scripting, configuration (`gmcp_modules`), and diagnostics metadata.
+  scripting, and diagnostics metadata.
 - `Engine` now uses the concrete `EngineEvent`/`EngineAction` vocabulary
   instead of associated types, removing the matching bounds from scripted
   engine wrappers and mocks.

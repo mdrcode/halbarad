@@ -268,7 +268,7 @@ a no-op.
 - `halbarad-config` owns the two config levels: immutable `UserConfig`
   (startup scripts, transcript/resize limits, and notification policy) and
   mutable `RuntimeConfig` (shell bindings, dock, banner, compound delimiter,
-  keymap, derived help/completions, and GMCP baseline override).
+  keymap, and derived help/completions).
   `halbarad-shell` depends on it for the runtime shell config, keymap, and
   notification types; `halbarad-config` has no dependency on package, script, or
   supervisor crates.
@@ -319,8 +319,9 @@ a no-op.
   state, script loading, callback timeouts, actions, globals, and shell-variable
   reads; `host/api.rs` installs the Lua API tables and rules/timers, including
   `context.set_character`/`clear_character`; `host/changes.rs` owns sequential
-  script-set changes; `host/gmcp.rs` owns GMCP baseline/desired specs, cache
-  seeding, ready transitions, and `Core.Supports.Set` emission; `host/json.rs`
+  script-set changes; `host/gmcp.rs` owns protocol default baseline and script
+  desired specs, cache seeding, ready transitions, and `Core.Supports.Set`
+  emission; `host/json.rs`
   owns budgeted Lua/JSON conversion; `outcome.rs` owns script-load
   outcomes and batch change inputs, while `engine.rs` owns action mapping;
   `packages.rs` exposes opaque package preparation/apply inputs, while

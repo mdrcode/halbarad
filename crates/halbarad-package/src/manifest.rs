@@ -14,7 +14,6 @@ const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackageManifest {
     pub scripts: Vec<String>,
-    pub gmcp_modules: Option<Vec<String>>,
     runtime: toml::Table,
 }
 
@@ -22,9 +21,6 @@ impl PackageManifest {
     /// Merge this package's runtime settings into the runtime config.
     pub fn apply_to_runtime(&self, runtime: &mut RuntimeConfig) -> std::result::Result<(), String> {
         runtime.merge(&self.runtime)?;
-        if let Some(modules) = &self.gmcp_modules {
-            runtime.gmcp_modules = Some(modules.clone());
-        }
         Ok(())
     }
 }
@@ -66,44 +62,10 @@ impl ConfigNode for PackageScriptsNode {
     }
 }
 
-struct GmcpModulesNode;
-
-impl ConfigNode for GmcpModulesNode {
-    type Value = Option<Vec<String>>;
-
-    fn key() -> &'static str {
-        "gmcp_modules"
-    }
-
-    fn default() -> Self::Value {
-        None
-    }
-
-    fn parse(
-        value: &toml::Value,
-        _source_path: Option<&Path>,
-    ) -> std::result::Result<Self::Value, String> {
-        value
-            .as_array()
-            .ok_or_else(|| "gmcp_modules must be an array".to_owned())?
-            .iter()
-            .map(|module| {
-                module
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| "gmcp_modules entries must be strings".to_owned())
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map(Some)
-    }
-}
-
 pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
     let mut runtime: toml::Table =
         toml::from_str(text).map_err(|error| err(format!("parse {MANIFEST_FILE}: {error}")))?;
     let declared_scripts = PackageScriptsNode::read(&runtime, None)
-        .map_err(|error| err(format!("{MANIFEST_FILE}: {error}")))?;
-    let gmcp_modules = GmcpModulesNode::read(&runtime, None)
         .map_err(|error| err(format!("{MANIFEST_FILE}: {error}")))?;
     if declared_scripts.is_empty() {
         return Err(err(format!("{MANIFEST_FILE}: `scripts` must not be empty")));
@@ -123,12 +85,7 @@ pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
         .merge(&runtime)
         .map_err(|error| err(format!("{MANIFEST_FILE}: {error}")))?;
     runtime.remove(PackageScriptsNode::key());
-    runtime.remove(GmcpModulesNode::key());
-    Ok(PackageManifest {
-        scripts,
-        gmcp_modules,
-        runtime,
-    })
+    Ok(PackageManifest { scripts, runtime })
 }
 
 pub fn read_manifest(root: &Path) -> Result<(PackageManifest, Vec<PackageScript>)> {

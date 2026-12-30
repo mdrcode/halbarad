@@ -411,7 +411,6 @@ mod tests {
                 schema = 1
                 scripts = ["main.luau"]
 
-                gmcp_modules = ["Core 1", "Group 1"]
                 banner = "A"
 
                 [dock.content3]
@@ -446,10 +445,6 @@ mod tests {
             PackageOperation::Load("a".to_owned()),
         )
         .await;
-        assert_eq!(
-            runtime_config.gmcp_modules.as_deref(),
-            Some(["Core 1".to_owned(), "Group 1".to_owned()].as_slice())
-        );
         assert_eq!(runtime_config.banner, "A");
         assert_eq!(runtime_config.dock.layout.rows[2].left, "A-left");
 
@@ -459,10 +454,6 @@ mod tests {
             PackageOperation::Load("b".to_owned()),
         )
         .await;
-        assert_eq!(
-            runtime_config.gmcp_modules.as_deref(),
-            Some(["Core 1".to_owned(), "Group 1".to_owned()].as_slice())
-        );
         assert_eq!(runtime_config.banner, "B");
         assert_eq!(runtime_config.dock.layout.rows[2].left, "A-left");
 

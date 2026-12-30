@@ -169,14 +169,13 @@ fn manifest_parses_scripts_and_ignores_unknown_fields() {
 }
 
 #[test]
-fn manifest_parses_gmcp_and_shell_settings_and_ignores_unknown_fields() {
+fn manifest_parses_shell_settings_and_ignores_unknown_fields() {
     let manifest = parse_manifest(
         r#"
             scripts = ["main.luau"]
             endpoint = "ignored"
             unknown_top_level = true
 
-            gmcp_modules = ["Core 1", "Room 2"]
             banner = "Package ${endpoint}"
             unknown_shell_key = true
             lines_transcript_memory = 5
@@ -187,20 +186,12 @@ fn manifest_parses_gmcp_and_shell_settings_and_ignores_unknown_fields() {
         "#,
     )
     .unwrap();
-    assert_eq!(
-        manifest.gmcp_modules.as_deref(),
-        Some(["Core 1".to_owned(), "Room 2".to_owned()].as_slice())
-    );
     let mut runtime = halbarad_config::RuntimeConfig::default();
     manifest.apply_to_runtime(&mut runtime).unwrap();
     let shell = &runtime;
     assert_eq!(shell.banner, "Package ${endpoint}");
     assert_eq!(shell.dock.layout.rows[2].left, "${mume_char_status}");
     assert_eq!(shell.dock.layout.rows[1].fill, "─");
-    assert_eq!(
-        runtime.gmcp_modules.as_deref(),
-        Some(["Core 1".to_owned(), "Room 2".to_owned()].as_slice())
-    );
 
     assert!(parse_manifest("scripts = [\"main.luau\"]\ncompound_delimiter = \"::\"\n").is_err());
 }

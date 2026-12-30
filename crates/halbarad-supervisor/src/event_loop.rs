@@ -312,9 +312,6 @@ fn sync_runtime_config<S: Shell>(
 ) -> anyhow::Result<()> {
     ui.apply_config(runtime_config.clone())
         .map_err(boxed_error)?;
-    session
-        .engine_mut()
-        .set_gmcp_baseline(runtime_config.gmcp_modules.as_deref());
     session.sync_gmcp_modules();
     Ok(())
 }
@@ -491,7 +488,6 @@ mod tests {
                 schema = 1
                 scripts = ["main.luau"]
 
-                gmcp_modules = ["Core 1", "Room 7"]
                 banner = "Package ${endpoint}"
             "#,
         )
@@ -544,7 +540,6 @@ mod tests {
         assert!(session.engine().package_is_loaded("dev"));
         assert_eq!(session.engine().scripts().len(), 1);
         assert_eq!(runtime_config.banner, "Package ${endpoint}");
-        assert_eq!(session.engine().gmcp_modules(), ["Core 1", "Room 7"]);
         assert_eq!(
             applied
                 .lock()

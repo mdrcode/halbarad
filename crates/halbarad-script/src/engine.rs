@@ -5,7 +5,6 @@ use std::sync::Arc;
 use anyhow::Context;
 
 use crate::error::boxed_error;
-use crate::host::default_gmcp_baseline_specs;
 use crate::host::{GlobalSnapshot, ScriptHost, ScriptSummary};
 use crate::line::{LineOutcome, StyledLine};
 use crate::outcome::ScriptLoadOutcome;
@@ -263,16 +262,7 @@ impl<E> ScriptedEngine<E> {
         self.host.clear_global(name).map_err(boxed_error)
     }
 
-    /// Replace the host-owned GMCP baseline modules advertised by the handshake.
-    pub fn set_gmcp_baseline(&mut self, modules: Option<&[String]>) {
-        let specs = match modules {
-            Some(modules) => modules.to_vec(),
-            None => default_gmcp_baseline_specs(),
-        };
-        self.host.set_gmcp_baseline(&specs);
-    }
-
-    /// Effective baseline plus script-desired GMCP modules for the handshake.
+    /// Effective default baseline plus script-desired GMCP modules for the handshake.
     pub fn gmcp_modules(&self) -> Vec<String> {
         self.host.effective_gmcp_specs()
     }
@@ -283,9 +273,7 @@ impl<E> ScriptedEngine<E> {
         let now_ms = self.host.now_ms();
         let snapshot = self.host.gmcp_snapshot();
         let connected = self.host.connection_connected();
-        let baseline = self.host.gmcp_baseline_specs();
         let mut host = ScriptHost::new(now_ms).map_err(|error| boxed_error(error.to_string()))?;
-        host.set_gmcp_baseline(&baseline);
         host.seed_gmcp_cache(&snapshot.raw);
         host.set_connection_connected(connected);
         self.host = host;
@@ -456,6 +444,8 @@ pub(crate) fn map_action(action: ScriptAction) -> EngineAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::host::default_gmcp_baseline_specs;
     use halbarad_engine::TelnetEngine;
     use halbarad_protocol::ServerLine;
 
@@ -795,9 +785,8 @@ mod tests {
     }
 
     #[test]
-    fn gmcp_modules_include_script_desires_and_custom_baseline() {
+    fn gmcp_modules_include_script_desires() {
         let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-        engine.set_gmcp_baseline(Some(&["Core 1".to_owned(), "Room 1".to_owned()]));
         engine
             .host_mut()
             .load_source("gmcp.luau", r#"gmcp.register("Group")"#)
@@ -807,6 +796,7 @@ mod tests {
             engine.gmcp_modules(),
             vec![
                 "Core 1".to_owned(),
+                "Char 1".to_owned(),
                 "Room 1".to_owned(),
                 "Group 1".to_owned()
             ]

@@ -106,10 +106,10 @@ current script's desired module, and reloading removes or replaces that script's
 desire. The host preserves baseline and other scripts' modules and advertises
 the effective list with a full `Core.Supports.Set` message. `gmcp.on_ready`
 observes the ready transition, `gmcp.is_ready()` queries the current connection,
-and `gmcp.on_ready` runs immediately when GMCP is already ready. The MUME
-package keeps only the generic Core/Char/Room baseline in
-`mume/halbarad-package.toml`; package scripts declare their modules at load time
-so the initial handshake includes them.
+and `gmcp.on_ready` runs immediately when GMCP is already ready. The built-in
+protocol baseline advertises Core/Char/Room; MUME package scripts declare their
+additional modules at load time via `gmcp.register` so the initial handshake
+includes them.
 
 ## Shell dock and bindings
 
@@ -117,8 +117,8 @@ Lua globals can feed shell surfaces without changing Rust. User config at
 `<app home>/config.toml` is a normal TOML document with `scripts`, runtime
 shell settings, `[completion]`, `[notifications]`, `[diagnostics]`, and
 `[play_logs]` settings; unknown sections/keys are ignored. Package manifests
-such as `mume/halbarad-package.toml` may also provide `gmcp_modules` and
-runtime shell settings; package settings overwrite shared user-config fields in
+such as `mume/halbarad-package.toml` may also provide runtime shell settings;
+package settings overwrite shared user-config fields in
 load order (last writer wins). `[dock]` owns the ordered `content1` through
 `content4` rows and the `input` row. Each content row has `fill`, `base_style`,
 `left`, `center`, `right`, and `hide_if_empty`. `base_style` is an ANSI SGR

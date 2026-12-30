@@ -52,7 +52,6 @@ mod tests {
         assert_eq!(runtime.banner, "B ${endpoint}");
         assert_eq!(runtime.shell_bindings.title, "${title}");
         assert_eq!(runtime.dock.layout.rows[2].left, "${mume_char_status}");
-        assert!(runtime.gmcp_modules.is_none());
     }
 
     #[test]

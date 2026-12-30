@@ -24,6 +24,7 @@ pub(crate) mod changes;
 mod gmcp;
 mod json;
 
+#[cfg(test)]
 pub(crate) use self::gmcp::default_gmcp_baseline_specs;
 use self::json::{JsonBudget, lua_value_to_json};
 
@@ -96,7 +97,6 @@ struct HostState {
     connection_connected: bool,
     connection_connect_callbacks: Vec<ScriptCallback>,
     connection_disconnect_callbacks: Vec<ScriptCallback>,
-    gmcp_baseline_specs: Vec<String>,
     gmcp_desired: BTreeMap<u64, BTreeSet<String>>,
     gmcp_supports_dirty: bool,
     gmcp_advertised_specs: Option<Vec<String>>,
@@ -258,11 +258,7 @@ impl ScriptHost {
         });
 
         let state = Rc::new(RefCell::new(HostState::default()));
-        {
-            let mut state = state.borrow_mut();
-            state.now_ms = now_ms;
-            state.gmcp_baseline_specs = default_gmcp_baseline_specs();
-        }
+        state.borrow_mut().now_ms = now_ms;
         let callback_context = CallbackContext {
             state: Rc::clone(&state),
             started,

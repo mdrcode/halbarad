@@ -95,7 +95,6 @@ pub struct RuntimeConfig {
     /// App-supplied help pane lines.
     pub help: Vec<String>,
     pub keymap: Keymap,
-    pub gmcp_modules: Option<Vec<String>>,
 }
 
 impl Default for RuntimeConfig {
@@ -108,7 +107,6 @@ impl Default for RuntimeConfig {
             banner: DEFAULT_BANNER.to_owned(),
             help: Vec::new(),
             keymap: Keymap::default(),
-            gmcp_modules: None,
         }
     }
 }

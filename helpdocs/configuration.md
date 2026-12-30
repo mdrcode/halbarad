@@ -71,7 +71,7 @@ directory = "play-logs"
   session loop (`/connect`, `/disconnect`, `/quit`) stops remaining
   fragments after output already queued by earlier fragments is sent.
 - `banner` — startup transcript text template.
-- There is no user-config GMCP baseline; the built-in baseline and script
+- There is no config GMCP baseline; the built-in protocol baseline and script
   registrations define advertised GMCP modules. See [Scripting](scripting.md).
 - The connection endpoint is supplied on the command line, not in the config.
 
