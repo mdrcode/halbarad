@@ -25,7 +25,7 @@ impl Default for CompletionConfig {
         Self {
             ghost: true,
             ghost_first_word_chars: 2,
-            ghost_nth_word_chars: 1,
+            ghost_nth_word_chars: 0,
             carousel: true,
             carousel_chars: 5,
         }

@@ -38,7 +38,7 @@ banner = "Halbarad shell\nConnection: ${endpoint}"
 [completion]
 ghost = true
 ghost_first_word_chars = 2
-ghost_nth_word_chars = 1
+ghost_nth_word_chars = 0
 carousel = true
 carousel_chars = 5
 
@@ -83,7 +83,7 @@ overridden by packages.
 - `ghost` — enable automatic inline completion preview; default `true`.
 - `ghost_first_word_chars` — grapheme threshold for the first word; default
   `2`.
-- `ghost_nth_word_chars` — grapheme threshold for subsequent words; default `1`;
+- `ghost_nth_word_chars` — grapheme threshold for subsequent words; default `0`;
   `0` also ghosts next-word completion after a trailing space.
 - `carousel` — enable automatic completion carousel; default `true`.
 - `carousel_chars` — grapheme threshold for the carousel; default `5`.

@@ -129,7 +129,7 @@ character, default `;`), `[shell_bindings]`, `[dock]`, and `[keymap]`.
 `[completion]` accepts `ghost` (enable automatic inline ghost preview, default
 `true`), `ghost_first_word_chars` (grapheme threshold for a fragment's first
 word, default `2`), `ghost_nth_word_chars` (grapheme threshold for subsequent
-words, default `1`; `0` also ghosts next-word completion after a trailing
+words, default `0`; `0` also ghosts next-word completion after a trailing
 space), `carousel` (enable automatic carousel display, default `true`), and
 `carousel_chars` (grapheme threshold for automatic carousel display, default
 `5`). Startup user limits `lines_transcript_memory` (maximum retained logical

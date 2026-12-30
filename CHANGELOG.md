@@ -63,6 +63,8 @@
   `halbarad diagnostics` commands still resolve the configured or platform
   diagnostics database.
 - Diagnostics session retention now defaults to 30 days and 512 sessions.
+- Completion ghost previews now default to `ghost_nth_word_chars = 0`,
+  matching the former MUME profile.
 - GMCP package terminology is unified as module across the connection, engine,
   scripting, and diagnostics metadata.
 - `Engine` now uses the concrete `EngineEvent`/`EngineAction` vocabulary

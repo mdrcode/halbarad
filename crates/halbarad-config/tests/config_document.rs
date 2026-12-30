@@ -156,7 +156,7 @@ fn parses_completion_settings_into_user_config() {
     let defaults = parse_config("compound_delimiter = \"|\"\n", None).unwrap();
     assert!(defaults.0.completion.ghost);
     assert_eq!(defaults.0.completion.ghost_first_word_chars, 2);
-    assert_eq!(defaults.0.completion.ghost_nth_word_chars, 1);
+    assert_eq!(defaults.0.completion.ghost_nth_word_chars, 0);
     assert!(defaults.0.completion.carousel);
     assert_eq!(defaults.0.completion.carousel_chars, 5);
     assert_eq!(defaults.1.compound_delimiter, '|');
