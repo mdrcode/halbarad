@@ -11,7 +11,7 @@ use directories::{BaseDirs, UserDirs};
 pub struct HalbaradDirectories {
     diagnostics_dir: Option<PathBuf>,
     home_dir: Option<PathBuf>,
-    mud_logs_dir: Option<PathBuf>,
+    play_logs_dir: Option<PathBuf>,
 }
 
 impl HalbaradDirectories {
@@ -27,7 +27,7 @@ impl HalbaradDirectories {
         Self {
             diagnostics_dir: resolve_diagnostics_dir(&lookup),
             home_dir: resolve_home_dir(&lookup),
-            mud_logs_dir: resolve_mud_logs_dir(&lookup),
+            play_logs_dir: resolve_play_logs_dir(&lookup),
         }
     }
 
@@ -41,9 +41,9 @@ impl HalbaradDirectories {
         self.home_dir.as_deref()
     }
 
-    /// The player-facing MUD logs directory.
-    pub fn mud_logs_dir(&self) -> Option<&Path> {
-        self.mud_logs_dir.as_deref()
+    /// The player-facing play logs directory.
+    pub fn play_logs_dir(&self) -> Option<&Path> {
+        self.play_logs_dir.as_deref()
     }
 
     /// The diagnostics database path.
@@ -100,7 +100,7 @@ where
     )
 }
 
-fn resolve_mud_logs_dir<F>(lookup: &F) -> Option<PathBuf>
+fn resolve_play_logs_dir<F>(lookup: &F) -> Option<PathBuf>
 where
     F: Fn(&str) -> Option<OsString>,
 {
@@ -109,7 +109,7 @@ where
         &["HALBARAD_LOGS_DIR"],
         None,
         "",
-        default_mud_logs_dir(),
+        default_play_logs_dir(),
     )
 }
 
@@ -198,7 +198,7 @@ fn default_home_dir() -> Option<PathBuf> {
     Some(BaseDirs::new()?.data_local_dir().join("halbarad"))
 }
 
-fn default_mud_logs_dir() -> Option<PathBuf> {
+fn default_play_logs_dir() -> Option<PathBuf> {
     let documents = UserDirs::new()
         .and_then(|dirs| dirs.document_dir().map(Path::to_path_buf))
         .or_else(|| BaseDirs::new().map(|dirs| dirs.home_dir().join("Documents")))?;
@@ -241,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_home_and_mud_logs_directories_are_used() {
+    fn explicit_home_and_play_logs_directories_are_used() {
         let home = abs("halbarad-home");
         let logs = abs("halbarad-logs");
         let directories = HalbaradDirectories::from_lookup(lookup(&[
@@ -249,7 +249,7 @@ mod tests {
             ("HALBARAD_LOGS_DIR", logs.as_str()),
         ]));
         assert_eq!(directories.home_dir(), Some(Path::new(&home)));
-        assert_eq!(directories.mud_logs_dir(), Some(Path::new(&logs)));
+        assert_eq!(directories.play_logs_dir(), Some(Path::new(&logs)));
     }
 
     #[test]
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn mud_logs_override_precedes_the_documents_fallback() {
+    fn play_logs_override_precedes_the_documents_fallback() {
         let logs = abs("logs");
         let fallback = Some(Path::new(&abs("documents")).join("halbarad").join("logs"));
         let override_path = resolve_with_overrides(

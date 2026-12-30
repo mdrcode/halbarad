@@ -2,7 +2,7 @@
 //!
 //! This crate owns the user-state SQLite database, its SeaORM models and
 //! migrations, and context-keyed access to input history and persistent
-//! globals. Diagnostics, replay journals, MUD logs, and user-edited config
+//! globals. Diagnostics, replay journals, play logs, and user-edited config
 //! files belong to separate stores.
 
 mod context;

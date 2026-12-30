@@ -6,9 +6,9 @@ Halbarad separates its files into three locations with different purposes:
 |---|---|---|
 | **Diagnostics** | Disposable diagnostic data: replay journal and session database (`halbarad-diagnostics.db`), and diagnostic logging | Yes |
 | **App home** | Durable user state and user-wide configuration: input history, package registry, package checkout/cache storage, and `config.toml` | No; delete only to reset user state and installed packages or remove configuration |
-| **MUD logs** | Human-readable session logs that players keep to revisit or share | No, unless you want to discard those logs |
+| **Play logs** | Human-readable session logs that players keep to revisit or share | No, unless you want to discard those logs |
 
-MUD logs are sometimes simply called **logs** by MUD players. They are separate from Halbarad's diagnostic files: the diagnostics directory contains machine-oriented replay and debugging data, while MUD logs are plain, readable records for players.
+Play logs are sometimes simply called **logs** by MUD players. They are separate from Halbarad's diagnostic files: the diagnostics directory contains machine-oriented replay and debugging data, while play logs are plain, readable records for players.
 
 ## Default locations
 
@@ -16,7 +16,7 @@ MUD logs are sometimes simply called **logs** by MUD players. They are separate 
 |---|---|---|---|
 | **Diagnostics** | `$XDG_CACHE_HOME/halbarad`, or `~/.cache/halbarad` if unset | `$XDG_CACHE_HOME/halbarad`, or `~/.cache/halbarad` if unset | `%LOCALAPPDATA%\halbarad\diagnostics` |
 | **App home** | `$XDG_DATA_HOME/halbarad`, or `~/.halbarad` if unset | `$XDG_DATA_HOME/halbarad`, or `~/.halbarad` if unset | `%LOCALAPPDATA%\halbarad\data` |
-| **MUD logs** | Your configured Documents folder plus `/halbarad/logs`, falling back to `~/Documents/halbarad/logs` | `~/Documents/halbarad/logs` | Your Documents folder plus `\halbarad\logs` (normally `%USERPROFILE%\Documents\halbarad\logs`) |
+| **Play logs** | Your configured Documents folder plus `/halbarad/logs`, falling back to `~/Documents/halbarad/logs` | `~/Documents/halbarad/logs` | Your Documents folder plus `\halbarad\logs` (normally `%USERPROFILE%\Documents\halbarad\logs`) |
 
 XDG variables are honored on Linux and macOS only when they contain an absolute path. Relative values are ignored.
 
@@ -58,13 +58,13 @@ User-state records are keyed by server endpoint and, when known, character name.
 - Do not delete it unless you intend to reset user state and installed packages or remove your configuration.
 - `config.toml` is user-owned and may be edited by hand; the user-state database and package storage are managed by Halbarad.
 
-### MUD logs
+### Play logs
 
-MUD logs are the human-readable session logs players save to revisit, search, archive, or share.
+Play logs are the human-readable session logs players save to revisit, search, archive, or share.
 
 - They are stored as plain, readable files under the logs directory, typically organized by profile and session.
 - They are not diagnostics and should not be deleted when clearing the diagnostics directory.
-- MUD logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage. Use `HALBARAD_LOGS_DIR` if you want logs kept elsewhere.
+- Play logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage. Use `HALBARAD_LOGS_DIR` if you want logs kept elsewhere.
 
 ## Permissions and data sensitivity
 
@@ -74,7 +74,7 @@ Halbarad creates managed storage directories with private permissions (`0700`) a
 |---|---|---|---|
 | **Diagnostics directory** (`halbarad-diagnostics.db` and `.log`) | Session journal, replay metadata, and diagnostic tracing | May include server output and submitted input; treat as private | Stop Halbarad and delete the directory |
 | **App home** (`halbarad.db`, `packages.toml`, `packages/`, `config.toml`) | Durable input history, expanded commands, endpoint/character context, installed package data, and user-owned preferences/configuration | Personal history, package checkouts, and configuration; secret input is never recorded, but treat the directory as private | Remove the directory only to reset user state and installed packages and delete configuration |
-| **MUD logs directory** (when saving is implemented) | Player-readable session output | May contain private messages, account details, or other sensitive content; treat as private | Delete individual log files or the directory |
+| **Play logs directory** (when saving is implemented) | Player-readable session output | May contain private messages, account details, or other sensitive content; treat as private | Delete individual log files or the directory |
 
 ## Current availability
 
@@ -82,7 +82,7 @@ Halbarad creates managed storage directories with private permissions (`0700`) a
 |---|---|
 | **Diagnostics** | Active: the session database and diagnostic tracing log are written here |
 | **App home** | Active: stores input history (`halbarad.db`), the package registry (`packages.toml`), package Git/store data (`packages/`), and user-wide configuration (`config.toml`, auto-loaded at startup) |
-| **MUD logs** | Path is defined; saving player-readable MUD logs is not yet available |
+| **Play logs** | Path is defined; saving player-readable play logs is not yet available |
 
 ## Changing locations
 
@@ -92,7 +92,7 @@ Override a location with user config or an environment variable:
 |---|---|
 | **Diagnostics** | `[diagnostics] directory` in `config.toml` |
 | **App home** | `HALBARAD_HOME_DIR` |
-| **MUD logs** | `HALBARAD_LOGS_DIR` |
+| **Play logs** | `HALBARAD_LOGS_DIR` |
 
 Empty values and relative paths are ignored for environment overrides and fall through to the next default. Diagnostics paths from `config.toml` may be absolute or relative to the config file. Because `config.toml` lives in app home, `HALBARAD_HOME_DIR` and `XDG_DATA_HOME` also relocate the configuration file.
 
@@ -122,7 +122,7 @@ HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 2. `$XDG_DATA_HOME/halbarad` on Linux/macOS, when set to an absolute path
 3. `~/.halbarad` on Linux/macOS; `%LOCALAPPDATA%\halbarad\data` on Windows
 
-**MUD logs:**
+**Play logs:**
 
 1. `HALBARAD_LOGS_DIR`
 2. The operating system's Documents folder plus `/halbarad/logs`
@@ -141,11 +141,11 @@ Diagnostics are configured in `config.toml`; no environment overrides are read.
 
 ## Backing up and cleaning up
 
-- **Back up:** the app home directory (including `config.toml`) and the MUD logs directory.
+- **Back up:** the app home directory (including `config.toml`) and the play logs directory.
 - **Optional to back up:** diagnostics; it is disposable and can be regenerated or discarded.
-- **Clear diagnostics:** exit Halbarad and remove the diagnostics directory. This does not affect configuration, persistent user state, or MUD logs.
+- **Clear diagnostics:** exit Halbarad and remove the diagnostics directory. This does not affect configuration, persistent user state, or play logs.
 - **Reset user state:** remove the app home directory. This discards saved input history and installed packages and deletes `config.toml`.
-- **Delete MUD logs:** remove individual log files or the logs directory. This discards player-readable logs only.
+- **Delete play logs:** remove individual log files or the logs directory. This discards player-readable logs only.
 
 ## Inspecting diagnostics sessions
 
