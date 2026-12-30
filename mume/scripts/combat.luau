@@ -26,6 +26,13 @@ local function fighting_state(data)
         or (type(opponent) == "string" and opponent ~= "")
 end
 
+if type(gmcp) == "table" and type(gmcp.Char) == "table" then
+    local cached_state = fighting_state(gmcp.Char.Vitals)
+    if cached_state ~= nil then
+        was_fighting = cached_state
+    end
+end
+
 local function announce_start(opponent)
     local message = opponent ~= nil and ("Combat started: " .. opponent) or "Combat started"
     notify("Combat", message)
@@ -91,6 +98,7 @@ target_shorthand("tan", "animal")
 target_shorthand("tsw", "shadow")
 target_shorthand("tma", "man")
 target_shorthand("twg", "warg")
+target_shorthand("tpl", "plant")
 target_shorthand("to", "*orc*")
 target_shorthand("tt", "*troll*")
 target_shorthand("tm", "*man*")
@@ -144,6 +152,32 @@ end)
 alias_literal("zz", function(matches)
     send_command("pursue", matches)
 end)
+local function numbered_command(verb, modifier)
+    if not base_target or base_target == "" then
+        print("🎯 No target set. Use `t <name>` first.\n")
+        return
+    end
+    local command = verb .. " " .. modifier .. "." .. base_target
+    print("> " .. command .. "\n")
+    send(command)
+end
+
+local function register_numbered_target(alias_name, verb, modifier)
+    alias_literal(alias_name, function()
+        numbered_command(verb, modifier)
+    end)
+end
+
+register_numbered_target("k2", "kill", "2")
+register_numbered_target("k3", "kill", "3")
+register_numbered_target("k4", "kill", "4")
+register_numbered_target("bs2", "backstab", "2")
+register_numbered_target("bs3", "backstab", "3")
+register_numbered_target("bs4", "backstab", "4")
+register_numbered_target("x2", "exa", "2")
+register_numbered_target("x3", "exa", "3")
+register_numbered_target("x4", "exa", "4")
+
 local function bash(matches)
     local name = table.concat(matches, " ")
     if name == "" and target and not was_fighting then
@@ -177,5 +211,5 @@ if gmcp and gmcp.receive then
 end
 
 script_banner(
-    "t <name>; tk <name>; t<N> modifier; t0 clear; tor/ttr/tan/tsw/tma/twg; to/tt/tm; k/2 kill; bs backstab; xx exa; sh shoot; vv track; zz pursue; bash/1 bash; combat start notify"
+    "t <name>; tk <name>; t<N> modifier; t0 clear; tor/ttr/tan/tsw/tma/twg/tpl; to/tt/tm; k/k2-k4 kill; bs/bs2-bs4 backstab; xx/x2-x4 exa; sh shoot; vv track; zz pursue; bash/1 bash; combat start notify"
 )

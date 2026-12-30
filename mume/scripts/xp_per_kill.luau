@@ -29,7 +29,8 @@ local STATE_VERSION = 1
 
 -- Durable state survives /scripts reload and /config. Transient parser state does not.
 local state = mume_xp_per_kill
-if type(state) ~= "table" or state.version ~= STATE_VERSION then
+local fresh = type(state) ~= "table" or state.version ~= STATE_VERSION
+if fresh then
     state = {
         version = STATE_VERSION,
         char_name = nil,
@@ -40,6 +41,18 @@ if type(state) ~= "table" or state.version ~= STATE_VERSION then
     mume_xp_per_kill = state
 end
 state.recent_kills = type(state.recent_kills) == "table" and state.recent_kills or {}
+
+if fresh and type(gmcp) == "table" and type(gmcp.Char) == "table" then
+    local name = gmcp.Char.Name
+    if type(name) == "table" and type(name.name) == "string" then
+        state.char_name = name.name
+    end
+    local vitals = gmcp.Char.Vitals
+    if type(vitals) == "table" and type(vitals.xp) == "number" then
+        state.current_xp = vitals.xp
+        state.last_xp = vitals.xp
+    end
+end
 
 local pending_kill = false
 local lines_since_share = 0

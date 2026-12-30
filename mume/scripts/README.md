@@ -37,7 +37,7 @@ resolved relative to the config file.
 | Script | What it does | Try |
 | --- | --- | --- |
 | `context.luau` | Sets/clears the durable character context from MUME GMCP and logout signals. | Requires `Char.Name` GMCP |
-| `combat.luau` | Owns target memory, target aliases, and combat-start notifications. | `t goblin`, then `k`/`2`; `tk orc` sets and kills; `tor`/`ttr`/`tan`/`tsw`/`tma`/`twg` target orc/troll/animal/shadow/man/warg; `to`/`tt`/`tm` target `*orc*`/`*troll*`/`*man*`; `t2` switches to `2.goblin`, `t1` restores `goblin`; `bs` backstabs; `bash`/`1` bashes target outside combat or bare while fighting; `t0` clears; `xx` examines; `sh` shoots; `vv` tracks; `zz` pursues |
+| `combat.luau` | Owns target memory, target aliases, and combat-start notifications. | `t goblin`, then `k`/`2`; `tk orc` sets and kills; `k2`–`k4` kill `2.`–`4.` of the base target, `bs2`–`bs4` backstab them, and `x2`–`x4` examine them without changing target; `tor`/`ttr`/`tan`/`tsw`/`tma`/`twg`/`tpl` target orc/troll/animal/shadow/man/warg/plant; `to`/`tt`/`tm` target `*orc*`/`*troll*`/`*man*`; `t2` switches to `2.goblin`, `t1` restores `goblin`; `bs` backstabs; `bash`/`1` bashes target outside combat or bare while fighting; `t0` clears; `xx` examines; `sh` shoots; `vv` tracks; `zz` pursues |
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
 | `exits.luau` | Owns visible room exit state and door names; publishes `mume_exits_api`. | Load before `completion_hints.luau` |
@@ -198,6 +198,8 @@ transport disconnect as a character logout.
 `room_chars.luau` registers `Room.Info`, `Room.Chars`, and `Group`, maintains
 their state, and publishes:
 
+A fresh load seeds from cached `Room.Info`, `Room.Chars.Set`, and `Group.Set` so a `/reset` during a live connection restores the room and self identity.
+
 It clears room occupants, group state, and the room id on `Core.Goodbye` and
 transport disconnect.
 
@@ -206,15 +208,15 @@ transport disconnect.
 `shell_vars.luau` registers `Char.Name`, `Char.Vitals`, and `Comm.Channel`, and
 publishes:
 
-It clears cached character and vitals state on `Core.Goodbye` and transport
-disconnect, and clears channel-enable state on disconnect so channels are
-re-enabled after reconnecting.
-
 - `mume_app_title` — terminal title with threat, character, MUD, and vitals.
 - `mume_char_status` — mood, position, and active conditions.
 - `mume_char_critical` — urgent self conditions: `snared`, `bashed`, `blind`, `slept`, `wound`, `poison`, `hunger`, `thirst`. Health and position are separate. Empty when nothing is urgent.
 
-`combat.luau` publishes `mume_target_status` as `target: <name>`, or `target:` when empty. It keeps the unmodified target name in `base_target`: `t<N>` for N > 1 switches `target` to `<N>.<base_target>`, while `t1` restores bare `base_target` (for example, `t orc`, `t2` → `2.orc`, `t1` → `orc`). Setting a target with an explicit leading modifier such as `t 2.orc` strips that modifier into `base_target`, so `t1` still resolves to `orc`. If no target is set, command aliases send the bare command (`sh` → `shoot`, `k`/`2` → `kill`, `bs` → `backstab`, `xx` → `exa`, `vv` → `track`, `zz` → `pursue`). The `bash` alias (also `1`) sends `bash <target>` when a target is set and you are not fighting, and bare `bash` when no target is set or while fighting; explicit arguments such as `bash door` are preserved. `tk <name>` sets the target and immediately sends `kill <name>`; `tk` without arguments kills the current target (or bare `kill` when none is set). Target shorthands are `tor` → `orc`, `ttr` → `troll`, `tan` → `animal`, `tsw` → `shadow`, `tma` → `man`, `twg` → `warg`, and `to`/`tt`/`tm` → `*orc*`/`*troll*`/`*man*` (literal asterisks, for player targets). It also notifies once when `Char.Vitals` transitions into fighting.
+It seeds cached `Char.Name` and `Char.Vitals` on a fresh load, clears cached character and vitals state on `Core.Goodbye` and transport disconnect, and clears channel-enable state on disconnect so channels are re-enabled after reconnecting.
+
+`combat.luau` also seeds its fighting baseline from cached `Char.Vitals` on load. `xp_per_kill.luau` seeds the character name and XP checkpoint from cached `Char.Name` and `Char.Vitals` on a fresh load.
+
+`combat.luau` publishes `mume_target_status` as `target: <name>`, or `target:` when empty. It keeps the unmodified target name in `base_target`: `t<N>` for N > 1 switches `target` to `<N>.<base_target>`, while `t1` restores bare `base_target` (for example, `t orc`, `t2` → `2.orc`, `t1` → `orc`). Setting a target with an explicit leading modifier such as `t 2.orc` strips that modifier into `base_target`, so `t1` still resolves to `orc`. If no target is set, command aliases send the bare command (`sh` → `shoot`, `k`/`2` → `kill`, `bs` → `backstab`, `xx` → `exa`, `vv` → `track`, `zz` → `pursue`). The `bash` alias (also `1`) sends `bash <target>` when a target is set and you are not fighting, and bare `bash` when no target is set or while fighting; explicit arguments such as `bash door` are preserved. `tk <name>` sets the target and immediately sends `kill <name>`; `tk` without arguments kills the current target (or bare `kill` when none is set). Target shorthands are `tor` → `orc`, `ttr` → `troll`, `tan` → `animal`, `tsw` → `shadow`, `tma` → `man`, `twg` → `warg`, `tpl` → `plant`, and `to`/`tt`/`tm` → `*orc*`/`*troll*`/`*man*` (literal asterisks, for player targets). `k2`, `k3`, and `k4` send `kill 2.<base_target>` through `kill 4.<base_target>`; `bs2`, `bs3`, and `bs4` send `backstab 2.<base_target>` through `backstab 4.<base_target>`; `x2`, `x3`, and `x4` send `exa 2.<base_target>` through `exa 4.<base_target>`. None of these change `target`; all report no target if none is set. It also notifies once when `Char.Vitals` transitions into fighting.
 
 Notes:
 

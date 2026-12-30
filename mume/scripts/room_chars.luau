@@ -56,7 +56,8 @@ mume_room_chars_api = api
 
 local STATE_VERSION = 1
 local state = mume_room_chars_state
-if type(state) ~= "table" or state.version ~= STATE_VERSION then
+local fresh = type(state) ~= "table" or state.version ~= STATE_VERSION
+if fresh then
     state = {
         version = STATE_VERSION,
         chars = {},
@@ -109,6 +110,23 @@ local function set_map(map, data, replace)
                 map[id][key] = value
             end
         end
+    end
+end
+
+if fresh and type(gmcp) == "table" then
+    if type(gmcp.Room) == "table" then
+        local info = gmcp.Room.Info
+        if type(info) == "table" and info.id ~= nil then
+            state.room_id = info.id
+        end
+        local room_chars = gmcp.Room.Chars
+        if type(room_chars) == "table" and type(room_chars.Set) == "table" then
+            set_map(chars, room_chars.Set, true)
+        end
+    end
+    local group_gmcp = gmcp.Group
+    if type(group_gmcp) == "table" and type(group_gmcp.Set) == "table" then
+        set_map(group, group_gmcp.Set, true)
     end
 end
 

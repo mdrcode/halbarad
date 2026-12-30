@@ -235,6 +235,70 @@ fn mume_shell_vars_provider_sets_bindings_from_gmcp() {
 }
 
 #[test]
+fn mume_scripts_seed_cached_gmcp_state_after_vm_reset() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.apply(gmcp_ready());
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    let line = |text: &str| {
+        EngineEvent::Connection(ProtocolEvent::ServerLine(ServerLine {
+            text: text.to_owned(),
+            generation: 1,
+        }))
+    };
+
+    engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+    engine.apply(gmcp(
+        "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mood\":\"wimpy\",\"position\":\"fighting\",\"opponent\":\"orc\",\"xp\":1000}",
+    ));
+    engine.apply(gmcp(
+        "Group.Set [{\"id\":1,\"type\":\"you\",\"snared\":true}]",
+    ));
+    engine.apply(gmcp(
+        "Room.Info {\"id\":123,\"name\":\"Root-covered Ledge\",\"exits\":{\"south\":{}}}",
+    ));
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":2,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\"}]",
+    ));
+
+    assert!(engine.reset_vm().unwrap());
+    engine.activate_connected_gmcp();
+    engine.load_script(script_path("combat.luau")).unwrap();
+    load_shell_vars(&mut engine);
+    engine.load_script(script_path("xp_per_kill.luau")).unwrap();
+
+    let names = [
+        "mume_char_status",
+        "mume_char_critical",
+        "mume_room_chars",
+        "mume_app_title",
+    ]
+    .map(str::to_owned);
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_char_critical"], "snared");
+    assert_eq!(vars["mume_char_status"], "wimpy fighting snared");
+    assert_eq!(vars["mume_room_chars"], "\u{f04fe}snake \u{f0787}YOU");
+    assert_eq!(
+        vars["mume_app_title"],
+        "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine]"
+    );
+
+    engine.apply(EngineEvent::Input("t orc".to_owned()));
+    let actions = engine.apply(EngineEvent::Input("bash".to_owned()));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash".to_owned())));
+    assert!(!actions.contains(&EngineAction::SubmitInput("bash orc".to_owned())));
+
+    engine.apply(gmcp("Char.Vitals {\"xp\":1123}"));
+    engine.apply(line("You receive your share of experience."));
+    let actions = engine.apply(line("A wolf is dead! R.I.P."));
+    assert!(actions.contains(&EngineAction::ServerLine(ServerLine {
+        text: "A wolf is dead! R.I.P. [123 xp]".to_owned(),
+        generation: 1,
+    })));
+}
+
+#[test]
 fn mume_room_chars_does_not_filter_colliding_group_ids() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
     load_room_chars(&mut engine);
@@ -562,6 +626,7 @@ fn combat_script_target_shorthands_set_expected_targets() {
         ("tsw", "shadow"),
         ("tma", "man"),
         ("twg", "warg"),
+        ("tpl", "plant"),
         ("to", "*orc*"),
         ("tt", "*troll*"),
         ("tm", "*man*"),
@@ -586,6 +651,53 @@ fn combat_script_target_shorthands_set_expected_targets() {
     assert_eq!(
         engine.shell_vars(&names)["mume_target_status"],
         "target: orc"
+    );
+}
+
+#[test]
+fn combat_script_numbered_target_aliases_do_not_change_target() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("combat.luau")).unwrap();
+    let names = ["mume_target_status".to_owned()];
+
+    engine.apply(EngineEvent::Input("t orc".to_owned()));
+    for (alias, expected) in [
+        ("k2", "kill 2.orc"),
+        ("k3", "kill 3.orc"),
+        ("k4", "kill 4.orc"),
+        ("bs2", "backstab 2.orc"),
+        ("bs3", "backstab 3.orc"),
+        ("bs4", "backstab 4.orc"),
+        ("x2", "exa 2.orc"),
+        ("x3", "exa 3.orc"),
+        ("x4", "exa 4.orc"),
+    ] {
+        let actions = engine.apply(EngineEvent::Input(alias.to_owned()));
+        assert!(actions.contains(&EngineAction::ScriptOutput(format!("> {expected}\n"))));
+        assert!(actions.contains(&EngineAction::SubmitInput(expected.to_owned())));
+        assert_eq!(
+            engine.shell_vars(&names)["mume_target_status"],
+            "target: orc"
+        );
+    }
+
+    engine.apply(EngineEvent::Input("t2".to_owned()));
+    let actions = engine.apply(EngineEvent::Input("k3".to_owned()));
+    assert!(actions.contains(&EngineAction::SubmitInput("kill 3.orc".to_owned())));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: 2.orc"
+    );
+
+    engine.apply(EngineEvent::Input("t0".to_owned()));
+    let actions = engine.apply(EngineEvent::Input("k2".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 No target set. Use `t <name>` first.\n".to_owned()
+    )));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, EngineAction::SubmitInput(_)))
     );
 }
 
