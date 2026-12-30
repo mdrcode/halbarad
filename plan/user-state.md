@@ -10,7 +10,7 @@ retention, and the deferred items below remain future work
 **Related:** `plan/backlog.md` B-048, B-086, B-103,
 `helpdocs/files-and-directories.md`
 **Crate:** `crates/halbarad-user-state`
-**Environment:** `crates/halbarad-environment` (`HalbaradDirectories`)
+**Environment:** `crates/halbarad-config` (`HalbaradDirectories`)
 
 ## Goal
 

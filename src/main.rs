@@ -2,9 +2,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use halbarad::config;
-use halbarad_config::{RuntimeConfig, UserConfig};
+use halbarad_config::{HalbaradDirectories, RuntimeConfig, UserConfig};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions};
-use halbarad_environment::HalbaradDirectories;
 use halbarad_shell::{Notice, TerminalShell};
 use halbarad_supervisor::{Supervisor, SupervisorOptions};
 use halbarad_user_state::UserStateOptions;

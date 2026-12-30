@@ -116,7 +116,7 @@ impl PackageManager {
     fn acquire_lock(&self) -> Result<PackageLock> {
         let lock_path = self.paths.lock_path();
         if let Some(parent) = lock_path.parent() {
-            halbarad_environment::create_private_dir_all(parent)
+            halbarad_config::create_private_dir_all(parent)
                 .context(|| format!("create package state directory {}", parent.display()))?;
         }
         let mut options = OpenOptions::new();
@@ -263,7 +263,7 @@ impl PackageManager {
 
     pub fn add_local(&mut self, input_path: &Path, alias: Option<&str>) -> Result<ResolvedPackage> {
         let _lock = self.begin_mutation()?;
-        let expanded = halbarad_environment::expand_tilde(input_path);
+        let expanded = halbarad_config::expand_tilde(input_path);
         let canonical = expanded
             .canonicalize()
             .context(|| format!("resolve local package path {}", expanded.display()))?;
@@ -414,7 +414,7 @@ impl PackageManager {
         let parent = target
             .parent()
             .ok_or_else(|| err(format!("store entry has no parent: {}", target.display())))?;
-        halbarad_environment::create_private_dir_all(parent)
+        halbarad_config::create_private_dir_all(parent)
             .context(|| format!("create store directory {}", parent.display()))?;
         let temp = parent.join(format!(
             ".tmp-{}-{}-{}",

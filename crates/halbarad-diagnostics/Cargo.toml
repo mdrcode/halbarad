@@ -9,7 +9,6 @@ publish = false
 anyhow = "1"
 bytes = "1"
 halbarad-config = { path = "../halbarad-config" }
-halbarad-environment = { path = "../halbarad-environment" }
 halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-telnet = { path = "../halbarad-telnet" }
 halbarad-text = { path = "../halbarad-text" }

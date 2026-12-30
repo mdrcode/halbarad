@@ -6,5 +6,6 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+directories.workspace = true
 halbarad-input = { path = "../halbarad-input" }
 halbarad-shell = { path = "../halbarad-shell" }

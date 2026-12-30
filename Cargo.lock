@@ -787,7 +787,6 @@ dependencies = [
  "halbarad-config",
  "halbarad-diagnostics",
  "halbarad-engine",
- "halbarad-environment",
  "halbarad-input",
  "halbarad-package",
  "halbarad-protocol",
@@ -816,6 +815,7 @@ dependencies = [
 name = "halbarad-config"
 version = "0.1.0"
 dependencies = [
+ "directories",
  "halbarad-input",
  "halbarad-shell",
 ]
@@ -841,7 +841,6 @@ dependencies = [
  "bytes",
  "halbarad-config",
  "halbarad-connection",
- "halbarad-environment",
  "halbarad-protocol",
  "halbarad-telnet",
  "halbarad-text",
@@ -865,13 +864,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "halbarad-environment"
-version = "0.1.0"
-dependencies = [
- "directories",
-]
-
-[[package]]
 name = "halbarad-input"
 version = "0.1.0"
 dependencies = [
@@ -886,7 +878,6 @@ name = "halbarad-package"
 version = "0.1.0"
 dependencies = [
  "halbarad-config",
- "halbarad-environment",
  "halbarad-protocol",
  "halbarad-shell",
  "serde",
@@ -1006,7 +997,7 @@ name = "halbarad-user-state"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "halbarad-environment",
+ "halbarad-config",
  "sea-orm",
  "sea-orm-migration",
  "tempfile",

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use halbarad_environment::SqliteStorage;
+use halbarad_config::SqliteStorage;
 use halbarad_protocol::{ProtocolJournal, ProtocolObservation, SessionEndDetail, SessionStart};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::MigratorTrait;

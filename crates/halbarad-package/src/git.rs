@@ -396,7 +396,7 @@ impl GitBackend for SystemGit {
             };
             if !mirror_exists {
                 if let Some(parent) = mirror.parent() {
-                    halbarad_environment::create_private_dir_all(parent)
+                    halbarad_config::create_private_dir_all(parent)
                         .context(|| format!("create Git mirror directory {}", parent.display()))
                         .map_err(|error| {
                             tracing::warn!(
@@ -408,7 +408,7 @@ impl GitBackend for SystemGit {
                         })?;
                 }
                 tracing::debug!(mirror = %mirror.display(), "initializing bare git mirror");
-                halbarad_environment::create_private_dir_all(mirror)
+                halbarad_config::create_private_dir_all(mirror)
                     .context(|| format!("create Git mirror directory {}", mirror.display()))
                     .map_err(|error| {
                         tracing::warn!(

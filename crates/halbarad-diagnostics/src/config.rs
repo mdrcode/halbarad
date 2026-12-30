@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use halbarad_config::DiagnosticsConfig;
-use halbarad_environment::{HalbaradDirectories, SqliteStorage};
+use halbarad_config::{DiagnosticsConfig, HalbaradDirectories, SqliteStorage};
 
 const DATABASE_FILE: &str = "halbarad-diagnostics.db";
 const LOG_FILE: &str = "halbarad-diagnostics.log";

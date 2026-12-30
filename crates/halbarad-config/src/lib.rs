@@ -1,9 +1,23 @@
-//! User-level and live runtime configuration types.
+//! User-level and live runtime configuration, platform paths, and storage helpers.
+//!
+//! This crate is the single owner of Halbarad configuration, environment-variable
+//! and platform-directory resolution, SQLite storage targets, and private file
+//! creation helpers.
+
+mod environment;
+mod path;
+mod sqlite;
+mod storage;
 
 use std::path::PathBuf;
 
 use halbarad_input::CompletionConfig;
 use halbarad_shell::{NotificationWhen, ShellConfig};
+
+pub use environment::HalbaradDirectories;
+pub use path::expand_tilde;
+pub use sqlite::SqliteStorage;
+pub use storage::{create_private_dir_all, create_private_file, open_private_append};
 
 const DEFAULT_LINES_TRANSCRIPT_MEMORY: usize = 10_000;
 const DEFAULT_LINES_RESIZE_REPLAY: usize = 5_000;

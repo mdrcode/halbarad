@@ -10,7 +10,7 @@ test-support = []
 
 [dependencies]
 anyhow = "1"
-halbarad-environment = { path = "../halbarad-environment" }
+halbarad-config = { path = "../halbarad-config" }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }

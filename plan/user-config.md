@@ -5,7 +5,7 @@
 **Related:** `plan/user-state.md`, `plan/cli-args.md`, `plan/package-management.md`,
 `helpdocs/configuration.md`, `helpdocs/files-and-directories.md`
 **Code:** `src/config.rs`, `src/main.rs`, `crates/halbarad-config`,
-`crates/halbarad-environment`, `crates/halbarad-shell/src/config.rs`,
+`crates/halbarad-shell/src/config.rs`,
 `crates/halbarad-package/src/manifest.rs`, `crates/halbarad-script`,
 `crates/halbarad-supervisor/src/startup.rs`,
 `crates/halbarad-supervisor/src/event_loop.rs`,

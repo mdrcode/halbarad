@@ -10,8 +10,7 @@
 use std::path::Path;
 
 use anyhow::Context;
-use halbarad_config::DiagnosticsConfig;
-use halbarad_environment::{create_private_dir_all, open_private_append};
+use halbarad_config::{DiagnosticsConfig, create_private_dir_all, open_private_append};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 

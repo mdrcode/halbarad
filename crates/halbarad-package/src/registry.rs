@@ -118,7 +118,7 @@ impl Registry {
         let parent = path
             .parent()
             .ok_or_else(|| err(format!("registry path has no parent: {}", path.display())))?;
-        halbarad_environment::create_private_dir_all(parent)
+        halbarad_config::create_private_dir_all(parent)
             .context(|| format!("create registry directory {}", parent.display()))?;
         let text = self.render()?;
         let temp_path = parent.join(format!(

@@ -54,7 +54,7 @@ Dependency direction is now:
 ```text
 halbarad-supervisor -> halbarad-config, halbarad-script
 halbarad-script -> halbarad-package
-halbarad-package -> halbarad-config, halbarad-environment
+halbarad-package -> halbarad-config
 halbarad-config -> halbarad-shell
 ```
 

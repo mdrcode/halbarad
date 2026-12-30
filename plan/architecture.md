@@ -9,7 +9,7 @@
 `crates/halbarad-protocol`, `crates/halbarad-connection`,
 `crates/halbarad-user-state`,
 `crates/halbarad-diagnostics`, `crates/halbarad-package`,
-`crates/halbarad-slash-commands`, `crates/halbarad-environment`, root `src/`
+`crates/halbarad-slash-commands`, root `src/`
 **Related:** `plan/archive/architecture-iter1.md` (AQ-11), `plan/backlog.md`,
 `plan/archive/the-spine.md`, `plan/archive/session-lifecycle.md`,
 `plan/archive/shell-variables.md`, `plan/archive/shell-tick.md`,
@@ -337,8 +337,9 @@ a no-op.
 - `halbarad-diagnostics` owns the protocol-event journal, queue/writer,
   migrations, retention, replay reads, and diagnostics config; the binary app
   owns the CLI/formatting/replay commands in `src/diagnostics/`.
-- `halbarad-environment` owns Halbarad environment-variable and
-  `directories`-crate path resolution for diagnostics, home, and logs.
+- `halbarad-config` owns user/runtime configuration plus Halbarad
+  environment-variable and `directories`-crate path resolution for diagnostics,
+  home, and logs, with shared SQLite storage and private-file helpers.
 - Normal no-endpoint startup is disconnected. `SessionLifecycle` owns the
   active endpoint, `ConnectionSlot`, `ScriptedEngine<TelnetEngine>`, journal,
   and start clock;
