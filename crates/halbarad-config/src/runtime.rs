@@ -402,8 +402,8 @@ mod tests {
         config.dock.layout.rows[2].left = "user-left".to_owned();
         config.dock.layout.rows[2].right = "user-right".to_owned();
         config.shell_bindings.title = "user-title".to_owned();
-        let user_keymap: toml::Value = toml::from_str("[keymap]\n\"ctrl-l\" = \"quit\"\n").unwrap();
-        config.keymap = Keymap::from_value(&user_keymap).unwrap();
+        let user_keymap: toml::Table = toml::from_str("[keymap]\n\"ctrl-l\" = \"quit\"\n").unwrap();
+        config.keymap = KeymapNode::read(&user_keymap, None).unwrap();
 
         let value: toml::Value = toml::from_str(
             r#"

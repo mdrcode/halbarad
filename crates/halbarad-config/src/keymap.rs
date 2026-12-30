@@ -178,16 +178,6 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Apply `[keymap]` entries over the default bindings.
-    #[cfg(test)]
-    pub(crate) fn from_value(value: &toml::Value) -> Result<Self, String> {
-        let mut keymap = Self::default();
-        if let Some(value) = value.get("keymap") {
-            keymap.merge_value(value)?;
-        }
-        Ok(keymap)
-    }
-
     /// Merge `[keymap]` entries over the current bindings.
     pub(crate) fn merge_value(&mut self, value: &toml::Value) -> Result<(), String> {
         let keys = value
@@ -494,6 +484,9 @@ fn parse_key_code(key: &str) -> Option<KeyCode> {
 mod tests {
     use super::*;
 
+    use crate::config_node::ConfigNode;
+    use crate::runtime_nodes::KeymapNode;
+
     fn context() -> KeyContext {
         KeyContext {
             secret: false,
@@ -633,7 +626,7 @@ mod tests {
 
     #[test]
     fn config_bindings_override_defaults() {
-        let value: toml::Value = toml::from_str(
+        let value: toml::Table = toml::from_str(
             r#"
                 [keymap]
                 "ctrl-l" = "toggle_help"
@@ -642,7 +635,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let keymap = Keymap::from_value(&value).unwrap();
+        let keymap = KeymapNode::read(&value, None).unwrap();
         assert_eq!(
             keymap.input_action(KeyCode::Char('l'), KeyModifiers::CONTROL, context()),
             Some(InputAction::ToggleHelp)

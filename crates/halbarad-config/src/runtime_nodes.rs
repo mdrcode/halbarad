@@ -139,3 +139,69 @@ impl ConfigNode for KeymapNode {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value(text: &str) -> toml::Value {
+        toml::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn shell_bindings_merge_failure_leaves_target_unchanged() {
+        let mut bindings = ShellBindings {
+            title: "user".to_owned(),
+        };
+        let original = bindings.clone();
+        let result = ShellBindingsNode::merge(&value("title = 1"), &mut bindings, None);
+        assert_eq!(
+            result,
+            Err("shell_bindings.title must be a string".to_owned())
+        );
+        assert_eq!(bindings, original);
+    }
+
+    #[test]
+    fn dock_merge_failure_leaves_target_unchanged() {
+        let mut dock = DockConfig::default();
+        dock.layout.rows[2].left = "user-left".to_owned();
+        let original = dock.clone();
+        let result = DockNode::merge(
+            &value(
+                r#"
+                    [content1]
+                    left = "package-left"
+
+                    [content2]
+                    fill = "界"
+                "#,
+            ),
+            &mut dock,
+            None,
+        );
+        assert_eq!(
+            result,
+            Err("dock.content2.fill must be empty or one single-cell character".to_owned())
+        );
+        assert_eq!(dock, original);
+    }
+
+    #[test]
+    fn keymap_merge_failure_leaves_target_unchanged() {
+        let mut keymap = Keymap::default();
+        let original = keymap.clone();
+        let result = KeymapNode::merge(
+            &value(
+                r#"
+                    "ctrl-l" = "quit"
+                    "ctrl-k" = "bogus"
+                "#,
+            ),
+            &mut keymap,
+            None,
+        );
+        assert_eq!(result, Err("unknown key action: bogus".to_owned()));
+        assert_eq!(keymap, original);
+    }
+}
