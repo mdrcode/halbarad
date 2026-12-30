@@ -102,7 +102,7 @@ and retention live in `halbarad-transcript`; the harness commits typed
 
 Production defaults retain up to 10,000 logical transcript lines and re-emit at
 most the newest 5,000 logical transcript lines on a resize
-(`[shell] lines_transcript_memory` and `[shell] lines_resize_replay`).
+(`lines_transcript_memory` and `lines_resize_replay`).
 The benchmarks below explicitly set both the transcript retention limit and the
 resize replay limit to the case's line count so they measure full replay
 scaling rather than the production replay window. Logical lines are counted

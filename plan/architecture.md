@@ -268,7 +268,9 @@ a no-op.
 - `halbarad-config` owns the two config levels: immutable `UserConfig`
   (startup scripts, transcript/resize limits, and notification policy) and
   mutable `RuntimeConfig` (shell bindings, dock, banner, compound delimiter,
-  keymap, and derived help/completions).
+  keymap, and derived help/completions). Top-level TOML keys are parsed through
+  `ConfigNode` definitions with explicit user/runtime node lists; package
+  runtime settings parse into typed `RuntimeOverrides` before merging.
   `halbarad-shell` depends on it for the runtime shell config, keymap, and
   notification types; `halbarad-config` has no dependency on package, script, or
   supervisor crates.

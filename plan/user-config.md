@@ -62,10 +62,13 @@ loaded automatically.
     player-readable play logs directory override (`directory`) via
     `PlayLogsConfig`; relative paths resolve against the config file
   - no root `endpoint`; endpoint is CLI-only
-  - no config GMCP baseline and no `[gmcp]` section; GMCP modules come from script registrations plus protocol defaults
+  - no config GMCP baseline and no `[gmcp]` section; GMCP modules come from
+    script registrations plus protocol defaults
 - Config levels:
   - TOML is parsed once by `src/main.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
+  - Top-level TOML keys are `ConfigNode` definitions with explicit per-config
+    node lists in `user_nodes.rs` and `runtime_nodes.rs`.
   - `UserConfig` is immutable after startup and owns `scripts`,
     `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
     `completion: CompletionConfig`, `diagnostics: DiagnosticsConfig`, and
@@ -100,7 +103,8 @@ loaded automatically.
     (`lines_transcript_memory`, `lines_resize_replay`, `[notifications]`,
     `[completion]`) have no runtime target and are ignored
   - no `endpoint`
-  - no `gmcp_modules`; GMCP modules come from script `gmcp.register`/`gmcp.unregister` state
+  - no `gmcp_modules`; GMCP modules come from script `gmcp.register`/`gmcp.unregister`
+    state
   - unknown keys/fields are ignored; known invalid runtime shell settings are
     rejected at manifest parse
 - Package settings order: user config (or defaults) always loads first. Loaded
