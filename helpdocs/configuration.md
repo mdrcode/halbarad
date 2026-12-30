@@ -97,8 +97,9 @@ Shift-Tab completion remains available.
 Diagnostics settings are startup-only user configuration and cannot be
 overridden by packages.
 
-- `enabled` — enable the session journaling database and diagnostic tracing
-  log; default `true`. `false` disables diagnostics storage.
+- `enabled` — enable diagnostics writes (the session journaling database and
+  diagnostic tracing log); default `true`. `false` disables runtime writes;
+  existing diagnostics remain readable with `halbarad diagnostics`.
 - `directory` — absolute path, or a path relative to the config file, for
   `halbarad-diagnostics.db` and `halbarad-diagnostics.log`; default uses the
   platform diagnostics directory.

@@ -59,6 +59,9 @@
   `gmcp.unregister` state.
 - Diagnostic tracing filtering respects `RUST_LOG` (default `halbarad=debug`);
   the temporary `[diagnostics] log_filter` setting was removed.
+- `[diagnostics] enabled = false` now disables runtime writes only; read-only
+  `halbarad diagnostics` commands still resolve the configured or platform
+  diagnostics database.
 - Diagnostics session retention now defaults to 30 days and 512 sessions.
 - GMCP package terminology is unified as module across the connection, engine,
   scripting, and diagnostics metadata.

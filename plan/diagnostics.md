@@ -212,6 +212,9 @@ single caller-supplied session-end cause (`quit`, `disconnect`, `server_eof`,
   `retention_sessions`, and `prune_on_startup` configure diagnostics; no
   Halbarad-specific diagnostics environment variables are read. Tracing-log
   filtering follows `RUST_LOG` (`EnvFilter` syntax, default `halbarad=debug`).
+- `[diagnostics] enabled = false` disables runtime writes only; read-only
+  `halbarad diagnostics` commands still resolve `[diagnostics] directory` or
+  the platform diagnostics directory when `--db` is omitted.
 - Default database lives in the diagnostics directory:
   `$XDG_CACHE_HOME/halbarad` or `~/.cache/halbarad` on Unix, and
   `%LOCALAPPDATA%\halbarad\diagnostics` on Windows.
@@ -316,7 +319,8 @@ DiagnosticsOptions {
 - **Config:** user `[diagnostics]` settings in `config.toml`; defaults owned by
   `halbarad-config`, resolved into `DiagnosticsOptions`.
 - **Diagnostics path:** `[diagnostics] directory` override; `enabled = false`
-  disables diagnostics storage.
+  disables runtime writes only, while read-only diagnostics commands still
+  resolve the configured or platform database path.
 - **Database path:** diagnostics directory (`$XDG_CACHE_HOME/halbarad` or
   `~/.cache/halbarad` on Unix; `%LOCALAPPDATA%\halbarad\diagnostics` on
   Windows).

@@ -14,7 +14,9 @@ Database resolution:
 2. `[diagnostics] directory` in `config.toml`
 3. Platform diagnostics directory (`halbarad-diagnostics.db`)
 
-The command works with a database created by a normal `halbarad` run.
+ The command works with a database created by a normal `halbarad` run.
+`[diagnostics] enabled = false` only disables runtime writes; read-only
+commands still use the configured or platform database path.
 
 ## List sessions
 

@@ -138,7 +138,7 @@ environment overrides are read. Tracing-log filtering follows the standard
 
 | Setting | Effect |
 |---|---|
-| `[diagnostics] enabled = false` | Disable diagnostics storage, including the session database and tracing log |
+| `[diagnostics] enabled = false` | Disable diagnostics writes (session journal and tracing log); existing diagnostics remain readable via the diagnostics CLI |
 | `[diagnostics] directory` | Override the diagnostics directory for both the database and log |
 | `[diagnostics] retention_days` | Override the default session retention age (30 days) |
 | `[diagnostics] retention_sessions` | Override the maximum retained completed sessions (512) |

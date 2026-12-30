@@ -55,7 +55,7 @@ impl Diagnostics {
     /// Disabled configurations return a no-op handle. Journal commands are
     /// queued while the worker opens the database and applies migrations.
     pub fn start(config: DiagnosticsOptions) -> Result<Self> {
-        if matches!(config.storage, SqliteStorage::Disabled) {
+        if !config.writes_enabled || matches!(config.storage, SqliteStorage::Disabled) {
             return Ok(Self { inner: None });
         }
         let (tx, rx) = mpsc::channel(config.max_queue_events.max(1));

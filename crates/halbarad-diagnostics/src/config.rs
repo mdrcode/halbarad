@@ -11,6 +11,8 @@ const LOG_FILE: &str = "halbarad-diagnostics.log";
 pub struct DiagnosticsOptions {
     pub storage: SqliteStorage,
     pub log_path: Option<PathBuf>,
+    /// Whether the runtime should write diagnostics data.
+    pub writes_enabled: bool,
     /// Bounded writer queue; overflow disables journaling for the session.
     pub max_queue_events: usize,
     pub retention_max_age: Duration,
@@ -24,6 +26,7 @@ impl Default for DiagnosticsOptions {
         Self {
             storage: SqliteStorage::InMemory,
             log_path: None,
+            writes_enabled: true,
             max_queue_events: config.max_queue_events,
             retention_max_age: Duration::from_secs(config.retention_days.saturating_mul(86_400)),
             retention_max_sessions: config.retention_sessions,
@@ -43,29 +46,33 @@ impl DiagnosticsOptions {
     }
 
     pub fn from_config(config: &DiagnosticsConfig, directories: &HalbaradDirectories) -> Self {
-        let mut options = Self {
-            storage: SqliteStorage::Disabled,
-            log_path: None,
+        let directory = config
+            .directory
+            .clone()
+            .or_else(|| directories.diagnostics_dir().map(Path::to_path_buf));
+        let storage = directory
+            .as_ref()
+            .map(|directory| SqliteStorage::File(directory.join(DATABASE_FILE)))
+            .unwrap_or(SqliteStorage::Disabled);
+        let log_path = config
+            .enabled
+            .then(|| directory.as_ref().map(|directory| directory.join(LOG_FILE)))
+            .flatten();
+        Self {
+            storage,
+            log_path,
+            writes_enabled: config.enabled,
             max_queue_events: config.max_queue_events,
             retention_max_age: Duration::from_secs(config.retention_days.saturating_mul(86_400)),
             retention_max_sessions: config.retention_sessions,
             prune_on_startup: config.prune_on_startup,
-        };
-        if config.enabled
-            && let Some(directory) = config
-                .directory
-                .clone()
-                .or_else(|| directories.diagnostics_dir().map(Path::to_path_buf))
-        {
-            options.storage = SqliteStorage::File(directory.join(DATABASE_FILE));
-            options.log_path = Some(directory.join(LOG_FILE));
         }
-        options
     }
 
     pub fn disabled() -> Self {
         Self {
             storage: SqliteStorage::Disabled,
+            writes_enabled: false,
             ..Self::default()
         }
     }
@@ -96,9 +103,35 @@ mod tests {
 
     #[test]
     fn disabled_config_is_disabled() {
+        let disabled = DiagnosticsOptions::disabled();
+        assert!(!disabled.writes_enabled);
+        assert_eq!(disabled.storage, SqliteStorage::Disabled);
+    }
+
+    #[test]
+    fn disabled_writes_still_resolve_configured_database_for_read_only_commands() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = DiagnosticsConfig {
+            enabled: false,
+            directory: Some(directory.path().to_path_buf()),
+            ..DiagnosticsConfig::default()
+        };
+        let options = DiagnosticsOptions::from_config(&config, &HalbaradDirectories::from_env());
+        assert!(!options.writes_enabled);
+        assert_eq!(options.log_path, None);
         assert_eq!(
-            DiagnosticsOptions::disabled().storage,
-            SqliteStorage::Disabled
+            options.storage,
+            SqliteStorage::File(directory.path().join(DATABASE_FILE))
+        );
+        assert_eq!(
+            options.storage.read_write_url().as_deref(),
+            Some(
+                format!(
+                    "sqlite://{}?mode=rwc",
+                    directory.path().join(DATABASE_FILE).display()
+                )
+                .as_str()
+            )
         );
     }
 }

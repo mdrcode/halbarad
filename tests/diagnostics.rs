@@ -120,6 +120,38 @@ async fn lists_sessions() {
 }
 
 #[tokio::test]
+async fn read_only_commands_use_configured_directory_when_writes_disabled() {
+    let directory = tempfile::tempdir().unwrap();
+    let options = config(directory.path());
+    let id = seed(options).await;
+    let home = tempfile::tempdir().unwrap();
+    let diagnostics_dir = directory.path().display().to_string();
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            "[diagnostics]\nenabled = false\ndirectory = {:?}\n",
+            diagnostics_dir
+        ),
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_halbarad"))
+        .arg("diagnostics")
+        .arg("list")
+        .env("HALBARAD_HOME_DIR", home.path())
+        .env("XDG_CACHE_HOME", home.path().join("xdg-cache"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains(&id));
+}
+
+#[tokio::test]
 async fn lists_sessions_as_json() {
     let directory = tempfile::tempdir().unwrap();
     let options = config(directory.path());

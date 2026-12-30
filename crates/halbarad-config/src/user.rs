@@ -21,6 +21,7 @@ const DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS: usize = 512;
 /// User-level diagnostics policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticsConfig {
+    /// Whether diagnostics writes (session journal and tracing log) are enabled.
     pub enabled: bool,
     /// Diagnostics directory override; `None` uses the platform cache directory.
     pub directory: Option<PathBuf>,
