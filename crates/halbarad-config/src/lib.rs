@@ -56,6 +56,13 @@ impl Default for DiagnosticsConfig {
     }
 }
 
+/// User-level play logs policy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayLogsConfig {
+    /// Play logs directory override; `None` uses the platform Documents directory.
+    pub directory: Option<PathBuf>,
+}
+
 /// User-level configuration loaded once at startup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserConfig {
@@ -71,6 +78,8 @@ pub struct UserConfig {
     pub completion: CompletionConfig,
     /// Diagnostics journaling and tracing policy.
     pub diagnostics: DiagnosticsConfig,
+    /// Play logs storage policy.
+    pub play_logs: PlayLogsConfig,
 }
 
 impl Default for UserConfig {
@@ -83,6 +92,17 @@ impl Default for UserConfig {
             notifications: NotificationWhen::default(),
             completion: CompletionConfig::default(),
             diagnostics: DiagnosticsConfig::default(),
+            play_logs: PlayLogsConfig::default(),
         }
+    }
+}
+
+impl UserConfig {
+    /// Resolve the play logs directory from user config or platform defaults.
+    pub fn play_logs_dir(&self, directories: &HalbaradDirectories) -> Option<PathBuf> {
+        self.play_logs
+            .directory
+            .clone()
+            .or_else(|| directories.play_logs_dir().map(|path| path.to_path_buf()))
     }
 }

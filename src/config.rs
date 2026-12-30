@@ -48,20 +48,11 @@ pub fn parse_config(
             user_config.diagnostics.enabled = bool_field(value, "diagnostics.enabled")?;
         }
         if let Some(value) = diagnostics.get("directory") {
-            let directory = string_field(value, "diagnostics.directory")?;
-            if directory.trim().is_empty() {
-                return Err("diagnostics.directory must not be empty".to_owned());
-            }
-            let directory = PathBuf::from(directory);
-            user_config.diagnostics.directory = Some(if directory.is_relative() {
-                let root = source_path.and_then(Path::parent).ok_or_else(|| {
-                    "diagnostics.directory must be absolute when no config path is available"
-                        .to_owned()
-                })?;
-                root.join(directory)
-            } else {
-                directory
-            });
+            user_config.diagnostics.directory = Some(parse_directory_override(
+                value,
+                "diagnostics.directory",
+                source_path,
+            )?);
         }
         if let Some(value) = diagnostics.get("max_queue_events") {
             user_config.diagnostics.max_queue_events =
@@ -82,6 +73,18 @@ pub fn parse_config(
         if let Some(value) = diagnostics.get("log_filter") {
             user_config.diagnostics.log_filter =
                 string_field(value, "diagnostics.log_filter")?.to_owned();
+        }
+    }
+    if let Some(play_logs) = value.get("play_logs") {
+        let play_logs = play_logs
+            .as_table()
+            .ok_or_else(|| "play_logs must be a table".to_owned())?;
+        if let Some(value) = play_logs.get("directory") {
+            user_config.play_logs.directory = Some(parse_directory_override(
+                value,
+                "play_logs.directory",
+                source_path,
+            )?);
         }
     }
     if let Some(shell) = value.get("shell") {
@@ -121,6 +124,26 @@ pub fn parse_config(
     let runtime_config = RuntimeConfig::from_value(&value)?;
 
     Ok((user_config, runtime_config))
+}
+
+fn parse_directory_override(
+    value: &toml::Value,
+    name: &str,
+    source_path: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let directory = string_field(value, name)?;
+    if directory.trim().is_empty() {
+        return Err(format!("{name} must not be empty"));
+    }
+    let directory = PathBuf::from(directory);
+    if directory.is_relative() {
+        let root = source_path
+            .and_then(Path::parent)
+            .ok_or_else(|| format!("{name} must be absolute when no config path is available"))?;
+        Ok(root.join(directory))
+    } else {
+        Ok(directory)
+    }
 }
 
 fn bool_field(value: &toml::Value, name: &str) -> Result<bool, String> {
@@ -409,6 +432,56 @@ mod tests {
     }
 
     #[test]
+    fn parses_play_logs_directory_into_user_config() {
+        let (user, runtime) = parse_config(
+            "[play_logs]\ndirectory = \"logs/play\"\n",
+            Some(Path::new("/app/config.toml")),
+        )
+        .unwrap();
+        assert_eq!(
+            user.play_logs.directory.as_deref(),
+            Some(Path::new("/app/logs/play"))
+        );
+        assert_eq!(runtime, RuntimeConfig::default());
+
+        let (user, _) = parse_config(
+            "[play_logs]\ndirectory = \"/var/log/halbarad/play\"\n",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            user.play_logs.directory.as_deref(),
+            Some(Path::new("/var/log/halbarad/play"))
+        );
+        assert_eq!(
+            user.play_logs_dir(&halbarad_config::HalbaradDirectories::from_env())
+                .as_deref(),
+            Some(Path::new("/var/log/halbarad/play"))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_play_logs_settings() {
+        for (text, expected) in [
+            ("play_logs = true", "play_logs must be a table"),
+            (
+                "[play_logs]\ndirectory = 1",
+                "play_logs.directory must be a string",
+            ),
+            (
+                "[play_logs]\ndirectory = \"\"",
+                "play_logs.directory must not be empty",
+            ),
+            (
+                "[play_logs]\ndirectory = \"relative\"",
+                "play_logs.directory must be absolute when no config path is available",
+            ),
+        ] {
+            assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");
+        }
+    }
+
+    #[test]
     fn rejects_invalid_diagnostics_settings() {
         for (text, expected) in [
             ("diagnostics = true", "diagnostics must be a table"),
@@ -467,5 +540,6 @@ mod tests {
             user.diagnostics,
             halbarad_config::DiagnosticsConfig::default()
         );
+        assert_eq!(user.play_logs, halbarad_config::PlayLogsConfig::default());
     }
 }

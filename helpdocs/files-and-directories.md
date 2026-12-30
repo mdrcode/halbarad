@@ -92,15 +92,18 @@ Override a location with user config or an environment variable:
 |---|---|
 | **Diagnostics** | `[diagnostics] directory` in `config.toml` |
 | **App home** | `HALBARAD_HOME_DIR` |
-| **Play logs** | None; follows the operating system Documents folder |
+| **Play logs** | `[play_logs] directory` in `config.toml` |
 
-Empty values and relative paths are ignored for environment overrides and fall through to the next default. Diagnostics paths from `config.toml` may be absolute or relative to the config file. Because `config.toml` lives in app home, `HALBARAD_HOME_DIR` and `XDG_DATA_HOME` also relocate the configuration file.
+Empty values and relative paths are ignored for environment overrides and fall through to the next default. Diagnostics and play logs paths from `config.toml` may be absolute or relative to the config file. Because `config.toml` lives in app home, `HALBARAD_HOME_DIR` and `XDG_DATA_HOME` also relocate the configuration file.
 
 Examples:
 
 ```toml
 [diagnostics]
 directory = "/tmp/halbarad-diagnostics"
+
+[play_logs]
+directory = "play-logs"
 ```
 
 ```sh
@@ -123,7 +126,8 @@ HALBARAD_HOME_DIR="$HOME/sync/halbarad" halbarad
 
 **Play logs:**
 
-- The operating system's Documents folder plus `/halbarad/logs`
+1. `[play_logs] directory` in `config.toml`
+2. The operating system's Documents folder plus `/halbarad/logs`
 
 ### Diagnostics controls
 

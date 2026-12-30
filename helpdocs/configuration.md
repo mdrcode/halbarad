@@ -46,6 +46,9 @@ title = "${app_status}"
 enabled = true
 retention_days = 30
 retention_sessions = 512
+
+[play_logs]
+directory = "play-logs"
 ```
 
 - `scripts` — ordered list of user-wide Luau script paths loaded at startup.
@@ -103,6 +106,15 @@ overridden by packages.
   `true`.
 - `log_filter` — tracing filter for `halbarad-diagnostics.log`; default
   `"halbarad=debug"`.
+
+## `[play_logs]`
+
+Play logs settings are startup-only user configuration and cannot be
+overridden by packages.
+
+- `directory` — absolute path, or a path relative to the config file, for
+  player-readable play logs; default uses the operating system Documents
+  directory plus `/halbarad/logs`.
 
 ## `[shell.notifications]`
 

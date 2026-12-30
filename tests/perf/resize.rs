@@ -301,8 +301,12 @@ fn measures_resize_replay() {
 #[serial]
 #[ignore = "manual resize storm benchmark"]
 fn measures_resize_storm() {
-    let events = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_STORM_EVENTS", DEFAULT_STORM_EVENTS);
-    let line_count = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_STORM_LINES", DEFAULT_STORM_LINES);
+    let events = env_positive_usize(
+        "HALBARAD_TEST_PERF_RESIZE_STORM_EVENTS",
+        DEFAULT_STORM_EVENTS,
+    );
+    let line_count =
+        env_positive_usize("HALBARAD_TEST_PERF_RESIZE_STORM_LINES", DEFAULT_STORM_LINES);
     let (terminal, state) = CountingSurface::new(Size {
         cols: 100,
         rows: 30,
@@ -480,7 +484,10 @@ fn measures_transcript_retention_truncation() {
 #[serial]
 #[ignore = "manual resize replay long-line stress measurement"]
 fn measures_resize_long_line() {
-    let bytes = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_STRESS_BYTES", DEFAULT_LONG_LINE_BYTES);
+    let bytes = env_positive_usize(
+        "HALBARAD_TEST_PERF_RESIZE_STRESS_BYTES",
+        DEFAULT_LONG_LINE_BYTES,
+    );
     let cols = u16::try_from(env_positive_usize(
         "HALBARAD_TEST_PERF_RESIZE_STRESS_COLS",
         DEFAULT_LONG_LINE_COLS as usize,

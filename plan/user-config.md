@@ -53,6 +53,8 @@ loaded automatically.
   - `[diagnostics]`: user-wide diagnostics policy (`DiagnosticsConfig`) for
     enablement, directory (relative paths resolve against the config file),
     retention, queue size, startup pruning, and tracing log filtering
+  - `[play_logs]`: player-readable play logs directory override
+    (`PlayLogsConfig`); relative paths resolve against the config file
   - no root `endpoint`; endpoint is CLI-only
   - no `[gmcp] modules`; no user-config GMCP baseline
 - Config levels:
@@ -60,7 +62,8 @@ loaded automatically.
     There is no intermediate `AppConfig` type.
   - `UserConfig` is immutable after startup and owns `scripts`, `script_root`,
     `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
-    `completion: CompletionConfig`, and `diagnostics: DiagnosticsConfig`. The
+    `completion: CompletionConfig`, `diagnostics: DiagnosticsConfig`, and
+    `play_logs: PlayLogsConfig`. The
     supervisor borrows it as `&UserConfig` for startup script loading,
     transcript limits, shell replay limits, notification policy, completion
     preview policy, diagnostics policy, and other user-only settings. Packages
