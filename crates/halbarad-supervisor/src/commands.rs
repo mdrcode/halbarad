@@ -262,7 +262,7 @@ mod tests {
     use halbarad_engine::TelnetEngine;
     use halbarad_input::InputLineFragment;
     use halbarad_protocol::TerminalSize;
-    use halbarad_shell::{ShellAction, ShellConfig, ShellError, ShellInput};
+    use halbarad_shell::{ShellAction, ShellError, ShellInput};
 
     use super::*;
 
@@ -275,16 +275,16 @@ mod tests {
 
         fn open(
             _endpoint: &str,
-            _config: ShellConfig,
+            _config: RuntimeConfig,
             _resize_replay_lines: usize,
-            _notifications: halbarad_shell::NotificationWhen,
+            _notifications: halbarad_config::NotificationWhen,
             _completion: halbarad_input::CompletionConfig,
             _transcript: &mut Transcript,
         ) -> Result<Self, ShellError> {
             unreachable!("tests drive handle_submit directly")
         }
 
-        fn apply_config(&mut self, _config: ShellConfig) -> Result<(), ShellError> {
+        fn apply_config(&mut self, _config: RuntimeConfig) -> Result<(), ShellError> {
             Ok(())
         }
 

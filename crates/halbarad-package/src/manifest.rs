@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use halbarad_config::RuntimeConfig;
-use halbarad_shell::ShellConfig;
 
 use crate::error::{ContextExt, Result, err};
 use crate::path::validate_relative_path;
@@ -25,10 +24,10 @@ impl PackageManifest {
     /// Apply this package's runtime settings in place.
     pub fn apply_to_runtime(&self, runtime: &mut RuntimeConfig) -> std::result::Result<(), String> {
         if let Some(shell) = &self.shell {
-            runtime.shell_mut().apply_table(shell)?;
+            runtime.apply_table(shell)?;
         }
         if let Some(modules) = &self.gmcp_modules {
-            runtime.set_gmcp_modules(Some(modules.clone()));
+            runtime.gmcp_modules = Some(modules.clone());
         }
         Ok(())
     }
@@ -73,7 +72,7 @@ pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
         scripts.push(script);
     }
     if let Some(shell) = &document.shell {
-        ShellConfig::default()
+        RuntimeConfig::default()
             .apply_table(shell)
             .map_err(|error| err(format!("{MANIFEST_FILE}: shell: {error}")))?;
     }

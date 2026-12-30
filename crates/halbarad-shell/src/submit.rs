@@ -121,6 +121,7 @@ fn echo_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use halbarad_config::{InputAction, NotificationWhen, RuntimeConfig};
     use halbarad_transcript::LineKind;
 
     fn submit_for_test(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
@@ -208,9 +209,9 @@ mod tests {
     fn prompt_state() -> ShellState {
         let mut state = ShellState::new(
             "test:1",
-            crate::ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            NotificationWhen::Background,
             halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
@@ -258,14 +259,14 @@ mod tests {
     fn submit_carries_raw_fragments_and_recalled_history_flag() {
         let mut state = ShellState::new(
             "test:1",
-            crate::ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            NotificationWhen::Background,
             halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.record_history("look", &syntax());
-        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        state.apply_input_action(InputAction::HistoryPrevious);
         state.input.model.edit(|composer| composer.insert_char('!'));
 
         let input = submit_for_test(&mut state).unwrap();
@@ -289,9 +290,9 @@ mod tests {
     fn compound_submit_keeps_trimmed_fragments_and_reset_recall_flag() {
         let mut state = ShellState::new(
             "test:1",
-            crate::ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            NotificationWhen::Background,
             halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
@@ -317,17 +318,17 @@ mod tests {
     fn clearing_recalled_composer_without_submitting_resets_flag() {
         let mut state = ShellState::new(
             "test:1",
-            crate::ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            NotificationWhen::Background,
             halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.record_history("look", &syntax());
-        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        state.apply_input_action(InputAction::HistoryPrevious);
         assert_eq!(state.input.model.text(), "look");
 
-        state.apply_input_action(crate::keymap::InputAction::Escape);
+        state.apply_input_action(InputAction::Escape);
         assert_eq!(state.input.model.text(), "");
         assert!(!state.input.model.take_recalled_history());
     }
@@ -336,17 +337,17 @@ mod tests {
     fn returning_to_unrecalled_draft_clears_recall_flag() {
         let mut state = ShellState::new(
             "test:1",
-            crate::ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            NotificationWhen::Background,
             halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.record_history("look", &syntax());
         state.input.model.set_text("draft");
-        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        state.apply_input_action(InputAction::HistoryPrevious);
         assert_eq!(state.input.model.text(), "look");
-        state.apply_input_action(crate::keymap::InputAction::HistoryNext);
+        state.apply_input_action(InputAction::HistoryNext);
         assert_eq!(state.input.model.text(), "draft");
 
         let input = submit_for_test(&mut state).unwrap();
@@ -361,19 +362,19 @@ mod tests {
     fn returning_to_recalled_draft_preserves_recall_flag() {
         let mut state = ShellState::new(
             "test:1",
-            crate::ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            NotificationWhen::Background,
             halbarad_input::CompletionConfig::default(),
         )
         .unwrap();
         state.input.model.record_history("look", &syntax());
-        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        state.apply_input_action(InputAction::HistoryPrevious);
         state.input.model.edit(|composer| composer.insert_char('!'));
 
-        state.apply_input_action(crate::keymap::InputAction::HistoryPrevious);
+        state.apply_input_action(InputAction::HistoryPrevious);
         assert_eq!(state.input.model.text(), "look");
-        state.apply_input_action(crate::keymap::InputAction::HistoryNext);
+        state.apply_input_action(InputAction::HistoryNext);
         assert_eq!(state.input.model.text(), "look!");
 
         let input = submit_for_test(&mut state).unwrap();

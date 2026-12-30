@@ -817,7 +817,9 @@ version = "0.1.0"
 dependencies = [
  "directories",
  "halbarad-input",
- "halbarad-shell",
+ "halbarad-text",
+ "halbarad-tui",
+ "toml",
 ]
 
 [[package]]
@@ -879,7 +881,6 @@ version = "0.1.0"
 dependencies = [
  "halbarad-config",
  "halbarad-protocol",
- "halbarad-shell",
  "serde",
  "sha2",
  "tempfile",
@@ -922,12 +923,12 @@ dependencies = [
 name = "halbarad-shell"
 version = "0.1.0"
 dependencies = [
+ "halbarad-config",
  "halbarad-input",
  "halbarad-protocol",
  "halbarad-text",
  "halbarad-transcript",
  "halbarad-tui",
- "toml",
  "tracing",
  "zeroize",
 ]

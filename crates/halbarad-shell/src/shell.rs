@@ -6,9 +6,10 @@ use std::io;
 use halbarad_protocol::TerminalSize;
 use halbarad_transcript::Transcript;
 
+use halbarad_config::{NotificationWhen, RuntimeConfig};
 use halbarad_input::CompletionConfig;
 
-use crate::{NotificationWhen, PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};
+use crate::{PromptEchoPolicy, ShellAction, ShellInput};
 
 pub type ShellError = Box<dyn Error + Send + Sync>;
 
@@ -18,7 +19,7 @@ pub trait Shell {
 
     fn open(
         endpoint: &str,
-        config: ShellConfig,
+        config: RuntimeConfig,
         resize_replay_lines: usize,
         notifications: NotificationWhen,
         completion: CompletionConfig,
@@ -27,7 +28,7 @@ pub trait Shell {
     where
         Self: Sized;
 
-    fn apply_config(&mut self, config: ShellConfig) -> Result<(), ShellError>;
+    fn apply_config(&mut self, config: RuntimeConfig) -> Result<(), ShellError>;
 
     fn reset_session(
         &mut self,

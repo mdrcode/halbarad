@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::config::ShellConfig;
+use halbarad_config::RuntimeConfig;
+
+use crate::config::variable_names;
 
 pub(crate) struct ShellVars {
     names: Vec<String>,
@@ -10,9 +12,9 @@ pub(crate) struct ShellVars {
 }
 
 impl ShellVars {
-    pub(crate) fn new(config: &ShellConfig) -> Self {
+    pub(crate) fn new(config: &RuntimeConfig) -> Self {
         Self {
-            names: config.variable_names(),
+            names: variable_names(config),
             values: BTreeMap::new(),
         }
     }

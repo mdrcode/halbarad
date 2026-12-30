@@ -8,4 +8,6 @@ publish = false
 [dependencies]
 directories.workspace = true
 halbarad-input = { path = "../halbarad-input" }
-halbarad-shell = { path = "../halbarad-shell" }
+halbarad-text = { path = "../halbarad-text" }
+halbarad-tui = { path = "../halbarad-tui" }
+toml.workspace = true

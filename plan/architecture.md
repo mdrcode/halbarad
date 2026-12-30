@@ -267,8 +267,10 @@ a no-op.
   transcript borrow passed to shell/renderer operations.
 - `halbarad-config` owns the two config levels: immutable `UserConfig`
   (startup scripts, transcript/resize limits, and notification policy) and
-  mutable `RuntimeConfig` (the live `ShellConfig` plus GMCP baseline override).
-  It depends on `halbarad-shell` and has no dependency on package, script, or
+  mutable `RuntimeConfig` (shell bindings, dock, banner, compound delimiter,
+  keymap, derived help/completions, and GMCP baseline override).
+  `halbarad-shell` depends on it for the runtime shell config, keymap, and
+  notification types; `halbarad-config` has no dependency on package, script, or
   supervisor crates.
 - The binary app (`src/`) owns CLI bootstrap (`main.rs`), TOML loading into
   `UserConfig`/`RuntimeConfig` (`src/config.rs`), diagnostics

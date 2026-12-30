@@ -1,10 +1,10 @@
 //! Single source for the in-app help pane and command completion names.
 
-use halbarad_shell::{ShellConfig, keybinding_help_lines};
+use halbarad_config::{RuntimeConfig, keybinding_help_lines};
 use halbarad_slash_commands::{COMMANDS, CommandSpec};
 
 /// Populate the shell help pane and completion candidates.
-pub(super) fn apply(shell: &mut ShellConfig) {
+pub(super) fn apply(shell: &mut RuntimeConfig) {
     shell.help = help_lines();
     shell.completions = COMMANDS.iter().map(|spec| spec.name.to_owned()).collect();
 }
@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn help_contains_app_and_script_commands() {
-        let mut shell = ShellConfig::default();
+        let mut shell = RuntimeConfig::default();
         apply(&mut shell);
         for expected in [
             "/connect",
@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn help_places_commands_after_key_bindings() {
-        let mut shell = ShellConfig::default();
+        let mut shell = RuntimeConfig::default();
         apply(&mut shell);
         let key_heading = shell
             .help
@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn completions_contain_every_registered_command() {
-        let mut shell = ShellConfig::default();
+        let mut shell = RuntimeConfig::default();
         apply(&mut shell);
         for spec in COMMANDS {
             assert!(
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn shell_config_does_not_advertise_fixture_commands() {
-        let mut config = ShellConfig::default();
+        let mut config = RuntimeConfig::default();
         apply(&mut config);
         assert!(!config.banner.contains("stream"));
         assert!(!config.help.iter().any(|line| line.contains("stream")));

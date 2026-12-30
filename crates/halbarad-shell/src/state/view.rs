@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
+use halbarad_config::RuntimeConfig;
 use halbarad_input::{ComposerView, LiveCursor};
 use halbarad_tui::{
     ContentRow, CrosstermSurface, DockContent, DockLayout, DockView, HelpPane, Renderer,
@@ -10,7 +11,7 @@ use halbarad_tui::{
 };
 
 use crate::chrome::{completion_line, reverse_search_leader};
-use crate::config::{ShellConfig, expand_template};
+use crate::config::expand_template;
 use crate::output_line_buffer::OutputLineBuffer;
 
 use super::input::InputState;
@@ -41,7 +42,7 @@ pub(crate) struct ViewState {
 impl ViewState {
     pub(crate) fn new(
         endpoint: &str,
-        config: &ShellConfig,
+        config: &RuntimeConfig,
         resize_replay_lines: usize,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         Ok(Self {
@@ -89,18 +90,18 @@ impl ViewState {
 
     fn title_text(
         &self,
-        config: &ShellConfig,
+        config: &RuntimeConfig,
         endpoint: &str,
         input: &InputState,
         shell_vars: &BTreeMap<String, String>,
     ) -> String {
-        self.binding_text(&config.bindings.title, endpoint, input, shell_vars)
+        self.binding_text(&config.shell_bindings.title, endpoint, input, shell_vars)
             .unwrap_or_default()
     }
 
     pub(super) fn refresh_title(
         &mut self,
-        config: &ShellConfig,
+        config: &RuntimeConfig,
         endpoint: &str,
         input: &InputState,
         shell_vars: &BTreeMap<String, String>,
@@ -156,7 +157,7 @@ impl ViewState {
         &self,
         endpoint: &str,
         input: &InputState,
-        config: &ShellConfig,
+        config: &RuntimeConfig,
         shell_vars: &BTreeMap<String, String>,
     ) -> String {
         self.expand(&config.dock.input.leader, endpoint, input, shell_vars, &[])
@@ -166,7 +167,7 @@ impl ViewState {
         &self,
         endpoint: &str,
         input: &InputState,
-        config: &ShellConfig,
+        config: &RuntimeConfig,
         shell_vars: &BTreeMap<String, String>,
     ) -> String {
         if !self.ready {
@@ -186,7 +187,7 @@ impl ViewState {
         &self,
         endpoint: &str,
         input: &InputState,
-        config: &ShellConfig,
+        config: &RuntimeConfig,
         shell_vars: &BTreeMap<String, String>,
     ) -> String {
         self.expand(&config.banner, endpoint, input, shell_vars, &[])
@@ -196,7 +197,7 @@ impl ViewState {
         &mut self,
         input: &InputState,
         endpoint: &str,
-        config: &ShellConfig,
+        config: &RuntimeConfig,
         shell_vars: &BTreeMap<String, String>,
     ) -> DockView {
         let size = self.renderer.size();

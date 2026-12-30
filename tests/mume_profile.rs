@@ -10,7 +10,6 @@ use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
 use halbarad_package::read_manifest;
 use halbarad_protocol::{ProtocolEvent, ServerLine, ServerPrompt};
 use halbarad_script::ScriptedEngine;
-use halbarad_shell::ShellConfig;
 
 fn gmcp_ready() -> EngineEvent {
     EngineEvent::Connection(ProtocolEvent::GmcpReady {
@@ -98,9 +97,9 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
             root.join("mume/scripts/comms.luau"),
         ]
     );
-    let mut runtime = halbarad_config::RuntimeConfig::from_shell(ShellConfig::default());
+    let mut runtime = halbarad_config::RuntimeConfig::default();
     manifest.apply_to_runtime(&mut runtime).unwrap();
-    let shell = runtime.shell();
+    let shell = &runtime;
     assert_eq!(
         shell.dock.layout.rows[0].left,
         "\u{1b}[0m${prompt}\u{1b}[0m"

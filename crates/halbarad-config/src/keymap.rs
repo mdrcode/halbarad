@@ -1,7 +1,7 @@
 use halbarad_tui::{KeyCode, KeyModifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum InputAction {
+pub enum InputAction {
     Quit,
     Submit,
     ToggleHelp,
@@ -86,7 +86,7 @@ impl InputAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct KeyContext {
+pub struct KeyContext {
     pub secret: bool,
     pub help_open: bool,
 }
@@ -216,7 +216,7 @@ impl Keymap {
         Ok(())
     }
 
-    pub(super) fn input_action(
+    pub fn input_action(
         &self,
         code: KeyCode,
         modifiers: KeyModifiers,

@@ -5,17 +5,20 @@
 //! creation helpers.
 
 mod environment;
+mod keymap;
 mod path;
+mod runtime;
 mod sqlite;
 mod storage;
 
 use std::path::PathBuf;
 
 use halbarad_input::CompletionConfig;
-use halbarad_shell::{NotificationWhen, ShellConfig};
 
 pub use environment::HalbaradDirectories;
+pub use keymap::{InputAction, KeyContext, Keymap, keybinding_help_lines};
 pub use path::expand_tilde;
+pub use runtime::{DockConfig, InputRow, NotificationWhen, RuntimeConfig, ShellBindings};
 pub use sqlite::SqliteStorage;
 pub use storage::{create_private_dir_all, create_private_file, open_private_append};
 
@@ -81,38 +84,5 @@ impl Default for UserConfig {
             completion: CompletionConfig::default(),
             diagnostics: DiagnosticsConfig::default(),
         }
-    }
-}
-
-/// Effective configuration used by the running application.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RuntimeConfig {
-    shell: ShellConfig,
-    gmcp_modules: Option<Vec<String>>,
-}
-
-impl RuntimeConfig {
-    /// Seed runtime configuration from the user-level shell configuration.
-    pub fn from_shell(shell: ShellConfig) -> Self {
-        Self {
-            shell,
-            gmcp_modules: None,
-        }
-    }
-
-    pub fn shell(&self) -> &ShellConfig {
-        &self.shell
-    }
-
-    pub fn shell_mut(&mut self) -> &mut ShellConfig {
-        &mut self.shell
-    }
-
-    pub fn gmcp_modules(&self) -> Option<&[String]> {
-        self.gmcp_modules.as_deref()
-    }
-
-    pub fn set_gmcp_modules(&mut self, modules: Option<Vec<String>>) {
-        self.gmcp_modules = modules;
     }
 }

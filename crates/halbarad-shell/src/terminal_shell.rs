@@ -5,14 +5,12 @@ use halbarad_protocol::TerminalSize;
 use halbarad_transcript::{LineKind, Transcript};
 use halbarad_tui::{CrosstermSession, Event, KeyCode, KeyEventKind, KeyModifiers, TerminalSession};
 
+use halbarad_config::{KeyContext, NotificationWhen, RuntimeConfig};
 use halbarad_input::CompletionConfig;
 
-use crate::{NotificationWhen, Shell, ShellError};
+use crate::{Shell, ShellError};
 
 use super::actions::ShellAction;
-
-use super::config::ShellConfig;
-use super::keymap::KeyContext;
 use super::prompt_echo::PromptEchoPolicy;
 use super::raw_input::character_input;
 use super::state::ShellState;
@@ -30,7 +28,7 @@ impl<S: TerminalSession> Shell for TerminalShell<S> {
 
     fn open(
         endpoint: &str,
-        config: ShellConfig,
+        config: RuntimeConfig,
         resize_replay_lines: usize,
         notifications: NotificationWhen,
         completion: CompletionConfig,
@@ -50,7 +48,7 @@ impl<S: TerminalSession> Shell for TerminalShell<S> {
         Ok(Self { state, session })
     }
 
-    fn apply_config(&mut self, config: ShellConfig) -> Result<(), ShellError> {
+    fn apply_config(&mut self, config: RuntimeConfig) -> Result<(), ShellError> {
         self.state.apply_config(config)
     }
 

@@ -2,7 +2,7 @@
 
 use std::env;
 
-use crate::config::NotificationWhen;
+use halbarad_config::NotificationWhen;
 
 const MAX_NOTIFICATION_BYTES: usize = 2048;
 const DEFAULT_TITLE: &str = "Halbarad";

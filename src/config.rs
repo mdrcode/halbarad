@@ -2,8 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use halbarad_config::{RuntimeConfig, UserConfig};
-use halbarad_shell::{NotificationWhen, ShellConfig};
+use halbarad_config::{NotificationWhen, RuntimeConfig, UserConfig};
 
 /// Parse a TOML config document directly into user and runtime config levels.
 ///
@@ -119,9 +118,9 @@ pub fn parse_config(
                 non_negative_count(value, "shell.completion_carousel_chars")?;
         }
     }
-    let shell = ShellConfig::from_value(&value)?;
+    let runtime_config = RuntimeConfig::from_value(&value)?;
 
-    Ok((user_config, RuntimeConfig::from_shell(shell)))
+    Ok((user_config, runtime_config))
 }
 
 fn bool_field(value: &toml::Value, name: &str) -> Result<bool, String> {
@@ -210,13 +209,10 @@ mod tests {
         .unwrap();
         assert_eq!(user.scripts, [PathBuf::from("scripts/shell_vars.luau")]);
         assert!(user.script_root.is_none());
-        assert_eq!(runtime.shell().banner, "B ${endpoint}");
-        assert_eq!(runtime.shell().bindings.title, "${title}");
-        assert_eq!(
-            runtime.shell().dock.layout.rows[2].left,
-            "${mume_char_status}"
-        );
-        assert!(runtime.gmcp_modules().is_none());
+        assert_eq!(runtime.banner, "B ${endpoint}");
+        assert_eq!(runtime.shell_bindings.title, "${title}");
+        assert_eq!(runtime.dock.layout.rows[2].left, "${mume_char_status}");
+        assert!(runtime.gmcp_modules.is_none());
     }
 
     #[test]
@@ -226,7 +222,7 @@ mod tests {
             parse_config("scripts = [\"scripts/vars.luau\"]\n", Some(path)).unwrap();
         assert_eq!(user.scripts, [PathBuf::from("/app/scripts/vars.luau")]);
         assert_eq!(user.script_root.as_deref(), Some(Path::new("/app")));
-        assert_eq!(runtime.shell(), &ShellConfig::default());
+        assert_eq!(runtime, RuntimeConfig::default());
     }
 
     #[test]
@@ -255,15 +251,14 @@ mod tests {
             None,
         )
         .unwrap();
-        let shell = runtime.shell();
-        assert_eq!(shell.dock.input.leader, "> ");
-        assert_eq!(shell.banner, "B ${endpoint}");
-        assert!(shell.help.is_empty());
-        assert!(shell.completions.is_empty());
-        assert_eq!(shell.dock.layout.rows[0].fill, "-");
-        assert_eq!(shell.dock.layout.rows[0].left, "${prompt}");
-        assert_eq!(shell.dock.order.slots().len(), 5);
-        assert_eq!(shell.bindings.title, "${title}");
+        assert_eq!(runtime.dock.input.leader, "> ");
+        assert_eq!(runtime.banner, "B ${endpoint}");
+        assert!(runtime.help.is_empty());
+        assert!(runtime.completions.is_empty());
+        assert_eq!(runtime.dock.layout.rows[0].fill, "-");
+        assert_eq!(runtime.dock.layout.rows[0].left, "${prompt}");
+        assert_eq!(runtime.dock.order.slots().len(), 5);
+        assert_eq!(runtime.shell_bindings.title, "${title}");
     }
 
     #[test]
@@ -275,7 +270,7 @@ mod tests {
         .unwrap();
         assert_eq!(user.lines_transcript_memory, 5);
         assert_eq!(user.lines_resize_replay, 3);
-        assert_eq!(runtime.shell(), &ShellConfig::default());
+        assert_eq!(runtime, RuntimeConfig::default());
     }
 
     #[test]
@@ -341,7 +336,7 @@ mod tests {
         assert_eq!(defaults.0.completion.ghost_nth_word_chars, 1);
         assert!(defaults.0.completion.carousel);
         assert_eq!(defaults.0.completion.carousel_chars, 5);
-        assert_eq!(defaults.1.shell().compound_delimiter, '|');
+        assert_eq!(defaults.1.compound_delimiter, '|');
 
         let (user, runtime) = parse_config(
             "[shell]\ncompletion_ghost = false\ncompletion_ghost_first_word_chars = 0\ncompletion_ghost_nth_word_chars = 0\ncompletion_carousel = false\ncompletion_carousel_chars = 0\n",
@@ -462,7 +457,6 @@ mod tests {
     fn empty_config_uses_defaults() {
         let (user, runtime) = parse_config("", None).unwrap();
         assert_eq!(runtime, RuntimeConfig::default());
-        assert_eq!(runtime.shell(), &ShellConfig::default());
         assert!(user.scripts.is_empty());
         assert!(user.script_root.is_none());
         assert_eq!(user.lines_transcript_memory, 10_000);

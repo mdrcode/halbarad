@@ -6,11 +6,11 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+halbarad-config = { path = "../halbarad-config" }
 halbarad-input = { path = "../halbarad-input" }
 halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-text = { path = "../halbarad-text" }
 halbarad-transcript = { path = "../halbarad-transcript" }
 halbarad-tui = { path = "../halbarad-tui" }
-toml.workspace = true
 tracing.workspace = true
 zeroize.workspace = true

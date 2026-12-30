@@ -88,7 +88,7 @@ impl<'a> SupervisorBuilder<'a> {
             None => None,
         };
         let mut session = SessionLifecycle::new(engine, journal);
-        help::apply(runtime_config.shell_mut());
+        help::apply(runtime_config);
         let transcript = Transcript::new(user_config.lines_transcript_memory)?;
         let mut pending_notices = startup_notices;
         let mut pending_actions = Vec::new();
@@ -255,7 +255,7 @@ impl<'a> Supervisor<'a> {
         let mut history = HistoryCoordinator::new(self.user_state.handle());
         let mut ui = match S::open(
             self.session.endpoint(),
-            self.runtime_config.shell().clone(),
+            self.runtime_config.clone(),
             self.user_config.lines_resize_replay,
             self.user_config.notifications,
             self.user_config.completion,
@@ -383,7 +383,7 @@ mod tests {
     use halbarad_package::{PackageManager, SystemGit};
     use halbarad_protocol::TerminalSize;
     use halbarad_script::PackageOperation;
-    use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellConfig, ShellInput};
+    use halbarad_shell::{PromptEchoPolicy, ShellAction, ShellInput};
 
     use super::*;
 
@@ -441,9 +441,9 @@ mod tests {
         engine
             .open_package_runtime(home.path().to_path_buf(), Arc::new(SystemGit::new()))
             .unwrap();
-        let mut runtime_config = RuntimeConfig::from_shell(ShellConfig::default());
-        runtime_config.shell_mut().banner = "User".to_owned();
-        runtime_config.shell_mut().dock.layout.rows[2].left = "User-left".to_owned();
+        let mut runtime_config = RuntimeConfig::default();
+        runtime_config.banner = "User".to_owned();
+        runtime_config.dock.layout.rows[2].left = "User-left".to_owned();
 
         execute_package_operation(
             &mut engine,
@@ -452,11 +452,11 @@ mod tests {
         )
         .await;
         assert_eq!(
-            runtime_config.gmcp_modules(),
+            runtime_config.gmcp_modules.as_deref(),
             Some(["Core 1".to_owned(), "Group 1".to_owned()].as_slice())
         );
-        assert_eq!(runtime_config.shell().banner, "A");
-        assert_eq!(runtime_config.shell().dock.layout.rows[2].left, "A-left");
+        assert_eq!(runtime_config.banner, "A");
+        assert_eq!(runtime_config.dock.layout.rows[2].left, "A-left");
 
         execute_package_operation(
             &mut engine,
@@ -465,11 +465,11 @@ mod tests {
         )
         .await;
         assert_eq!(
-            runtime_config.gmcp_modules(),
+            runtime_config.gmcp_modules.as_deref(),
             Some(["Core 1".to_owned(), "Group 1".to_owned()].as_slice())
         );
-        assert_eq!(runtime_config.shell().banner, "B");
-        assert_eq!(runtime_config.shell().dock.layout.rows[2].left, "A-left");
+        assert_eq!(runtime_config.banner, "B");
+        assert_eq!(runtime_config.dock.layout.rows[2].left, "A-left");
 
         write_package(
             &package_a,
@@ -487,8 +487,8 @@ mod tests {
             PackageOperation::Reload("a".to_owned()),
         )
         .await;
-        assert_eq!(runtime_config.shell().banner, "A2");
-        assert_eq!(runtime_config.shell().dock.layout.rows[2].left, "A-left");
+        assert_eq!(runtime_config.banner, "A2");
+        assert_eq!(runtime_config.dock.layout.rows[2].left, "A-left");
     }
 
     fn local_package(script: &str) -> tempfile::TempDir {
@@ -546,9 +546,9 @@ mod tests {
 
         fn open(
             endpoint: &str,
-            _config: ShellConfig,
+            _config: RuntimeConfig,
             _resize_replay_lines: usize,
-            _notifications: halbarad_shell::NotificationWhen,
+            _notifications: halbarad_config::NotificationWhen,
             _completion: halbarad_input::CompletionConfig,
             _transcript: &mut halbarad_transcript::Transcript,
         ) -> Result<Self, halbarad_shell::ShellError> {
@@ -563,7 +563,10 @@ mod tests {
             })
         }
 
-        fn apply_config(&mut self, config: ShellConfig) -> Result<(), halbarad_shell::ShellError> {
+        fn apply_config(
+            &mut self,
+            config: RuntimeConfig,
+        ) -> Result<(), halbarad_shell::ShellError> {
             self.recorder
                 .push(format!("apply_config:{}", config.banner));
             Ok(())
@@ -901,10 +904,10 @@ mod tests {
     }
 
     fn test_runtime(banner: &str) -> RuntimeConfig {
-        RuntimeConfig::from_shell(ShellConfig {
+        RuntimeConfig {
             banner: banner.to_owned(),
-            ..ShellConfig::default()
-        })
+            ..RuntimeConfig::default()
+        }
     }
 
     fn run_with_inputs_and_recorder<S: Shell>(

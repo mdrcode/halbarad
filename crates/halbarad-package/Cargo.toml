@@ -7,7 +7,6 @@ publish = false
 
 [dependencies]
 halbarad-config = { path = "../halbarad-config" }
-halbarad-shell = { path = "../halbarad-shell" }
 serde.workspace = true
 sha2 = "0.10"
 toml.workspace = true

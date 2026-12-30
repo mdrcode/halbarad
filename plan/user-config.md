@@ -47,9 +47,9 @@ loaded automatically.
 - User config schema:
   - root `scripts`: ordered user-wide startup Luau scripts, resolved relative to
     the config file
-  - `[shell]`: user-wide runtime shell settings (`ShellConfig`) plus startup
-    user settings `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
-    and the `completion_*` preview policy
+  - `[shell]`: user-wide runtime shell settings (flattened into `RuntimeConfig`)
+    plus startup user settings `lines_transcript_memory`, `lines_resize_replay`,
+    `notifications`, and the `completion_*` preview policy
   - `[diagnostics]`: user-wide diagnostics policy (`DiagnosticsConfig`) for
     enablement, directory (relative paths resolve against the config file),
     retention, queue size, startup pruning, and tracing log filtering
@@ -65,10 +65,11 @@ loaded automatically.
     transcript limits, shell replay limits, notification policy, completion
     preview policy, diagnostics policy, and other user-only settings. Packages
     cannot override these fields.
-  - `RuntimeConfig` is mutable and owns `shell: ShellConfig` plus
-    `gmcp_modules: Option<Vec<String>>`. The supervisor borrows it as `&mut
-    RuntimeConfig` and threads it through the event loop and package apply
-    path. `shell_config` is therefore just `runtime_config.shell`.
+  - `RuntimeConfig` is mutable and directly owns the shell settings
+    (`shell_bindings`, `dock`, `compound_delimiter`, `completions`, `banner`, `help`,
+    `keymap`) plus `gmcp_modules: Option<Vec<String>>`. The supervisor borrows
+    it as `&mut RuntimeConfig` and passes it directly to the shell trait and
+    package apply path.
   - `SupervisorOptions` carries only bootstrap inputs (`endpoint`,
     `package_home`, and the resolved `user_state` database config); startup
     notices are emitted by the binary loader.
@@ -86,9 +87,9 @@ loaded automatically.
 - Package TOML (`halbarad-package.toml`) supports:
   - `scripts`
   - `[gmcp] modules`
-  - `[shell]` using the runtime `ShellConfig` shape/validation; user-only
-    `lines_transcript_memory`, `lines_resize_replay`, `notifications`, and
-    `completion_*` have no runtime target and are ignored
+  - `[shell]` using the runtime `RuntimeConfig` shell-table shape/validation;
+    user-only `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
+    and `completion_*` have no runtime target and are ignored
   - no `endpoint`
   - unknown keys/fields are ignored; known invalid shell settings are rejected
     at manifest parse

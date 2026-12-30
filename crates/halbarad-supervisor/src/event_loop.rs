@@ -310,11 +310,11 @@ fn sync_runtime_config<S: Shell>(
     ui: &mut S,
     session: &mut SessionLifecycle,
 ) -> anyhow::Result<()> {
-    ui.apply_config(runtime_config.shell().clone())
+    ui.apply_config(runtime_config.clone())
         .map_err(boxed_error)?;
     session
         .engine_mut()
-        .set_gmcp_baseline(runtime_config.gmcp_modules());
+        .set_gmcp_baseline(runtime_config.gmcp_modules.as_deref());
     session.sync_gmcp_modules();
     Ok(())
 }
@@ -362,7 +362,7 @@ mod tests {
     use halbarad_package::SystemGit;
     use halbarad_protocol::TerminalSize;
     use halbarad_script::ScriptedEngine;
-    use halbarad_shell::{PromptEchoPolicy, ShellConfig};
+    use halbarad_shell::PromptEchoPolicy;
     use halbarad_user_state::{UserStateOptions, UserStateService};
     use tokio::sync::Notify;
 
@@ -375,7 +375,7 @@ mod tests {
         inputs: VecDeque<String>,
         loaded: Arc<Notify>,
         handled: Arc<Mutex<Vec<String>>>,
-        applied: Arc<Mutex<Vec<ShellConfig>>>,
+        applied: Arc<Mutex<Vec<RuntimeConfig>>>,
     }
 
     impl Shell for WaitForPackageShell {
@@ -383,16 +383,19 @@ mod tests {
 
         fn open(
             _endpoint: &str,
-            _config: ShellConfig,
+            _config: RuntimeConfig,
             _resize_replay_lines: usize,
-            _notifications: halbarad_shell::NotificationWhen,
+            _notifications: halbarad_config::NotificationWhen,
             _completion: halbarad_input::CompletionConfig,
             _transcript: &mut Transcript,
         ) -> Result<Self, halbarad_shell::ShellError> {
             unreachable!("tests drive event_loop directly")
         }
 
-        fn apply_config(&mut self, config: ShellConfig) -> Result<(), halbarad_shell::ShellError> {
+        fn apply_config(
+            &mut self,
+            config: RuntimeConfig,
+        ) -> Result<(), halbarad_shell::ShellError> {
             self.applied.lock().unwrap().push(config);
             Ok(())
         }
@@ -507,8 +510,8 @@ mod tests {
         let mut context = ContextTracker::disconnected();
         let mut actions = Vec::new();
         let mut transcript = Transcript::default();
-        let mut runtime_config = RuntimeConfig::from_shell(ShellConfig::default());
-        runtime_config.shell_mut().banner = "User".to_owned();
+        let mut runtime_config = RuntimeConfig::default();
+        runtime_config.banner = "User".to_owned();
         let applied = Arc::new(Mutex::new(Vec::new()));
         let loaded = Arc::new(Notify::new());
         let mut shell = WaitForPackageShell {
@@ -543,7 +546,7 @@ mod tests {
         assert!(matches!(outcome, ShellOutcome::Quit));
         assert!(session.engine().package_is_loaded("dev"));
         assert_eq!(session.engine().scripts().len(), 1);
-        assert_eq!(runtime_config.shell().banner, "Package ${endpoint}");
+        assert_eq!(runtime_config.banner, "Package ${endpoint}");
         assert_eq!(session.engine().gmcp_modules(), ["Core 1", "Room 7"]);
         assert_eq!(
             applied

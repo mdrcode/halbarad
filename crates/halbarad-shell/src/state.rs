@@ -5,6 +5,7 @@ mod view;
 use std::collections::BTreeMap;
 use std::error::Error;
 
+use halbarad_config::{InputAction, KeyContext, NotificationWhen, RuntimeConfig};
 use halbarad_input::{CompletionConfig, CompletionHint, InputSyntax};
 use halbarad_text::split_lines;
 use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
@@ -14,8 +15,7 @@ use crate::actions::ShellAction;
 use crate::prompt_echo::PromptEchoPolicy;
 use crate::text::transcript_line;
 
-use super::config::{NotificationWhen, ShellConfig};
-use super::keymap::InputAction;
+use super::config::variable_names;
 use super::notification::{NotificationOutcome, NotificationState};
 use super::prompt::LivePrompt;
 use input::{InputOutcome, InputState};
@@ -26,7 +26,7 @@ const COMPLETION_LIMIT: usize = 8;
 
 pub(super) struct ShellState {
     endpoint: String,
-    config: ShellConfig,
+    config: RuntimeConfig,
     notifications: NotificationWhen,
     completion: CompletionConfig,
     pub(super) input: InputState,
@@ -39,7 +39,7 @@ pub(super) struct ShellState {
 impl ShellState {
     pub(super) fn new(
         endpoint: &str,
-        config: ShellConfig,
+        config: RuntimeConfig,
         resize_replay_lines: usize,
         notifications: NotificationWhen,
         completion: CompletionConfig,
@@ -63,9 +63,9 @@ impl ShellState {
 
     pub(super) fn apply_config(
         &mut self,
-        config: ShellConfig,
+        config: RuntimeConfig,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.shell_vars.set_names(config.variable_names());
+        self.shell_vars.set_names(variable_names(&config));
         if config.help != self.config.help {
             self.view.help.set_lines(config.help.clone());
         }
@@ -538,7 +538,7 @@ impl ShellState {
     }
 
     pub(super) fn refresh_bound_title(&mut self) {
-        if self.config.bindings.title.is_empty() {
+        if self.config.shell_bindings.title.is_empty() {
             return;
         }
         self.refresh_title();
@@ -565,7 +565,7 @@ impl ShellState {
         &self,
         code: halbarad_tui::KeyCode,
         modifiers: halbarad_tui::KeyModifiers,
-        context: super::keymap::KeyContext,
+        context: KeyContext,
     ) -> Option<InputAction> {
         self.config.keymap.input_action(code, modifiers, context)
     }
@@ -608,9 +608,9 @@ mod tests {
     fn script_output_and_server_lines_commit_logical_lines() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -686,9 +686,9 @@ mod tests {
     fn engine_output_commits_complete_lines_immediately() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -725,9 +725,9 @@ mod tests {
     fn notice_commits_immediately_with_level_and_kind() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -774,9 +774,9 @@ mod tests {
     fn notice_commits_immediately_and_script_partial_stamps_at_flush() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -829,9 +829,9 @@ mod tests {
     fn reset_session_commits_banner_and_preserves_existing_transcript() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -872,9 +872,9 @@ mod tests {
     fn replace_hints_filters_invalid_tokens_and_refreshes_preview() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -912,9 +912,9 @@ mod tests {
     fn reset_session_clears_completion_hints() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -941,15 +941,15 @@ mod tests {
 
     #[test]
     fn restore_history_preserves_completion_preview_for_current_input() {
-        let config = ShellConfig {
+        let config = RuntimeConfig {
             completions: vec!["/prompt-echo".to_owned()],
-            ..ShellConfig::default()
+            ..RuntimeConfig::default()
         };
         let mut state = ShellState::new(
             "a:1",
             config,
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -967,9 +967,9 @@ mod tests {
     fn clear_history_drops_both_layers_and_rebuilds_completion() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -990,13 +990,13 @@ mod tests {
 
     #[test]
     fn apply_config_preserves_session_state_and_updates_config() {
-        let mut old = ShellConfig::default();
+        let mut old = RuntimeConfig::default();
         old.dock.layout.rows[0].left = "${old} ${keep}".to_owned();
         let mut state = ShellState::new(
             "a:1",
             old,
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -1016,7 +1016,7 @@ mod tests {
         state.view.help.open();
         state.view.help.scroll_down(10);
 
-        let mut new = ShellConfig::default();
+        let mut new = RuntimeConfig::default();
         new.dock.layout.rows[0].left = "${keep} ${newvar}".to_owned();
         new.help = vec!["replacement".to_owned()];
         new.completions = vec!["local".to_owned()];
@@ -1048,12 +1048,12 @@ mod tests {
 
     #[test]
     fn replay_window_is_fixed_at_shell_creation() {
-        let config = ShellConfig::default();
+        let config = RuntimeConfig::default();
         let mut state = ShellState::new(
             "a:1",
             config.clone(),
             1,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -1067,9 +1067,9 @@ mod tests {
     fn character_mode_clears_masked_secret_status() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -1092,9 +1092,9 @@ mod tests {
     fn reset_session_clears_connection_state_and_keeps_history() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -1146,9 +1146,9 @@ mod tests {
     fn delimiter_change_relearns_history_with_new_syntax() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -1157,9 +1157,9 @@ mod tests {
             .model
             .record_history("n|sh|flee", &InputSyntax::new(';'));
 
-        let config = ShellConfig {
+        let config = RuntimeConfig {
             compound_delimiter: '|',
-            ..ShellConfig::default()
+            ..RuntimeConfig::default()
         };
         state.apply_config(config).unwrap();
 
@@ -1170,15 +1170,15 @@ mod tests {
 
     #[test]
     fn completion_uses_configured_compound_delimiter() {
-        let config = ShellConfig {
+        let config = RuntimeConfig {
             compound_delimiter: '|',
-            ..ShellConfig::default()
+            ..RuntimeConfig::default()
         };
         let mut state = ShellState::new(
             "a:1",
             config,
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
@@ -1197,9 +1197,9 @@ mod tests {
     fn reverse_search_enter_accepts_without_submitting_and_escape_cancels() {
         let mut state = ShellState::new(
             "a:1",
-            ShellConfig::default(),
+            RuntimeConfig::default(),
             5_000,
-            crate::NotificationWhen::Background,
+            halbarad_config::NotificationWhen::Background,
             CompletionConfig::default(),
         )
         .unwrap();
