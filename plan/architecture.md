@@ -272,8 +272,8 @@ a no-op.
   `halbarad-shell` depends on it for the runtime shell config, keymap, and
   notification types; `halbarad-config` has no dependency on package, script, or
   supervisor crates.
-- The binary app (`src/`) owns CLI bootstrap (`main.rs`), TOML loading into
-  `UserConfig`/`RuntimeConfig` (`src/config.rs`), diagnostics
+- The binary app (`src/`) owns CLI bootstrap and TOML loading into
+  `UserConfig`/`RuntimeConfig` (`src/main.rs`), diagnostics
   CLI/formatting (`src/diagnostics/`), and tracing/log initialization
   (`src/telemetry.rs`).
 - `halbarad-engine` owns `TelnetEngine`, Telnet session policy: readiness,

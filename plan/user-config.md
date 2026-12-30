@@ -4,7 +4,7 @@
 **Last updated:** 2026-12-29
 **Related:** `plan/user-state.md`, `plan/cli-args.md`, `plan/package-management.md`,
 `helpdocs/configuration.md`, `helpdocs/files-and-directories.md`
-**Code:** `src/config.rs`, `src/main.rs`, `crates/halbarad-config`,
+**Code:** `src/main.rs`, `crates/halbarad-config`,
 `crates/halbarad-shell/src/config.rs`,
 `crates/halbarad-package/src/manifest.rs`, `crates/halbarad-script`,
 `crates/halbarad-supervisor/src/startup.rs`,
@@ -64,7 +64,7 @@ loaded automatically.
   - no root `endpoint`; endpoint is CLI-only
   - no config GMCP baseline and no `[gmcp]` section; GMCP modules come from script registrations plus protocol defaults
 - Config levels:
-  - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
+  - TOML is parsed once by `src/main.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
   - `UserConfig` is immutable after startup and owns `scripts`,
     `lines_transcript_memory`, `lines_resize_replay`, `notifications`,

@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use halbarad::config;
 use halbarad_config::{HalbaradDirectories, RuntimeConfig, UserConfig};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions};
 use halbarad_shell::{Notice, TerminalShell};
@@ -130,6 +129,16 @@ async fn run(
     result
 }
 
+fn parse_config(
+    text: &str,
+    source_path: Option<&Path>,
+) -> Result<(UserConfig, RuntimeConfig), String> {
+    let table: toml::Table = toml::from_str(text).map_err(|error| error.to_string())?;
+    let user_config = UserConfig::from_toml(&table, source_path)?;
+    let runtime_config = RuntimeConfig::from_toml(&table, source_path)?;
+    Ok((user_config, runtime_config))
+}
+
 fn load_config(
     path: Option<&Path>,
     notices: &mut Vec<Notice>,
@@ -158,7 +167,7 @@ fn load_config(
     }
     let text =
         std::fs::read_to_string(path).with_context(|| format!("load config {}", path.display()))?;
-    let (user_config, runtime_config) = config::parse_config(&text, Some(path))
+    let (user_config, runtime_config) = parse_config(&text, Some(path))
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("load config {}", path.display()))?;
     notices.push(Notice::info(format!("Loaded: {}", path.display())));
