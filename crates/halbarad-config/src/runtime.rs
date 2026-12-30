@@ -2,13 +2,12 @@
 
 use std::path::Path;
 
-use halbarad_text::display_width;
-use halbarad_tui::{ContentRow, DockLayout, DockOrder, DockSlot};
+use halbarad_tui::{DockLayout, DockOrder};
 
-use crate::config_node::{ConfigNode, string_array, string_field};
+use crate::config_node::{ConfigNode, ConfigNodeOverrides};
 use crate::keymap::Keymap;
 use crate::runtime_nodes::{
-    BannerNode, CompoundDelimiterNode, DockNode, KeymapNode, ShellBindingsNode,
+    BannerNode, CompoundDelimiterNode, DockNode, KeymapNode, RuntimeOverrides, ShellBindingsNode,
 };
 
 pub(crate) const DEFAULT_BANNER: &str =
@@ -18,18 +17,6 @@ pub(crate) const DEFAULT_BANNER: &str =
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShellBindings {
     pub title: String,
-}
-
-impl ShellBindings {
-    pub(crate) fn merge_value(&mut self, value: &toml::Value) -> Result<(), String> {
-        let table = value
-            .as_table()
-            .ok_or_else(|| "shell_bindings must be a table".to_owned())?;
-        if let Some(value) = table.get("title") {
-            self.title = string_field(value, "shell_bindings.title")?.to_owned();
-        }
-        Ok(())
-    }
 }
 
 /// When the shell is allowed to emit desktop notifications.
@@ -123,119 +110,32 @@ impl RuntimeConfig {
         Ok(config)
     }
 
-    /// Merge present runtime nodes from a top-level table into this config.
+    /// Merge typed runtime overrides into this config.
     ///
-    /// Absent nodes preserve their current values. Each node chooses whether
-    /// merging replaces the whole value (`banner`, `compound_delimiter`) or
-    /// merges specified fields/entries (`dock`, `shell_bindings`, `keymap`). On
-    /// error this config is left unchanged.
-    pub fn merge(&mut self, table: &toml::Table) -> Result<(), String> {
-        let mut merged = self.clone();
-        CompoundDelimiterNode::merge_table(table, &mut merged.compound_delimiter, None)?;
-        BannerNode::merge_table(table, &mut merged.banner, None)?;
-        DockNode::merge_table(table, &mut merged.dock, None)?;
-        ShellBindingsNode::merge_table(table, &mut merged.shell_bindings, None)?;
-        KeymapNode::merge_table(table, &mut merged.keymap, None)?;
-        *self = merged;
-        Ok(())
-    }
-}
-
-impl DockConfig {
-    pub(crate) fn merge_value(&mut self, value: &toml::Value) -> Result<(), String> {
-        let table = value
-            .as_table()
-            .ok_or_else(|| "dock must be a table".to_owned())?;
-        if let Some(value) = table.get("order") {
-            self.order = dock_order(value)?;
+    /// Absent fields preserve their current values. Each node's override
+    /// applies its policy: `banner` and `compound_delimiter` replace the whole
+    /// value, while `dock`, `shell_bindings`, and `keymap` merge specified
+    /// fields/entries.
+    pub fn merge(&mut self, overrides: &RuntimeOverrides) {
+        if let Some(shell_bindings) = &overrides.shell_bindings {
+            ShellBindingsNode::apply_overrides(&mut self.shell_bindings, shell_bindings);
         }
-        for (name, index) in [
-            ("content1", 0),
-            ("content2", 1),
-            ("content3", 2),
-            ("content4", 3),
-        ] {
-            if let Some(value) = table.get(name) {
-                self.layout.rows[index] = content_row(
-                    value,
-                    self.layout.rows[index].clone(),
-                    &format!("dock.{name}"),
-                )?;
-            }
+        if let Some(dock) = &overrides.dock {
+            DockNode::apply_overrides(&mut self.dock, dock);
         }
-        if let Some(value) = table.get("input") {
-            self.input = input_row(value, self.input.clone())?;
+        if let Some(compound_delimiter) = &overrides.compound_delimiter {
+            CompoundDelimiterNode::apply_overrides(
+                &mut self.compound_delimiter,
+                compound_delimiter,
+            );
         }
-        Ok(())
-    }
-}
-
-fn content_row(value: &toml::Value, mut row: ContentRow, name: &str) -> Result<ContentRow, String> {
-    let table = value
-        .as_table()
-        .ok_or_else(|| format!("{name} must be a table"))?;
-    if let Some(value) = table.get("fill") {
-        let fill = string_field(value, &format!("{name}.fill"))?;
-        if !fill.is_empty() {
-            let mut chars = fill.chars();
-            let character = chars.next().expect("non-empty fill");
-            if chars.next().is_some() || display_width(&character.to_string()) != 1 {
-                return Err(format!(
-                    "{name}.fill must be empty or one single-cell character"
-                ));
-            }
+        if let Some(banner) = &overrides.banner {
+            BannerNode::apply_overrides(&mut self.banner, banner);
         }
-        row.fill = fill.to_owned();
+        if let Some(keymap) = &overrides.keymap {
+            KeymapNode::apply_overrides(&mut self.keymap, keymap);
+        }
     }
-    if let Some(value) = table.get("base_style") {
-        row.base_style = string_field(value, &format!("{name}.base_style"))?.to_owned();
-    }
-    if let Some(value) = table.get("left") {
-        row.left = string_field(value, &format!("{name}.left"))?.to_owned();
-    }
-    if let Some(value) = table.get("center") {
-        row.center = string_field(value, &format!("{name}.center"))?.to_owned();
-    }
-    if let Some(value) = table.get("right") {
-        row.right = string_field(value, &format!("{name}.right"))?.to_owned();
-    }
-    if let Some(value) = table.get("hide_if_empty") {
-        row.hide_if_empty = value
-            .as_bool()
-            .ok_or_else(|| format!("{name}.hide_if_empty must be a boolean"))?;
-    }
-    Ok(row)
-}
-
-fn input_row(value: &toml::Value, mut row: InputRow) -> Result<InputRow, String> {
-    let table = value
-        .as_table()
-        .ok_or_else(|| "dock.input must be a table".to_owned())?;
-    if let Some(value) = table.get("leader") {
-        row.leader = string_field(value, "dock.input.leader")?.to_owned();
-    }
-    if let Some(value) = table.get("secret_leader") {
-        row.secret_leader = string_field(value, "dock.input.secret_leader")?.to_owned();
-    }
-    if let Some(value) = table.get("busy_leader") {
-        row.busy_leader = string_array(value, "dock.input.busy_leader")?;
-    }
-    Ok(row)
-}
-
-fn dock_order(value: &toml::Value) -> Result<DockOrder, String> {
-    let slots = string_array(value, "dock.order")?
-        .into_iter()
-        .map(|name| match name.to_ascii_lowercase().as_str() {
-            "content1" => Ok(DockSlot::Content1),
-            "input" => Ok(DockSlot::Input),
-            "content2" => Ok(DockSlot::Content2),
-            "content3" => Ok(DockSlot::Content3),
-            "content4" => Ok(DockSlot::Content4),
-            other => Err(format!("unknown dock slot: {other}")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    DockOrder::new(slots).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -420,7 +320,8 @@ mod tests {
             "#,
         )
         .unwrap();
-        config.merge(value.as_table().unwrap()).unwrap();
+        let overrides = RuntimeOverrides::from_toml(value.as_table().unwrap(), None).unwrap();
+        config.merge(&overrides);
 
         assert_eq!(config.banner, "package");
         assert_eq!(config.dock.layout.rows[2].left, "package-left");
@@ -443,31 +344,5 @@ mod tests {
                 .input_action(KeyCode::Char('k'), KeyModifiers::CONTROL, context),
             Some(InputAction::ToggleHelp)
         );
-    }
-
-    #[test]
-    fn merge_is_atomic_on_error() {
-        let mut config = RuntimeConfig::default();
-        config.banner = "user".to_owned();
-        config.dock.layout.rows[2].left = "user-left".to_owned();
-        let original = config.clone();
-        let value: toml::Value = toml::from_str(
-            r#"
-                banner = "package"
-
-                [dock.content3]
-                left = "package-left"
-
-                [dock.content4]
-                fill = "界"
-            "#,
-        )
-        .unwrap();
-
-        assert_eq!(
-            config.merge(value.as_table().unwrap()),
-            Err("dock.content4.fill must be empty or one single-cell character".to_owned())
-        );
-        assert_eq!(config, original);
     }
 }

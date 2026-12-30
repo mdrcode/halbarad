@@ -20,6 +20,7 @@ pub use environment::HalbaradDirectories;
 pub use keymap::{InputAction, KeyContext, Keymap, keybinding_help_lines};
 pub use path::expand_tilde;
 pub use runtime::{DockConfig, InputRow, NotificationWhen, RuntimeConfig, ShellBindings};
+pub use runtime_nodes::RuntimeOverrides;
 pub use sqlite::SqliteStorage;
 pub use storage::{create_private_dir_all, create_private_file, open_private_append};
 pub use user::{DiagnosticsConfig, PlayLogsConfig, UserConfig};

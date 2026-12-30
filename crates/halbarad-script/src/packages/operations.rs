@@ -425,12 +425,8 @@ fn finish_add(
     let PreparedPackage { package, sources } = prepared;
     let alias = package.alias.clone();
     match apply_package_script_set(&alias, "Loaded", &package, &sources, &[], session) {
-        Ok(mut actions) => {
-            if let Err(error) = package.manifest.apply_to_runtime(runtime_config) {
-                actions.push(EngineAction::Error(format!(
-                    "load failed for {alias}: {error}"
-                )));
-            }
+        Ok(actions) => {
+            package.manifest.apply_to_runtime(runtime_config);
             actions
         }
         Err(PackageApplyError::Conflict(conflict)) => {
@@ -466,12 +462,8 @@ fn apply_load(
         Err(reason) => return vec![EngineAction::Error(format!("load failed: {reason}"))],
     };
     match apply_package_script_set(alias, "Loaded", &package, &sources, &[], session) {
-        Ok(mut actions) => {
-            if let Err(error) = package.manifest.apply_to_runtime(runtime_config) {
-                actions.push(EngineAction::Error(format!(
-                    "load failed for {alias}: {error}"
-                )));
-            }
+        Ok(actions) => {
+            package.manifest.apply_to_runtime(runtime_config);
             actions
         }
         Err(PackageApplyError::Conflict(conflict)) => {
@@ -505,12 +497,8 @@ fn apply_reload(
         ))];
     }
     match apply_package_script_set(alias, "Reloaded", &package, &sources, &old_scripts, session) {
-        Ok(mut actions) => {
-            if let Err(error) = package.manifest.apply_to_runtime(runtime_config) {
-                actions.push(EngineAction::Error(format!(
-                    "reload failed for {alias}: {error}"
-                )));
-            }
+        Ok(actions) => {
+            package.manifest.apply_to_runtime(runtime_config);
             actions
         }
         Err(PackageApplyError::Conflict(conflict)) => vec![EngineAction::Error(format!(
@@ -674,15 +662,10 @@ fn apply_update_outcome(
     ) {
         Ok(mut applied) => {
             actions.append(&mut applied);
-            if let Err(error) = update_outcome
+            update_outcome
                 .package
                 .manifest
-                .apply_to_runtime(runtime_config)
-            {
-                actions.push(EngineAction::Error(format!(
-                    "update failed for {alias}: {error}"
-                )));
-            }
+                .apply_to_runtime(runtime_config);
             actions.push(EngineAction::Notice(format!("Commit: {transition}")));
         }
         Err(PackageApplyError::Conflict(conflict)) => {

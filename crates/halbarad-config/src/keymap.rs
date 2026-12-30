@@ -177,14 +177,18 @@ impl Default for Keymap {
     }
 }
 
-impl Keymap {
-    /// Merge `[keymap]` entries over the current bindings.
-    pub(crate) fn merge_value(&mut self, value: &toml::Value) -> Result<(), String> {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeymapOverrides {
+    bindings: Vec<KeyBinding>,
+}
+
+impl KeymapOverrides {
+    pub(crate) fn parse(value: &toml::Value) -> Result<Self, String> {
         let keys = value
             .as_table()
             .ok_or_else(|| "keymap must be a table".to_owned())?;
 
-        let mut custom = Vec::new();
+        let mut bindings = Vec::new();
         for (spec, action) in keys {
             let action = action
                 .as_str()
@@ -193,13 +197,19 @@ impl Keymap {
                 .ok_or_else(|| format!("unknown key action: {action}"))?;
             let (code, modifiers) =
                 parse_key(spec).ok_or_else(|| format!("unknown key binding: {spec}"))?;
-            custom.push(KeyBinding::new(code, modifiers, action, ContextFilter::Any));
+            bindings.push(KeyBinding::new(code, modifiers, action, ContextFilter::Any));
         }
-        custom.extend(std::mem::take(&mut self.bindings));
-        self.bindings = custom;
-        Ok(())
+        Ok(Self { bindings })
     }
 
+    pub(crate) fn apply(&self, target: &mut Keymap) {
+        let mut bindings = self.bindings.clone();
+        bindings.extend(std::mem::take(&mut target.bindings));
+        target.bindings = bindings;
+    }
+}
+
+impl Keymap {
     pub fn input_action(
         &self,
         code: KeyCode,

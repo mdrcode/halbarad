@@ -187,7 +187,7 @@ fn manifest_parses_shell_settings_and_ignores_unknown_fields() {
     )
     .unwrap();
     let mut runtime = halbarad_config::RuntimeConfig::default();
-    manifest.apply_to_runtime(&mut runtime).unwrap();
+    manifest.apply_to_runtime(&mut runtime);
     let shell = &runtime;
     assert_eq!(shell.banner, "Package ${endpoint}");
     assert_eq!(shell.dock.layout.rows[2].left, "${mume_char_status}");

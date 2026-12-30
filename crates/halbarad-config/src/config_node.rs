@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 /// One recognized top-level key in a Halbarad TOML config document.
 ///
 /// [`ConfigNode::parse`] builds a complete node value from one TOML node and is
-/// atomic. [`ConfigNode::merge`] overlays a present TOML node onto an existing
-/// node value; each node chooses its policy (whole-value replacement or
-/// field/entry merge) and must leave `target` unchanged on error.
+/// atomic.
 pub trait ConfigNode: Sized {
     type Value;
 
@@ -15,38 +13,45 @@ pub trait ConfigNode: Sized {
     fn default() -> Self::Value;
     fn parse(value: &toml::Value, source_path: Option<&Path>) -> Result<Self::Value, String>;
 
-    /// Overlay a TOML node onto an existing value.
-    ///
-    /// The default policy replaces the whole value. Implementations that merge
-    /// fields or entries must stage their result so errors leave `target`
-    /// untouched.
-    fn merge(
-        value: &toml::Value,
-        target: &mut Self::Value,
-        source_path: Option<&Path>,
-    ) -> Result<(), String> {
-        *target = Self::parse(value, source_path)?;
-        Ok(())
-    }
-
     fn read(table: &toml::Table, source_path: Option<&Path>) -> Result<Self::Value, String> {
         match table.get(Self::key()) {
             Some(value) => Self::parse(value, source_path),
             None => Ok(Self::default()),
         }
     }
+}
 
-    /// Merge a present table entry into an existing value; an absent key
-    /// preserves `target`.
-    fn merge_table(
-        table: &toml::Table,
-        target: &mut Self::Value,
+/// A config node that also parses into an explicit typed override.
+///
+/// Partial runtime nodes use this to distinguish "not specified" from a value
+/// equal to the default. [`ConfigNodeOverrides::parse_overrides`] validates the
+/// whole node before any override is exposed; [`ConfigNodeOverrides::apply_overrides`]
+/// applies a validated override without failing.
+pub(crate) trait ConfigNodeOverrides: ConfigNode {
+    type Overrides;
+
+    fn parse_overrides(
+        value: &toml::Value,
         source_path: Option<&Path>,
-    ) -> Result<(), String> {
-        if let Some(value) = table.get(Self::key()) {
-            Self::merge(value, target, source_path)?;
-        }
-        Ok(())
+    ) -> Result<Self::Overrides, String>;
+
+    fn apply_overrides(target: &mut Self::Value, overrides: &Self::Overrides);
+
+    fn read_overrides(
+        table: &toml::Table,
+        source_path: Option<&Path>,
+    ) -> Result<Option<Self::Overrides>, String> {
+        table
+            .get(Self::key())
+            .map(|value| Self::parse_overrides(value, source_path))
+            .transpose()
+    }
+
+    fn parse_full(value: &toml::Value, source_path: Option<&Path>) -> Result<Self::Value, String> {
+        let overrides = Self::parse_overrides(value, source_path)?;
+        let mut value = Self::default();
+        Self::apply_overrides(&mut value, &overrides);
+        Ok(value)
     }
 }
 

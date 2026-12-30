@@ -3,7 +3,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use halbarad_config::{ConfigNode, RuntimeConfig};
+use halbarad_config::{ConfigNode, RuntimeConfig, RuntimeOverrides};
 
 use crate::error::{ContextExt, Result, err};
 use crate::path::validate_relative_path;
@@ -14,14 +14,13 @@ const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackageManifest {
     pub scripts: Vec<String>,
-    runtime: toml::Table,
+    runtime_overrides: RuntimeOverrides,
 }
 
 impl PackageManifest {
     /// Merge this package's runtime settings into the runtime config.
-    pub fn apply_to_runtime(&self, runtime: &mut RuntimeConfig) -> std::result::Result<(), String> {
-        runtime.merge(&self.runtime)?;
-        Ok(())
+    pub fn apply_to_runtime(&self, runtime: &mut RuntimeConfig) {
+        runtime.merge(&self.runtime_overrides);
     }
 }
 
@@ -63,9 +62,9 @@ impl ConfigNode for PackageScriptsNode {
 }
 
 pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
-    let mut runtime: toml::Table =
+    let document: toml::Table =
         toml::from_str(text).map_err(|error| err(format!("parse {MANIFEST_FILE}: {error}")))?;
-    let declared_scripts = PackageScriptsNode::read(&runtime, None)
+    let declared_scripts = PackageScriptsNode::read(&document, None)
         .map_err(|error| err(format!("{MANIFEST_FILE}: {error}")))?;
     if declared_scripts.is_empty() {
         return Err(err(format!("{MANIFEST_FILE}: `scripts` must not be empty")));
@@ -81,11 +80,12 @@ pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
         }
         scripts.push(script);
     }
-    RuntimeConfig::default()
-        .merge(&runtime)
+    let runtime_overrides = RuntimeOverrides::from_toml(&document, None)
         .map_err(|error| err(format!("{MANIFEST_FILE}: {error}")))?;
-    runtime.remove(PackageScriptsNode::key());
-    Ok(PackageManifest { scripts, runtime })
+    Ok(PackageManifest {
+        scripts,
+        runtime_overrides,
+    })
 }
 
 pub fn read_manifest(root: &Path) -> Result<(PackageManifest, Vec<PackageScript>)> {

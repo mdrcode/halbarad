@@ -91,7 +91,7 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
         ]
     );
     let mut runtime = halbarad_config::RuntimeConfig::default();
-    manifest.apply_to_runtime(&mut runtime).unwrap();
+    manifest.apply_to_runtime(&mut runtime);
     let shell = &runtime;
     assert_eq!(
         shell.dock.layout.rows[0].left,

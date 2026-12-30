@@ -153,7 +153,8 @@ load-time action filter.
   Successful operations call `PackageManifest::apply_to_runtime` on the
   supervisor's `&mut RuntimeConfig`; package runtime shell setting overlays
   apply in load order (last writer wins), using each node's merge/replace
-  policy with atomic-on-error merging. Package scripts declare GMCP modules via
+  policy after typed override parsing validates the whole manifest runtime
+  block. Package scripts declare GMCP modules via
   `gmcp.register`/`gmcp.unregister`; the event loop then syncs transcript limits
   and UI shell config.
   Reload reapplies settings as newest writer; `/reset` leaves runtime config

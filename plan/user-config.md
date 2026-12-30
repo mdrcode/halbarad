@@ -109,7 +109,9 @@ loaded automatically.
   Replacement policy is per node: `banner` and `compound_delimiter` replace the
   whole value; `[dock]`, `[shell_bindings]`, and `[keymap]` merge specified
   fields/entries (for example, package keymap entries prepend without discarding
-  user bindings). `RuntimeConfig::merge` is atomic on error.
+  user bindings). Package runtime settings parse into typed `RuntimeOverrides`
+  with `Option` fields before `RuntimeConfig::merge`, so invalid settings are
+  rejected at manifest parse.
 - Package reload continues last-writer-wins: the reloaded package reapplies its
   settings as newest writer; no recomputation from earlier history; omitted
   nodes and fields retain current values.

@@ -910,9 +910,11 @@ nodes and unspecified fields/entries retain their previous values. Replacement
 policy is per node: `banner` and `compound_delimiter` replace the whole value;
 `[dock]`, `[shell_bindings]`, and `[keymap]` merge specified fields/entries
 (package keymap entries prepend without discarding user bindings).
-`RuntimeConfig::merge` is atomic on error. Reload reapplies the package's
-settings as newest writer, `/reset` leaves settings unchanged, and packages are
-loaded manually (no automatic package loading).
+Package runtime settings parse into typed `RuntimeOverrides` with `Option`
+fields before `RuntimeConfig::merge`, so invalid settings are rejected at
+manifest parse. Reload reapplies the package's settings as newest writer,
+`/reset` leaves settings unchanged, and packages are loaded manually (no
+automatic package loading).
 
 Manifests have no `name`, `version`, or permissions fields yet. Future
 capability declarations will be a schema addition once external capabilities
