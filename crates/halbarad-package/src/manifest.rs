@@ -3,9 +3,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-
-use halbarad_config::RuntimeConfig;
+use halbarad_config::{ConfigNode, RuntimeConfig};
 
 use crate::error::{ContextExt, Result, err};
 use crate::path::validate_relative_path;
@@ -17,15 +15,13 @@ const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 pub struct PackageManifest {
     pub scripts: Vec<String>,
     pub gmcp_modules: Option<Vec<String>>,
-    pub shell: Option<toml::Table>,
+    runtime: toml::Table,
 }
 
 impl PackageManifest {
-    /// Apply this package's runtime settings in place.
+    /// Merge this package's runtime settings into the runtime config.
     pub fn apply_to_runtime(&self, runtime: &mut RuntimeConfig) -> std::result::Result<(), String> {
-        if let Some(shell) = &self.shell {
-            runtime.apply_table(shell)?;
-        }
+        runtime.merge(&self.runtime)?;
         if let Some(modules) = &self.gmcp_modules {
             runtime.gmcp_modules = Some(modules.clone());
         }
@@ -39,30 +35,82 @@ pub struct PackageScript {
     pub path: PathBuf,
 }
 
-#[derive(Debug, Deserialize)]
-struct ManifestDocument {
-    scripts: Vec<String>,
-    #[serde(default)]
-    gmcp: Option<GmcpDocument>,
-    #[serde(default)]
-    shell: Option<toml::Table>,
+struct PackageScriptsNode;
+
+impl ConfigNode for PackageScriptsNode {
+    type Value = Vec<String>;
+
+    fn key() -> &'static str {
+        "scripts"
+    }
+
+    fn default() -> Self::Value {
+        Vec::new()
+    }
+
+    fn parse(
+        value: &toml::Value,
+        _source_path: Option<&Path>,
+    ) -> std::result::Result<Self::Value, String> {
+        value
+            .as_array()
+            .ok_or_else(|| "scripts must be an array".to_owned())?
+            .iter()
+            .map(|script| {
+                script
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "scripts entries must be strings".to_owned())
+            })
+            .collect()
+    }
 }
 
-#[derive(Debug, Deserialize)]
-struct GmcpDocument {
-    #[serde(default)]
-    modules: Option<Vec<String>>,
+struct GmcpModulesNode;
+
+impl ConfigNode for GmcpModulesNode {
+    type Value = Option<Vec<String>>;
+
+    fn key() -> &'static str {
+        "gmcp_modules"
+    }
+
+    fn default() -> Self::Value {
+        None
+    }
+
+    fn parse(
+        value: &toml::Value,
+        _source_path: Option<&Path>,
+    ) -> std::result::Result<Self::Value, String> {
+        value
+            .as_array()
+            .ok_or_else(|| "gmcp_modules must be an array".to_owned())?
+            .iter()
+            .map(|module| {
+                module
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "gmcp_modules entries must be strings".to_owned())
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map(Some)
+    }
 }
 
 pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
-    let document: ManifestDocument =
+    let mut runtime: toml::Table =
         toml::from_str(text).map_err(|error| err(format!("parse {MANIFEST_FILE}: {error}")))?;
-    if document.scripts.is_empty() {
+    let declared_scripts = PackageScriptsNode::read(&runtime, None)
+        .map_err(|error| err(format!("{MANIFEST_FILE}: {error}")))?;
+    let gmcp_modules = GmcpModulesNode::read(&runtime, None)
+        .map_err(|error| err(format!("{MANIFEST_FILE}: {error}")))?;
+    if declared_scripts.is_empty() {
         return Err(err(format!("{MANIFEST_FILE}: `scripts` must not be empty")));
     }
-    let mut scripts = Vec::with_capacity(document.scripts.len());
+    let mut scripts = Vec::with_capacity(declared_scripts.len());
     let mut seen = HashSet::new();
-    for script in document.scripts {
+    for script in declared_scripts {
         validate_relative_path(&script)?;
         if !seen.insert(script.clone()) {
             return Err(err(format!(
@@ -71,15 +119,15 @@ pub fn parse_manifest(text: &str) -> Result<PackageManifest> {
         }
         scripts.push(script);
     }
-    if let Some(shell) = &document.shell {
-        RuntimeConfig::default()
-            .apply_table(shell)
-            .map_err(|error| err(format!("{MANIFEST_FILE}: shell: {error}")))?;
-    }
+    RuntimeConfig::default()
+        .merge(&runtime)
+        .map_err(|error| err(format!("{MANIFEST_FILE}: {error}")))?;
+    runtime.remove(PackageScriptsNode::key());
+    runtime.remove(GmcpModulesNode::key());
     Ok(PackageManifest {
         scripts,
-        gmcp_modules: document.gmcp.and_then(|gmcp| gmcp.modules),
-        shell: document.shell,
+        gmcp_modules,
+        runtime,
     })
 }
 

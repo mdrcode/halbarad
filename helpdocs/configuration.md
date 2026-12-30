@@ -30,16 +30,22 @@ See [Scripting](scripting.md) for `/scripts ...` management of loaded scripts.
 
 ```toml
 scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
-
-[shell]
-compound_delimiter = ";"
 lines_transcript_memory = 10000
 lines_resize_replay = 5000
+compound_delimiter = ";"
+banner = "Halbarad shell\nConnection: ${endpoint}"
 
-[shell.notifications]
+[completion]
+ghost = true
+ghost_first_word_chars = 2
+ghost_nth_word_chars = 1
+carousel = true
+carousel_chars = 5
+
+[notifications]
 when = "background"
 
-[shell.bindings]
+[shell_bindings]
 title = "${app_status}"
 
 [diagnostics]
@@ -54,40 +60,37 @@ directory = "play-logs"
 
 - `scripts` — ordered list of user-wide Luau script paths loaded at startup.
   MUD-specific scripts belong to MUD packages.
-- There is no user-config GMCP baseline; the built-in baseline and script
-  registrations define advertised GMCP modules. See [Scripting](scripting.md).
-- The connection endpoint is supplied on the command line, not in the config.
-
-## `[shell]`
-
-`lines_transcript_memory`, `lines_resize_replay`, and the `completion_*` keys are
-startup-only user settings and cannot be overridden by package `[shell]`
-settings.
-
-- `banner` — startup transcript text template.
-- `compound_delimiter` — single character used to split compound input;
-  default `;`. Fragments run in order. A lifecycle command that exits the
-  session loop (`/connect`, `/disconnect`, `/quit`) stops remaining
-  fragments after output already queued by earlier fragments is sent.
 - `lines_transcript_memory` — maximum retained logical transcript lines before
   terminal-width wrapping; default `10000`. Individual lines longer than
   10,000 bytes are truncated. Transcript retention requires at least one line.
 - `lines_resize_replay` — maximum newest logical transcript lines replayed into
   terminal scrollback after resize; default `5000`. Each logical line can wrap
   into multiple terminal rows. `0` disables history replay on resize.
-- `completion_ghost` — enable automatic inline completion preview; default
-  `true`.
-- `completion_ghost_first_word_chars` — grapheme threshold for the first word;
-  default `2`.
-- `completion_ghost_nth_word_chars` — grapheme threshold for subsequent words;
-  default `1`; `0` also ghosts next-word completion after a trailing space.
-- `completion_carousel` — enable automatic completion carousel; default `true`.
-- `completion_carousel_chars` — grapheme threshold for the carousel; default
-  `5`.
+- `compound_delimiter` — single character used to split compound input;
+  default `;`. Fragments run in order. A lifecycle command that exits the
+  session loop (`/connect`, `/disconnect`, `/quit`) stops remaining
+  fragments after output already queued by earlier fragments is sent.
+- `banner` — startup transcript text template.
+- There is no user-config GMCP baseline; the built-in baseline and script
+  registrations define advertised GMCP modules. See [Scripting](scripting.md).
+- The connection endpoint is supplied on the command line, not in the config.
+
+## `[completion]`
+
+Completion preview settings are startup-only user configuration and cannot be
+overridden by packages.
+
+- `ghost` — enable automatic inline completion preview; default `true`.
+- `ghost_first_word_chars` — grapheme threshold for the first word; default
+  `2`.
+- `ghost_nth_word_chars` — grapheme threshold for subsequent words; default `1`;
+  `0` also ghosts next-word completion after a trailing space.
+- `carousel` — enable automatic completion carousel; default `true`.
+- `carousel_chars` — grapheme threshold for the carousel; default `5`.
 
 For completion thresholds, `0` is a real threshold rather than a disable value;
-use the boolean keys to disable automatic previews. Explicit Tab and Shift-Tab
-completion remains available.
+use `ghost` and `carousel` to disable automatic previews. Explicit Tab and
+Shift-Tab completion remains available.
 
 ## `[diagnostics]`
 
@@ -119,12 +122,12 @@ overridden by packages.
   player-readable play logs; default uses the operating system Documents
   directory plus `/halbarad/logs`.
 
-## `[shell.notifications]`
+## `[notifications]`
 
 - `when = "background" | "always" | "never"`; default `"background"`.
 
 Notification policy is a startup-only user setting and cannot be overridden by
-package `[shell]` settings.
+packages.
 
 `background` delivers notifications only after focus loss is reported by the
 terminal; terminals that do not report focus will not deliver them, so use
@@ -132,7 +135,7 @@ terminal; terminals that do not report focus will not deliver them, so use
 `notify` calls from scripts go through the same notification policy whenever
 they run. See [Scripting](scripting.md).
 
-## `[shell.bindings]`
+## `[shell_bindings]`
 
 - `title` — window-title template. Only non-dock surfaces belong in bindings.
 
@@ -140,30 +143,30 @@ Templates may use `${endpoint}`, `${app_status}`, `${mode}`, `${prompt}`,
 `${completion}`, and Lua globals exposed by scripts. Built-in names take
 precedence; missing Lua globals render as empty strings.
 
-## `[shell.dock]`
+## `[dock]`
 
 The live dock is composed of four content rows and one input row:
 
 ```toml
-[shell.dock]
+[dock]
 order = ["content1", "input", "content2", "content3", "content4"]
 
-[shell.dock.content1]
+[dock.content1]
 fill = ""
 left = "${prompt}"
 right = "${completion}"
 
-[shell.dock.content2]
+[dock.content2]
 fill = "─"
 base_style = "\u001b[2m"
 left = "${mume_char_status}"
 right = "${app_status}"
 
-[shell.dock.content3]
+[dock.content3]
 left = "${mume_target_status}"
 right = "${mume_room_chars}"
 
-[shell.dock.input]
+[dock.input]
 leader = "> "
 secret_leader = "* "
 busy_leader = ["○ ", "◎ ", "○ "]
@@ -176,13 +179,13 @@ busy_leader = ["○ ", "◎ ", "○ "]
   `hide_if_empty`. Slots carrying their own ANSI styling must cancel `base_style`
   when needed. `hide_if_empty = true` omits a row whose fill and slots are
   empty.
-- `[shell.dock.input]` accepts `leader` for normal input, `secret_leader` for
+- `[dock.input]` accepts `leader` for normal input, `secret_leader` for
   masked input, and `busy_leader` as an array of animation frames shown in
   place of `leader` while waiting for the server. Leader strings are rendered
   verbatim; include any desired leading or trailing spacing in the strings
   themselves.
 
-## `[shell.keys]`
+## `[keymap]`
 
 Bindings override the compiled defaults by appearing first. Key specs are
 case-insensitive and combine modifiers (`ctrl`/`control`, `alt`, `shift`) with
@@ -191,7 +194,7 @@ case-insensitive and combine modifiers (`ctrl`/`control`, `alt`, `shift`) with
 `pagedown`/`pgdn`, `space`, and `f1`–`f12`.
 
 ```toml
-[shell.keys]
+[keymap]
 "ctrl-l" = "toggle_help"
 "alt-enter" = "submit"
 ```

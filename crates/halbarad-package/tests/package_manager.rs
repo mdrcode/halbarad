@@ -176,17 +176,13 @@ fn manifest_parses_gmcp_and_shell_settings_and_ignores_unknown_fields() {
             endpoint = "ignored"
             unknown_top_level = true
 
-            [gmcp]
-            modules = ["Core 1", "Room 2"]
-            unknown_gmcp_key = []
-
-            [shell]
+            gmcp_modules = ["Core 1", "Room 2"]
             banner = "Package ${endpoint}"
             unknown_shell_key = true
             lines_transcript_memory = 5
             lines_resize_replay = 5
 
-            [shell.dock.content3]
+            [dock.content3]
             left = "${mume_char_status}"
         "#,
     )
@@ -206,10 +202,7 @@ fn manifest_parses_gmcp_and_shell_settings_and_ignores_unknown_fields() {
         Some(["Core 1".to_owned(), "Room 2".to_owned()].as_slice())
     );
 
-    assert!(
-        parse_manifest("scripts = [\"main.luau\"]\n[shell]\ncompound_delimiter = \"::\"\n")
-            .is_err()
-    );
+    assert!(parse_manifest("scripts = [\"main.luau\"]\ncompound_delimiter = \"::\"\n").is_err());
 }
 
 #[cfg(unix)]

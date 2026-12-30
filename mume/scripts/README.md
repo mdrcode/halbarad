@@ -114,35 +114,33 @@ so the initial handshake includes them.
 ## Shell dock and bindings
 
 Lua globals can feed shell surfaces without changing Rust. User config at
-`<app home>/config.toml` is a normal TOML document with `scripts` and `[shell]`
-settings; unknown sections/keys are ignored. Package manifests such
-as `mume/halbarad-package.toml` may also provide `[gmcp]` and `[shell]`
-settings; package settings overwrite shared user-config fields in load order
-(last writer wins). `[shell.dock]` owns the
-ordered `content1` through `content4` rows and the `input` row. Each content row
-has `fill`, `base_style`, `left`, `center`, `right`, and `hide_if_empty`.
-`base_style` is an ANSI SGR prefix applied to the whole row; individual slots
-carry their own ANSI and must cancel the base style when they need to.
-`[shell]` accepts `banner` (startup transcript text template),
-`compound_delimiter` (one character, default `;`),
-`completion_ghost` (enable automatic inline ghost preview, default `true`),
-`completion_ghost_first_word_chars` (grapheme threshold for a fragment's
-first word, default `2`), `completion_ghost_nth_word_chars` (grapheme
-threshold for subsequent words, default `1`; `0` also ghosts next-word
-completion after a trailing space), `completion_carousel` (enable automatic
-carousel display, default `true`), `completion_carousel_chars` (grapheme
-threshold for automatic carousel display, default `5`),
-`lines_transcript_memory` (startup-only user limit; maximum retained logical
+`<app home>/config.toml` is a normal TOML document with `scripts`, runtime
+shell settings, `[completion]`, `[notifications]`, `[diagnostics]`, and
+`[play_logs]` settings; unknown sections/keys are ignored. Package manifests
+such as `mume/halbarad-package.toml` may also provide `gmcp_modules` and
+runtime shell settings; package settings overwrite shared user-config fields in
+load order (last writer wins). `[dock]` owns the ordered `content1` through
+`content4` rows and the `input` row. Each content row has `fill`, `base_style`,
+`left`, `center`, `right`, and `hide_if_empty`. `base_style` is an ANSI SGR
+prefix applied to the whole row; individual slots carry their own ANSI and must
+cancel the base style when they need to. Top-level runtime settings are
+`banner` (startup transcript text template), `compound_delimiter` (one
+character, default `;`), `[shell_bindings]`, `[dock]`, and `[keymap]`.
+`[completion]` accepts `ghost` (enable automatic inline ghost preview, default
+`true`), `ghost_first_word_chars` (grapheme threshold for a fragment's first
+word, default `2`), `ghost_nth_word_chars` (grapheme threshold for subsequent
+words, default `1`; `0` also ghosts next-word completion after a trailing
+space), `carousel` (enable automatic carousel display, default `true`), and
+`carousel_chars` (grapheme threshold for automatic carousel display, default
+`5`). Startup user limits `lines_transcript_memory` (maximum retained logical
 transcript lines before terminal-width wrapping, default `10000`; lines longer
-than 10,000 bytes are truncated), and `lines_resize_replay` (startup-only user
-limit; maximum newest logical transcript lines replayed after a terminal
-resize, default `5000`; each logical line may wrap into multiple terminal
-rows). Package `[shell]` settings cannot override these two limits. Zero
-disables resize replay, while transcript retention requires at least one line.
-For completion thresholds zero is a real
-threshold, not a disable value; use the boolean keys to disable automatic
-preview surfaces. Explicit Tab and Shift-Tab completion always remains
-available.
+than 10,000 bytes are truncated) and `lines_resize_replay` (maximum newest
+logical transcript lines replayed after a terminal resize, default `5000`; each
+logical line may wrap into multiple terminal rows) are not package settings.
+Zero disables resize replay, while transcript retention requires at least one
+line. For completion thresholds zero is a real threshold, not a disable value;
+use the boolean keys to disable automatic preview surfaces. Explicit Tab and
+Shift-Tab completion always remains available.
 The MUME package enables the MUME bindings and loads the GMCP provider and
 sample scripts when the package is loaded:
 
@@ -177,7 +175,7 @@ notify("MUME", "You have been poisoned")
 Notifications are background-only by default. Configure them with:
 
 ```toml
-[shell.notifications]
+[notifications]
 when = "background" # never | background | always
 ```
 

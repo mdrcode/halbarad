@@ -411,13 +411,10 @@ mod tests {
                 schema = 1
                 scripts = ["main.luau"]
 
-                [gmcp]
-                modules = ["Core 1", "Group 1"]
-
-                [shell]
+                gmcp_modules = ["Core 1", "Group 1"]
                 banner = "A"
 
-                [shell.dock.content3]
+                [dock.content3]
                 left = "A-left"
             "#,
         );
@@ -427,7 +424,6 @@ mod tests {
                 schema = 1
                 scripts = ["main.luau"]
 
-                [shell]
                 banner = "B"
             "#,
         );
@@ -476,7 +472,6 @@ mod tests {
                 schema = 1
                 scripts = ["main.luau"]
 
-                [shell]
                 banner = "A2"
             "#,
         );

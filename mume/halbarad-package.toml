@@ -4,37 +4,36 @@
 scripts = ["scripts/context.luau", "scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau", "scripts/exits.luau", "scripts/completion_hints.luau", "scripts/combat.luau", "scripts/herbs.luau", "scripts/xp_per_kill.luau", "scripts/comms.luau"]
 
 # Generic GMCP baseline. MUME-specific modules are declared by the profile scripts.
-[gmcp]
-modules = ["Core 1", "Char 1", "Room 1"]
+gmcp_modules = ["Core 1", "Char 1", "Room 1"]
 
-[shell.bindings]
+[shell_bindings]
 title = "${mume_app_title}"
 
-[shell.dock]
+[dock]
 order = ["content1", "input", "content2", "content3", "content4"]
 
-[shell.dock.content1]
+[dock.content1]
 fill = ""
 base_style = "\u001b[2m"
 left = "\u001b[0m${prompt}\u001b[0m"
 right = "${mume_char_critical} ${completion}"
 
-[shell.dock.content2]
+[dock.content2]
 fill = "─"
 base_style = "\u001b[2m"
 
-[shell.dock.content3]
+[dock.content3]
 fill = ""
 base_style = "\u001b[2m"
 left = "${mume_target_status}"
 right = "${mume_char_status}"
 
-[shell.dock.content4]
+[dock.content4]
 fill = ""
 base_style = "\u001b[2m"
 right = "${mume_room_chars}"
 
-[shell.dock.input]
+[dock.input]
 leader = "\u001b[36m❯\u001b[0m "
 secret_leader = "\u001b[35m\uf023\u001b[0m "
 busy_leader = [

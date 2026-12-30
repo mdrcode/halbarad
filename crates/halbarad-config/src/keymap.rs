@@ -178,33 +178,27 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Apply `[shell.keys]` entries over the default bindings.
+    /// Apply `[keymap]` entries over the default bindings.
     #[cfg(test)]
     pub(crate) fn from_value(value: &toml::Value) -> Result<Self, String> {
         let mut keymap = Self::default();
-        if let Some(shell_value) = value.get("shell") {
-            let shell = shell_value
-                .as_table()
-                .ok_or_else(|| "shell must be a table".to_owned())?;
-            keymap.apply_shell_table(shell)?;
+        if let Some(value) = value.get("keymap") {
+            keymap.merge_value(value)?;
         }
         Ok(keymap)
     }
 
-    /// Apply `[shell.keys]` entries over the current bindings.
-    pub(crate) fn apply_shell_table(&mut self, shell: &toml::Table) -> Result<(), String> {
-        let Some(keys_value) = shell.get("keys") else {
-            return Ok(());
-        };
-        let keys = keys_value
+    /// Merge `[keymap]` entries over the current bindings.
+    pub(crate) fn merge_value(&mut self, value: &toml::Value) -> Result<(), String> {
+        let keys = value
             .as_table()
-            .ok_or_else(|| "shell.keys must be a table".to_owned())?;
+            .ok_or_else(|| "keymap must be a table".to_owned())?;
 
         let mut custom = Vec::new();
         for (spec, action) in keys {
             let action = action
                 .as_str()
-                .ok_or_else(|| format!("shell.keys.{spec} must be a string"))?;
+                .ok_or_else(|| format!("keymap.{spec} must be a string"))?;
             let action = InputAction::parse(action)
                 .ok_or_else(|| format!("unknown key action: {action}"))?;
             let (code, modifiers) =
@@ -641,7 +635,7 @@ mod tests {
     fn config_bindings_override_defaults() {
         let value: toml::Value = toml::from_str(
             r#"
-                [shell.keys]
+                [keymap]
                 "ctrl-l" = "toggle_help"
                 "alt-enter" = "submit"
                 "shift-tab" = "history_previous"

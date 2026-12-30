@@ -213,7 +213,7 @@ mod tests {
     fn valid_config_loads_with_notices() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        std::fs::write(&path, "bogus = 1\n[shell]\nbogus_key = true\n").unwrap();
+        std::fs::write(&path, "bogus = 1\nbogus_key = true\n").unwrap();
         let mut notices = Vec::new();
         let (user_config, runtime_config) = load_config(Some(&path), &mut notices).unwrap();
         assert!(user_config.scripts.is_empty());

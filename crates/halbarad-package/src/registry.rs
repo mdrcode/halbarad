@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use halbarad_config::ConfigNode;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ContextExt, Result, err};
@@ -22,12 +23,52 @@ pub(crate) struct LocalEntry {
     pub path: PathBuf,
 }
 
-#[derive(Debug, Deserialize)]
-struct RegistryDocument {
-    #[serde(default)]
-    git: BTreeMap<String, GitEntry>,
-    #[serde(default)]
-    local: BTreeMap<String, LocalEntry>,
+struct GitNode;
+
+impl ConfigNode for GitNode {
+    type Value = BTreeMap<String, GitEntry>;
+
+    fn key() -> &'static str {
+        "git"
+    }
+
+    fn default() -> Self::Value {
+        BTreeMap::new()
+    }
+
+    fn parse(
+        value: &toml::Value,
+        _source_path: Option<&Path>,
+    ) -> std::result::Result<Self::Value, String> {
+        value
+            .clone()
+            .try_into()
+            .map_err(|error: toml::de::Error| error.to_string())
+    }
+}
+
+struct LocalNode;
+
+impl ConfigNode for LocalNode {
+    type Value = BTreeMap<String, LocalEntry>;
+
+    fn key() -> &'static str {
+        "local"
+    }
+
+    fn default() -> Self::Value {
+        BTreeMap::new()
+    }
+
+    fn parse(
+        value: &toml::Value,
+        _source_path: Option<&Path>,
+    ) -> std::result::Result<Self::Value, String> {
+        value
+            .clone()
+            .try_into()
+            .map_err(|error: toml::de::Error| error.to_string())
+    }
 }
 
 #[derive(Serialize)]
@@ -46,11 +87,15 @@ pub(crate) struct Registry {
 
 impl Registry {
     pub(crate) fn parse(text: &str) -> Result<Self> {
-        let document: RegistryDocument =
+        let table: toml::Table =
             toml::from_str(text).map_err(|error| err(format!("parse packages.toml: {error}")))?;
+        let git =
+            GitNode::read(&table, None).map_err(|error| err(format!("packages.toml: {error}")))?;
+        let local = LocalNode::read(&table, None)
+            .map_err(|error| err(format!("packages.toml: {error}")))?;
 
         let mut registry = Registry::default();
-        for (alias, entry) in document.git {
+        for (alias, entry) in git {
             validate_alias(&alias)?;
             let normalized = normalize_https_source(&entry.source)?;
             if normalized != entry.source {
@@ -61,7 +106,7 @@ impl Registry {
             validate_commit(&entry.commit)?;
             registry.git.insert(alias, entry);
         }
-        for (alias, entry) in document.local {
+        for (alias, entry) in local {
             validate_alias(&alias)?;
             if registry.git.contains_key(&alias) {
                 return Err(err(format!(

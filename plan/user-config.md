@@ -47,9 +47,14 @@ loaded automatically.
 - User config schema:
   - root `scripts`: ordered user-wide startup Luau scripts, resolved relative to
     the config file
-  - `[shell]`: user-wide runtime shell settings (flattened into `RuntimeConfig`)
-    plus startup user settings `lines_transcript_memory`, `lines_resize_replay`,
-    `notifications`, and the `completion_*` preview policy
+  - top-level `lines_transcript_memory`, `lines_resize_replay`,
+    `compound_delimiter`, and `banner`
+  - `[completion]`: completion preview policy (`ghost`, `ghost_first_word_chars`,
+    `ghost_nth_word_chars`, `carousel`, `carousel_chars`)
+  - `[notifications]`: `when = "background" | "always" | "never"`
+  - `[shell_bindings]`: shell template bindings (`title`)
+  - `[dock]`: dock rows and input leaders
+  - `[keymap]`: key bindings
   - `[diagnostics]`: user-wide diagnostics policy (`DiagnosticsConfig`) for
     enablement, directory (relative paths resolve against the config file),
     retention, queue size, startup pruning, and tracing log filtering
@@ -57,7 +62,7 @@ loaded automatically.
     player-readable play logs directory override (`directory`) via
     `PlayLogsConfig`; relative paths resolve against the config file
   - no root `endpoint`; endpoint is CLI-only
-  - no `[gmcp] modules`; no user-config GMCP baseline
+  - no user-config GMCP baseline; no `[gmcp] modules`
 - Config levels:
   - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
@@ -90,19 +95,25 @@ loaded automatically.
   `/packages`.
 - Package TOML (`halbarad-package.toml`) supports:
   - `scripts`
-  - `[gmcp] modules`
-  - `[shell]` using the runtime `RuntimeConfig` shell-table shape/validation;
-    user-only `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
-    and `completion_*` have no runtime target and are ignored
+  - `gmcp_modules = [...]`
+  - top-level runtime shell settings (`banner`, `compound_delimiter`,
+    `[shell_bindings]`, `[dock]`, `[keymap]`) using the same
+    `RuntimeConfig` validation; user-only top-level settings
+    (`lines_transcript_memory`, `lines_resize_replay`, `[notifications]`,
+    `[completion]`) have no runtime target and are ignored
   - no `endpoint`
-  - unknown keys/fields are ignored; known invalid shell settings are rejected
-    at manifest parse
+  - unknown keys/fields are ignored; known invalid runtime shell settings are
+    rejected at manifest parse
 - Package settings order: user config (or defaults) always loads first. Loaded
-  packages overwrite the shared fields they specify in load order; last writer
-  wins; unspecified fields retain their previous value.
+  packages merge the shared nodes they specify in load order; last writer wins;
+  unspecified nodes and unspecified fields/entries retain their previous values.
+  Replacement policy is per node: `banner` and `compound_delimiter` replace the
+  whole value; `[dock]`, `[shell_bindings]`, and `[keymap]` merge specified
+  fields/entries (for example, package keymap entries prepend without discarding
+  user bindings). `RuntimeConfig::merge` is atomic on error.
 - Package reload continues last-writer-wins: the reloaded package reapplies its
   settings as newest writer; no recomputation from earlier history; omitted
-  fields retain current values.
+  nodes and fields retain current values.
 - `/reset` clears the script VM only; it does not revert user config or
   package-provided shell/GMCP settings.
 - `/packages remove <alias>` remains uninstall-only: it removes the registry
@@ -111,7 +122,8 @@ loaded automatically.
   session; restart stops loading the removed package. A future guard to refuse
   removal with a loaded VM is tracked by `B-130`.
 - `mume/mume.toml` migrated to `mume/halbarad-package.toml` as a MUD package
-  containing scripts, `[gmcp]`, and `[shell]`; endpoint dropped.
+  containing `scripts`, `gmcp_modules`, and top-level runtime shell settings;
+  endpoint dropped.
 - User-facing docs updated to describe auto-discovery, app-home config, startup
   notices/fatal invalid config, no `/config`, and explicit package loading.
 
@@ -123,7 +135,7 @@ loaded automatically.
 - Package removal guard while VM is loaded (`B-130`).
 - Future automatic package loading policy, if any.
 - Package settings schema evolution if future MUD settings need fields beyond
-  `scripts`, `[gmcp]`, and `[shell]`.
+  `scripts`, `gmcp_modules`, and the runtime shell settings.
 - `plan/package-management.md` and other active design docs still contain
   historical `/config`/startup-autoload descriptions where noted; update as
   their designs are next revised.

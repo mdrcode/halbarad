@@ -151,9 +151,11 @@ load-time action filter.
 - **Package operations:** package `add`/`add-local`/`load`/`reload`/`update`
   prepare off-loop and apply on-loop through `apply_package_preparation`.
   Successful operations call `PackageManifest::apply_to_runtime` on the
-  supervisor's `&mut RuntimeConfig`; package `[gmcp]` baseline and `[shell]`
-  overlays apply in load order (last writer wins). The event loop then syncs the
-  runtime config to transcript limits, UI shell config, and GMCP baseline.
+  supervisor's `&mut RuntimeConfig`; package `gmcp_modules` baseline and runtime
+  shell setting overlays apply in load order (last writer wins), using each
+  node's merge/replace policy with atomic-on-error merging. The event loop then
+  syncs the runtime config to transcript limits, UI shell config, and GMCP
+  baseline.
   Reload reapplies settings as newest writer; `/reset` leaves runtime config
   unchanged.
 - **`/connect` and `/disconnect`:** the supervisor starts one `LifecycleSlot`

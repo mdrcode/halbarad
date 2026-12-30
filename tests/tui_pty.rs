@@ -781,10 +781,7 @@ fn shift_tab_cycles_completion_candidates_backwards() -> termlens::Result<()> {
 #[test]
 fn tab_completes_using_preceding_words_and_resets_after_compound() -> termlens::Result<()> {
     let home = tempfile::tempdir().unwrap();
-    write_home_config(
-        home.path(),
-        "[shell]\ncompletion_ghost_first_word_chars = 1\n",
-    );
+    write_home_config(home.path(), "[completion]\nghost_first_word_chars = 1\n");
     let mut terminal = plain_builder_with_home(home.path())
         .arg(common::echo_endpoint())
         .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
@@ -927,7 +924,7 @@ fn accepting_ghost_preview_does_not_open_carousel_until_cycling() -> termlens::R
     let home = tempfile::tempdir().unwrap();
     write_home_config(
         home.path(),
-        "[shell]\ncompletion_ghost = true\ncompletion_ghost_first_word_chars = 2\ncompletion_ghost_nth_word_chars = 1\ncompletion_carousel = true\ncompletion_carousel_chars = 5\n",
+        "[completion]\nghost = true\nghost_first_word_chars = 2\nghost_nth_word_chars = 1\ncarousel = true\ncarousel_chars = 5\n",
     );
     let mut terminal = plain_builder_with_home(home.path())
         .arg(common::echo_endpoint())
@@ -1084,14 +1081,14 @@ fn gmcp_vitals_appear_in_the_chrome_and_name_is_hidden_by_default() -> termlens:
     write_home_config(
         home.path(),
         r#"
-            [shell.bindings]
+            [shell_bindings]
             title = "${mume_app_title}"
 
-            [shell.dock.content3]
+            [dock.content3]
             left = "${mume_char_status}"
             right = "${app_status}"
 
-            [shell.dock.content4]
+            [dock.content4]
             right = "${mume_room_chars}"
         "#,
     );
@@ -1339,7 +1336,7 @@ fn shrink_resize_replays_transcript_without_stale_dock_row() -> termlens::Result
 #[test]
 fn configured_resize_replay_limit_bounds_history_after_resize() -> termlens::Result<()> {
     let home = tempfile::tempdir().unwrap();
-    write_home_config(home.path(), "[shell]\nlines_resize_replay = 2\n");
+    write_home_config(home.path(), "lines_resize_replay = 2\n");
 
     let mut terminal = plain_builder_with_home(home.path())
         .size(100, 30)
@@ -1847,7 +1844,7 @@ fn transcript_uses_configured_input_leader() -> termlens::Result<()> {
     write_home_config(
         home.path(),
         r#"
-            [shell.dock.input]
+            [dock.input]
             leader = "LEAD> "
         "#,
     );
@@ -1871,14 +1868,14 @@ fn config_loads_bindings_and_renders_lua_globals() -> termlens::Result<()> {
     write_home_config(
         home.path(),
         r#"
-            [shell.bindings]
+            [shell_bindings]
             title = "T:${mume_app_title}:${endpoint}"
 
-            [shell.dock.content3]
+            [dock.content3]
             left = "VAR:${mume_char_status}"
             right = "${app_status}"
 
-            [shell.dock.content4]
+            [dock.content4]
             right = "${mume_room_chars}"
         "#,
     );
@@ -2263,14 +2260,14 @@ fn user_config_loads_bindings_at_startup() -> termlens::Result<()> {
     let config = write_home_config(
         home.path(),
         r#"
-            [shell.bindings]
+            [shell_bindings]
             title = "T:${mume_app_title}:${endpoint}"
 
-            [shell.dock.content3]
+            [dock.content3]
             left = "VAR:${mume_char_status}"
             right = "${app_status}"
 
-            [shell.dock.content4]
+            [dock.content4]
             right = "${mume_room_chars}"
         "#,
     );
@@ -2328,13 +2325,13 @@ fn config_scripts_load_and_reload() -> termlens::Result<()> {
         r#"
             scripts = ["vars.luau"]
 
-            [shell.bindings]
+            [shell_bindings]
             title = "T:${mume_app_title}"
 
-            [shell.dock.content3]
+            [dock.content3]
             left = "VAR:${mume_char_status}"
 
-            [shell.dock.content4]
+            [dock.content4]
             right = "${mume_room_chars}"
         "#,
     );

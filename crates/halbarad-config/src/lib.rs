@@ -4,14 +4,18 @@
 //! and platform-directory resolution, SQLite storage targets, and private file
 //! creation helpers.
 
+mod config_node;
 mod environment;
 mod keymap;
 mod path;
 mod runtime;
+mod runtime_nodes;
 mod sqlite;
 mod storage;
 mod user;
+mod user_nodes;
 
+pub use config_node::ConfigNode;
 pub use environment::HalbaradDirectories;
 pub use keymap::{InputAction, KeyContext, Keymap, keybinding_help_lines};
 pub use path::expand_tilde;

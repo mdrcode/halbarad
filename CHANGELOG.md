@@ -26,9 +26,9 @@
   `out:append`, `out:style`, and `out:style_match`. Prompt mutations are
   rejected.
 - Resize replay keeps a count-bounded in-memory logical transcript and rewraps
-  the newest lines when the terminal resizes. `[shell] lines_transcript_memory`
+  the newest lines when the terminal resizes. `lines_transcript_memory`
   (default 10,000 logical lines) controls retention, individual lines longer
-  than 10,000 bytes are truncated, and `[shell] lines_resize_replay` (default
+  than 10,000 bytes are truncated, and `lines_resize_replay` (default
   5,000 logical lines) bounds how much is replayed.
 - Package management: `/packages` can add HTTPS Git or local packages, list and
   inspect installed entries, check for upstream default-branch commits, update
@@ -49,9 +49,14 @@
 
 ### Changed
 
+- User config TOML settings are top-level values and sections matching their
+  runtime owners: `lines_transcript_memory`, `lines_resize_replay`,
+  `compound_delimiter`, `banner`, `[completion]`, `[notifications]`,
+  `[shell_bindings]`, `[dock]`, and `[keymap]`. Package manifests use the same
+  top-level runtime shell settings and top-level `gmcp_modules`.
 - Diagnostics session retention now defaults to 30 days and 512 sessions.
 - GMCP package terminology is unified as module across the connection, engine,
-  scripting, configuration (`[gmcp] modules`), and diagnostics metadata.
+  scripting, configuration (`gmcp_modules`), and diagnostics metadata.
 - `Engine` now uses the concrete `EngineEvent`/`EngineAction` vocabulary
   instead of associated types, removing the matching bounds from scripted
   engine wrappers and mocks.

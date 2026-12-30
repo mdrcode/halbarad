@@ -1,9 +1,18 @@
 //! Effective runtime configuration and shell presentation types.
 
+use std::path::Path;
+
 use halbarad_text::display_width;
 use halbarad_tui::{ContentRow, DockLayout, DockOrder, DockSlot};
 
+use crate::config_node::{ConfigNode, string_array, string_field};
 use crate::keymap::Keymap;
+use crate::runtime_nodes::{
+    BannerNode, CompoundDelimiterNode, DockNode, KeymapNode, ShellBindingsNode,
+};
+
+pub(crate) const DEFAULT_BANNER: &str =
+    "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.";
 
 /// Templates that bind shell variables to non-dock surfaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -12,27 +21,12 @@ pub struct ShellBindings {
 }
 
 impl ShellBindings {
-    /// Extract bindings from an already-parsed config document.
-    pub fn from_value(value: &toml::Value) -> Result<Self, String> {
-        let mut bindings = Self::default();
-        if let Some(shell_value) = value.get("shell") {
-            let shell = shell_value
-                .as_table()
-                .ok_or_else(|| "shell must be a table".to_owned())?;
-            bindings.apply_shell_table(shell)?;
-        }
-        Ok(bindings)
-    }
-
-    pub(crate) fn apply_shell_table(&mut self, shell: &toml::Table) -> Result<(), String> {
-        let Some(bindings_value) = shell.get("bindings") else {
-            return Ok(());
-        };
-        let table = bindings_value
+    pub(crate) fn merge_value(&mut self, value: &toml::Value) -> Result<(), String> {
+        let table = value
             .as_table()
-            .ok_or_else(|| "shell.bindings must be a table".to_owned())?;
+            .ok_or_else(|| "shell_bindings must be a table".to_owned())?;
         if let Some(value) = table.get("title") {
-            self.title = string_field(value, "shell.bindings.title")?.to_owned();
+            self.title = string_field(value, "shell_bindings.title")?.to_owned();
         }
         Ok(())
     }
@@ -111,7 +105,7 @@ impl Default for RuntimeConfig {
             dock: DockConfig::default(),
             compound_delimiter: ';',
             completions: Vec::new(),
-            banner: "Halbarad shell\nConnection: ${endpoint}\nF1 help; Ctrl-C quits.".to_owned(),
+            banner: DEFAULT_BANNER.to_owned(),
             help: Vec::new(),
             keymap: Keymap::default(),
             gmcp_modules: None,
@@ -120,53 +114,40 @@ impl Default for RuntimeConfig {
 }
 
 impl RuntimeConfig {
-    /// Apply a `[shell]` table over the default configuration.
-    pub fn from_value(value: &toml::Value) -> Result<Self, String> {
+    /// Parse runtime-level nodes from a TOML document.
+    pub fn from_toml(table: &toml::Table, source_path: Option<&Path>) -> Result<Self, String> {
         let mut config = Self::default();
-        config.apply_value(value)?;
+        config.shell_bindings = ShellBindingsNode::read(table, source_path)?;
+        config.dock = DockNode::read(table, source_path)?;
+        config.compound_delimiter = CompoundDelimiterNode::read(table, source_path)?;
+        config.banner = BannerNode::read(table, source_path)?;
+        config.keymap = KeymapNode::read(table, source_path)?;
         Ok(config)
     }
 
-    /// Apply a `[shell]` table over this configuration, leaving unspecified
-    /// fields unchanged.
-    pub fn apply_value(&mut self, value: &toml::Value) -> Result<(), String> {
-        let Some(shell_value) = value.get("shell") else {
-            return Ok(());
-        };
-        let shell = shell_value
-            .as_table()
-            .ok_or_else(|| "shell must be a table".to_owned())?;
-        self.apply_table(shell)
-    }
-
-    /// Apply a shell table over this configuration, leaving unspecified fields
-    /// unchanged.
-    pub fn apply_table(&mut self, shell: &toml::Table) -> Result<(), String> {
-        if let Some(value) = shell.get("compound_delimiter") {
-            let delimiter = string_field(value, "shell.compound_delimiter")?;
-            let mut chars = delimiter.chars();
-            self.compound_delimiter = match (chars.next(), chars.next()) {
-                (Some(delimiter), None) => delimiter,
-                _ => return Err("shell.compound_delimiter must be one character".to_owned()),
-            };
-        }
-        if let Some(value) = shell.get("banner") {
-            self.banner = string_field(value, "shell.banner")?.to_owned();
-        }
-        if let Some(value) = shell.get("dock") {
-            self.dock.apply_value(value)?;
-        }
-        self.shell_bindings.apply_shell_table(shell)?;
-        self.keymap.apply_shell_table(shell)?;
+    /// Merge present runtime nodes from a top-level table into this config.
+    ///
+    /// Absent nodes preserve their current values. Each node chooses whether
+    /// merging replaces the whole value (`banner`, `compound_delimiter`) or
+    /// merges specified fields/entries (`dock`, `shell_bindings`, `keymap`). On
+    /// error this config is left unchanged.
+    pub fn merge(&mut self, table: &toml::Table) -> Result<(), String> {
+        let mut merged = self.clone();
+        CompoundDelimiterNode::merge_table(table, &mut merged.compound_delimiter, None)?;
+        BannerNode::merge_table(table, &mut merged.banner, None)?;
+        DockNode::merge_table(table, &mut merged.dock, None)?;
+        ShellBindingsNode::merge_table(table, &mut merged.shell_bindings, None)?;
+        KeymapNode::merge_table(table, &mut merged.keymap, None)?;
+        *self = merged;
         Ok(())
     }
 }
 
 impl DockConfig {
-    fn apply_value(&mut self, value: &toml::Value) -> Result<(), String> {
+    pub(crate) fn merge_value(&mut self, value: &toml::Value) -> Result<(), String> {
         let table = value
             .as_table()
-            .ok_or_else(|| "shell.dock must be a table".to_owned())?;
+            .ok_or_else(|| "dock must be a table".to_owned())?;
         if let Some(value) = table.get("order") {
             self.order = dock_order(value)?;
         }
@@ -180,7 +161,7 @@ impl DockConfig {
                 self.layout.rows[index] = content_row(
                     value,
                     self.layout.rows[index].clone(),
-                    &format!("shell.dock.{name}"),
+                    &format!("dock.{name}"),
                 )?;
             }
         }
@@ -231,41 +212,21 @@ fn content_row(value: &toml::Value, mut row: ContentRow, name: &str) -> Result<C
 fn input_row(value: &toml::Value, mut row: InputRow) -> Result<InputRow, String> {
     let table = value
         .as_table()
-        .ok_or_else(|| "shell.dock.input must be a table".to_owned())?;
+        .ok_or_else(|| "dock.input must be a table".to_owned())?;
     if let Some(value) = table.get("leader") {
-        row.leader = string_field(value, "shell.dock.input.leader")?.to_owned();
+        row.leader = string_field(value, "dock.input.leader")?.to_owned();
     }
     if let Some(value) = table.get("secret_leader") {
-        row.secret_leader = string_field(value, "shell.dock.input.secret_leader")?.to_owned();
+        row.secret_leader = string_field(value, "dock.input.secret_leader")?.to_owned();
     }
     if let Some(value) = table.get("busy_leader") {
-        row.busy_leader = string_array(value, "shell.dock.input.busy_leader")?;
+        row.busy_leader = string_array(value, "dock.input.busy_leader")?;
     }
     Ok(row)
 }
 
-fn string_field<'a>(value: &'a toml::Value, name: &str) -> Result<&'a str, String> {
-    value
-        .as_str()
-        .ok_or_else(|| format!("{name} must be a string"))
-}
-
-fn string_array(value: &toml::Value, name: &str) -> Result<Vec<String>, String> {
-    value
-        .as_array()
-        .ok_or_else(|| format!("{name} must be an array"))?
-        .iter()
-        .map(|value| {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("{name} entries must be strings"))
-        })
-        .collect()
-}
-
 fn dock_order(value: &toml::Value) -> Result<DockOrder, String> {
-    let slots = string_array(value, "shell.dock.order")?
+    let slots = string_array(value, "dock.order")?
         .into_iter()
         .map(|name| match name.to_ascii_lowercase().as_str() {
             "content1" => Ok(DockSlot::Content1),
@@ -283,9 +244,22 @@ fn dock_order(value: &toml::Value) -> Result<DockOrder, String> {
 mod tests {
     use super::*;
 
+    use halbarad_tui::{KeyCode, KeyModifiers};
+
+    use crate::keymap::{InputAction, KeyContext};
+
+    fn parse_runtime(value: &toml::Value) -> Result<RuntimeConfig, String> {
+        RuntimeConfig::from_toml(
+            value
+                .as_table()
+                .ok_or_else(|| "config document must be a table".to_owned())?,
+            None,
+        )
+    }
+
     fn parse_bindings(text: &str) -> ShellBindings {
         let value: toml::Value = toml::from_str(text).unwrap();
-        ShellBindings::from_value(&value).unwrap()
+        parse_runtime(&value).unwrap().shell_bindings
     }
 
     #[test]
@@ -295,10 +269,7 @@ mod tests {
                 [future]
                 enabled = true
 
-                [shell]
-                theme = "default"
-
-                [shell.bindings]
+                [shell_bindings]
                 title = "${title}"
             "#,
         );
@@ -314,23 +285,24 @@ mod tests {
     #[test]
     fn rejects_malformed_shell_sections() {
         for (text, expected) in [
-            ("shell = \"nope\"", "shell must be a table"),
+            ("banner = 1", "banner must be a string"),
+            ("dock = \"nope\"", "dock must be a table"),
             (
-                "[shell]\nbindings = \"nope\"",
-                "shell.bindings must be a table",
+                "shell_bindings = \"nope\"",
+                "shell_bindings must be a table",
             ),
-            ("[shell]\nkeys = \"nope\"", "shell.keys must be a table"),
+            ("keymap = \"nope\"", "keymap must be a table"),
             (
-                "[shell.bindings]\ntitle = 1",
-                "shell.bindings.title must be a string",
+                "[shell_bindings]\ntitle = 1",
+                "shell_bindings.title must be a string",
+            ),
+            (
+                "compound_delimiter = \"::\"",
+                "compound_delimiter must be one character",
             ),
         ] {
             let value: toml::Value = toml::from_str(text).unwrap();
-            assert_eq!(
-                RuntimeConfig::from_value(&value),
-                Err(expected.to_owned()),
-                "{text}"
-            );
+            assert_eq!(parse_runtime(&value), Err(expected.to_owned()), "{text}");
         }
     }
 
@@ -338,13 +310,10 @@ mod tests {
     fn rejects_invalid_dock_fill() {
         for fill in ["界", "ab"] {
             let value: toml::Value =
-                toml::from_str(&format!("[shell.dock.content1]\nfill = \"{fill}\"\n")).unwrap();
+                toml::from_str(&format!("[dock.content1]\nfill = \"{fill}\"\n")).unwrap();
             assert_eq!(
-                RuntimeConfig::from_value(&value),
-                Err(
-                    "shell.dock.content1.fill must be empty or one single-cell character"
-                        .to_owned()
-                )
+                parse_runtime(&value),
+                Err("dock.content1.fill must be empty or one single-cell character".to_owned())
             );
         }
     }
@@ -353,31 +322,31 @@ mod tests {
     fn parses_dock_rows_and_input_leaders() {
         let value: toml::Value = toml::from_str(
             r#"
-                [shell.dock]
+                [dock]
                 order = ["content1", "input", "content2", "content3", "content4"]
 
-                [shell.dock.content1]
+                [dock.content1]
                 fill = ""
                 base_style = "\u001b[2m"
                 left = "${prompt}"
                 right = "${completion}"
                 hide_if_empty = true
 
-                [shell.dock.content3]
+                [dock.content3]
                 left = "${char_status}"
                 right = "${app_status}"
 
-                [shell.dock.content4]
+                [dock.content4]
                 right = "${room_chars}"
 
-                [shell.dock.input]
+                [dock.input]
                 leader = "> "
                 secret_leader = "* "
                 busy_leader = ["a", "b"]
             "#,
         )
         .unwrap();
-        let config = RuntimeConfig::from_value(&value).unwrap();
+        let config = parse_runtime(&value).unwrap();
         assert_eq!(config.dock.order.slots().len(), 5);
         assert_eq!(config.dock.layout.rows[0].left, "${prompt}");
         assert_eq!(config.dock.layout.rows[0].right, "${completion}");
@@ -395,21 +364,21 @@ mod tests {
     fn rejects_unknown_dock_slots() {
         let value: toml::Value = toml::from_str(
             r#"
-                [shell.dock]
+                [dock]
                 order = ["content1", "input", "status1"]
             "#,
         )
         .unwrap();
         assert_eq!(
-            RuntimeConfig::from_value(&value),
+            parse_runtime(&value),
             Err("unknown dock slot: status1".to_owned())
         );
     }
 
     #[test]
     fn parses_compound_delimiter() {
-        let value: toml::Value = toml::from_str("[shell]\ncompound_delimiter = \"|\"\n").unwrap();
-        let config = RuntimeConfig::from_value(&value).unwrap();
+        let value: toml::Value = toml::from_str("compound_delimiter = \"|\"\n").unwrap();
+        let config = parse_runtime(&value).unwrap();
         assert_eq!(config.compound_delimiter, '|');
     }
 
@@ -429,31 +398,78 @@ mod tests {
     }
 
     #[test]
-    fn apply_table_overwrites_only_specified_fields() {
+    fn merge_overwrites_only_specified_fields() {
         let mut config = RuntimeConfig::default();
         config.banner = "user".to_owned();
         config.dock.layout.rows[2].left = "user-left".to_owned();
+        config.dock.layout.rows[2].right = "user-right".to_owned();
         config.shell_bindings.title = "user-title".to_owned();
+        let user_keymap: toml::Value = toml::from_str("[keymap]\n\"ctrl-l\" = \"quit\"\n").unwrap();
+        config.keymap = Keymap::from_value(&user_keymap).unwrap();
 
         let value: toml::Value = toml::from_str(
             r#"
-                [shell]
                 banner = "package"
 
-                [shell.dock.content3]
+                [dock.content3]
                 left = "package-left"
 
-                [shell.dock.content4]
+                [dock.content4]
                 right = "package-right"
+
+                [keymap]
+                "ctrl-k" = "toggle_help"
             "#,
         )
         .unwrap();
-        config.apply_value(&value).unwrap();
+        config.merge(value.as_table().unwrap()).unwrap();
 
         assert_eq!(config.banner, "package");
         assert_eq!(config.dock.layout.rows[2].left, "package-left");
-        assert_eq!(config.dock.layout.rows[2].right, "${app_status}");
+        assert_eq!(config.dock.layout.rows[2].right, "user-right");
         assert_eq!(config.dock.layout.rows[3].right, "package-right");
         assert_eq!(config.shell_bindings.title, "user-title");
+        let context = KeyContext {
+            secret: false,
+            help_open: false,
+        };
+        assert_eq!(
+            config
+                .keymap
+                .input_action(KeyCode::Char('l'), KeyModifiers::CONTROL, context),
+            Some(InputAction::Quit)
+        );
+        assert_eq!(
+            config
+                .keymap
+                .input_action(KeyCode::Char('k'), KeyModifiers::CONTROL, context),
+            Some(InputAction::ToggleHelp)
+        );
+    }
+
+    #[test]
+    fn merge_is_atomic_on_error() {
+        let mut config = RuntimeConfig::default();
+        config.banner = "user".to_owned();
+        config.dock.layout.rows[2].left = "user-left".to_owned();
+        let original = config.clone();
+        let value: toml::Value = toml::from_str(
+            r#"
+                banner = "package"
+
+                [dock.content3]
+                left = "package-left"
+
+                [dock.content4]
+                fill = "界"
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            config.merge(value.as_table().unwrap()),
+            Err("dock.content4.fill must be empty or one single-cell character".to_owned())
+        );
+        assert_eq!(config, original);
     }
 }

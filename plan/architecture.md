@@ -58,7 +58,7 @@ is screen ownership, not retained vs. immediate.
   native scrollback exactly once.
 - **Logical transcript** — app-owned finished logical lines retained in memory
   as committed, before terminal-width wrapping; bounded by
-  `UserConfig.lines_transcript_memory` (TOML `[shell] lines_transcript_memory`, default
+  `UserConfig.lines_transcript_memory` (TOML `lines_transcript_memory`, default
   10,000).
 - **Resize replay window** — newest `UserConfig.lines_resize_replay` logical
   transcript lines (default 5,000) re-emitted after a resize; wrapping may
@@ -151,7 +151,7 @@ app. The supervisor owns the live bounded `Transcript` from
 `halbarad-transcript`: finished typed `TranscriptLine`s as committed, before
 width wrapping, with monotonic `LineId`s and wall-clock binding timestamps.
 Retention is bounded by `UserConfig.lines_transcript_memory` (TOML
-`[shell] lines_transcript_memory`, default 10,000 logical lines), with oldest-first
+`lines_transcript_memory`, default 10,000 logical lines), with oldest-first
 eviction. Lines retain their semantic `LineKind`,
 SGR/OSC sequences, and binding metadata so replay and future readers can query
 them. The live dock, stream partials, and secret input are never part of the

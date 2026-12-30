@@ -1,14 +1,19 @@
 //! User-level configuration loaded once at startup.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbarad_input::CompletionConfig;
 
+use crate::config_node::ConfigNode;
 use crate::environment::HalbaradDirectories;
 use crate::runtime::NotificationWhen;
+use crate::user_nodes::{
+    CompletionNode, DiagnosticsNode, LinesResizeReplayNode, LinesTranscriptMemoryNode,
+    NotificationsNode, PlayLogsNode, ScriptsNode,
+};
 
-const DEFAULT_LINES_TRANSCRIPT_MEMORY: usize = 10_000;
-const DEFAULT_LINES_RESIZE_REPLAY: usize = 5_000;
+pub(crate) const DEFAULT_LINES_TRANSCRIPT_MEMORY: usize = 10_000;
+pub(crate) const DEFAULT_LINES_RESIZE_REPLAY: usize = 5_000;
 const DEFAULT_DIAGNOSTICS_MAX_QUEUE_EVENTS: usize = 100_000;
 const DEFAULT_DIAGNOSTICS_RETENTION_DAYS: u64 = 30;
 const DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS: usize = 512;
@@ -92,6 +97,19 @@ impl Default for UserConfig {
 }
 
 impl UserConfig {
+    /// Parse user-level nodes from a TOML document.
+    pub fn from_toml(table: &toml::Table, source_path: Option<&Path>) -> Result<Self, String> {
+        let mut config = Self::default();
+        config.scripts = ScriptsNode::read(table, source_path)?;
+        config.lines_transcript_memory = LinesTranscriptMemoryNode::read(table, source_path)?;
+        config.lines_resize_replay = LinesResizeReplayNode::read(table, source_path)?;
+        config.notifications = NotificationsNode::read(table, source_path)?;
+        config.completion = CompletionNode::read(table, source_path)?;
+        config.diagnostics = DiagnosticsNode::read(table, source_path)?;
+        config.play_logs = PlayLogsNode::read(table, source_path)?;
+        Ok(config)
+    }
+
     /// Resolve the play logs directory from user config or platform defaults.
     pub fn play_logs_dir(&self, directories: &HalbaradDirectories) -> Option<PathBuf> {
         if !self.play_logs.enabled {

@@ -1,6 +1,6 @@
 # Package Management
 
-**Status:** v1 multi-script package support implemented (manifest now also supports `[gmcp]` and `[shell]` settings); runtime states and B-114 conflict policy landed; user-config package settings/startup-explicit loading landed; schema validation temporarily removed; remaining test coverage tracked by B-122
+**Status:** v1 multi-script package support implemented (manifest now also supports `gmcp_modules` and top-level runtime shell settings); runtime states and B-114 conflict policy landed; user-config package settings/startup-explicit loading landed; schema validation temporarily removed; remaining test coverage tracked by B-122
 **Branch:** `feat/package-management`  
 **Crates:** `halbarad-package` (storage/Git/registry); `halbarad-script` (`ScriptedEngine` owns the embedded package runtime)
 **Related:** `plan/backlog.md` B-058, B-119, B-122, `plan/user-state.md`,
@@ -899,15 +899,19 @@ is not a module/`require` system, so additional `.luau` files are still not
 auto-loaded or importable until module loading exists.
 
 User-config direction (`plan/user-config.md`) extends package TOML beyond
-`scripts` to support MUD-specific `[gmcp]` and `[shell]` sections using the
-same runtime `RuntimeConfig` shell-table parsing/validation rules as user config; user-only
-`lines_transcript_memory` and `lines_resize_replay` limits are not package settings;
-packages declare no `endpoint`. When packages are loaded, their specified
-settings overwrite the corresponding fields from user config/defaults in load
-order (last writer wins); unspecified fields retain their previous values.
-Reload reapplies the package's settings as newest writer, `/reset` leaves
-settings unchanged, and packages are loaded manually (no automatic package
-loading).
+`scripts` to support MUD-specific `gmcp_modules` and top-level runtime shell
+settings using the same runtime `RuntimeConfig` parsing/validation rules as user
+config; user-only `lines_transcript_memory` and `lines_resize_replay` limits are
+not package settings;
+packages declare no `endpoint`. When packages are loaded, their specified nodes
+merge into user config/defaults in load order (last writer wins); unspecified
+nodes and unspecified fields/entries retain their previous values. Replacement
+policy is per node: `banner` and `compound_delimiter` replace the whole value;
+`[dock]`, `[shell_bindings]`, and `[keymap]` merge specified fields/entries
+(package keymap entries prepend without discarding user bindings).
+`RuntimeConfig::merge` is atomic on error. Reload reapplies the package's
+settings as newest writer, `/reset` leaves settings unchanged, and packages are
+loaded manually (no automatic package loading).
 
 Manifests have no `name`, `version`, or permissions fields yet. Future
 capability declarations will be a schema addition once external capabilities
@@ -950,7 +954,8 @@ Loading and ownership:
 - Load order is deterministic: user-config startup scripts load at startup in
   configured order before connecting. Installed packages are not auto-loaded;
   explicit package load/reload applies units in manifest order and package
-  settings (`[gmcp]`/`[shell]`) after user config/defaults in load order (last
+  settings (`gmcp_modules`/runtime shell settings) after user config/defaults in
+  load order (last
   writer wins). Dynamic loads resync GMCP without reconnecting.
 - Every script has one default display identity, used in conflict warnings,
   `/scripts`, lifecycle notices, and package failure details: a raw/config/ad-hoc
@@ -1300,7 +1305,7 @@ the remaining gaps are:
 - **PKG-T05 — Supervisor/PTY/config lifecycle (remaining):** mixed
   `/packages update --all` outcomes and mixed `/packages check` local/Git/errors.
   Covered: event-loop and PTY `/packages add-local`/listing, busy rejection,
-  explicit package loading, package `[gmcp]`/`[shell]` settings application,
+  explicit package loading, package `gmcp_modules`/runtime shell settings application,
   duplicate config/package entry paths, `/reset` clearing package ownership
   before `/packages load`, and package-path protection/identity across
   `/scripts load`/listing. There is no supervisor cancellation protocol

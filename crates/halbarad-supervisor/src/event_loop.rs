@@ -491,10 +491,7 @@ mod tests {
                 schema = 1
                 scripts = ["main.luau"]
 
-                [gmcp]
-                modules = ["Core 1", "Room 7"]
-
-                [shell]
+                gmcp_modules = ["Core 1", "Room 7"]
                 banner = "Package ${endpoint}"
             "#,
         )
