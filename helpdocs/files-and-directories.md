@@ -64,7 +64,7 @@ Play logs are the human-readable session logs players save to revisit, search, a
 
 - They are stored as plain, readable files under the logs directory, typically organized by profile and session.
 - They are not diagnostics and should not be deleted when clearing the diagnostics directory.
-- Play logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage. Use `HALBARAD_LOGS_DIR` if you want logs kept elsewhere.
+- Play logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage.
 
 ## Permissions and data sensitivity
 
@@ -92,7 +92,7 @@ Override a location with user config or an environment variable:
 |---|---|
 | **Diagnostics** | `[diagnostics] directory` in `config.toml` |
 | **App home** | `HALBARAD_HOME_DIR` |
-| **Play logs** | `HALBARAD_LOGS_DIR` |
+| **Play logs** | None; follows the operating system Documents folder |
 
 Empty values and relative paths are ignored for environment overrides and fall through to the next default. Diagnostics paths from `config.toml` may be absolute or relative to the config file. Because `config.toml` lives in app home, `HALBARAD_HOME_DIR` and `XDG_DATA_HOME` also relocate the configuration file.
 
@@ -105,7 +105,6 @@ directory = "/tmp/halbarad-diagnostics"
 
 ```sh
 HALBARAD_HOME_DIR="$HOME/sync/halbarad" halbarad
-HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 ```
 
 ### Precedence
@@ -124,8 +123,7 @@ HALBARAD_LOGS_DIR="$HOME/local/mud-logs" halbarad
 
 **Play logs:**
 
-1. `HALBARAD_LOGS_DIR`
-2. The operating system's Documents folder plus `/halbarad/logs`
+- The operating system's Documents folder plus `/halbarad/logs`
 
 ### Diagnostics controls
 

@@ -27,7 +27,7 @@ impl HalbaradDirectories {
         Self {
             diagnostics_dir: resolve_diagnostics_dir(&lookup),
             home_dir: resolve_home_dir(&lookup),
-            play_logs_dir: resolve_play_logs_dir(&lookup),
+            play_logs_dir: default_play_logs_dir(),
         }
     }
 
@@ -97,19 +97,6 @@ where
         },
         "halbarad",
         default_home_dir(),
-    )
-}
-
-fn resolve_play_logs_dir<F>(lookup: &F) -> Option<PathBuf>
-where
-    F: Fn(&str) -> Option<OsString>,
-{
-    resolve_with_overrides(
-        lookup,
-        &["HALBARAD_LOGS_DIR"],
-        None,
-        "",
-        default_play_logs_dir(),
     )
 }
 
@@ -241,15 +228,11 @@ mod tests {
     }
 
     #[test]
-    fn explicit_home_and_play_logs_directories_are_used() {
+    fn explicit_home_directory_is_used() {
         let home = abs("halbarad-home");
-        let logs = abs("halbarad-logs");
-        let directories = HalbaradDirectories::from_lookup(lookup(&[
-            ("HALBARAD_HOME_DIR", home.as_str()),
-            ("HALBARAD_LOGS_DIR", logs.as_str()),
-        ]));
+        let directories =
+            HalbaradDirectories::from_lookup(lookup(&[("HALBARAD_HOME_DIR", home.as_str())]));
         assert_eq!(directories.home_dir(), Some(Path::new(&home)));
-        assert_eq!(directories.play_logs_dir(), Some(Path::new(&logs)));
     }
 
     #[test]
@@ -295,28 +278,5 @@ mod tests {
             HalbaradDirectories::from_lookup(lookup(&[("XDG_DATA_HOME", data.as_str())]));
         let expected = Path::new(&data).join("halbarad");
         assert_eq!(directories.home_dir(), Some(expected.as_path()));
-    }
-
-    #[test]
-    fn play_logs_override_precedes_the_documents_fallback() {
-        let logs = abs("logs");
-        let fallback = Some(Path::new(&abs("documents")).join("halbarad").join("logs"));
-        let override_path = resolve_with_overrides(
-            &lookup(&[("HALBARAD_LOGS_DIR", logs.as_str())]),
-            &["HALBARAD_LOGS_DIR"],
-            None,
-            "",
-            fallback.clone(),
-        );
-        assert_eq!(override_path, Some(PathBuf::from(&logs)));
-
-        let relative = resolve_with_overrides(
-            &lookup(&[("HALBARAD_LOGS_DIR", "relative/logs")]),
-            &["HALBARAD_LOGS_DIR"],
-            None,
-            "",
-            fallback.clone(),
-        );
-        assert_eq!(relative, fallback);
     }
 }
