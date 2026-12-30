@@ -276,13 +276,14 @@ fn mume_scripts_seed_cached_gmcp_state_after_vm_reset() {
     ]
     .map(str::to_owned);
     let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_char_critical"], "");
+    assert_eq!(vars["mume_room_chars"], "");
+    assert_eq!(vars["mume_app_title"], "Halbarad - MUME - Helfric [Fine]");
+
+    engine.apply(gmcp("Group.Update {\"id\":1,\"snared\":true}"));
+    let vars = engine.shell_vars(&names);
     assert_eq!(vars["mume_char_critical"], "snared");
     assert_eq!(vars["mume_char_status"], "wimpy fighting snared");
-    assert_eq!(vars["mume_room_chars"], "\u{f04fe}snake \u{f0787}YOU");
-    assert_eq!(
-        vars["mume_app_title"],
-        "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine]"
-    );
 
     engine.apply(EngineEvent::Input("t orc".to_owned()));
     let actions = engine.apply(EngineEvent::Input("bash".to_owned()));
@@ -296,6 +297,113 @@ fn mume_scripts_seed_cached_gmcp_state_after_vm_reset() {
         text: "A wolf is dead! R.I.P. [123 xp]".to_owned(),
         generation: 1,
     })));
+}
+
+#[test]
+fn mume_room_chars_reset_does_not_replay_stale_delta_cache() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.apply(gmcp_ready());
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp("Room.Info {\"id\":123,\"name\":\"Room\"}"));
+    engine.apply(gmcp("Group.Set [{\"id\":1,\"type\":\"you\"}]"));
+    engine.apply(gmcp(
+        "Group.Add {\"id\":2,\"name\":\"pack horse\",\"label\":\"p\",\"mapid\":123}",
+    ));
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":1,\"name\":\"pack horse\",\"labels\":[\"p\"]},{\"id\":2,\"name\":\"old orc\"}]",
+    ));
+    engine.apply(gmcp("Room.Chars.Remove 2"));
+
+    assert!(engine.reset_vm().unwrap());
+    engine.activate_connected_gmcp();
+    load_shell_vars(&mut engine);
+    let names = ["mume_room_chars", "mume_char_critical"].map(str::to_owned);
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "");
+    assert_eq!(vars["mume_char_critical"], "");
+
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":3,\"name\":\"pack horse\",\"labels\":[\"p\"]},{\"id\":4,\"name\":\"new orc\"}]",
+    ));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "new orc");
+
+    engine.apply(gmcp("Group.Update {\"id\":1,\"snared\":true}"));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_char_critical"], "snared");
+}
+
+#[test]
+fn mume_room_chars_update_explicit_null_clears_fields() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_shell_vars(&mut engine);
+    engine.apply(gmcp_ready());
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    let names = ["mume_room_chars", "mume_app_title"].map(str::to_owned);
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":1,\"name\":\"snake\",\"flags\":[\"opponent\"],\"fighting\":\"you\",\"position\":\"fighting\"}]",
+    ));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "\u{f04fe}snake \u{f0787}YOU");
+    assert_eq!(
+        vars["mume_app_title"],
+        "[snake \u{2694}YOU] Halbarad - MUME"
+    );
+
+    engine.apply(gmcp(
+        "Room.Chars.Update {\"id\":1,\"fighting\":null,\"flags\":[],\"position\":\"standing\"}",
+    ));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "snake");
+    assert_eq!(vars["mume_app_title"], "Halbarad - MUME");
+
+    engine.apply(gmcp(
+        "Room.Chars.Update {\"id\":1,\"fighting\":\"you\",\"flags\":[\"opponent\"]}",
+    ));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "\u{f04fe}snake \u{f0787}YOU");
+}
+
+#[test]
+fn mume_room_chars_normalizes_group_label_types() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_room_chars(&mut engine);
+    engine.apply(gmcp_ready());
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    let names = ["mume_room_chars".to_owned()];
+    engine.apply(gmcp("Room.Info {\"id\":123,\"name\":\"Room\"}"));
+    engine.apply(gmcp(
+        "Group.Set [{\"id\":1,\"type\":\"you\"},{\"id\":2,\"name\":\"Guard\",\"label\":0,\"mapid\":123},{\"id\":3,\"name\":\"horse\",\"label\":7,\"mapid\":999}]",
+    ));
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":1,\"name\":\"Guard\",\"labels\":[\"g\"]},{\"id\":2,\"name\":\"mule\",\"labels\":[\"7\"]},{\"id\":3,\"name\":\"orc\"}]",
+    ));
+
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_room_chars"], "orc");
+}
+
+#[test]
+fn mume_room_chars_prunes_only_on_room_changes_after_initial_info() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_room_chars(&mut engine);
+    engine.apply(gmcp_ready());
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    let names = ["mume_room_chars".to_owned()];
+    engine.apply(gmcp("Room.Chars.Set [{\"id\":1,\"name\":\"orc\"}]"));
+    engine.apply(gmcp("Room.Info {\"id\":123,\"name\":\"Room\"}"));
+    assert_eq!(engine.shell_vars(&names)["mume_room_chars"], "orc");
+
+    engine.apply(gmcp("Room.Info {\"id\":124,\"name\":\"Next room\"}"));
+    assert_eq!(engine.shell_vars(&names)["mume_room_chars"], "");
 }
 
 #[test]
@@ -347,7 +455,7 @@ fn mume_room_chars_filters_only_labelled_group_members() {
 
     engine.apply(gmcp("Room.Info {\"id\":999}"));
     let vars = engine.shell_vars(&names);
-    assert_eq!(vars["mume_room_chars"], "Gimli, orc");
+    assert_eq!(vars["mume_room_chars"], "Gimli");
 }
 
 #[test]
@@ -366,7 +474,7 @@ fn mume_room_chars_uses_the_category_order() {
     let vars = engine.shell_vars(&names);
     assert_eq!(
         vars["mume_room_chars"],
-        "\u{f04fe}target, fighting-you \u{f0787}YOU, enemy, fighting-other \u{f0787}9, ally, npc"
+        "\u{f04fe}target, fighting-you \u{f0787}YOU, enemy, fighting-other, ally, npc"
     );
 }
 

@@ -8,6 +8,7 @@ const GLOBALS_JSON_MAX_DEPTH: usize = 64;
 const GLOBALS_JSON_MAX_VALUES: usize = 10_000;
 const GLOBALS_JSON_MAX_STRING_BYTES: usize = 2 * 1024 * 1024;
 const GLOBALS_JSON_TRUNCATED: &str = "<truncated>";
+const JSON_NULL_KEYS_FIELD: &str = "__halbarad_json_null_keys";
 
 pub(super) struct JsonBudget {
     values_remaining: usize,
@@ -204,6 +205,18 @@ fn lua_table_key_to_string(key: &Value, budget: &mut JsonBudget) -> String {
     }
 }
 
+pub(super) fn json_null_keys(table: &Table) -> Vec<String> {
+    let Some(metatable) = table.metatable() else {
+        return Vec::new();
+    };
+    let Ok(Value::Table(keys)) = metatable.raw_get::<Value>(JSON_NULL_KEYS_FIELD) else {
+        return Vec::new();
+    };
+    keys.sequence_values::<String>()
+        .filter_map(Result::ok)
+        .collect()
+}
+
 pub(super) fn json_to_lua(lua: &Lua, value: &JsonValue, depth: usize) -> mlua::Result<Value> {
     if depth > GMCP_JSON_MAX_DEPTH {
         return Err(mlua::Error::RuntimeError(
@@ -224,8 +237,23 @@ pub(super) fn json_to_lua(lua: &Lua, value: &JsonValue, depth: usize) -> mlua::R
         }
         JsonValue::Object(values) => {
             let table = lua.create_table()?;
+            let mut null_keys = Vec::new();
             for (key, value) in values {
-                table.raw_set(key.as_str(), json_to_lua(lua, value, depth + 1)?)?;
+                if value.is_null() {
+                    null_keys.push(key.as_str());
+                } else {
+                    table.raw_set(key.as_str(), json_to_lua(lua, value, depth + 1)?)?;
+                }
+            }
+            if !null_keys.is_empty() {
+                let keys = lua.create_table()?;
+                for (index, key) in null_keys.into_iter().enumerate() {
+                    keys.raw_set(index + 1, key)?;
+                }
+                let metatable = lua.create_table()?;
+                metatable.raw_set(JSON_NULL_KEYS_FIELD, keys)?;
+                metatable.raw_set("__metatable", false)?;
+                table.set_metatable(Some(metatable))?;
             }
             Ok(Value::Table(table))
         }

@@ -98,6 +98,11 @@ tells are saved but excluded from player tell lists. Durable state survives
 you want to display. End meaningful command output with a blank line
 (`print("\n")`) so later transcript text does not butt directly against it.
 
+`gmcp.null_keys(data)` returns an array of object keys whose JSON value was
+explicitly `null`; those keys still read as `nil` in `data`, so delta merges
+must use `gmcp.null_keys` when an explicit null means “clear this field”.
+`gmcp.get_raw(module)` returns the latest raw payload.
+
 GMCP registration is declarative and generation-owned. `gmcp.register` and
 `gmcp.unregister` may be called at load time or at runtime; registering adds the
 current script's desired module, and reloading removes or replaces that script's
@@ -198,12 +203,19 @@ transport disconnect as a character logout.
 `room_chars.luau` registers `Room.Info`, `Room.Chars`, and `Group`, maintains
 their state, and publishes:
 
-A fresh load seeds from cached `Room.Info`, `Room.Chars.Set`, and `Group.Set` so a `/reset` during a live connection restores the room and self identity.
+A fresh load seeds the cached `Room.Info` snapshot and the stable self identity
+(`id`/`type`) from cached `Group.Set`. Cached `Room.Chars.Set` and other group
+entries are delta-stream baselines, not current snapshots, so they are not
+replayed after a VM reset. While group state is partial after that seed,
+labelled room characters are treated as group members until a live `Group.Set`
+arrives.
 
 It clears room occupants, group state, and the room id on `Core.Goodbye` and
-transport disconnect.
+transport disconnect. A `Room.Info` room change prunes unlabelled non-group
+characters left from the previous room; labelled group members and same-room
+unlabelled group members are retained.
 
-- `mume_room_chars` — current room occupants; group members are hidden only when their entry has at least one `labels` value. Labels match `Group.label`; unlabelled group entries fall back to exact name plus matching `mapid`. Target/fighting-target/hidden markers and exact-label `Nx` folding apply.
+- `mume_room_chars` — current room occupants; group members are hidden only when their entry has at least one `labels` value. Labels match `Group.label` (numeric labels are normalized, with `0` treated as unlabelled); unlabelled group entries fall back to exact name plus matching `mapid`. Target/fighting-target/hidden markers and exact-label `Nx` folding apply. `Room.Chars.Update` explicit JSON null fields clear the merged value. Unresolved numeric `fighting` ids render no fighting mark.
 
 `shell_vars.luau` registers `Char.Name`, `Char.Vitals`, and `Comm.Channel`, and
 publishes:

@@ -14,6 +14,7 @@ const GMCP_RESERVED_KEYS: &[&str] = &[
     "on_ready",
     "is_ready",
     "get_raw",
+    "null_keys",
     "register",
     "unregister",
 ];
@@ -492,6 +493,10 @@ mod tests {
             .unwrap_err();
         assert!(format!("{error:#}").contains("uses a reserved key"));
         let error = host
+            .load_source("register-null.luau", r#"gmcp.register("null_keys.Foo")"#)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("uses a reserved key"));
+        let error = host
             .load_source("unregister.luau", r#"gmcp.unregister("receive")"#)
             .unwrap_err();
         assert!(format!("{error:#}").contains("uses a reserved key"));
@@ -540,7 +545,7 @@ mod tests {
             "gmcp.luau",
             r#"
                 gmcp.receive("Room.Info", function(data)
-                    print(data.name .. ":" .. data.exits.north .. ":" .. data.tags[2] .. ":" .. tostring(data.missing))
+                    print(data.name .. ":" .. data.exits.north .. ":" .. data.tags[2] .. ":" .. tostring(data.missing) .. ":" .. table.concat(gmcp.null_keys(data), ",") .. ":" .. #gmcp.null_keys(data.exits))
                 end)
             "#,
         )
@@ -552,7 +557,7 @@ mod tests {
                 "Room.Info",
                 r#"{"name":"room","exits":{"north":7},"tags":["a","b"],"missing":null}"#
             )),
-            [ScriptAction::Print("room:7:b:nil".to_owned())]
+            [ScriptAction::Print("room:7:b:nil:missing:0".to_owned())]
         );
     }
 

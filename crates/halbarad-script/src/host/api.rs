@@ -6,6 +6,7 @@ use halbarad_engine::CompletionHint;
 use mlua::{Function, Lua, Table, Value};
 
 use super::gmcp::validate_gmcp_module;
+use super::json::json_null_keys;
 use super::{CallbackContext, GmcpCallback, HostState, MAX_TIMERS, ScriptCallback, Timer};
 use crate::ScriptAction;
 use crate::rule::{MatchRule, Matcher};
@@ -101,6 +102,21 @@ fn install_gmcp_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow
             "get_raw",
             lua.create_function(move |_, module: String| {
                 Ok(state.borrow().gmcp_raw.get(&module).cloned())
+            })?,
+        )?;
+    }
+
+    {
+        gmcp.set(
+            "null_keys",
+            lua.create_function(|lua, value: Value| {
+                let keys = lua.create_table()?;
+                if let Value::Table(table) = value {
+                    for (index, key) in json_null_keys(&table).into_iter().enumerate() {
+                        keys.raw_set(index + 1, key)?;
+                    }
+                }
+                Ok(keys)
             })?,
         )?;
     }

@@ -11,6 +11,8 @@
 
 ### Added
 
+- Luau GMCP data tables expose `gmcp.null_keys(table)` so scripts can detect
+  explicit JSON `null` object fields, which remain `nil`-valued in the table.
 - Diagnostics sessions now record `end_detail`, `event_count`, and
   `payload_bytes`; logical protocol events record `gmcp_module` and
   `payload_bytes`.
@@ -41,9 +43,15 @@
 
 ### Fixed
 
+- MUME room-character handling now clears merged fields for explicit JSON
+  `null` updates, omits marks for unresolved numeric `fighting` ids, normalizes
+  numeric `Group.label` values with `0` as unlabelled, and prunes unlabelled
+  non-group room characters on room changes.
+- `/reset` no longer replays stale cached `Room.Chars.Set` or `Group.Set` delta
+  baselines; `room_chars.luau` seeds only `Room.Info` and stable self identity
+  and treats seeded group state as partial until a live `Group.Set`.
 - MUME sample scripts now seed fresh VM state from cached GMCP data after
-  `/reset`: room/group identity and conditions, XP checkpoints, and combat
-  baseline.
+  `/reset`: room info, self identity, XP checkpoints, and combat baseline.
 - MUME sample scripts now clear room/character state on `Core.Goodbye` and
   transport disconnect, and re-enable GMCP channels after reconnect.
 - Rapid terminal resize bursts preserve input and the final frame; no-resize

@@ -10,7 +10,8 @@
 -- State:
 --   Room.Chars.Set    replaces the set; an empty array clears it
 --   Room.Chars.Add    inserts one character or an array
---   Room.Chars.Update merges fields; absent fields keep their old values
+--   Room.Chars.Update merges fields; absent fields keep old values, explicit
+--   JSON null clears the field (via gmcp.null_keys)
 --   Room.Chars.Remove removes by numeric id
 --   Group.* follows the same Set/Add/Update/Remove rules.
 --
@@ -22,12 +23,16 @@
 --   Fallback: exact name match, only when Group.mapid == Room.Info.id.
 --   A room character is hidden only when it has at least one label and is
 --   identified as a group member. Unlabelled characters always remain.
+--   When a fresh VM seeds only self identity from cached Group.Set, group
+--   state is partial: labelled room characters are treated as group members
+--   until a live Group.Set provides a full snapshot.
 --
 -- Markers:
 --   TARGET prefix  flags contains "opponent" (current target)
 --   H suffix       flags contains "hidden"
 --   FIGHTING YOU   fighting == "you"
---   FIGHTING Name  fighting another character; resolve Room.Chars ids/names only
+--   FIGHTING Name  fighting another character; resolve Room.Chars ids only;
+--                  unresolved numeric ids render no fighting mark
 --
 -- Folding and order:
 --   Exact labels, including markers, fold as "Nx label".
@@ -63,11 +68,13 @@ if fresh then
         chars = {},
         group = {},
         room_id = nil,
+        group_partial = false,
     }
     mume_room_chars_state = state
 end
 state.chars = type(state.chars) == "table" and state.chars or {}
 state.group = type(state.group) == "table" and state.group or {}
+state.group_partial = state.group_partial == true
 
 local chars = state.chars
 local group = state.group
@@ -78,8 +85,22 @@ local function clear_map(map)
     end
 end
 
+local function clear_explicit_nulls(map, id, data)
+    if type(gmcp) ~= "table" or type(gmcp.null_keys) ~= "function" then
+        return
+    end
+    local keys = gmcp.null_keys(data)
+    if type(keys) ~= "table" then
+        return
+    end
+    for _, key in ipairs(keys) do
+        map[id][key] = nil
+    end
+end
+
 -- Apply one Set/Add/Update/Remove payload. Set replaces (including an empty
--- table); Add inserts; Update merges; a numeric payload removes.
+-- table); Add inserts; Update merges (explicit nulls clear); a numeric payload
+-- removes.
 local function set_map(map, data, replace)
     if type(data) == "number" then
         map[tostring(data)] = nil
@@ -93,7 +114,7 @@ local function set_map(map, data, replace)
             clear_map(map)
         end
         for _, value in ipairs(data) do
-            if value.id ~= nil then
+            if type(value) == "table" and value.id ~= nil then
                 map[tostring(value.id)] = value
             end
         end
@@ -110,23 +131,38 @@ local function set_map(map, data, replace)
                 map[id][key] = value
             end
         end
+        if not replace then
+            clear_explicit_nulls(map, id, data)
+        end
     end
 end
 
+-- The GMCP cache stores the latest payload per module key. Room.Chars.Set and
+-- Group.Set are delta-stream baselines, not current snapshots, so a fresh VM
+-- seeds only the complete Room.Info snapshot and the stable self identity.
+-- Cached room characters and stale group members/conditions are not replayed.
 if fresh and type(gmcp) == "table" then
     if type(gmcp.Room) == "table" then
         local info = gmcp.Room.Info
         if type(info) == "table" and info.id ~= nil then
             state.room_id = info.id
         end
-        local room_chars = gmcp.Room.Chars
-        if type(room_chars) == "table" and type(room_chars.Set) == "table" then
-            set_map(chars, room_chars.Set, true)
-        end
     end
     local group_gmcp = gmcp.Group
     if type(group_gmcp) == "table" and type(group_gmcp.Set) == "table" then
-        set_map(group, group_gmcp.Set, true)
+        local entries = group_gmcp.Set[1] ~= nil and group_gmcp.Set or { group_gmcp.Set }
+        for _, character in ipairs(entries) do
+            if type(character) == "table"
+                and character.type == "you"
+                and character.id ~= nil
+            then
+                group[tostring(character.id)] = {
+                    id = character.id,
+                    type = "you",
+                }
+                state.group_partial = true
+            end
+        end
     end
 end
 
@@ -144,12 +180,27 @@ end
 
 -- Group ids are not Room.Chars ids. Build the two structured identities we
 -- can compare: labels always, names only for the current room.
+local function normalized_group_label(character)
+    local label = character.label
+    if type(label) == "number" then
+        if label == 0 then
+            return nil
+        end
+        return tostring(label)
+    end
+    if type(label) == "string" and label ~= "" and label ~= "0" then
+        return label
+    end
+    return nil
+end
+
 local function group_identities()
     local labels = {}
     local names = {}
     for _, character in pairs(group) do
-        if type(character.label) == "string" and character.label ~= "" then
-            labels[character.label] = true
+        local label = normalized_group_label(character)
+        if label ~= nil then
+            labels[label] = true
         end
         if type(character.name) == "string"
             and character.name ~= ""
@@ -190,7 +241,7 @@ local function sorted_chars(exclude_group)
     for id, character in pairs(chars) do
         if labels == nil
             or not has_labels(character)
-            or not is_group_member(character, labels, names)
+            or (not state.group_partial and not is_group_member(character, labels, names))
         then
             table.insert(list, { id = tonumber(id) or 0, character = character })
         end
@@ -213,10 +264,10 @@ local function fighting_name(value)
         return character.name
     end
     if type(value) == "string" then
+        if value == "" or value:match("^%d+$") then
+            return nil
+        end
         return value
-    end
-    if type(value) == "number" then
-        return tostring(value)
     end
     return nil
 end
@@ -306,10 +357,22 @@ local function refresh_room_chars()
     notify()
 end
 
+local function prune_old_room_chars()
+    local labels, names = group_identities()
+    for id, character in pairs(chars) do
+        if not has_labels(character)
+            and not is_group_member(character, labels, names)
+        then
+            chars[id] = nil
+        end
+    end
+end
+
 local function reset_room_state()
     clear_map(chars)
     clear_map(group)
     state.room_id = nil
+    state.group_partial = false
     refresh_room_chars()
 end
 
@@ -346,6 +409,10 @@ end
 
 if gmcp and gmcp.receive then
     gmcp.receive("Room.Info", function(data)
+        local new_room_id = type(data) == "table" and data.id or nil
+        if state.room_id ~= nil and new_room_id ~= state.room_id then
+            prune_old_room_chars()
+        end
         if type(data) == "table" then
             state.room_id = data.id
         end
@@ -371,6 +438,9 @@ if gmcp and gmcp.receive then
     }) do
         local replace = module == "Group.Set"
         gmcp.receive(module, function(data)
+            if replace then
+                state.group_partial = false
+            end
             set_map(group, data, replace)
             refresh_room_chars()
         end)
