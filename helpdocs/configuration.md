@@ -48,6 +48,7 @@ retention_days = 30
 retention_sessions = 512
 
 [play_logs]
+enabled = true
 directory = "play-logs"
 ```
 
@@ -112,6 +113,8 @@ overridden by packages.
 Play logs settings are startup-only user configuration and cannot be
 overridden by packages.
 
+- `enabled` — enable play logs; default `true`. `false` disables play logs
+  and resolves no play logs directory.
 - `directory` — absolute path, or a path relative to the config file, for
   player-readable play logs; default uses the operating system Documents
   directory plus `/halbarad/logs`.

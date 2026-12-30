@@ -65,6 +65,7 @@ Play logs are the human-readable session logs players save to revisit, search, a
 - They are stored as plain, readable files under the logs directory, typically organized by profile and session.
 - They are not diagnostics and should not be deleted when clearing the diagnostics directory.
 - Play logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage.
+- Set `[play_logs] enabled = false` to disable play logs.
 
 ## Permissions and data sensitivity
 

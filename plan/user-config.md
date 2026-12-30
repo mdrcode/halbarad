@@ -53,8 +53,9 @@ loaded automatically.
   - `[diagnostics]`: user-wide diagnostics policy (`DiagnosticsConfig`) for
     enablement, directory (relative paths resolve against the config file),
     retention, queue size, startup pruning, and tracing log filtering
-  - `[play_logs]`: player-readable play logs directory override
-    (`PlayLogsConfig`); relative paths resolve against the config file
+  - `[play_logs]`: play logs enablement (`enabled`, default `true`) and
+    player-readable play logs directory override (`directory`) via
+    `PlayLogsConfig`; relative paths resolve against the config file
   - no root `endpoint`; endpoint is CLI-only
   - no `[gmcp] modules`; no user-config GMCP baseline
 - Config levels:

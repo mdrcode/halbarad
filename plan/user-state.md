@@ -29,8 +29,9 @@ Locations and overrides are documented in `helpdocs/files-and-directories.md`:
 - Durable user state: app home (`HALBARAD_HOME_DIR` or platform home).
 - Disposable diagnostics: diagnostics directory (`[diagnostics] directory` in
   `config.toml`, or platform default).
-- Player logs: play logs directory (`[play_logs] directory` in `config.toml`, or
-  operating system Documents folder plus `/halbarad/logs`).
+- Player logs: play logs directory (`[play_logs] directory` in `config.toml`,
+  or operating system Documents folder plus `/halbarad/logs`; disabled by
+  `[play_logs] enabled = false`, default `true`).
 
 The user-state database is `halbarad.db` under the app home directory. The
 database is managed by Halbarad, not hand-edited.

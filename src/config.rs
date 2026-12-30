@@ -79,6 +79,9 @@ pub fn parse_config(
         let play_logs = play_logs
             .as_table()
             .ok_or_else(|| "play_logs must be a table".to_owned())?;
+        if let Some(value) = play_logs.get("enabled") {
+            user_config.play_logs.enabled = bool_field(value, "play_logs.enabled")?;
+        }
         if let Some(value) = play_logs.get("directory") {
             user_config.play_logs.directory = Some(parse_directory_override(
                 value,
@@ -458,12 +461,27 @@ mod tests {
                 .as_deref(),
             Some(Path::new("/var/log/halbarad/play"))
         );
+
+        let (disabled, _) = parse_config(
+            "[play_logs]\nenabled = false\ndirectory = \"/var/log/halbarad/play\"\n",
+            None,
+        )
+        .unwrap();
+        assert!(!disabled.play_logs.enabled);
+        assert_eq!(
+            disabled.play_logs_dir(&halbarad_config::HalbaradDirectories::from_env()),
+            None
+        );
     }
 
     #[test]
     fn rejects_invalid_play_logs_settings() {
         for (text, expected) in [
             ("play_logs = true", "play_logs must be a table"),
+            (
+                "[play_logs]\nenabled = \"yes\"",
+                "play_logs.enabled must be a boolean",
+            ),
             (
                 "[play_logs]\ndirectory = 1",
                 "play_logs.directory must be a string",
@@ -541,5 +559,6 @@ mod tests {
             halbarad_config::DiagnosticsConfig::default()
         );
         assert_eq!(user.play_logs, halbarad_config::PlayLogsConfig::default());
+        assert!(user.play_logs.enabled);
     }
 }
