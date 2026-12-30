@@ -132,7 +132,9 @@ HALBARAD_HOME_DIR="$HOME/sync/halbarad" halbarad
 
 ### Diagnostics controls
 
-Diagnostics are configured in `config.toml`; no environment overrides are read.
+Diagnostics are configured in `config.toml`; no Halbarad-specific diagnostics
+environment overrides are read. Tracing-log filtering follows the standard
+`RUST_LOG` environment variable (`EnvFilter` syntax; default `halbarad=debug`).
 
 | Setting | Effect |
 |---|---|
@@ -140,7 +142,6 @@ Diagnostics are configured in `config.toml`; no environment overrides are read.
 | `[diagnostics] directory` | Override the diagnostics directory for both the database and log |
 | `[diagnostics] retention_days` | Override the default session retention age (30 days) |
 | `[diagnostics] retention_sessions` | Override the maximum retained completed sessions (512) |
-| `[diagnostics] log_filter` | Control diagnostic tracing-log filtering (default `"halbarad=debug"`) |
 
 ## Backing up and cleaning up
 

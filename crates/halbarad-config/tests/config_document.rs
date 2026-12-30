@@ -213,7 +213,6 @@ fn parses_diagnostics_config_into_user_config() {
             retention_days = 7
             retention_sessions = 10
             prune_on_startup = false
-            log_filter = "halbarad_shell=info"
         "#,
         Some(Path::new("/app/config.toml")),
     )
@@ -227,7 +226,6 @@ fn parses_diagnostics_config_into_user_config() {
     assert_eq!(user.diagnostics.retention_days, 7);
     assert_eq!(user.diagnostics.retention_sessions, 10);
     assert!(!user.diagnostics.prune_on_startup);
-    assert_eq!(user.diagnostics.log_filter, "halbarad_shell=info");
     assert_eq!(runtime, RuntimeConfig::default());
 }
 
@@ -331,10 +329,6 @@ fn rejects_invalid_diagnostics_settings() {
         (
             "[diagnostics]\nprune_on_startup = 1",
             "diagnostics.prune_on_startup must be a boolean",
-        ),
-        (
-            "[diagnostics]\nlog_filter = true",
-            "diagnostics.log_filter must be a string",
         ),
     ] {
         assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");

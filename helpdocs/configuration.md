@@ -108,8 +108,9 @@ overridden by packages.
 - `retention_sessions` — maximum retained completed sessions; default `512`.
 - `prune_on_startup` — run background retention pruning after startup; default
   `true`.
-- `log_filter` — tracing filter for `halbarad-diagnostics.log`; default
-  `"halbarad=debug"`.
+
+Diagnostic log filtering is controlled by the `RUST_LOG` environment variable
+using `tracing` `EnvFilter` directive syntax; the default is `halbarad=debug`.
 
 ## `[play_logs]`
 

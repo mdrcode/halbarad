@@ -6,7 +6,7 @@ use halbarad_input::CompletionConfig;
 
 use crate::config_node::{
     ConfigNode, bool_field, non_negative_count, non_negative_u64, parse_directory_override,
-    positive_count, string_field,
+    positive_count,
 };
 use crate::runtime::NotificationWhen;
 use crate::user::{
@@ -198,9 +198,6 @@ impl ConfigNode for DiagnosticsNode {
         }
         if let Some(value) = table.get("prune_on_startup") {
             diagnostics.prune_on_startup = bool_field(value, "diagnostics.prune_on_startup")?;
-        }
-        if let Some(value) = table.get("log_filter") {
-            diagnostics.log_filter = string_field(value, "diagnostics.log_filter")?.to_owned();
         }
         Ok(diagnostics)
     }

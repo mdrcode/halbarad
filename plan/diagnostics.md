@@ -209,8 +209,9 @@ single caller-supplied session-end cause (`quit`, `disconnect`, `server_eof`,
 - Protocol secret input is redacted by default; raw secret journaling requires
   explicit opt-in when `ProtocolRawJournal` lands.
 - `[diagnostics] enabled`, `directory`, `max_queue_events`, `retention_days`,
-  `retention_sessions`, `prune_on_startup`, and `log_filter` configure
-  diagnostics; no diagnostics environment variables are read.
+  `retention_sessions`, and `prune_on_startup` configure diagnostics; no
+  Halbarad-specific diagnostics environment variables are read. Tracing-log
+  filtering follows `RUST_LOG` (`EnvFilter` syntax, default `halbarad=debug`).
 - Default database lives in the diagnostics directory:
   `$XDG_CACHE_HOME/halbarad` or `~/.cache/halbarad` on Unix, and
   `%LOCALAPPDATA%\halbarad\diagnostics` on Windows.

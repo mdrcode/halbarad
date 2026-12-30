@@ -17,7 +17,6 @@ pub(crate) const DEFAULT_LINES_RESIZE_REPLAY: usize = 5_000;
 const DEFAULT_DIAGNOSTICS_MAX_QUEUE_EVENTS: usize = 100_000;
 const DEFAULT_DIAGNOSTICS_RETENTION_DAYS: u64 = 30;
 const DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS: usize = 512;
-const DEFAULT_DIAGNOSTICS_LOG_FILTER: &str = "halbarad=debug";
 
 /// User-level diagnostics policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +28,6 @@ pub struct DiagnosticsConfig {
     pub retention_days: u64,
     pub retention_sessions: usize,
     pub prune_on_startup: bool,
-    pub log_filter: String,
 }
 
 impl Default for DiagnosticsConfig {
@@ -41,7 +39,6 @@ impl Default for DiagnosticsConfig {
             retention_days: DEFAULT_DIAGNOSTICS_RETENTION_DAYS,
             retention_sessions: DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS,
             prune_on_startup: true,
-            log_filter: DEFAULT_DIAGNOSTICS_LOG_FILTER.to_owned(),
         }
     }
 }

@@ -1,8 +1,8 @@
 //! Tracing for the interactive shell.
 //!
 //! Logging appends to `halbarad-diagnostics.log` in the configured diagnostics
-//! directory. `[diagnostics] enabled`, `directory`, and `log_filter` control
-//! logging; diagnostics are disabled by default in tests via user config.
+//! directory. `[diagnostics] enabled` and `directory` control logging;
+//! `RUST_LOG` controls tracing filtering (default `halbarad=debug`).
 //!
 //! Logging is file-only: the terminal UI must never receive diagnostic output
 //! on stdout or stderr while raw mode is active.
@@ -10,14 +10,11 @@
 use std::path::Path;
 
 use anyhow::Context;
-use halbarad_config::{DiagnosticsConfig, create_private_dir_all, open_private_append};
+use halbarad_config::{create_private_dir_all, open_private_append};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
-pub(super) fn init(
-    config: &DiagnosticsConfig,
-    log_path: Option<&Path>,
-) -> anyhow::Result<Option<WorkerGuard>> {
+pub(super) fn init(log_path: Option<&Path>) -> anyhow::Result<Option<WorkerGuard>> {
     let Some(path) = log_path else {
         return Ok(None);
     };
@@ -33,9 +30,16 @@ pub(super) fn init(
     let (writer, guard) = tracing_appender::non_blocking(file);
     // EnvFilter target directives match by prefix, so this covers all current
     // and future `halbarad_*` crates without a growing whitelist.
-    let filter = match config.log_filter.trim() {
-        "" => EnvFilter::new("halbarad=debug"),
-        value => EnvFilter::try_new(value).context("parse diagnostics.log_filter")?,
+    let filter = match std::env::var_os("RUST_LOG") {
+        Some(value) => {
+            let value = value.to_string_lossy();
+            if value.trim().is_empty() {
+                EnvFilter::new("halbarad=debug")
+            } else {
+                EnvFilter::try_new(value).context("parse RUST_LOG")?
+            }
+        }
+        None => EnvFilter::new("halbarad=debug"),
     };
     let layer = fmt::layer()
         .with_ansi(false)

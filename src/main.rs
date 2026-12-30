@@ -27,13 +27,11 @@ async fn main() -> anyhow::Result<()> {
     let (user_config, runtime_config) = load_config(config_path.as_deref(), &mut startup_notices)?;
     let diagnostics_options =
         DiagnosticsOptions::from_config(&user_config.diagnostics, &directories);
-    let (_telemetry, telemetry_warning) = match telemetry::init(
-        &user_config.diagnostics,
-        diagnostics_options.log_path.as_deref(),
-    ) {
-        Ok(guard) => (guard, None),
-        Err(error) => (None, Some(format!("{error:#}"))),
-    };
+    let (_telemetry, telemetry_warning) =
+        match telemetry::init(diagnostics_options.log_path.as_deref()) {
+            Ok(guard) => (guard, None),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
 
     match invocation {
         Invocation::Diagnostics(args) => {

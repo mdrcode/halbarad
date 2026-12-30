@@ -57,6 +57,8 @@
 - Removed `gmcp_modules` configuration from user and package TOML; GMCP
   subscriptions come from protocol defaults and script `gmcp.register` /
   `gmcp.unregister` state.
+- Diagnostic tracing filtering respects `RUST_LOG` (default `halbarad=debug`);
+  the temporary `[diagnostics] log_filter` setting was removed.
 - Diagnostics session retention now defaults to 30 days and 512 sessions.
 - GMCP package terminology is unified as module across the connection, engine,
   scripting, and diagnostics metadata.
@@ -73,8 +75,8 @@
   log files use private Unix creation permissions (`0700` directories, `0600`
   files). Existing paths are left untouched. Storage docs now describe
   permissions, sensitivity, and cleanup.
-- Diagnostics storage now resolves to a dedicated diagnostics directory
-  (`HALBARAD_DIAGNOSTICS_DIR`), with `halbarad-diagnostics.db` and
+- Diagnostics storage now resolves to a dedicated diagnostics directory,
+  with `halbarad-diagnostics.db` and
   `halbarad-diagnostics.log`. Defaults are `$XDG_CACHE_HOME/halbarad` or
   `~/.cache/halbarad` on Unix and `%LOCALAPPDATA%\halbarad\diagnostics` on
   Windows. User-facing storage docs live in `helpdocs/`.

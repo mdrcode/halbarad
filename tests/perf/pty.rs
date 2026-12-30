@@ -75,7 +75,7 @@ fn trace_harness(
     write_home_config(
         home,
         &format!(
-            "[diagnostics]\nenabled = true\ndirectory = \"{}\"\nlog_filter = \"halbarad::latency=trace\"\n",
+            "[diagnostics]\nenabled = true\ndirectory = \"{}\"\n",
             diagnostics_dir.display()
         ),
     );
@@ -84,6 +84,7 @@ fn trace_harness(
         .env("TERM", "xterm-256color")
         .env("HALBARAD_HOME_DIR", home)
         .env("XDG_CACHE_HOME", home.join("xdg-cache"))
+        .env("RUST_LOG", "halbarad::latency=trace")
         .arg(endpoint)
         .timeout(Duration::from_secs(600))
         .spawn(env!("CARGO_BIN_EXE_halbarad"))

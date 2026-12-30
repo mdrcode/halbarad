@@ -1822,11 +1822,13 @@ fn tracing_writes_to_the_diagnostics_directory() -> termlens::Result<()> {
     write_home_config(
         home.path(),
         &format!(
-            "[diagnostics]\nenabled = true\ndirectory = \"{}\"\nlog_filter = \"halbarad_shell=info\"\n",
+            "[diagnostics]\nenabled = true\ndirectory = \"{}\"\n",
             dir.path().display()
         ),
     );
-    let mut terminal = echo_builder_with_home(home.path()).spawn(env!("CARGO_BIN_EXE_halbarad"))?;
+    let mut terminal = echo_builder_with_home(home.path())
+        .env("RUST_LOG", "halbarad_shell=info")
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))?;
 
     terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
     terminal.send_str("/quit")?;
