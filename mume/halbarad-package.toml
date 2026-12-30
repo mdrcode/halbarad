@@ -1,7 +1,7 @@
 # MUME package manifest. Load explicitly after startup with:
 #   /packages add-local mume as mume
 #   /packages load mume
-scripts = ["scripts/context.luau", "scripts/target.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau", "scripts/exits.luau", "scripts/completion_hints.luau", "scripts/combat.luau", "scripts/herbs.luau", "scripts/xp_per_kill.luau", "scripts/comms.luau"]
+scripts = ["scripts/context.luau", "scripts/combat.luau", "scripts/room_chars.luau", "scripts/shell_vars.luau", "scripts/exits.luau", "scripts/completion_hints.luau", "scripts/herbs.luau", "scripts/xp_per_kill.luau", "scripts/comms.luau"]
 
 [shell_bindings]
 title = "${mume_app_title}"

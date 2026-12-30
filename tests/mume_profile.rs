@@ -79,12 +79,11 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
             .collect::<Vec<_>>(),
         [
             root.join("mume/scripts/context.luau"),
-            root.join("mume/scripts/target.luau"),
+            root.join("mume/scripts/combat.luau"),
             root.join("mume/scripts/room_chars.luau"),
             root.join("mume/scripts/shell_vars.luau"),
             root.join("mume/scripts/exits.luau"),
             root.join("mume/scripts/completion_hints.luau"),
-            root.join("mume/scripts/combat.luau"),
             root.join("mume/scripts/herbs.luau"),
             root.join("mume/scripts/xp_per_kill.luau"),
             root.join("mume/scripts/comms.luau"),
@@ -419,9 +418,82 @@ fn mume_shell_vars_provider_enables_channels_once() {
 }
 
 #[test]
+fn mume_shell_vars_reenables_channels_after_reconnect() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_shell_vars(&mut engine);
+    engine.connection_connected();
+    engine.apply(gmcp_ready());
+    let list = EngineEvent::Connection(
+        ProtocolEvent::gmcp(br#"Comm.Channel.List [{"name":"tells"},{"name":"songs"}]"#).unwrap(),
+    );
+    let actions = engine.apply(list.clone());
+    assert!(actions.contains(&EngineAction::SendGmcp(
+        "Comm.Channel.Enable \"tells\"".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::SendGmcp(
+        "Comm.Channel.Enable \"songs\"".to_owned()
+    )));
+    assert!(engine.apply(list.clone()).is_empty());
+
+    engine.connection_disconnected();
+    engine.connection_connected();
+    engine.apply(gmcp_ready());
+    let actions = engine.apply(list);
+    assert!(actions.contains(&EngineAction::SendGmcp(
+        "Comm.Channel.Enable \"tells\"".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::SendGmcp(
+        "Comm.Channel.Enable \"songs\"".to_owned()
+    )));
+}
+
+#[test]
+fn mume_shell_vars_clears_character_state_on_core_goodbye() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    load_shell_vars(&mut engine);
+    engine.connection_connected();
+    engine.apply(gmcp_ready());
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
+    engine.apply(gmcp(
+        "Group.Set [{\"id\":1,\"type\":\"you\",\"poison\":true}]",
+    ));
+    engine.apply(gmcp(
+        "Room.Chars.Set [{\"id\":1,\"name\":\"snake\",\"fighting\":\"you\"}]",
+    ));
+    engine.apply(gmcp(
+        "Char.Vitals {\"hp\":71,\"hp-string\":\"Fine\",\"maxhp\":100,\"mood\":\"wimpy\",\"position\":\"standing\"}",
+    ));
+
+    let names = [
+        "mume_app_title",
+        "mume_char_status",
+        "mume_char_critical",
+        "mume_room_chars",
+    ]
+    .map(str::to_owned);
+    let vars = engine.shell_vars(&names);
+    assert_eq!(
+        vars["mume_app_title"],
+        "[snake \u{2694}YOU] Halbarad - MUME - Helfric [Fine]"
+    );
+    assert_eq!(vars["mume_char_status"], "wimpy standing poison");
+    assert_eq!(vars["mume_char_critical"], "poison");
+    assert_eq!(vars["mume_room_chars"], "snake \u{f0787}YOU");
+
+    engine.apply(gmcp("Core.Goodbye"));
+    let vars = engine.shell_vars(&names);
+    assert_eq!(vars["mume_app_title"], "Halbarad - MUME");
+    assert_eq!(vars["mume_char_status"], "");
+    assert_eq!(vars["mume_char_critical"], "");
+    assert_eq!(vars["mume_room_chars"], "");
+}
+
+#[test]
 fn mume_target_script_loads_and_sets_target() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-    engine.load_script(script_path("target.luau")).unwrap();
+    engine.load_script(script_path("combat.luau")).unwrap();
     let names = ["mume_target_status".to_owned()];
     assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
     let actions = engine.apply(EngineEvent::Input("t goblin".to_owned()));
@@ -442,9 +514,131 @@ fn mume_target_script_loads_and_sets_target() {
         "> backstab orc extra\n".to_owned()
     )));
     assert!(actions.contains(&EngineAction::SubmitInput("backstab orc extra".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("vv".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> track goblin\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("track goblin".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("zz".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> pursue goblin\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("pursue goblin".to_owned())));
     let actions = engine.apply(EngineEvent::Input("t0".to_owned()));
     assert!(actions.contains(&EngineAction::ScriptOutput(
         "🎯 Target cleared.\n".to_owned()
+    )));
+    assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
+    let actions = engine.apply(EngineEvent::Input("sh".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> shoot\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("shoot".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("vv".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> track\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("track".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("zz".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> pursue\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("pursue".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("tk orc".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 Target set: orc\n".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> kill orc\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("kill orc".to_owned())));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: orc"
+    );
+    let actions = engine.apply(EngineEvent::Input("tk".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> kill orc\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("kill orc".to_owned())));
+}
+
+#[test]
+fn combat_script_target_shorthands_set_expected_targets() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("combat.luau")).unwrap();
+    let names = ["mume_target_status".to_owned()];
+
+    for (alias, expected) in [
+        ("tor", "orc"),
+        ("ttr", "troll"),
+        ("tan", "animal"),
+        ("tsw", "shadow"),
+        ("tma", "man"),
+        ("twg", "warg"),
+        ("to", "*orc*"),
+        ("tt", "*troll*"),
+        ("tm", "*man*"),
+    ] {
+        let actions = engine.apply(EngineEvent::Input(alias.to_owned()));
+        assert!(actions.contains(&EngineAction::ScriptOutput(format!(
+            "🎯 Target set: {expected}\n"
+        ))));
+        assert_eq!(
+            engine.shell_vars(&names)["mume_target_status"],
+            format!("target: {expected}")
+        );
+    }
+
+    engine.apply(EngineEvent::Input("tor".to_owned()));
+    engine.apply(EngineEvent::Input("t2".to_owned()));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: 2.orc"
+    );
+    engine.apply(EngineEvent::Input("t1".to_owned()));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: orc"
+    );
+}
+
+#[test]
+fn mume_target_script_changes_modifier_from_base() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("combat.luau")).unwrap();
+    let names = ["mume_target_status".to_owned()];
+
+    let actions = engine.apply(EngineEvent::Input("t2".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 No target set. Use `t <name>` first.\n".to_owned()
+    )));
+    assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
+
+    engine.apply(EngineEvent::Input("t orc".to_owned()));
+    let actions = engine.apply(EngineEvent::Input("t2".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 Target set: 2.orc\n".to_owned()
+    )));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: 2.orc"
+    );
+    let actions = engine.apply(EngineEvent::Input("k".to_owned()));
+    assert!(actions.contains(&EngineAction::SubmitInput("kill 2.orc".to_owned())));
+
+    let actions = engine.apply(EngineEvent::Input("t1".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 Target set: orc\n".to_owned()
+    )));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: orc"
+    );
+    let actions = engine.apply(EngineEvent::Input("k".to_owned()));
+    assert!(actions.contains(&EngineAction::SubmitInput("kill orc".to_owned())));
+
+    engine.apply(EngineEvent::Input("t 2.orc".to_owned()));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: 2.orc"
+    );
+    engine.apply(EngineEvent::Input("t1".to_owned()));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: orc"
+    );
+
+    engine.apply(EngineEvent::Input("t0".to_owned()));
+    let actions = engine.apply(EngineEvent::Input("t3".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 No target set. Use `t <name>` first.\n".to_owned()
     )));
     assert_eq!(engine.shell_vars(&names)["mume_target_status"], "target:");
 }
@@ -625,6 +819,49 @@ fn mume_xp_per_kill_script_attributes_xp() {
         killed(&mut engine, "A spirit"),
         "A spirit is dead! R.I.P. [? xp]"
     );
+}
+
+#[test]
+fn combat_script_bash_alias_uses_target_only_outside_combat() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("combat.luau")).unwrap();
+    engine.apply(gmcp_ready());
+
+    let actions = engine.apply(EngineEvent::Input("bash".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("1".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash".to_owned())));
+
+    engine.apply(EngineEvent::Input("t 2.orc".to_owned()));
+    let actions = engine.apply(EngineEvent::Input("bash".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> bash 2.orc\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash 2.orc".to_owned())));
+
+    engine.apply(EngineEvent::Connection(
+        ProtocolEvent::gmcp(br#"Char.Vitals {"position":"standing"}"#).unwrap(),
+    ));
+    engine.apply(EngineEvent::Connection(
+        ProtocolEvent::gmcp(br#"Char.Vitals {"position":"fighting","opponent":"orc"}"#).unwrap(),
+    ));
+    let actions = engine.apply(EngineEvent::Input("bash".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("1".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash".to_owned())));
+
+    let actions = engine.apply(EngineEvent::Input("bash door".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> bash door\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash door".to_owned())));
+
+    engine.apply(EngineEvent::Connection(
+        ProtocolEvent::gmcp(br#"Char.Vitals {"position":"standing"}"#).unwrap(),
+    ));
+    let actions = engine.apply(EngineEvent::Input("bash".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> bash 2.orc\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash 2.orc".to_owned())));
 }
 
 #[test]

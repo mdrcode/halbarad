@@ -12,7 +12,7 @@ scripts in `mume/scripts/`.
 The user config can declare user-wide startup scripts:
 
 ```toml
-scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
+scripts = ["scripts/combat.luau", "scripts/shell_vars.luau"]
 ```
 
 Script paths in the user config are resolved relative to the config file.

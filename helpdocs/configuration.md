@@ -29,7 +29,7 @@ See [Scripting](scripting.md) for `/scripts ...` management of loaded scripts.
 ## Top-level keys
 
 ```toml
-scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
+scripts = ["scripts/combat.luau", "scripts/shell_vars.luau"]
 lines_transcript_memory = 10000
 lines_resize_replay = 5000
 compound_delimiter = ";"

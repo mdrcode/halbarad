@@ -186,6 +186,14 @@ local function refresh()
     mume_app_title = threat .. table.concat(title_parts, "")
 end
 
+local function clear_character()
+    state.name = ""
+    for key in pairs(vitals) do
+        vitals[key] = nil
+    end
+    refresh()
+end
+
 if type(mume_room_chars_api) ~= "table" then
     error("shell_vars.luau requires room_chars.luau; load it first")
 end
@@ -221,6 +229,21 @@ if gmcp and gmcp.receive then
                 end
             end
         end
+    end)
+    gmcp.receive("Core.Goodbye", function()
+        for key in pairs(enabled_channels) do
+            enabled_channels[key] = nil
+        end
+        clear_character()
+    end)
+end
+
+if connection and connection.on_disconnect then
+    connection.on_disconnect(function()
+        for key in pairs(enabled_channels) do
+            enabled_channels[key] = nil
+        end
+        clear_character()
     end)
 end
 

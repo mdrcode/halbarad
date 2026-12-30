@@ -288,6 +288,13 @@ local function refresh_room_chars()
     notify()
 end
 
+local function reset_room_state()
+    clear_map(chars)
+    clear_map(group)
+    state.room_id = nil
+    refresh_room_chars()
+end
+
 api.attackers = function()
     local attackers = {}
     for _, entry in ipairs(sorted_chars()) do
@@ -350,6 +357,11 @@ if gmcp and gmcp.receive then
             refresh_room_chars()
         end)
     end
+    gmcp.receive("Core.Goodbye", reset_room_state)
+end
+
+if connection and connection.on_disconnect then
+    connection.on_disconnect(reset_room_state)
 end
 
 refresh_room_chars()

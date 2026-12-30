@@ -41,6 +41,8 @@
 
 ### Fixed
 
+- MUME sample scripts now clear room/character state on `Core.Goodbye` and
+  transport disconnect, and re-enable GMCP channels after reconnect.
 - Rapid terminal resize bursts preserve input and the final frame; no-resize
   output preserves native scrollback.
 - Local-only commands and aliases no longer clear the live server prompt.
@@ -49,6 +51,14 @@
 
 ### Changed
 
+- MUME targeting logic and aliases moved from `target.luau` into `combat.luau`;
+  `target.luau` was removed and the package manifest now loads nine scripts.
+- The MUME target script now keeps `base_target` and supports `t<N>` modifier
+  switching (`t orc`, `t2` → `2.orc`, `t1` → `orc`); command aliases send the
+  bare command when no target is set (`sh` → `shoot`). The `bash` alias (also `1`) appends
+  the target only when a target is set and not fighting. Added `vv` (`track`) and
+  `zz` (`pursue`) target aliases, `tk <name>` to set and kill a target, and
+  target shorthands `tor`/`ttr`/`tan`/`tsw`/`tma`/`twg` and `to`/`tt`/`tm`.
 - User config TOML settings are top-level values and sections matching their
   runtime owners: `lines_transcript_memory`, `lines_resize_replay`,
   `compound_delimiter`, `banner`, `[completion]`, `[notifications]`,

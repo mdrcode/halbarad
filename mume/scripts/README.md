@@ -1,6 +1,6 @@
 # Sample scripts
 
-`mume/halbarad-package.toml` is a MUD package that loads all ten sample scripts
+`mume/halbarad-package.toml` is a MUD package that loads all nine sample scripts
 plus the MUME shell/GMCP settings. Start Halbarad, then install and load it
 explicitly from the repo root:
 
@@ -15,12 +15,11 @@ Load them manually from the repo root:
 
 ```text
 /scripts load mume/scripts/context.luau
-/scripts load mume/scripts/target.luau
+/scripts load mume/scripts/combat.luau
 /scripts load mume/scripts/room_chars.luau
 /scripts load mume/scripts/shell_vars.luau
 /scripts load mume/scripts/exits.luau
 /scripts load mume/scripts/completion_hints.luau
-/scripts load mume/scripts/combat.luau
 /scripts load mume/scripts/herbs.luau
 /scripts load mume/scripts/xp_per_kill.luau
 /scripts load mume/scripts/comms.luau
@@ -38,12 +37,11 @@ resolved relative to the config file.
 | Script | What it does | Try |
 | --- | --- | --- |
 | `context.luau` | Sets/clears the durable character context from MUME GMCP and logout signals. | Requires `Char.Name` GMCP |
-| `target.luau` | Remembers a kill target. | `t goblin`, then `k`/`2`; `bs` backstabs; `t0` clears; `xx` examines; `sh` shoots |
+| `combat.luau` | Owns target memory, target aliases, and combat-start notifications. | `t goblin`, then `k`/`2`; `tk orc` sets and kills; `tor`/`ttr`/`tan`/`tsw`/`tma`/`twg` target orc/troll/animal/shadow/man/warg; `to`/`tt`/`tm` target `*orc*`/`*troll*`/`*man*`; `t2` switches to `2.goblin`, `t1` restores `goblin`; `bs` backstabs; `bash`/`1` bashes target outside combat or bare while fighting; `t0` clears; `xx` examines; `sh` shoots; `vv` tracks; `zz` pursues |
 | `room_chars.luau` | Owns Room.Chars and Group state; publishes `mume_room_chars`. | Load before `shell_vars.luau` |
 | `shell_vars.luau` | Char/Comm provider for title, status, and channels. | Load after `room_chars.luau` |
 | `exits.luau` | Owns visible room exit state and door names; publishes `mume_exits_api`. | Load before `completion_hints.luau` |
 | `completion_hints.luau` | Publishes door-name completion hints from `exits.luau`. | Load after `exits.luau` |
-| `combat.luau` | Notifies once when `Char.Vitals` transitions into fighting. | Needs a GMCP server |
 | `herbs.luau` | Appends the herb short name to its room description. | `look` at a herb |
 | `xp_per_kill.luau` | Appends XP to kill lines and records recent kills. | `kills`, `kills 20` |
 | `comms.luau` | Records GMCP channel messages and browses tells, group tells, and narrates. | `tells`, `tells frodo`, `tells group`, `narrates`, optional count |
@@ -200,16 +198,23 @@ transport disconnect as a character logout.
 `room_chars.luau` registers `Room.Info`, `Room.Chars`, and `Group`, maintains
 their state, and publishes:
 
+It clears room occupants, group state, and the room id on `Core.Goodbye` and
+transport disconnect.
+
 - `mume_room_chars` — current room occupants; group members are hidden only when their entry has at least one `labels` value. Labels match `Group.label`; unlabelled group entries fall back to exact name plus matching `mapid`. Target/fighting-target/hidden markers and exact-label `Nx` folding apply.
 
 `shell_vars.luau` registers `Char.Name`, `Char.Vitals`, and `Comm.Channel`, and
 publishes:
 
+It clears cached character and vitals state on `Core.Goodbye` and transport
+disconnect, and clears channel-enable state on disconnect so channels are
+re-enabled after reconnecting.
+
 - `mume_app_title` — terminal title with threat, character, MUD, and vitals.
 - `mume_char_status` — mood, position, and active conditions.
 - `mume_char_critical` — urgent self conditions: `snared`, `bashed`, `blind`, `slept`, `wound`, `poison`, `hunger`, `thirst`. Health and position are separate. Empty when nothing is urgent.
 
-`target.luau` publishes `mume_target_status` as `target: <name>`, or `target:` when empty.
+`combat.luau` publishes `mume_target_status` as `target: <name>`, or `target:` when empty. It keeps the unmodified target name in `base_target`: `t<N>` for N > 1 switches `target` to `<N>.<base_target>`, while `t1` restores bare `base_target` (for example, `t orc`, `t2` → `2.orc`, `t1` → `orc`). Setting a target with an explicit leading modifier such as `t 2.orc` strips that modifier into `base_target`, so `t1` still resolves to `orc`. If no target is set, command aliases send the bare command (`sh` → `shoot`, `k`/`2` → `kill`, `bs` → `backstab`, `xx` → `exa`, `vv` → `track`, `zz` → `pursue`). The `bash` alias (also `1`) sends `bash <target>` when a target is set and you are not fighting, and bare `bash` when no target is set or while fighting; explicit arguments such as `bash door` are preserved. `tk <name>` sets the target and immediately sends `kill <name>`; `tk` without arguments kills the current target (or bare `kill` when none is set). Target shorthands are `tor` → `orc`, `ttr` → `troll`, `tan` → `animal`, `tsw` → `shadow`, `tma` → `man`, `twg` → `warg`, and `to`/`tt`/`tm` → `*orc*`/`*troll*`/`*man*` (literal asterisks, for player targets). It also notifies once when `Char.Vitals` transitions into fighting.
 
 Notes:
 
@@ -220,7 +225,7 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Script load-time actions, including `send` and `notify`, execute normally when
   the script loads.
-- `mume/halbarad-package.toml` loads all ten sample scripts and the MUME
+- `mume/halbarad-package.toml` loads all nine sample scripts and the MUME
   settings when the package is explicitly loaded; startup does not auto-load
   packages. A fresh VM clears the active character context until a script
   republishes it.
