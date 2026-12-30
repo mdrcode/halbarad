@@ -48,7 +48,7 @@ loaded automatically.
   - root `scripts`: ordered user-wide startup Luau scripts, resolved relative to
     the config file
   - `[shell]`: user-wide runtime shell settings (`ShellConfig`) plus startup
-    user settings `transcript_lines`, `resize_replay_lines`, `notifications`,
+    user settings `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
     and the `completion_*` preview policy
   - `[diagnostics]`: user-wide diagnostics policy (`DiagnosticsConfig`) for
     enablement, directory (relative paths resolve against the config file),
@@ -59,7 +59,7 @@ loaded automatically.
   - TOML is parsed once by `src/config.rs` into `(UserConfig, RuntimeConfig)`.
     There is no intermediate `AppConfig` type.
   - `UserConfig` is immutable after startup and owns `scripts`, `script_root`,
-    `transcript_lines`, `resize_replay_lines`, `notifications`,
+    `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
     `completion: CompletionConfig`, and `diagnostics: DiagnosticsConfig`. The
     supervisor borrows it as `&UserConfig` for startup script loading,
     transcript limits, shell replay limits, notification policy, completion
@@ -87,7 +87,7 @@ loaded automatically.
   - `scripts`
   - `[gmcp] modules`
   - `[shell]` using the runtime `ShellConfig` shape/validation; user-only
-    `transcript_lines`, `resize_replay_lines`, `notifications`, and
+    `lines_transcript_memory`, `lines_resize_replay`, `notifications`, and
     `completion_*` have no runtime target and are ignored
   - no `endpoint`
   - unknown keys/fields are ignored; known invalid shell settings are rejected

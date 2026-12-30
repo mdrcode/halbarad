@@ -132,9 +132,9 @@ threshold for subsequent words, default `1`; `0` also ghosts next-word
 completion after a trailing space), `completion_carousel` (enable automatic
 carousel display, default `true`), `completion_carousel_chars` (grapheme
 threshold for automatic carousel display, default `5`),
-`transcript_lines` (startup-only user limit; maximum retained logical
+`lines_transcript_memory` (startup-only user limit; maximum retained logical
 transcript lines before terminal-width wrapping, default `10000`; lines longer
-than 10,000 bytes are truncated), and `resize_replay_lines` (startup-only user
+than 10,000 bytes are truncated), and `lines_resize_replay` (startup-only user
 limit; maximum newest logical transcript lines replayed after a terminal
 resize, default `5000`; each logical line may wrap into multiple terminal
 rows). Package `[shell]` settings cannot override these two limits. Zero

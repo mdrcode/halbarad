@@ -89,7 +89,7 @@ impl<'a> SupervisorBuilder<'a> {
         };
         let mut session = SessionLifecycle::new(engine, journal);
         help::apply(runtime_config.shell_mut());
-        let transcript = Transcript::new(user_config.transcript_lines)?;
+        let transcript = Transcript::new(user_config.lines_transcript_memory)?;
         let mut pending_notices = startup_notices;
         let mut pending_actions = Vec::new();
         pending_actions.extend(startup::load_startup_scripts(
@@ -256,7 +256,7 @@ impl<'a> Supervisor<'a> {
         let mut ui = match S::open(
             self.session.endpoint(),
             self.runtime_config.shell().clone(),
-            self.user_config.resize_replay_lines,
+            self.user_config.lines_resize_replay,
             self.user_config.notifications,
             self.user_config.completion,
             &mut self.transcript,

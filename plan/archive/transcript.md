@@ -40,7 +40,7 @@ The first transcript extraction slice is implemented:
   typed binding, count-bounded retention, and determinism tests.
 - `Supervisor` owns the single live `Transcript`, constructs it from shell
   config limits, preserves it across lifecycle/config changes, and applies
-  updated `transcript_lines` limits on `/config`.
+  updated `lines_transcript_memory` limits on `/config`.
 - Shell synchronous operations that may commit or replay take `&mut Transcript`
   and converge on typed commit helpers: `commit_lines_with_notices` prepends
   queued notice lines; `commit_prepared_lines` handles empty checks, blank-line

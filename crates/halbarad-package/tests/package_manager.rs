@@ -183,8 +183,8 @@ fn manifest_parses_gmcp_and_shell_settings_and_ignores_unknown_fields() {
             [shell]
             banner = "Package ${endpoint}"
             unknown_shell_key = true
-            transcript_lines = 5
-            resize_replay_lines = 5
+            lines_transcript_memory = 5
+            lines_resize_replay = 5
 
             [shell.dock.content3]
             left = "${mume_char_status}"

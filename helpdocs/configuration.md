@@ -33,8 +33,8 @@ scripts = ["scripts/target.luau", "scripts/shell_vars.luau"]
 
 [shell]
 compound_delimiter = ";"
-transcript_lines = 10000
-resize_replay_lines = 5000
+lines_transcript_memory = 10000
+lines_resize_replay = 5000
 
 [shell.notifications]
 when = "background"
@@ -56,7 +56,7 @@ retention_sessions = 512
 
 ## `[shell]`
 
-`transcript_lines`, `resize_replay_lines`, and the `completion_*` keys are
+`lines_transcript_memory`, `lines_resize_replay`, and the `completion_*` keys are
 startup-only user settings and cannot be overridden by package `[shell]`
 settings.
 
@@ -65,10 +65,10 @@ settings.
   default `;`. Fragments run in order. A lifecycle command that exits the
   session loop (`/connect`, `/disconnect`, `/quit`) stops remaining
   fragments after output already queued by earlier fragments is sent.
-- `transcript_lines` — maximum retained logical transcript lines before
+- `lines_transcript_memory` — maximum retained logical transcript lines before
   terminal-width wrapping; default `10000`. Individual lines longer than
   10,000 bytes are truncated. Transcript retention requires at least one line.
-- `resize_replay_lines` — maximum newest logical transcript lines replayed into
+- `lines_resize_replay` — maximum newest logical transcript lines replayed into
   terminal scrollback after resize; default `5000`. Each logical line can wrap
   into multiple terminal rows. `0` disables history replay on resize.
 - `completion_ghost` — enable automatic inline completion preview; default

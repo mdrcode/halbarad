@@ -89,12 +89,13 @@ pub fn parse_config(
         let shell = shell
             .as_table()
             .ok_or_else(|| "shell must be a table".to_owned())?;
-        if let Some(value) = shell.get("transcript_lines") {
-            user_config.transcript_lines = positive_count(value, "shell.transcript_lines")?;
+        if let Some(value) = shell.get("lines_transcript_memory") {
+            user_config.lines_transcript_memory =
+                positive_count(value, "shell.lines_transcript_memory")?;
         }
-        if let Some(value) = shell.get("resize_replay_lines") {
-            user_config.resize_replay_lines =
-                non_negative_count(value, "shell.resize_replay_lines")?;
+        if let Some(value) = shell.get("lines_resize_replay") {
+            user_config.lines_resize_replay =
+                non_negative_count(value, "shell.lines_resize_replay")?;
         }
         if let Some(value) = shell.get("notifications") {
             user_config.notifications = parse_notification_when(value)?;
@@ -268,12 +269,12 @@ mod tests {
     #[test]
     fn parses_transcript_and_resize_replay_limits_into_user_config() {
         let (user, runtime) = parse_config(
-            "[shell]\ntranscript_lines = 5\nresize_replay_lines = 3\n",
+            "[shell]\nlines_transcript_memory = 5\nlines_resize_replay = 3\n",
             None,
         )
         .unwrap();
-        assert_eq!(user.transcript_lines, 5);
-        assert_eq!(user.resize_replay_lines, 3);
+        assert_eq!(user.lines_transcript_memory, 5);
+        assert_eq!(user.lines_resize_replay, 3);
         assert_eq!(runtime.shell(), &ShellConfig::default());
     }
 
@@ -281,20 +282,20 @@ mod tests {
     fn rejects_invalid_transcript_and_resize_replay_limits() {
         for (text, expected) in [
             (
-                "[shell]\ntranscript_lines = -1",
-                "shell.transcript_lines must be non-negative",
+                "[shell]\nlines_transcript_memory = -1",
+                "shell.lines_transcript_memory must be non-negative",
             ),
             (
-                "[shell]\ntranscript_lines = 0",
-                "shell.transcript_lines must be at least 1",
+                "[shell]\nlines_transcript_memory = 0",
+                "shell.lines_transcript_memory must be at least 1",
             ),
             (
-                "[shell]\nresize_replay_lines = 1.5",
-                "shell.resize_replay_lines must be an integer",
+                "[shell]\nlines_resize_replay = 1.5",
+                "shell.lines_resize_replay must be an integer",
             ),
             (
-                "[shell]\nresize_replay_lines = \"5\"",
-                "shell.resize_replay_lines must be an integer",
+                "[shell]\nlines_resize_replay = \"5\"",
+                "shell.lines_resize_replay must be an integer",
             ),
         ] {
             assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");
@@ -464,8 +465,8 @@ mod tests {
         assert_eq!(runtime.shell(), &ShellConfig::default());
         assert!(user.scripts.is_empty());
         assert!(user.script_root.is_none());
-        assert_eq!(user.transcript_lines, 10_000);
-        assert_eq!(user.resize_replay_lines, 5_000);
+        assert_eq!(user.lines_transcript_memory, 10_000);
+        assert_eq!(user.lines_resize_replay, 5_000);
         assert_eq!(user.notifications, NotificationWhen::Background);
         assert_eq!(user.completion, UserConfig::default().completion);
         assert_eq!(

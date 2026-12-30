@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use halbarad_input::CompletionConfig;
 use halbarad_shell::{NotificationWhen, ShellConfig};
 
-const DEFAULT_TRANSCRIPT_LINES: usize = 10_000;
-const DEFAULT_RESIZE_REPLAY_LINES: usize = 5_000;
+const DEFAULT_LINES_TRANSCRIPT_MEMORY: usize = 10_000;
+const DEFAULT_LINES_RESIZE_REPLAY: usize = 5_000;
 const DEFAULT_DIAGNOSTICS_MAX_QUEUE_EVENTS: usize = 100_000;
 const DEFAULT_DIAGNOSTICS_RETENTION_DAYS: u64 = 30;
 const DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS: usize = 512;
@@ -45,9 +45,9 @@ pub struct UserConfig {
     pub scripts: Vec<PathBuf>,
     pub script_root: Option<PathBuf>,
     /// Maximum retained logical transcript lines.
-    pub transcript_lines: usize,
+    pub lines_transcript_memory: usize,
     /// Maximum newest logical transcript lines replayed after resize.
-    pub resize_replay_lines: usize,
+    pub lines_resize_replay: usize,
     /// Desktop-notification policy.
     pub notifications: NotificationWhen,
     /// Completion preview policy.
@@ -61,8 +61,8 @@ impl Default for UserConfig {
         Self {
             scripts: Vec::new(),
             script_root: None,
-            transcript_lines: DEFAULT_TRANSCRIPT_LINES,
-            resize_replay_lines: DEFAULT_RESIZE_REPLAY_LINES,
+            lines_transcript_memory: DEFAULT_LINES_TRANSCRIPT_MEMORY,
+            lines_resize_replay: DEFAULT_LINES_RESIZE_REPLAY,
             notifications: NotificationWhen::default(),
             completion: CompletionConfig::default(),
             diagnostics: DiagnosticsConfig::default(),

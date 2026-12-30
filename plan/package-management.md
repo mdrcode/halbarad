@@ -901,7 +901,7 @@ auto-loaded or importable until module loading exists.
 User-config direction (`plan/user-config.md`) extends package TOML beyond
 `scripts` to support MUD-specific `[gmcp]` and `[shell]` sections using the
 same runtime `ShellConfig` parsing/validation rules as user config; user-only
-`transcript_lines` and `resize_replay_lines` limits are not package settings;
+`lines_transcript_memory` and `lines_resize_replay` limits are not package settings;
 packages declare no `endpoint`. When packages are loaded, their specified
 settings overwrite the corresponding fields from user config/defaults in load
 order (last writer wins); unspecified fields retain their previous values.
