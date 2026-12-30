@@ -99,6 +99,7 @@ target_shorthand("tsw", "shadow")
 target_shorthand("tma", "man")
 target_shorthand("twg", "warg")
 target_shorthand("tpl", "plant")
+target_shorthand("tsn", "snake")
 target_shorthand("to", "*orc*")
 target_shorthand("tt", "*troll*")
 target_shorthand("tm", "*man*")
@@ -128,14 +129,21 @@ local function kill(matches)
     send_command("kill", matches)
 end
 
-alias_literal("k", kill)
-alias_literal("2", kill)
-alias_literal("tk", function(matches)
+local function target_command(verb, matches)
     local name = table.concat(matches, " ")
     if name ~= "" then
         set_target(name)
     end
-    send_command("kill", matches)
+    send_command(verb, matches)
+end
+
+alias_literal("k", kill)
+alias_literal("2", kill)
+alias_literal("tk", function(matches)
+    target_command("kill", matches)
+end)
+alias_literal("tbs", function(matches)
+    target_command("backstab", matches)
 end)
 alias_literal("bs", function(matches)
     send_command("backstab", matches)
@@ -211,5 +219,5 @@ if gmcp and gmcp.receive then
 end
 
 script_banner(
-    "t <name>; tk <name>; t<N> modifier; t0 clear; tor/ttr/tan/tsw/tma/twg/tpl; to/tt/tm; k/k2-k4 kill; bs/bs2-bs4 backstab; xx/x2-x4 exa; sh shoot; vv track; zz pursue; bash/1 bash; combat start notify"
+    "t <name>; tk/tbs <name>; t<N> modifier; t0 clear; tor/ttr/tan/tsw/tma/twg/tpl/tsn; to/tt/tm; k/k2-k4 kill; bs/bs2-bs4 backstab; xx/x2-x4 exa; sh shoot; vv track; zz pursue; bash/1 bash; combat start notify"
 )

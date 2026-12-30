@@ -611,6 +611,19 @@ fn mume_target_script_loads_and_sets_target() {
     let actions = engine.apply(EngineEvent::Input("tk".to_owned()));
     assert!(actions.contains(&EngineAction::ScriptOutput("> kill orc\n".to_owned())));
     assert!(actions.contains(&EngineAction::SubmitInput("kill orc".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("tbs wolf".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput(
+        "🎯 Target set: wolf\n".to_owned()
+    )));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> backstab wolf\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("backstab wolf".to_owned())));
+    assert_eq!(
+        engine.shell_vars(&names)["mume_target_status"],
+        "target: wolf"
+    );
+    let actions = engine.apply(EngineEvent::Input("tbs".to_owned()));
+    assert!(actions.contains(&EngineAction::ScriptOutput("> backstab wolf\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("backstab wolf".to_owned())));
 }
 
 #[test]
@@ -627,6 +640,7 @@ fn combat_script_target_shorthands_set_expected_targets() {
         ("tma", "man"),
         ("twg", "warg"),
         ("tpl", "plant"),
+        ("tsn", "snake"),
         ("to", "*orc*"),
         ("tt", "*troll*"),
         ("tm", "*man*"),

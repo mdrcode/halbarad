@@ -60,8 +60,9 @@
   switching (`t orc`, `t2` → `2.orc`, `t1` → `orc`); command aliases send the
   bare command when no target is set (`sh` → `shoot`). The `bash` alias (also `1`) appends
   the target only when a target is set and not fighting. Added `vv` (`track`) and
-  `zz` (`pursue`) target aliases, `tk <name>` to set and kill a target, and
-  target shorthands `tor`/`ttr`/`tan`/`tsw`/`tma`/`twg`/`tpl` and `to`/`tt`/`tm`,
+  `zz` (`pursue`) target aliases, `tk <name>` to set and kill a target, `tbs`
+  to set and backstab, and target shorthands
+  `tor`/`ttr`/`tan`/`tsw`/`tma`/`twg`/`tpl`/`tsn` and `to`/`tt`/`tm`,
   plus numbered `k2`–`k4`, `bs2`–`bs4`, and `x2`–`x4` aliases that preserve the
   target.
 - User config TOML settings are top-level values and sections matching their
