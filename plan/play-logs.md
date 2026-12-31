@@ -1,7 +1,7 @@
 # Play Logs
 
-**Status:** design decisions recorded; MUD JSONL record example pending
-confirmation; implementation not started
+**Status:** design approved; implementation in progress; v1 writes strict
+`TranscriptLine` records with no metadata header
 **Last updated:** 2026-12-30
 **Branch:** `feat/play-logs`
 **Related:** `plan/backlog.md` B-132, `plan/architecture.md`,
@@ -179,10 +179,10 @@ One UTF-8 JSON object per line; one trailing `\n` per record. Proposed
 human-readable, forward-flexible record shape:
 
 ```json
-{"id":1,"timestamp":"2026-12-30T12:34:56.123Z","kind":"server_output","text":"Hello, world"}
-{"id":2,"timestamp":"2026-12-30T12:34:56.250Z","kind":"user_input","text":"north"}
-{"id":3,"timestamp":"2026-12-30T12:34:56.400Z","kind":"client_notice","level":"warning","text":"Connection lost"}
-{"id":4,"timestamp":"2026-12-30T12:34:56.500Z","kind":"script_output","text":"\u001b[1;32mScript says hi\u001b[0m"}
+{"id":1,"ts":"2026-12-30T12:34:56.123Z","kind":"server_output","text":"Hello, world"}
+{"id":2,"ts":"2026-12-30T12:34:56.250Z","kind":"user_input","text":"north"}
+{"id":3,"ts":"2026-12-30T12:34:56.400Z","kind":"client_notice","level":"warning","text":"Connection lost"}
+{"id":4,"ts":"2026-12-30T12:34:56.500Z","kind":"script_output","text":"\u001b[1;32mScript says hi\u001b[0m"}
 ```
 
 Draft field mapping (from private `TranscriptLine` fields):
@@ -190,7 +190,7 @@ Draft field mapping (from private `TranscriptLine` fields):
 | JSON field | Source | Encoding |
 |---|---|---|
 | `id` | `TranscriptLine::id()` | integer `u64`; bound lines only |
-| `timestamp` | `TranscriptLine::timestamp().unix_millis()` | RFC 3339 UTC string with millisecond precision (`2026-12-30T12:34:56.123Z`) |
+| `ts` | `TranscriptLine::timestamp().unix_millis()` | RFC 3339 UTC string with millisecond precision (`2026-12-30T12:34:56.123Z`) |
 | `text` | `TranscriptLine::text()` | exact string as stored, including SGR/OSC; JSON escapes control characters |
 | `kind` | `TranscriptLine::kind()` | snake_case string |
 | `level` | `LineKind::ClientNotice { level }` | `info` / `warning` / `error`; present only for `client_notice` |
@@ -208,10 +208,11 @@ client_banner
 
 Design rationale:
 
-- `timestamp` is an RFC 3339 UTC string instead of epoch milliseconds so a
-  reader can immediately tell when the line occurred; millisecond precision
-  preserves the full `Timestamp` value. Converting to Unix milliseconds is
-  standard.
+- `ts` is an RFC 3339 UTC string instead of epoch milliseconds so a reader can
+  immediately tell when the line occurred; millisecond precision preserves the
+  full `Timestamp` value. Converting to Unix milliseconds is standard. `ts` is
+  the shorter JSON field name for byte savings; the source `TranscriptLine`
+  field remains `timestamp`.
 - `kind` is a flat string with kind-specific optional fields (`level` for
   `client_notice`) rather than a nested enum object. This is easy for humans
   to read, `jq` to query, and future consumers to extend.
@@ -243,8 +244,8 @@ Recorded v1 behavior:
   `create_private_dir_all` when logging starts. Do not create anything when
   disabled.
 - **Flat directory, simple naming:** no endpoint/profile/date directory
-  hierarchy in v1. Candidate filename: `play-YYYYMMDD-HHMMSS.mud.jsonl` (UTC,
-  collision suffix if needed) or a similarly minimal timestamp name; no
+  hierarchy in v1. Filename: `halbarad-YYYYMMDD-HHMMSS.mud.jsonl` (UTC, e.g.
+  `halbarad-20261230-123456.mud.jsonl`; collision suffix if needed); no
   endpoint/character slug. Use `create_new` so existing logs are never
   overwritten.
 - **Open eagerly at startup** so path/permission errors surface immediately and
@@ -336,18 +337,16 @@ Supervisor::run
    enablement uses `enabled = true|false` like other nodes (existing `directory`
    override remains).
 10. **Scope:** writer only now; no viewer/exporter in this work.
+11. **Metadata:** skip header metadata in v1; every line is a strict
+    `TranscriptLine` record (`id`, `ts`, `text`, `kind`, optional `level`).
 
-## Remaining schema choices
+## Schema decision: metadata/versioning
 
-Confirm the MUD JSONL example above:
-
-- `timestamp` as RFC 3339 UTC string (e.g.
-  `"2026-12-30T12:34:56.123Z"`) versus integer Unix milliseconds.
-- Flattened `kind` + optional `level` (shown) versus nested kind object.
-- Strict one-`TranscriptLine` record per line with no header/version field
-  (shown), versus adding a schema/version field or metadata header now.
-- Any field naming preferences (`id` vs `line`, `text` vs `content`, etc.);
-  `id`/`timestamp`/`text`/`kind` mirror `TranscriptLine`.
+V1 skips header/session metadata to keep every line a strict `TranscriptLine`
+record. JSON Lines has no native header mechanism; if session metadata (format
+version, app version, endpoint, character, start time) is needed later, it can
+be introduced as a first metadata record or a sidecar file alongside a future
+format version.
 
 ## Test plan
 
@@ -357,7 +356,7 @@ Confirm the MUD JSONL example above:
   transcript unchanged.
 - `halbarad-play-logs` serializer: exact JSON for every `LineKind` and
   `NoticeLevel`; quotes/newlines/control/Unicode/ANSI/OSC escaped correctly;
-  unicode preserved as UTF-8; ISO/RFC 3339 timestamp fidelity; no unbound
+  unicode preserved as UTF-8; `ts` RFC 3339 timestamp fidelity; no unbound
   record; unknown fields are ignored by future readers by design.
 - Worker/file tests: disabled mode creates no directory/file/thread; private
   permissions on Unix; flat filename collision handling; startup open failure
