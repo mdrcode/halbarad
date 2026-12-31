@@ -789,6 +789,7 @@ dependencies = [
  "halbarad-engine",
  "halbarad-input",
  "halbarad-package",
+ "halbarad-play-logs",
  "halbarad-protocol",
  "halbarad-script",
  "halbarad-shell",
@@ -891,6 +892,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbarad-play-logs"
+version = "0.1.0"
+dependencies = [
+ "halbarad-config",
+ "halbarad-transcript",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "halbarad-protocol"
 version = "0.1.0"
 dependencies = [
@@ -947,6 +959,7 @@ dependencies = [
  "halbarad-engine",
  "halbarad-input",
  "halbarad-package",
+ "halbarad-play-logs",
  "halbarad-protocol",
  "halbarad-script",
  "halbarad-shell",

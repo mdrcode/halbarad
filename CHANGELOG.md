@@ -11,6 +11,11 @@
 
 ### Added
 
+- Play logs write one MUD JSONL file per application run under the resolved
+  `[play_logs]` directory. Each line serializes a committed `TranscriptLine`
+  (`id`, `ts`, `kind`, `text`, plus `level` for client notices); logging is
+  disabled with `[play_logs] enabled = false`, and
+  `[play_logs] flush_interval_seconds` (default `5`) controls batched flushing.
 - User config supports named MUD presets under `[preset.<name>]` with an
   endpoint and optional ordered package aliases. Running `halbarad <name>`
   selects a matching preset and auto-loads its packages before connecting;

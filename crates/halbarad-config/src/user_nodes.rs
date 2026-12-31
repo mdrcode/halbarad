@@ -293,6 +293,13 @@ impl ConfigNode for PlayLogsNode {
                 source_path,
             )?);
         }
+        if let Some(value) = table.get("flush_interval_seconds") {
+            let seconds = non_negative_u64(value, "play_logs.flush_interval_seconds")?;
+            if seconds == 0 {
+                return Err("play_logs.flush_interval_seconds must be at least 1".to_owned());
+            }
+            play_logs.flush_interval_seconds = seconds;
+        }
         Ok(play_logs)
     }
 }

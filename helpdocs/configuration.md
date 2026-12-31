@@ -64,6 +64,7 @@ retention_sessions = 512
 [play_logs]
 enabled = true
 directory = "play-logs"
+flush_interval_seconds = 5
 ```
 
 - `scripts` — ordered list of user-wide Luau script paths loaded at startup.
@@ -157,6 +158,9 @@ overridden by packages.
 - `directory` — absolute path, or a path relative to the config file, for
   player-readable play logs; default uses the operating system Documents
   directory plus `/halbarad/logs`.
+- `flush_interval_seconds` — maximum seconds between play log flushes; default
+  `5`. Must be at least `1`. Records are buffered and flushed together; the
+  log is also flushed on clean shutdown.
 
 ## `[notifications]`
 

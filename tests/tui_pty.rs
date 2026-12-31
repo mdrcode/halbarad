@@ -2894,3 +2894,81 @@ fn persistence_open_failure_warns_without_breaking_shell() -> termlens::Result<(
     assert!(terminal.wait_exit()?.success());
     Ok(())
 }
+
+#[test]
+fn play_logs_write_mud_jsonl_for_a_run() -> termlens::Result<()> {
+    let home = fresh_home_dir();
+    write_home_config(
+        &home,
+        "[play_logs]\ndirectory = \"play-logs\"\nflush_interval_seconds = 1\n",
+    );
+    let mut terminal = echo_harness_with_home(&home)?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+
+    terminal.send_str("hello")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: hello"))?;
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+
+    let log_directory = home.join("play-logs");
+    let entries = std::fs::read_dir(&log_directory)
+        .unwrap()
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 1);
+    let path = entries[0].as_ref().unwrap().path();
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("halbarad-"));
+    assert!(name.ends_with(".mud.jsonl"), "{name}");
+
+    let contents = std::fs::read_to_string(&path).unwrap();
+    let records = contents
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert!(records.iter().all(|record| {
+        record["id"].is_u64()
+            && record["ts"].as_str().is_some_and(|ts| ts.ends_with('Z'))
+            && record["kind"].is_string()
+            && record["text"].is_string()
+    }));
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "client_banner")
+    );
+    assert!(records.iter().any(|record| {
+        record["kind"] == "user_input"
+            && record["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("hello"))
+    }));
+    assert!(records.iter().any(|record| {
+        record["kind"] == "server_output"
+            && record["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("echo: hello"))
+    }));
+    Ok(())
+}
+
+#[test]
+fn play_log_startup_failure_warns_without_breaking_shell() -> termlens::Result<()> {
+    let home = fresh_home_dir();
+    std::fs::write(home.join("blocked"), "not a directory").unwrap();
+    write_home_config(&home, "[play_logs]\ndirectory = \"blocked\"\n");
+
+    let mut terminal = echo_harness_with_home(&home)?;
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.wait_until(|screen| screen.contains("play logs disabled"))?;
+
+    terminal.send_str("hello")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: hello"))?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}

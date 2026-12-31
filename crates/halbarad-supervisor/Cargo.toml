@@ -12,7 +12,8 @@ halbarad-config = { path = "../halbarad-config" }
 halbarad-connection = { path = "../halbarad-connection" }
 halbarad-engine = { path = "../halbarad-engine" }
 halbarad-input = { path = "../halbarad-input" }
-halbarad-package = { path = "../halbarad-package" }
+ halbarad-package = { path = "../halbarad-package" }
+halbarad-play-logs = { path = "../halbarad-play-logs" }
 halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-script = { path = "../halbarad-script" }
 halbarad-shell = { path = "../halbarad-shell" }

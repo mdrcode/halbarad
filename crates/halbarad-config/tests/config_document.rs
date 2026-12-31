@@ -308,7 +308,15 @@ fn parses_play_logs_directory_into_user_config() {
         user.play_logs.directory.as_deref(),
         Some(Path::new("/app/logs/play"))
     );
+    assert_eq!(user.play_logs.flush_interval_seconds, 5);
     assert_eq!(runtime, RuntimeConfig::default());
+
+    let (user, _) = parse_config(
+        "[play_logs]\nflush_interval_seconds = 7\n",
+        Some(Path::new("/app/config.toml")),
+    )
+    .unwrap();
+    assert_eq!(user.play_logs.flush_interval_seconds, 7);
 
     let (user, _) = parse_config(
         "[play_logs]\ndirectory = \"/var/log/halbarad/play\"\n",
@@ -356,6 +364,18 @@ fn rejects_invalid_play_logs_settings() {
         (
             "[play_logs]\ndirectory = \"relative\"",
             "play_logs.directory must be absolute when no config path is available",
+        ),
+        (
+            "[play_logs]\nflush_interval_seconds = 0",
+            "play_logs.flush_interval_seconds must be at least 1",
+        ),
+        (
+            "[play_logs]\nflush_interval_seconds = -1",
+            "play_logs.flush_interval_seconds must be non-negative",
+        ),
+        (
+            "[play_logs]\nflush_interval_seconds = \"5\"",
+            "play_logs.flush_interval_seconds must be an integer",
         ),
     ] {
         assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");
@@ -416,4 +436,5 @@ fn empty_config_uses_defaults() {
     assert_eq!(user.diagnostics, DiagnosticsConfig::default());
     assert_eq!(user.play_logs, PlayLogsConfig::default());
     assert!(user.play_logs.enabled);
+    assert_eq!(user.play_logs.flush_interval_seconds, 5);
 }

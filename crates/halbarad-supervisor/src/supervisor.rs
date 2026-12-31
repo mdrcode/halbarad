@@ -5,6 +5,7 @@ use std::sync::Arc;
 use halbarad_config::{MudPreset, RuntimeConfig, UserConfig};
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_package::SystemGit;
+use halbarad_play_logs::{PlayLogsOptions, PlayLogsService};
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
 use halbarad_script::ScriptedEngine;
 use halbarad_shell::{Notice, Shell};
@@ -75,6 +76,7 @@ pub struct Supervisor<'a> {
     pending_notices: Vec<Notice>,
     pending_actions: Vec<EngineAction>,
     transcript: Transcript,
+    play_logs: Option<PlayLogsService>,
     user_state: UserStateService,
 }
 
@@ -84,6 +86,7 @@ pub struct SupervisorBuilder<'a> {
     options: SupervisorOptions,
     journal: Option<Arc<dyn ProtocolJournal>>,
     startup_notices: Vec<Notice>,
+    play_logs: Option<PlayLogsOptions>,
 }
 
 impl<'a> SupervisorBuilder<'a> {
@@ -98,6 +101,12 @@ impl<'a> SupervisorBuilder<'a> {
         self
     }
 
+    /// Configure play logging for this supervisor, or `None` to disable it.
+    pub fn with_play_logs(mut self, play_logs: Option<PlayLogsOptions>) -> Self {
+        self.play_logs = play_logs;
+        self
+    }
+
     pub async fn build(self) -> anyhow::Result<Supervisor<'a>> {
         let Self {
             user_config,
@@ -105,6 +114,7 @@ impl<'a> SupervisorBuilder<'a> {
             mut options,
             journal,
             startup_notices,
+            play_logs,
         } = self;
         let mut engine =
             ScriptedEngine::new(TelnetEngine::new()).map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -140,7 +150,22 @@ impl<'a> SupervisorBuilder<'a> {
         }
         let mut session = SessionLifecycle::new(engine, journal);
         help::apply(runtime_config);
-        let transcript = Transcript::new(user_config.lines_transcript_memory)?;
+        let (transcript, play_logs) = match play_logs {
+            Some(options) => match PlayLogsService::start(options) {
+                Ok(service) => {
+                    let transcript = Transcript::with_observer(
+                        user_config.lines_transcript_memory,
+                        service.observer(),
+                    )?;
+                    (transcript, Some(service))
+                }
+                Err(error) => {
+                    pending_notices.push(Notice::warning(format!("play logs disabled: {error}")));
+                    (Transcript::new(user_config.lines_transcript_memory)?, None)
+                }
+            },
+            None => (Transcript::new(user_config.lines_transcript_memory)?, None),
+        };
         if let Some(endpoint) = &endpoint {
             match session.connect(endpoint).await {
                 Ok(actions) => pending_actions.extend(actions),
@@ -170,6 +195,7 @@ impl<'a> SupervisorBuilder<'a> {
             pending_notices,
             pending_actions,
             transcript,
+            play_logs,
             user_state,
         })
     }
@@ -187,11 +213,18 @@ impl<'a> Supervisor<'a> {
             options,
             journal: None,
             startup_notices: Vec::new(),
+            play_logs: None,
         }
     }
 
     pub async fn run<S: Shell>(mut self) -> anyhow::Result<()> {
         let result = self.run_loop::<S>().await;
+        self.transcript.clear_observer();
+        if let Some(play_logs) = self.play_logs.take()
+            && let Err(error) = play_logs.shutdown()
+        {
+            tracing::warn!(%error, "play logs shutdown failed");
+        }
         self.user_state.shutdown().await;
         result
     }
@@ -336,6 +369,7 @@ impl<'a> Supervisor<'a> {
                     &mut lifecycle,
                     &mut self.pending_actions,
                     &mut self.transcript,
+                    self.play_logs.as_ref(),
                     &mut self.runtime_config,
                 )
                 .await?;
@@ -1580,6 +1614,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
+            play_logs: None,
             user_state: UserStateService::spawn(UserStateOptions::in_memory()),
         };
 
@@ -1706,6 +1741,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
+            play_logs: None,
             user_state: UserStateService::spawn(UserStateOptions::in_memory()),
         };
 
@@ -1784,6 +1820,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
+            play_logs: None,
             user_state: UserStateService::spawn(UserStateOptions::in_memory()),
         };
         supervisor.session.connect(&endpoint).await.unwrap();
@@ -1832,6 +1869,7 @@ mod tests {
             pending_notices: Vec::new(),
             pending_actions: Vec::new(),
             transcript: Transcript::default(),
+            play_logs: None,
             user_state: UserStateService::spawn(UserStateOptions::in_memory()),
         };
 

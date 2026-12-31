@@ -1,5 +1,16 @@
+use std::sync::{Arc, Mutex};
+
 use super::*;
 use crate::{LineId, LineKind, Timestamp, TranscriptLine};
+
+#[derive(Clone)]
+struct RecordingObserver(Arc<Mutex<Vec<TranscriptLine>>>);
+
+impl TranscriptObserver for RecordingObserver {
+    fn line_bound(&mut self, line: &TranscriptLine) {
+        self.0.lock().unwrap().push(line.clone());
+    }
+}
 
 fn line(text: &str) -> TranscriptLine {
     TranscriptLine::new(text, LineKind::ServerOutput)
@@ -183,6 +194,59 @@ fn commit_keeps_only_newest_retained_lines() {
             .lines()
             .all(|line| line.timestamp() == Some(timestamp))
     );
+}
+
+#[test]
+fn observer_sees_every_bound_line_in_order_before_eviction() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut transcript =
+        Transcript::with_observer(2, RecordingObserver(Arc::clone(&seen))).unwrap();
+    let timestamp = Timestamp::from_unix_millis(55);
+    transcript
+        .commit_at(["one", "two", "three"].map(line), timestamp)
+        .unwrap();
+
+    let observed = seen.lock().unwrap();
+    assert_eq!(
+        observed
+            .iter()
+            .map(TranscriptLine::text)
+            .collect::<Vec<_>>(),
+        ["one", "two", "three"]
+    );
+    assert_eq!(
+        observed.iter().map(TranscriptLine::id).collect::<Vec<_>>(),
+        [Some(LineId(1)), Some(LineId(2)), Some(LineId(3))]
+    );
+    assert!(
+        observed
+            .iter()
+            .all(|line| line.timestamp() == Some(timestamp))
+    );
+    assert_eq!(texts(&transcript), ["two", "three"]);
+}
+
+#[test]
+fn observer_does_not_see_rejected_batch_and_clear_stops_notifications() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut transcript =
+        Transcript::with_observer(10, RecordingObserver(Arc::clone(&seen))).unwrap();
+    let timestamp = Timestamp::from_unix_millis(10);
+    let id = transcript.push_at(line("existing"), timestamp).unwrap();
+    let bound = transcript.lines().next().unwrap().clone();
+    assert_eq!(id, LineId(1));
+
+    assert_eq!(
+        transcript
+            .commit([line("new"), bound, line("later")])
+            .unwrap_err(),
+        BindError::AlreadyBound
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+
+    transcript.clear_observer();
+    transcript.push_at(line("after-clear"), timestamp).unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }
 
 #[test]

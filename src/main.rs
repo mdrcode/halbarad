@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use halbarad_config::{HalbaradDirectories, RuntimeConfig, UserConfig};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions};
+use halbarad_play_logs::PlayLogsOptions;
 use halbarad_shell::{Notice, TerminalShell};
 use halbarad_supervisor::{StartupTarget, Supervisor, SupervisorOptions};
 use halbarad_user_state::UserStateOptions;
@@ -42,6 +43,12 @@ async fn main() -> anyhow::Result<()> {
             diagnostics::run::run(&args, default_database_url.as_deref()).await?
         }
         Invocation::Run(endpoint) => {
+            let play_logs = user_config.play_logs_dir(&directories).map(|directory| {
+                PlayLogsOptions::new(
+                    directory,
+                    std::time::Duration::from_secs(user_config.play_logs.flush_interval_seconds),
+                )
+            });
             run(
                 endpoint,
                 user_config,
@@ -50,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
                 diagnostics_options,
                 telemetry_warning,
                 home_directory,
+                play_logs,
             )
             .await?
         }
@@ -83,6 +91,7 @@ async fn run(
     diagnostics_options: DiagnosticsOptions,
     telemetry_warning: Option<String>,
     home_directory: Option<PathBuf>,
+    play_logs: Option<PlayLogsOptions>,
 ) -> anyhow::Result<()> {
     if let Some(warning) = telemetry_warning {
         startup_notices.push(Notice::warning(format!("telemetry disabled: {warning}")));
@@ -113,6 +122,7 @@ async fn run(
         )
         .with_journal(journal)
         .with_startup_notices(startup_notices)
+        .with_play_logs(play_logs)
         .build()
         .await?;
         supervisor.run::<TerminalShell>().await

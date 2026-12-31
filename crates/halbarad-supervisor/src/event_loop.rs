@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use halbarad_config::RuntimeConfig;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
+use halbarad_play_logs::PlayLogsService;
 use halbarad_protocol::ProtocolEvent;
 use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
 use halbarad_transcript::Transcript;
@@ -41,6 +42,7 @@ pub(super) async fn run<S: Shell>(
     lifecycle: &mut LifecycleSlot,
     pending_actions: &mut Vec<EngineAction>,
     transcript: &mut Transcript,
+    play_logs: Option<&PlayLogsService>,
     runtime_config: &mut RuntimeConfig,
 ) -> anyhow::Result<ShellOutcome> {
     let mut probe = LatencyProbe::default();
@@ -75,6 +77,10 @@ pub(super) async fn run<S: Shell>(
             let _ = connection_try!(flush_outbound(&mut outbound, session).await);
         }
         if let Some(warning) = history.take_warning() {
+            apply_notice(ui, Notice::warning(warning), transcript)?;
+            dirty = true;
+        }
+        if let Some(warning) = play_logs.and_then(PlayLogsService::take_warning) {
             apply_notice(ui, Notice::warning(warning), transcript)?;
             dirty = true;
         }
@@ -535,6 +541,7 @@ mod tests {
                 &mut lifecycle,
                 &mut actions,
                 &mut transcript,
+                None,
                 &mut runtime_config,
             ),
         )
@@ -591,6 +598,7 @@ mod tests {
                 &mut lifecycle,
                 &mut actions,
                 &mut transcript,
+                None,
                 &mut runtime_config,
             ),
         )
@@ -639,6 +647,7 @@ mod tests {
                 &mut lifecycle,
                 &mut actions,
                 &mut transcript,
+                None,
                 &mut runtime_config,
             ),
         )

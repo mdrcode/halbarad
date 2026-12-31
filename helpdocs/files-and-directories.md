@@ -62,7 +62,8 @@ User-state records are keyed by server endpoint and, when known, character name.
 
 Play logs are the human-readable session logs players save to revisit, search, archive, or share.
 
-- They are stored as plain, readable files under the logs directory, typically organized by profile and session.
+- They are written as MUD JSONL: UTF-8 JSON Lines with one `TranscriptLine` object per line, under the flat play logs directory.
+- Halbarad writes one file per application run named `halbarad-YYYYMMDD-HHMMSS.mud.jsonl` (UTC); records include the line ID, RFC 3339 timestamp, kind, and exact rendered text including ANSI/OSC sequences.
 - They are not diagnostics and should not be deleted when clearing the diagnostics directory.
 - Play logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage.
 - Set `[play_logs] enabled = false` to disable play logs.
@@ -75,7 +76,7 @@ Halbarad creates managed storage directories with private permissions (`0700`) a
 |---|---|---|---|
 | **Diagnostics directory** (`halbarad-diagnostics.db` and `.log`) | Session journal, replay metadata, and diagnostic tracing | May include server output and submitted input; treat as private | Stop Halbarad and delete the directory |
 | **App home** (`halbarad.db`, `packages.toml`, `packages/`, `config.toml`) | Durable input history, expanded commands, endpoint/character context, installed package data, and user-owned preferences/configuration | Personal history, package checkouts, and configuration; secret input is never recorded, but treat the directory as private | Remove the directory only to reset user state and installed packages and delete configuration |
-| **Play logs directory** (when saving is implemented) | Player-readable session output | May contain private messages, account details, or other sensitive content; treat as private | Delete individual log files or the directory |
+| **Play logs directory** | MUD JSONL session records | May contain private messages, account details, or other sensitive content; treat as private | Delete individual log files or the directory |
 
 ## Current availability
 
@@ -83,7 +84,7 @@ Halbarad creates managed storage directories with private permissions (`0700`) a
 |---|---|
 | **Diagnostics** | Active: the session database and diagnostic tracing log are written here |
 | **App home** | Active: stores input history (`halbarad.db`), the package registry (`packages.toml`), package Git/store data (`packages/`), and user-wide configuration (`config.toml`, auto-loaded at startup) |
-| **Play logs** | Path is defined; saving player-readable play logs is not yet available |
+| **Play logs** | Active: writes one MUD JSONL play log per application run under the play logs directory |
 
 ## Changing locations
 

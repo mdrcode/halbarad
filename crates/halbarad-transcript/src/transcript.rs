@@ -39,16 +39,37 @@ impl fmt::Display for TranscriptLimitError {
 
 impl Error for TranscriptLimitError {}
 
+/// Non-blocking observer notified whenever a line binds to a transcript.
+///
+/// Observers see each committed line after binding, including lines later
+/// evicted by retention. They must not block or panic; side-effect failures
+/// belong to the observer, not the transcript commit.
+pub trait TranscriptObserver: Send {
+    fn line_bound(&mut self, line: &TranscriptLine);
+}
+
 /// Bounded logical transcript of committed lines, before terminal wrapping.
 ///
 /// Retained text is stored exactly as rendered, including ANSI styling and OSC
 /// sequences. Retention is bounded by logical line count; allocator overhead is
 /// not counted.
-#[derive(Debug, Clone)]
 pub struct Transcript {
     lines: VecDeque<TranscriptLine>,
     max_lines: usize,
     next_line_id: u64,
+    observer: Option<Box<dyn TranscriptObserver>>,
+}
+
+impl fmt::Debug for Transcript {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Transcript")
+            .field("lines", &self.lines)
+            .field("max_lines", &self.max_lines)
+            .field("next_line_id", &self.next_line_id)
+            .field("has_observer", &self.observer.is_some())
+            .finish()
+    }
 }
 
 impl Default for Transcript {
@@ -67,7 +88,23 @@ impl Transcript {
             lines: VecDeque::new(),
             max_lines,
             next_line_id: 1,
+            observer: None,
         })
+    }
+
+    /// Create a transcript with a line-binding observer.
+    pub fn with_observer(
+        max_lines: usize,
+        observer: impl TranscriptObserver + 'static,
+    ) -> Result<Self, TranscriptLimitError> {
+        let mut transcript = Self::new(max_lines)?;
+        transcript.observer = Some(Box::new(observer));
+        Ok(transcript)
+    }
+
+    /// Remove the line-binding observer, if any.
+    pub fn clear_observer(&mut self) {
+        self.observer = None;
     }
 
     /// Bind and append one line using the current wall-clock time.
@@ -167,6 +204,9 @@ impl Transcript {
             .checked_add(1)
             .expect("transcript line ID space exhausted");
         line.bind(id, timestamp);
+        if let Some(observer) = self.observer.as_mut() {
+            observer.line_bound(&line);
+        }
 
         while self.lines.len() >= self.max_lines {
             self.lines.pop_front();

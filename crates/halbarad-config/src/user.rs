@@ -17,6 +17,7 @@ pub(crate) const DEFAULT_LINES_REPLAY_RESIZE: usize = 5_000;
 const DEFAULT_DIAGNOSTICS_MAX_QUEUE_EVENTS: usize = 100_000;
 const DEFAULT_DIAGNOSTICS_RETENTION_DAYS: u64 = 30;
 const DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS: usize = 512;
+pub(crate) const DEFAULT_PLAY_LOGS_FLUSH_INTERVAL_SECONDS: u64 = 5;
 
 /// User-level diagnostics policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +60,8 @@ pub struct PlayLogsConfig {
     pub enabled: bool,
     /// Play logs directory override; `None` uses the platform Documents directory.
     pub directory: Option<PathBuf>,
+    /// Maximum seconds between play log flushes.
+    pub flush_interval_seconds: u64,
 }
 
 impl Default for PlayLogsConfig {
@@ -66,6 +69,7 @@ impl Default for PlayLogsConfig {
         Self {
             enabled: true,
             directory: None,
+            flush_interval_seconds: DEFAULT_PLAY_LOGS_FLUSH_INTERVAL_SECONDS,
         }
     }
 }

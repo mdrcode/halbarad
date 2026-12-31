@@ -1,7 +1,7 @@
 # Play Logs
 
-**Status:** design approved; implementation in progress; v1 writes strict
-`TranscriptLine` records with no metadata header
+**Status:** implemented (2026-12-30); v1 writes strict `TranscriptLine` records
+with no metadata header
 **Last updated:** 2026-12-30
 **Branch:** `feat/play-logs`
 **Related:** `plan/backlog.md` B-132, `plan/architecture.md`,
@@ -249,9 +249,9 @@ Recorded v1 behavior:
   endpoint/character slug. Use `create_new` so existing logs are never
   overwritten.
 - **Open eagerly at startup** so path/permission errors surface immediately and
-  the initial banner is captured. If the shell never opens after an early
-  failure, decide whether to leave or remove the empty file during
-  implementation; errors are warning-only.
+  the initial banner is captured. Writer-thread spawn failure removes the
+  just-created file; otherwise an empty log may remain if the shell never opens.
+  Errors are warning-only.
 - **Permissions:** existing private storage helpers; existing user-chosen files
   are left untouched.
 - **No rotation or pruning in v1.** Play logs are user-owned and persistent;
@@ -264,7 +264,7 @@ Recorded v1 behavior:
 main.rs
   directories = HalbaradDirectories::from_env()
   play_log_options = user_config.play_logs_dir(&directories) -> PlayLogsOptions
-  SupervisorOptions { play_logs: play_log_options, ... }
+  Supervisor::builder(...).with_play_logs(play_log_options)
 
 SupervisorBuilder::build
   start PlayLogsService (or disabled)
@@ -276,6 +276,7 @@ Supervisor::run_loop
   ui.finish(&mut transcript)
 
 Supervisor::run
+  transcript.clear_observer()
   play_logs.shutdown()   // drain + flush + join, after finish
   user_state.shutdown().await
 ```
