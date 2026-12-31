@@ -336,7 +336,7 @@ automation sends, not direct expansions of the raw input.
   session is terminating and diagnostics covers the failure.
 - **Single background service:** app sends record and history-load commands to
   one background task/channel owning one SQLite connection. The command queue is
-  bounded (64 entries); enqueue uses nonblocking `try_send`, dropping overflowing
+  bounded (256 entries); enqueue uses nonblocking `try_send`, dropping overflowing
   records with a warning and failing overflowing history loads without blocking.
   SQLite uses WAL with `synchronous=NORMAL`: commits avoid per-submission
   fsync, clean shutdown checkpoints, and a power loss can roll back recent

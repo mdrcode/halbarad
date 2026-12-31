@@ -11,7 +11,7 @@ use tokio::task::JoinHandle;
 use crate::{SubmittedLineFragment, UserContext, UserState, UserStateOptions};
 
 const HISTORY_RECALL_LIMIT: usize = 10_000;
-const COMMAND_QUEUE_CAPACITY: usize = 64;
+const COMMAND_QUEUE_CAPACITY: usize = 256;
 // Longer than SQLite's 5s busy_timeout so an in-flight write can finish.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);
 const READ_WARNING: &str =
