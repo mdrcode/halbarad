@@ -95,6 +95,11 @@ impl ServerOutputBuffer {
         })
     }
 
+    /// Whether an unterminated partial line is waiting to be snapshotted as a prompt.
+    pub fn has_unsettled_partial(&self) -> bool {
+        !self.cells.is_empty() && !self.prompt_visible
+    }
+
     /// Feed bytes, appending completed lines tagged with their prompt generation.
     pub fn feed(&mut self, bytes: &[u8], lines: &mut Vec<ServerLine>) {
         let mut index = 0;
@@ -571,6 +576,16 @@ mod tests {
         let snapshot = buffer.snapshot_prompt().unwrap();
         assert_eq!(snapshot.text, "new");
         assert!(snapshot.generation > old_generation);
+    }
+
+    #[test]
+    fn tracks_unsettled_partial_until_snapshotted() {
+        let mut buffer = ServerOutputBuffer::new();
+        assert!(!buffer.has_unsettled_partial());
+        feed(&mut buffer, b"prompt> ");
+        assert!(buffer.has_unsettled_partial());
+        assert_eq!(buffer.snapshot_prompt().unwrap().text, "prompt> ");
+        assert!(!buffer.has_unsettled_partial());
     }
 
     #[test]

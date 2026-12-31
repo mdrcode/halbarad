@@ -19,7 +19,7 @@ pub struct ServerLine {
 /// Decoded protocol event delivered by the connection adapter to the session engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProtocolEvent {
-    /// Server prompt flushed by IAC GA; render live, not as history.
+    /// Server prompt boundary (IAC GA or idle partial line); render live, not as history.
     ServerPrompt(ServerPrompt),
     /// A completed line from the prompt buffer, tagged so a just-submitted
     /// prompt is not duplicated in history.

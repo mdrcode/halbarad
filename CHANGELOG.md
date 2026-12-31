@@ -56,6 +56,9 @@
 
 ### Fixed
 
+- Server prompts sent as unterminated partial lines without `IAC GA` (including
+  MUME login prompts when SGA is negotiated) now settle after a short idle
+  timeout, restoring the live prompt and readiness state.
 - MUME room-character handling now clears merged fields for explicit JSON
   `null` updates, omits marks for unresolved numeric `fighting` ids, normalizes
   numeric `Group.label` values with `0` as unlabelled, and prunes unlabelled

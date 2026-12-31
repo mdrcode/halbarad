@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use halbarad_protocol::{
@@ -15,7 +16,12 @@ use halbarad_telnet::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::time::{Instant, timeout};
 use zeroize::Zeroize;
+
+/// Idle time after which an unterminated partial line is treated as a prompt
+/// when the server does not send IAC GA as a prompt marker.
+const PROMPT_IDLE_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// Telnet-aware TCP connection.
 ///
@@ -33,6 +39,8 @@ pub struct TelnetConnection {
     session_id: Option<String>,
     session_end_detail: Option<SessionEndDetail>,
     gmcp_modules: Option<Vec<String>>,
+    prompt_marker_seen: bool,
+    prompt_idle_deadline: Option<Instant>,
 }
 
 impl TelnetConnection {
@@ -48,6 +56,8 @@ impl TelnetConnection {
             session_id: None,
             session_end_detail: None,
             gmcp_modules: None,
+            prompt_marker_seen: false,
+            prompt_idle_deadline: None,
         }
     }
 
@@ -148,14 +158,8 @@ impl TelnetConnection {
                         command,
                     });
                     if command == TelnetCommand::GoAhead {
-                        if let Some(prompt) = self.output.snapshot_prompt() {
-                            self.events
-                                .push_back(ProtocolEvent::ServerPrompt(ServerPrompt {
-                                    text: prompt.text,
-                                    generation: prompt.generation,
-                                }));
-                        }
-                        self.events.push_back(ProtocolEvent::Ready);
+                        self.prompt_marker_seen = true;
+                        self.emit_prompt();
                     }
                 }
                 TelnetEvent::Negotiation { command, option } => {
@@ -320,6 +324,8 @@ impl TelnetConnection {
         self.output.clear();
         self.events.clear();
         self.session_end_detail = None;
+        self.prompt_marker_seen = false;
+        self.prompt_idle_deadline = None;
         self.session_id = self.journal.as_ref().and_then(|journal| {
             journal.start_session(SessionStart {
                 endpoint: endpoint.to_owned(),
@@ -397,6 +403,7 @@ impl TelnetConnection {
             if !self.input.is_empty() {
                 let bytes = std::mem::take(&mut self.input);
                 let events = self.session.feed(&bytes);
+                self.prompt_idle_deadline = None;
                 if let Err(error) = self.handle_events(events).await {
                     tracing::warn!(%error, "connection event handling failed");
                     self.session_end_detail
@@ -409,9 +416,28 @@ impl TelnetConnection {
                 continue;
             }
 
-            let Self { stream, input, .. } = self;
-            let stream = stream.as_mut()?;
-            match stream.read_buf(input).await {
+            let read = if self.prompt_marker_seen || !self.output.has_unsettled_partial() {
+                self.prompt_idle_deadline = None;
+                let Self { stream, input, .. } = self;
+                let stream = stream.as_mut()?;
+                stream.read_buf(input).await
+            } else {
+                let deadline = *self
+                    .prompt_idle_deadline
+                    .get_or_insert_with(|| Instant::now() + PROMPT_IDLE_TIMEOUT);
+                if Instant::now() >= deadline {
+                    self.prompt_idle_deadline = None;
+                    self.emit_prompt();
+                    continue;
+                }
+                let Self { stream, input, .. } = self;
+                let stream = stream.as_mut()?;
+                match timeout(deadline - Instant::now(), stream.read_buf(input)).await {
+                    Ok(result) => result,
+                    Err(_) => continue,
+                }
+            };
+            match read {
                 Ok(0) => {
                     self.session_end_detail = Some(SessionEndDetail::ServerEof);
                     return self.output.take_prompt().map(|prompt| {
@@ -429,6 +455,18 @@ impl TelnetConnection {
                 }
             }
         }
+    }
+
+    fn emit_prompt(&mut self) {
+        self.prompt_idle_deadline = None;
+        if let Some(prompt) = self.output.snapshot_prompt() {
+            self.events
+                .push_back(ProtocolEvent::ServerPrompt(ServerPrompt {
+                    text: prompt.text,
+                    generation: prompt.generation,
+                }));
+        }
+        self.events.push_back(ProtocolEvent::Ready);
     }
 
     /// Update the peer-visible content dimensions.
@@ -714,6 +752,41 @@ mod tests {
                 generation: 2,
             }))
         );
+    }
+
+    #[tokio::test]
+    async fn idle_partial_output_emits_prompt_and_ready_without_ga() {
+        use tokio::net::TcpListener;
+        use tokio::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket
+                .write_all(b"By what name do you wish to be known? ")
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        });
+
+        let mut connection = TelnetConnection::new();
+        connection.connect(&address).await.unwrap();
+        let prompt = timeout(Duration::from_secs(1), connection.next_event())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            prompt,
+            ProtocolEvent::ServerPrompt(ServerPrompt { text, .. })
+                if text == "By what name do you wish to be known? "
+        ));
+        let ready = timeout(Duration::from_secs(1), connection.next_event())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready, ProtocolEvent::Ready);
+        server.abort();
     }
 
     #[tokio::test]
