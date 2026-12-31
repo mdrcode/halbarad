@@ -655,3 +655,113 @@ fn measures_resize_long_line() {
         stats.bytes_allocated,
     );
 }
+
+#[test]
+#[serial]
+#[ignore = "manual end-to-end resize replay measurement"]
+fn measures_resize_end_to_end() -> termlens::Result<()> {
+    let samples = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_SAMPLES", DEFAULT_REPLAY_SAMPLES);
+    let geometries = [(80u16, 24u16), (120u16, 40u16)];
+
+    for (retention_lines, replay_lines) in e2e_windows() {
+        let diagnostics = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        write_resize_config(
+            home.path(),
+            diagnostics.path(),
+            retention_lines,
+            replay_lines,
+        );
+        let log = diagnostics.path().join("halbarad-diagnostics.log");
+        let mut terminal = resize_e2e_harness(home.path())?;
+
+        terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+        let marker = format!("bulk stream: {retention_lines} lines");
+        terminal.send_str(&format!("stream {retention_lines}"))?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_frame(|screen| screen.contains(&marker))?;
+        terminal.wait_idle_for(Duration::from_millis(20), Duration::from_secs(10))?;
+
+        for (cols, rows) in geometries {
+            terminal.resize(cols, rows)?;
+            terminal.wait_frame(|screen| screen.text().matches("connected:").count() == 1)?;
+        }
+
+        let mut measured = Vec::with_capacity(samples * geometries.len());
+        for _ in 0..samples {
+            for (cols, rows) in geometries {
+                let started = Instant::now();
+                terminal.resize(cols, rows)?;
+                terminal.wait_frame(|screen| screen.text().matches("connected:").count() == 1)?;
+                measured.push((cols, rows, started.elapsed().as_micros() as u64));
+            }
+        }
+
+        terminal.send(Key::Ctrl('c'))?;
+        assert!(terminal.wait_exit()?.success());
+
+        let log_text = fs::read_to_string(&log).unwrap();
+        let groups = collect_frame_traces(&log_text);
+        let frame_count = samples * geometries.len();
+        let tail = |metric: &str| {
+            let values = groups
+                .get(metric)
+                .unwrap_or_else(|| panic!("missing trace metric {metric}"));
+            assert!(
+                values.len() >= frame_count,
+                "expected at least {frame_count} {metric} samples, got {}",
+                values.len()
+            );
+            values[values.len() - frame_count..].to_vec()
+        };
+        let render_tail = tail("shell_frame_render");
+        let build_tail = tail("shell_frame_build");
+        let write_tail = tail("shell_frame_write");
+        let flush_tail = tail("shell_frame_flush");
+
+        for (target_cols, target_rows) in geometries {
+            let indices = measured
+                .iter()
+                .enumerate()
+                .filter(|(_, (cols, rows, _))| *cols == target_cols && *rows == target_rows)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            let wall = indices
+                .iter()
+                .map(|&index| measured[index].2)
+                .collect::<Vec<_>>();
+            let render = indices
+                .iter()
+                .map(|&index| render_tail[index])
+                .collect::<Vec<_>>();
+            let build = indices
+                .iter()
+                .map(|&index| build_tail[index])
+                .collect::<Vec<_>>();
+            let write = indices
+                .iter()
+                .map(|&index| write_tail[index])
+                .collect::<Vec<_>>();
+            let flush = indices
+                .iter()
+                .map(|&index| flush_tail[index])
+                .collect::<Vec<_>>();
+            let terminal_side = wall
+                .iter()
+                .zip(&render)
+                .map(|(&wall, &render)| wall.saturating_sub(render))
+                .collect::<Vec<_>>();
+            let (wall_p50, wall_p95, wall_p99) = latency_summary(&wall);
+            let (render_p50, render_p95, _) = latency_summary(&render);
+            let (build_p50, _, _) = latency_summary(&build);
+            let (write_p50, _, _) = latency_summary(&write);
+            let (flush_p50, _, _) = latency_summary(&flush);
+            let (terminal_p50, terminal_p95, _) = latency_summary(&terminal_side);
+            println!(
+                "resize_end_to_end: retained_transcript_lines={retention_lines} resize_replay_lines={replay_lines} cols={target_cols} terminal_rows={target_rows} samples={} wall_p50_duration_us={wall_p50} wall_p95_duration_us={wall_p95} wall_p99_duration_us={wall_p99} render_p50_duration_us={render_p50} render_p95_duration_us={render_p95} build_p50_duration_us={build_p50} write_p50_duration_us={write_p50} flush_p50_duration_us={flush_p50} terminal_p50_duration_us={terminal_p50} terminal_p95_duration_us={terminal_p95}",
+                indices.len(),
+            );
+        }
+    }
+    Ok(())
+}
