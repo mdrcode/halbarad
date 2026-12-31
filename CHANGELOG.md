@@ -19,6 +19,10 @@
   default application. Existing output files are opened again without being
   overwritten. Omitting `<path>` selects the most recent `.mud.jsonl` file in
   the resolved play logs directory.
+- `/render-transcript [html|txt]` renders the retained in-memory transcript to a
+  private temporary file and opens it with the system default application; HTML
+  is the default. Rendering runs as a background command job so gameplay and
+  input stay responsive.
 - Play logs write one MUD JSONL file per application run under the resolved
   `[play_logs]` directory. Each line serializes a committed `TranscriptLine`
   (`id`, `ts`, `kind`, `text`, plus `level` for client notices); logging is

@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::path::PathBuf;
 
 use halbarad_config::RuntimeConfig;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
@@ -22,6 +23,7 @@ use super::session::SessionLifecycle;
 pub(crate) enum CommandCompletion {
     Packages(PreparedPackageOperation),
     Globals(Vec<EngineAction>),
+    RenderTranscript(Result<PathBuf, String>),
 }
 
 pub(crate) enum JobCompletion {
@@ -40,6 +42,12 @@ impl CommandCompletion {
                 actions: engine.apply_package_preparation(prepared, runtime_config),
             },
             Self::Globals(actions) => JobCompletion::Actions(actions),
+            Self::RenderTranscript(result) => JobCompletion::Actions(vec![match result {
+                Ok(path) => {
+                    EngineAction::Notice(format!("Rendered transcript: {}", path.display()))
+                }
+                Err(error) => EngineAction::Error(error),
+            }]),
         }
     }
 }
@@ -174,6 +182,20 @@ pub(super) fn handle_submit<S: Shell>(
                 Command::Packages => {
                     let actions =
                         crate::package_commands::handle_packages(args, session.engine_mut(), jobs);
+                    apply_submitted_actions(
+                        actions,
+                        &mut submitted_line,
+                        index,
+                        ui,
+                        context,
+                        outbound,
+                        transcript,
+                    )?;
+                    continue;
+                }
+                Command::RenderTranscript => {
+                    let actions =
+                        crate::render_commands::handle_render_transcript(args, transcript, jobs);
                     apply_submitted_actions(
                         actions,
                         &mut submitted_line,
@@ -437,6 +459,7 @@ mod tests {
             "/globals list",
             "/globals show mume_state",
             "/globals export mume_state /tmp/state.json",
+            "/render-transcript",
             "/reset",
             "/connect host:1",
             "/password",
@@ -454,7 +477,7 @@ mod tests {
             .unwrap();
             assert!(outcome.is_none());
         }
-        assert_eq!(shell.notices.len(), 11);
+        assert_eq!(shell.notices.len(), 12);
         assert!(shell.notices.iter().all(|notice| {
             notice == "package operation is still in progress; wait for it to finish"
         }));

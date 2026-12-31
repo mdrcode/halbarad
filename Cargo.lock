@@ -897,6 +897,7 @@ name = "halbarad-play-logs"
 version = "0.1.0"
 dependencies = [
  "halbarad-config",
+ "halbarad-text",
  "halbarad-transcript",
  "serde",
  "serde_json",
@@ -967,6 +968,7 @@ dependencies = [
  "halbarad-slash-commands",
  "halbarad-transcript",
  "halbarad-user-state",
+ "open",
  "serde_json",
  "tempfile",
  "tokio",

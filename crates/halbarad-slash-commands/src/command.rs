@@ -13,6 +13,7 @@ pub enum Command {
     Password,
     PromptEcho,
     Quit,
+    RenderTranscript,
     Reset,
     Scripts,
 }
@@ -82,6 +83,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "/packages",
         args: "[info <alias>|add <https-git-url> [as <alias>]|add-local <path> [as <alias>]|remove <alias>|check [alias]|update [alias|--all]|load <alias>|reload <alias>]",
         description: "list or manage installed packages",
+    },
+    CommandSpec {
+        command: Command::RenderTranscript,
+        owner: CommandOwner::App,
+        name: "/render-transcript",
+        args: "[html|txt]",
+        description: "render transcript to a temp file",
     },
     CommandSpec {
         command: Command::Reset,
@@ -157,6 +165,14 @@ mod tests {
             Some((Command::Packages, "add https://example.test/a/b"))
         );
         assert_eq!(
+            Command::parse_for(CommandOwner::App, "/render-transcript"),
+            Some((Command::RenderTranscript, ""))
+        );
+        assert_eq!(
+            Command::parse_for(CommandOwner::App, "/render-transcript txt"),
+            Some((Command::RenderTranscript, "txt"))
+        );
+        assert_eq!(
             Command::parse_for(CommandOwner::App, "/reset"),
             Some((Command::Reset, ""))
         );
@@ -217,6 +233,10 @@ mod tests {
         assert_eq!(
             Command::Packages.usage(),
             "/packages [info <alias>|add <https-git-url> [as <alias>]|add-local <path> [as <alias>]|remove <alias>|check [alias]|update [alias|--all]|load <alias>|reload <alias>]"
+        );
+        assert_eq!(
+            Command::RenderTranscript.usage(),
+            "/render-transcript [html|txt]"
         );
         assert_eq!(Command::Reset.usage(), "/reset");
     }

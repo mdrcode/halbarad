@@ -54,7 +54,7 @@ pub fn encode_line(line: &TranscriptLine) -> Result<String, EncodeError> {
     serde_json::to_string(&record).map_err(EncodeError::Json)
 }
 
-fn kind_fields(kind: LineKind) -> (&'static str, Option<&'static str>) {
+pub(crate) fn kind_fields(kind: LineKind) -> (&'static str, Option<&'static str>) {
     match kind {
         LineKind::ServerOutput => ("server_output", None),
         LineKind::ServerPromptEcho => ("server_prompt_echo", None),

@@ -13,6 +13,7 @@ mod lifecycle;
 mod notice;
 mod outcome;
 mod package_commands;
+mod render_commands;
 mod script_commands;
 mod session;
 mod startup;

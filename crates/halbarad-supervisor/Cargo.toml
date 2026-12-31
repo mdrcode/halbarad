@@ -19,6 +19,7 @@ halbarad-script = { path = "../halbarad-script" }
 halbarad-shell = { path = "../halbarad-shell" }
 halbarad-transcript = { path = "../halbarad-transcript" }
 halbarad-user-state = { path = "../halbarad-user-state" }
+open = "5"
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util", "sync"] }
 tracing.workspace = true

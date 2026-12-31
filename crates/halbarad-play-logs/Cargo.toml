@@ -7,9 +7,8 @@ publish = false
 
 [dependencies]
 halbarad-config = { path = "../halbarad-config" }
+halbarad-text = { path = "../halbarad-text" }
 halbarad-transcript = { path = "../halbarad-transcript" }
 serde.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
 tempfile = "3"
