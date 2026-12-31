@@ -186,18 +186,25 @@ register_numbered_target("x2", "exa", "2")
 register_numbered_target("x3", "exa", "3")
 register_numbered_target("x4", "exa", "4")
 
-local function bash(matches)
+local function bash(matches, echo)
     local name = table.concat(matches, " ")
-    if name == "" and target and not was_fighting then
+    local auto_target = name == "" and target ~= nil and not was_fighting
+    if auto_target then
         name = target
     end
     local command = name ~= "" and ("bash " .. name) or "bash"
-    print("> " .. command .. "\n")
+    if echo or auto_target then
+        print("> " .. command .. "\n")
+    end
     send(command)
 end
 
-alias_literal("bash", bash)
-alias_literal("1", bash)
+alias_literal("bash", function(matches)
+    bash(matches, false)
+end)
+alias_literal("1", function(matches)
+    bash(matches, true)
+end)
 
 if gmcp and gmcp.register then
     gmcp.register("Char.Vitals")

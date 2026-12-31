@@ -64,6 +64,7 @@ Play logs are the human-readable session logs players save to revisit, search, a
 
 - They are written as MUD JSONL: UTF-8 JSON Lines with one `TranscriptLine` object per line, under the flat play logs directory.
 - Halbarad writes one file per application run named `halbarad-YYYYMMDD-HHMMSS.mud.jsonl` (UTC); records include the line ID, RFC 3339 timestamp, kind, and exact rendered text including ANSI/OSC sequences.
+- Render a log beside its source file with `halbarad render-log txt <path>` or `halbarad render-log html <path>`; the `.mud.jsonl` suffix becomes `.txt` or `.html`. Both strip ANSI/OSC sequences and refuse to overwrite an existing output file.
 - They are not diagnostics and should not be deleted when clearing the diagnostics directory.
 - Play logs may contain private messages, account details, or other sensitive game content. Review them before sharing, and note that a Documents folder may be synchronized to cloud storage.
 - Set `[play_logs] enabled = false` to disable play logs.

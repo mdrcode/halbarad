@@ -11,6 +11,9 @@
 
 ### Added
 
+- `halbarad render-log <template> <path>` renders a MUD JSONL play log to a
+  sibling `.txt` (plain text) or `.html` (self-contained styled document) file;
+  both strip ANSI/OSC sequences and existing output files are refused.
 - Play logs write one MUD JSONL file per application run under the resolved
   `[play_logs]` directory. Each line serializes a committed `TranscriptLine`
   (`id`, `ts`, `kind`, `text`, plus `level` for client notices); logging is
@@ -57,6 +60,9 @@
 
 ### Fixed
 
+- MUME `combat.luau` no longer prints a duplicate `> bash <args>` line after
+  literal `bash` input; alias expansions and automatic target substitutions
+  still echo the command sent.
 - Server prompts sent as unterminated partial lines without `IAC GA` (including
   MUME login prompts when SGA is negotiated) now settle after a short idle
   timeout, restoring the live prompt and readiness state.

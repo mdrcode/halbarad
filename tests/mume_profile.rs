@@ -1062,7 +1062,7 @@ fn combat_script_bash_alias_uses_target_only_outside_combat() {
     engine.apply(gmcp_ready());
 
     let actions = engine.apply(EngineEvent::Input("bash".to_owned()));
-    assert!(actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
+    assert!(!actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
     assert!(actions.contains(&EngineAction::SubmitInput("bash".to_owned())));
     let actions = engine.apply(EngineEvent::Input("1".to_owned()));
     assert!(actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
@@ -1080,15 +1080,15 @@ fn combat_script_bash_alias_uses_target_only_outside_combat() {
         ProtocolEvent::gmcp(br#"Char.Vitals {"position":"fighting","opponent":"orc"}"#).unwrap(),
     ));
     let actions = engine.apply(EngineEvent::Input("bash".to_owned()));
-    assert!(actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
+    assert!(!actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
     assert!(actions.contains(&EngineAction::SubmitInput("bash".to_owned())));
     let actions = engine.apply(EngineEvent::Input("1".to_owned()));
     assert!(actions.contains(&EngineAction::ScriptOutput("> bash\n".to_owned())));
     assert!(actions.contains(&EngineAction::SubmitInput("bash".to_owned())));
 
-    let actions = engine.apply(EngineEvent::Input("bash door".to_owned()));
-    assert!(actions.contains(&EngineAction::ScriptOutput("> bash door\n".to_owned())));
-    assert!(actions.contains(&EngineAction::SubmitInput("bash door".to_owned())));
+    let actions = engine.apply(EngineEvent::Input("bash exit w".to_owned()));
+    assert!(!actions.contains(&EngineAction::ScriptOutput("> bash exit w\n".to_owned())));
+    assert!(actions.contains(&EngineAction::SubmitInput("bash exit w".to_owned())));
 
     engine.apply(EngineEvent::Connection(
         ProtocolEvent::gmcp(br#"Char.Vitals {"position":"standing"}"#).unwrap(),

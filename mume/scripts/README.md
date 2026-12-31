@@ -236,6 +236,10 @@ Notes:
   `Loaded: <path> [banner]` notice. It must be called while the script loads,
   must be a single line, and the last call wins. Empty text means no banner.
 - `print` is display-only, does not append newlines, and does not feed triggers.
+- Command aliases echo the expanded command with `> ` when the script changes it
+  (including `1`, automatic `bash` target substitution, and aliases like
+  `k`/`bs`). Literal `bash <args>` input is not echoed again because the shell
+  already echoes it.
 - These aliases do not send anything to the server unless a script calls `send`.
 - Script load-time actions, including `send` and `notify`, execute normally when
   the script loads.

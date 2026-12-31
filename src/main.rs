@@ -9,18 +9,23 @@ use halbarad_supervisor::{StartupTarget, Supervisor, SupervisorOptions};
 use halbarad_user_state::UserStateOptions;
 
 mod diagnostics;
+mod render_log;
 mod telemetry;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Invocation {
     Diagnostics(Vec<String>),
+    RenderLog(Vec<String>),
     Run(Option<String>),
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    telemetry::install_panic_hook();
     let invocation = parse_args(std::env::args().skip(1))?;
+    if let Invocation::RenderLog(args) = &invocation {
+        return render_log::run(args);
+    }
+    telemetry::install_panic_hook();
     let directories = HalbaradDirectories::from_env();
     let home_directory = directories.home_dir().map(Path::to_path_buf);
     let config_path = directories.config_path();
@@ -42,6 +47,7 @@ async fn main() -> anyhow::Result<()> {
             let default_database_url = diagnostics_options.storage.read_write_url();
             diagnostics::run::run(&args, default_database_url.as_deref()).await?
         }
+        Invocation::RenderLog(_) => unreachable!("render-log handled before startup"),
         Invocation::Run(endpoint) => {
             let play_logs = user_config.play_logs_dir(&directories).map(|directory| {
                 PlayLogsOptions::new(
@@ -70,6 +76,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocati
     if args.peek().is_some_and(|arg| arg == "diagnostics") {
         args.next();
         return Ok(Invocation::Diagnostics(args.collect()));
+    }
+    if args.peek().is_some_and(|arg| arg == "render-log") {
+        args.next();
+        return Ok(Invocation::RenderLog(args.collect()));
     }
 
     let mut endpoint = None;
@@ -240,6 +250,14 @@ mod tests {
         assert_eq!(
             parse(&["diagnostics", "list", "10"]).unwrap(),
             Invocation::Diagnostics(vec!["list".to_owned(), "10".to_owned()])
+        );
+    }
+
+    #[test]
+    fn parses_render_log_arguments() {
+        assert_eq!(
+            parse(&["render-log", "html", "play.mud.jsonl"]).unwrap(),
+            Invocation::RenderLog(vec!["html".to_owned(), "play.mud.jsonl".to_owned()])
         );
     }
 
