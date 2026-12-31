@@ -15,7 +15,9 @@ use halbarad_user_state::{
 use super::actions::{Outbound, apply_engine_action};
 use super::job::JobSlot;
 use super::lifecycle::LifecycleSlot;
-use super::notice::{already_connected_notice, apply_notice, busy_message, usage_notice};
+use super::notice::{
+    already_connected_notice, apply_notice, busy_message, unknown_command_notice, usage_notice,
+};
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
 
@@ -232,10 +234,13 @@ pub(super) fn handle_submit<S: Shell>(
                 }
                 Command::Password => unreachable!("parse_for filters app commands"),
             }
-        } else if Command::parse_for(CommandOwner::Engine, &line).is_some()
-            && let Some(message) = job_busy_message(jobs)
-        {
-            apply_notice(ui, Notice::error(message), transcript)?;
+        } else if Command::parse_for(CommandOwner::Engine, &line).is_some() {
+            if let Some(message) = job_busy_message(jobs) {
+                apply_notice(ui, Notice::error(message), transcript)?;
+                continue;
+            }
+        } else if line.starts_with('/') {
+            apply_notice(ui, unknown_command_notice(&line), transcript)?;
             continue;
         }
         apply_submitted_actions(
@@ -497,6 +502,29 @@ mod tests {
 
         release.send(()).unwrap();
         assert!(jobs.completion().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn unknown_slash_command_warns_and_is_not_submitted() {
+        let (mut shell, mut context, mut session, mut outbound, mut transcript) =
+            test_environment();
+        let mut jobs = JobSlot::<CommandCompletion>::new();
+
+        let (outcome, _) = handle_submit(
+            &mut shell,
+            &mut context,
+            &mut session,
+            &mut jobs,
+            &LifecycleSlot::new(),
+            input_line(&["/bogus arg", "look"]),
+            &mut outbound,
+            &mut transcript,
+        )
+        .unwrap();
+
+        assert!(outcome.is_none());
+        assert_eq!(shell.notices, ["unknown command: /bogus"]);
+        assert_eq!(outbound.inputs, ["look"]);
     }
 
     #[tokio::test]

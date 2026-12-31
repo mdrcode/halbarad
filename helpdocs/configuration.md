@@ -75,10 +75,12 @@ flush_interval_seconds = 5
 - `lines_replay_resize` — maximum newest logical transcript lines replayed into
   terminal scrollback after resize; default `5000`. Each logical line can wrap
   into multiple terminal rows. `0` disables history replay on resize.
-- `compound_delimiter` — single character used to split compound input;
-  default `;`. Fragments run in order. A lifecycle command that exits the
-  session loop (`/connect`, `/disconnect`, `/quit`) stops remaining
-  fragments after output already queued by earlier fragments is sent.
+ - `compound_delimiter` — single character used to split compound input;
+   default `;`. Fragments run in order. A lifecycle command that exits the
+   session loop (`/connect`, `/disconnect`, `/quit`) stops remaining
+   fragments after output already queued by earlier fragments is sent.
+- Input fragments beginning with `/` must name a known slash command. An
+  unknown command produces a warning notice and is not sent to the MUD.
 - `banner` — startup transcript text template.
 - There is no config GMCP baseline; the built-in protocol baseline and script
   registrations define advertised GMCP modules. See [Scripting](scripting.md).

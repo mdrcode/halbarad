@@ -111,6 +111,26 @@ fn wait_for_recalled_composer(terminal: &mut Terminal, expected: &str) -> termle
 }
 
 #[test]
+fn unknown_slash_command_warns_and_is_not_sent() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("/bogus arg")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("unknown command: /bogus"))?;
+
+    terminal.send_str("marker")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: marker"))?;
+    assert!(!terminal.screen().full_text().contains("echo: /bogus"));
+
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn interactive_smoke_uses_the_rendered_screen() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

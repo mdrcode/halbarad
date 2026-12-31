@@ -22,6 +22,11 @@ pub(super) fn usage_notice(command: Command) -> Notice {
     Notice::warning(usage_text(command))
 }
 
+pub(super) fn unknown_command_notice(line: &str) -> Notice {
+    let name = line.split_once(' ').map_or(line, |(name, _)| name);
+    Notice::warning(format!("unknown command: {name}"))
+}
+
 pub(super) fn already_connected_notice(endpoint: &str) -> Notice {
     Notice::info(format!("already connected to {endpoint}; disconnect first"))
 }
