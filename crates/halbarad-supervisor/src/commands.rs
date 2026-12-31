@@ -129,11 +129,8 @@ pub(super) fn handle_submit<S: Shell>(
                         apply_notice(ui, already_connected_notice(session.endpoint()), transcript)?;
                         continue;
                     }
-                    if args.is_empty() {
-                        apply_notice(ui, usage_notice(Command::Connect), transcript)?;
-                        continue;
-                    }
-                    return Ok((Some(ShellOutcome::Connect(args.to_owned())), submitted_line));
+                    let target = (!args.is_empty()).then(|| args.to_owned());
+                    return Ok((Some(ShellOutcome::Connect(target)), submitted_line));
                 }
                 Command::Disconnect => {
                     if args.is_empty() {

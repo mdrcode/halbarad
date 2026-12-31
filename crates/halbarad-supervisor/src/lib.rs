@@ -18,6 +18,6 @@ mod session;
 mod startup;
 mod supervisor;
 
-pub use supervisor::{Supervisor, SupervisorBuilder, SupervisorOptions};
+pub use supervisor::{StartupTarget, Supervisor, SupervisorBuilder, SupervisorOptions};
 
 pub(crate) use error::boxed_error;

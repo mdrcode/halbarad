@@ -23,4 +23,4 @@ pub use runtime::{DockConfig, InputRow, NotificationWhen, RuntimeConfig, ShellBi
 pub use runtime_nodes::RuntimeOverrides;
 pub use sqlite::SqliteStorage;
 pub use storage::{create_private_dir_all, create_private_file, open_private_append};
-pub use user::{DiagnosticsConfig, PlayLogsConfig, UserConfig};
+pub use user::{DiagnosticsConfig, MudPreset, PlayLogsConfig, UserConfig};

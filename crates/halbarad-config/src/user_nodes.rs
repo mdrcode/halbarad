@@ -1,16 +1,18 @@
 //! Top-level user configuration TOML nodes.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use halbarad_input::CompletionConfig;
 
 use crate::config_node::{
     ConfigNode, bool_field, non_negative_count, non_negative_u64, parse_directory_override,
-    positive_count,
+    positive_count, string_array, string_field,
 };
 use crate::runtime::NotificationWhen;
 use crate::user::{
-    DEFAULT_LINES_RESIZE_REPLAY, DEFAULT_LINES_TRANSCRIPT_MEMORY, DiagnosticsConfig, PlayLogsConfig,
+    DEFAULT_LINES_RESIZE_REPLAY, DEFAULT_LINES_TRANSCRIPT_MEMORY, DiagnosticsConfig, MudPreset,
+    PlayLogsConfig,
 };
 
 pub(crate) struct ScriptsNode;
@@ -46,6 +48,66 @@ impl ConfigNode for ScriptsNode {
             }
         }
         Ok(scripts)
+    }
+}
+
+pub(crate) struct PresetsNode;
+
+impl ConfigNode for PresetsNode {
+    type Value = Vec<MudPreset>;
+
+    fn key() -> &'static str {
+        "preset"
+    }
+
+    fn default() -> Self::Value {
+        Vec::new()
+    }
+
+    fn parse(value: &toml::Value, _source_path: Option<&Path>) -> Result<Self::Value, String> {
+        let table = value
+            .as_table()
+            .ok_or_else(|| "preset must be a table".to_owned())?;
+        let mut presets = Vec::with_capacity(table.len());
+        for (name, value) in table {
+            if name.trim().is_empty() {
+                return Err("preset names must not be empty".to_owned());
+            }
+            let path = format!("preset.{name}");
+            let table = value
+                .as_table()
+                .ok_or_else(|| format!("{path} must be a table"))?;
+            let endpoint = table
+                .get("endpoint")
+                .ok_or_else(|| format!("{path}.endpoint is required"))?;
+            let endpoint = string_field(endpoint, &format!("{path}.endpoint"))?;
+            if endpoint.trim().is_empty() {
+                return Err(format!("{path}.endpoint must not be empty"));
+            }
+            let packages = match table.get("packages") {
+                Some(value) => string_array(value, &format!("{path}.packages"))?,
+                None => Vec::new(),
+            };
+            let mut seen = HashSet::new();
+            for package in &packages {
+                if package.trim().is_empty() {
+                    return Err(format!(
+                        "{path}.packages must not contain empty package aliases"
+                    ));
+                }
+                if !seen.insert(package.as_str()) {
+                    return Err(format!(
+                        "{path}.packages contains duplicate package: {package}"
+                    ));
+                }
+            }
+            presets.push(MudPreset {
+                name: name.clone(),
+                endpoint: endpoint.to_owned(),
+                packages,
+            });
+        }
+        Ok(presets)
     }
 }
 

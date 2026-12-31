@@ -26,6 +26,16 @@ pub(super) fn already_connected_notice(endpoint: &str) -> Notice {
     Notice::info(format!("already connected to {endpoint}; disconnect first"))
 }
 
+pub(super) fn no_connect_target_notice() -> Notice {
+    Notice::error("no connect target; use /connect <endpoint|preset>")
+}
+
+pub(super) fn fixed_target_notice(target: &str) -> Notice {
+    Notice::error(format!(
+        "target fixed to {target}, use /connect to reconnect; restart to specify a new target"
+    ))
+}
+
 pub(super) fn busy_message(active: &str) -> String {
     format!("{active} is still in progress; wait for it to finish")
 }

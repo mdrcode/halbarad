@@ -9,7 +9,7 @@ use crate::environment::HalbaradDirectories;
 use crate::runtime::NotificationWhen;
 use crate::user_nodes::{
     CompletionNode, DiagnosticsNode, LinesResizeReplayNode, LinesTranscriptMemoryNode,
-    NotificationsNode, PlayLogsNode, ScriptsNode,
+    NotificationsNode, PlayLogsNode, PresetsNode, ScriptsNode,
 };
 
 pub(crate) const DEFAULT_LINES_TRANSCRIPT_MEMORY: usize = 10_000;
@@ -44,6 +44,14 @@ impl Default for DiagnosticsConfig {
     }
 }
 
+/// Named MUD startup target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MudPreset {
+    pub name: String,
+    pub endpoint: String,
+    pub packages: Vec<String>,
+}
+
 /// User-level play logs policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayLogsConfig {
@@ -66,6 +74,8 @@ impl Default for PlayLogsConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserConfig {
     pub scripts: Vec<PathBuf>,
+    /// Named MUD startup targets keyed by preset name in TOML.
+    pub presets: Vec<MudPreset>,
     /// Maximum retained logical transcript lines.
     pub lines_transcript_memory: usize,
     /// Maximum newest logical transcript lines replayed after resize.
@@ -84,6 +94,7 @@ impl Default for UserConfig {
     fn default() -> Self {
         Self {
             scripts: Vec::new(),
+            presets: Vec::new(),
             lines_transcript_memory: DEFAULT_LINES_TRANSCRIPT_MEMORY,
             lines_resize_replay: DEFAULT_LINES_RESIZE_REPLAY,
             notifications: NotificationWhen::default(),
@@ -99,6 +110,7 @@ impl UserConfig {
     pub fn from_toml(table: &toml::Table, source_path: Option<&Path>) -> Result<Self, String> {
         let mut config = Self::default();
         config.scripts = ScriptsNode::read(table, source_path)?;
+        config.presets = PresetsNode::read(table, source_path)?;
         config.lines_transcript_memory = LinesTranscriptMemoryNode::read(table, source_path)?;
         config.lines_resize_replay = LinesResizeReplayNode::read(table, source_path)?;
         config.notifications = NotificationsNode::read(table, source_path)?;
@@ -106,6 +118,11 @@ impl UserConfig {
         config.diagnostics = DiagnosticsNode::read(table, source_path)?;
         config.play_logs = PlayLogsNode::read(table, source_path)?;
         Ok(config)
+    }
+
+    /// Look up a MUD preset by name.
+    pub fn preset(&self, name: &str) -> Option<&MudPreset> {
+        self.presets.iter().find(|preset| preset.name == name)
     }
 
     /// Resolve the play logs directory from user config or platform defaults.

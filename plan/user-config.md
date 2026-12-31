@@ -1,7 +1,7 @@
 # User Config
 
 **Status:** implemented (2026-12-29)
-**Last updated:** 2026-12-29
+**Last updated:** 2026-12-30
 **Related:** `plan/user-state.md`, `plan/cli-args.md`, `plan/package-management.md`,
 `helpdocs/configuration.md`, `helpdocs/files-and-directories.md`
 **Code:** `src/main.rs`, `crates/halbarad-config`,
@@ -17,9 +17,9 @@ Halbarad has one user-wide configuration file that is discovered and loaded
 automatically at startup. The user does not pass a config path on the command
 line. User-wide settings apply across all MUDs.
 
-Per-MUD settings belong to MUD packages, not to the user-wide config. MUD
-packages are loaded explicitly after startup; there is no automatic package
-loading.
+Per-MUD settings belong to MUD packages, not to the user-wide config. Named MUD
+presets in the user config may auto-load installed packages at startup or when
+selected by the first `/connect`; there is no implicit installation or fetching.
 
 Typical startup:
 
@@ -27,8 +27,11 @@ Typical startup:
 halbarad mume.org:4242
 ```
 
-The endpoint comes from the command line. The user config is discovered and
-loaded automatically.
+The endpoint comes from the command line, or a positional argument matching a
+configured `[preset.<name>]` preset selects that preset's endpoint and startup
+packages. If no target was supplied at startup, the first `/connect <target>`
+performs the same preset-or-endpoint resolution. The user config is discovered
+and loaded automatically.
 
 ## Implemented behavior
 
@@ -47,6 +50,8 @@ loaded automatically.
 - User config schema:
   - root `scripts`: ordered user-wide startup Luau scripts, resolved relative to
     the config file
+  - `[preset.<name>]`: named MUD startup targets with required `endpoint` and
+    optional ordered `packages` aliases; the table key is the preset name
   - top-level `lines_transcript_memory`, `lines_resize_replay`,
     `compound_delimiter`, and `banner`
   - `[completion]`: completion preview policy (`ghost`, `ghost_first_word_chars`,
@@ -61,7 +66,9 @@ loaded automatically.
   - `[play_logs]`: play logs enablement (`enabled`, default `true`) and
     player-readable play logs directory override (`directory`) via
     `PlayLogsConfig`; relative paths resolve against the config file
-  - no root `endpoint`; endpoint is CLI-only
+  - no root `endpoint`; raw endpoints come from the startup argument or the
+    first `/connect`, while a selected preset may supply its endpoint and
+    package aliases
   - no config GMCP baseline and no `[gmcp]` section; GMCP modules come from
     script registrations plus protocol defaults
 - Config levels:
@@ -69,7 +76,7 @@ loaded automatically.
     There is no intermediate `AppConfig` type.
   - Top-level TOML keys are `ConfigNode` definitions with explicit per-config
     node lists in `user_nodes.rs` and `runtime_nodes.rs`.
-  - `UserConfig` is immutable after startup and owns `scripts`,
+  - `UserConfig` is immutable after startup and owns `scripts`, `presets`,
     `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
     `completion: CompletionConfig`, `diagnostics: DiagnosticsConfig`, and
     `play_logs: PlayLogsConfig`. The
@@ -81,9 +88,14 @@ loaded automatically.
     (`shell_bindings`, `dock`, `compound_delimiter`, `completions`, `banner`, `help`,
     `keymap`). The supervisor borrows it as `&mut RuntimeConfig` and passes it
     directly to the shell trait and package apply path.
-  - `SupervisorOptions` carries only bootstrap inputs (`endpoint`,
+  - `SupervisorOptions` carries only bootstrap inputs (`target`,
     `package_home`, and the resolved `user_state` database config); startup
-    notices are emitted by the binary loader.
+    notices are emitted by the binary loader. The binary and runtime `/connect`
+    resolve arguments through `StartupTarget::resolve` to
+    `StartupTarget::Endpoint` or `StartupTarget::Preset(MudPreset)`.
+  - `Supervisor` retains the resolved target for the invocation. Once a target
+    is fixed, `/connect <target>` is refused with an error and bare `/connect`
+    reconnects to the fixed target.
   - Successful package load/reload/add/update calls
     `PackageManifest::apply_to_runtime(&mut RuntimeConfig)` in place. There is
     no `PackageSettings` handoff or pending-settings queue.
@@ -92,9 +104,12 @@ loaded automatically.
 - `/config` removal includes slash-command vocabulary, supervisor
   outcomes/handlers, config reload preparation, builder config loader callback,
   and script-engine prepared-reload hooks.
-- Startup package loading: explicit only. Startup loads user-config scripts but
-  does not auto-load installed packages; package operations remain explicit via
-  `/packages`.
+- Startup package loading: startup loads user-config scripts, then auto-loads
+  the selected preset's package aliases in order before connecting. When
+  started without a target, `/connect <preset>` performs the same resolution
+  and package auto-loading before connecting. Without a preset, no packages
+  are auto-loaded; package operations remain explicit via `/packages`. Missing
+  preset packages report load errors and later packages/connect still run.
 - Package TOML (`halbarad-package.toml`) supports:
   - `scripts`
   - top-level runtime shell settings (`banner`, `compound_delimiter`,
@@ -128,8 +143,12 @@ loaded automatically.
   removal with a loaded VM is tracked by `B-130`.
 - `mume/mume.toml` migrated to `mume/halbarad-package.toml` as a MUD package
   containing `scripts` and top-level runtime shell settings; endpoint dropped.
+- Preset resolution and package auto-loading happen once when the target is
+  fixed (startup or the first `/connect`); later `/connect` reconnects reuse
+  the retained target without reloading packages.
 - User-facing docs updated to describe auto-discovery, app-home config, startup
-  notices/fatal invalid config, no `/config`, and explicit package loading.
+  notices/fatal invalid config, no `/config`, preset auto-loading, and explicit
+  package operations.
 
 ## Deferred / follow-up
 

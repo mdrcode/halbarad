@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
+use halbarad_config::RuntimeConfig;
 use halbarad_engine::EngineAction;
-use halbarad_script::{ScriptedEngine, lifecycle_notice};
+use halbarad_script::{PackageOperation, ScriptedEngine, lifecycle_notice};
 
 pub(super) fn load_startup_scripts<E>(
     engine: &mut ScriptedEngine<E>,
@@ -22,6 +23,22 @@ pub(super) fn load_startup_scripts<E>(
             Ok(_) => {}
             Err(error) => actions.push(EngineAction::Error(format!("script failed: {error}"))),
         }
+    }
+    actions
+}
+
+pub(super) async fn load_startup_packages<E>(
+    engine: &mut ScriptedEngine<E>,
+    aliases: &[String],
+    runtime_config: &mut RuntimeConfig,
+) -> Vec<EngineAction> {
+    let mut actions = Vec::new();
+    for alias in aliases {
+        let prepared = engine
+            .package_preparation_input(PackageOperation::Load(alias.clone()))
+            .prepare()
+            .await;
+        actions.extend(engine.apply_package_preparation(prepared, runtime_config));
     }
     actions
 }

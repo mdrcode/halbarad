@@ -52,8 +52,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         command: Command::Connect,
         owner: CommandOwner::App,
         name: "/connect",
-        args: "<endpoint>",
-        description: "connect to an endpoint",
+        args: "[endpoint|preset]",
+        description: "connect to a target or reconnect",
     },
     CommandSpec {
         command: Command::Disconnect,
@@ -204,7 +204,7 @@ mod tests {
             Command::PromptEcho.usage(),
             "/prompt-echo inline|separate|off"
         );
-        assert_eq!(Command::Connect.usage(), "/connect <endpoint>");
+        assert_eq!(Command::Connect.usage(), "/connect [endpoint|preset]");
         assert_eq!(Command::Disconnect.usage(), "/disconnect");
         assert_eq!(
             Command::Globals.usage(),

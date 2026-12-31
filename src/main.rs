@@ -4,7 +4,7 @@ use anyhow::Context;
 use halbarad_config::{HalbaradDirectories, RuntimeConfig, UserConfig};
 use halbarad_diagnostics::{Diagnostics, DiagnosticsOptions};
 use halbarad_shell::{Notice, TerminalShell};
-use halbarad_supervisor::{Supervisor, SupervisorOptions};
+use halbarad_supervisor::{StartupTarget, Supervisor, SupervisorOptions};
 use halbarad_user_state::UserStateOptions;
 
 mod diagnostics;
@@ -90,6 +90,7 @@ async fn run(
 
     let package_home = home_directory.clone();
     let user_state = home_directory.map(|directory| UserStateOptions::from_directory(directory));
+    let target = endpoint.map(|input| StartupTarget::resolve(input, &user_config));
 
     let diagnostics = match Diagnostics::start(diagnostics_options) {
         Ok(diagnostics) => Some(diagnostics),
@@ -105,7 +106,7 @@ async fn run(
             &user_config,
             &mut runtime_config,
             SupervisorOptions {
-                endpoint,
+                target,
                 package_home,
                 user_state,
             },
@@ -191,6 +192,36 @@ mod tests {
         assert_eq!(
             parse(&["--config", "shell.toml"]).unwrap_err().to_string(),
             "unexpected argument: shell.toml"
+        );
+    }
+
+    #[test]
+    fn resolves_preset_names_and_raw_endpoints() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            r#"
+                [preset.mume]
+                endpoint = "mume.org:4242"
+                packages = ["mume", "extras"]
+            "#,
+        )
+        .unwrap();
+        let mut notices = Vec::new();
+        let (user_config, _) = load_config(Some(&path), &mut notices).unwrap();
+
+        assert_eq!(
+            StartupTarget::resolve("mume".to_owned(), &user_config),
+            StartupTarget::Preset(halbarad_config::MudPreset {
+                name: "mume".to_owned(),
+                endpoint: "mume.org:4242".to_owned(),
+                packages: vec!["mume".to_owned(), "extras".to_owned()],
+            })
+        );
+        assert_eq!(
+            StartupTarget::resolve("host:1".to_owned(), &user_config),
+            StartupTarget::Endpoint("host:1".to_owned())
         );
     }
 

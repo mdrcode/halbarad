@@ -88,6 +88,74 @@ fn parses_shell_appearance_keys() {
 }
 
 #[test]
+fn parses_mud_presets_into_user_config() {
+    let (user, runtime) = parse_config(
+        r#"
+            [preset.mume]
+            endpoint = "mume.org:4242"
+            packages = ["mume", "extras"]
+
+            [preset.other]
+            endpoint = "other.example:4000"
+        "#,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(user.presets.len(), 2);
+    let mume = user.preset("mume").unwrap();
+    assert_eq!(mume.name, "mume");
+    assert_eq!(mume.endpoint, "mume.org:4242");
+    assert_eq!(mume.packages, ["mume", "extras"]);
+    let other = user.preset("other").unwrap();
+    assert_eq!(other.endpoint, "other.example:4000");
+    assert!(other.packages.is_empty());
+    assert!(user.preset("missing").is_none());
+    assert_eq!(runtime, RuntimeConfig::default());
+}
+
+#[test]
+fn rejects_invalid_mud_presets() {
+    for (text, expected) in [
+        ("preset = true", "preset must be a table"),
+        (
+            "[preset.\"\"]\nendpoint = \"host:1\"",
+            "preset names must not be empty",
+        ),
+        (
+            "[preset.mume]\npackages = []",
+            "preset.mume.endpoint is required",
+        ),
+        (
+            "[preset.mume]\nendpoint = 1",
+            "preset.mume.endpoint must be a string",
+        ),
+        (
+            "[preset.mume]\nendpoint = \"  \"",
+            "preset.mume.endpoint must not be empty",
+        ),
+        (
+            "[preset.mume]\nendpoint = \"host:1\"\npackages = \"mume\"",
+            "preset.mume.packages must be an array",
+        ),
+        (
+            "[preset.mume]\nendpoint = \"host:1\"\npackages = [1]",
+            "preset.mume.packages entries must be strings",
+        ),
+        (
+            "[preset.mume]\nendpoint = \"host:1\"\npackages = [\"\"]",
+            "preset.mume.packages must not contain empty package aliases",
+        ),
+        (
+            "[preset.mume]\nendpoint = \"host:1\"\npackages = [\"mume\", \"mume\"]",
+            "preset.mume.packages contains duplicate package: mume",
+        ),
+    ] {
+        assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");
+    }
+}
+
+#[test]
 fn parses_transcript_and_resize_replay_limits_into_user_config() {
     let (user, runtime) = parse_config(
         "lines_transcript_memory = 5\nlines_resize_replay = 3\n",
@@ -340,6 +408,7 @@ fn empty_config_uses_defaults() {
     let (user, runtime) = parse_config("", None).unwrap();
     assert_eq!(runtime, RuntimeConfig::default());
     assert!(user.scripts.is_empty());
+    assert!(user.presets.is_empty());
     assert_eq!(user.lines_transcript_memory, 10_000);
     assert_eq!(user.lines_resize_replay, 5_000);
     assert_eq!(user.notifications, NotificationWhen::Background);

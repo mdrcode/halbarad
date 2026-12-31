@@ -315,8 +315,9 @@ to one script execution and reset when the script is reloaded.
   from durable globals or cached GMCP data during load; do not rely on the next
   server event to restore them.
 - `/reset` starts a fresh VM with no script globals. `/connect` and
-  `/disconnect` keep the current VM and scripts; use `/reset` to clear script
-  state, or restart Halbarad to load changed config scripts.
+  `/disconnect` keep the current VM and scripts; bare `/connect` reconnects to
+  the fixed target. Use `/reset` to clear script state, or restart Halbarad to
+  load changed config scripts.
 - String, number, and boolean globals can be read by shell templates as
   `${name}` variables.
 

@@ -6,7 +6,7 @@ use super::connection::ConnectionSlot;
 
 pub(super) enum ShellOutcome {
     Quit,
-    Connect(String),
+    Connect(Option<String>),
     Disconnect,
     ConnectionLost,
     ConnectFinished {

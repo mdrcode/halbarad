@@ -15,12 +15,20 @@ Startup loads `<app home>/config.toml` automatically; Halbarad no longer takes a
 config path on the command line:
 
 ```sh
-halbarad [endpoint]
+halbarad [endpoint|preset]
 ```
 
-The positional endpoint supplies the server connection target. A failed startup
-connection leaves the shell running disconnected with a `connect failed:`
-notice, and `/connect` can retry later.
+The positional argument supplies either a raw server endpoint or the name of a
+configured MUD preset. If it matches a preset name, the preset supplies the
+endpoint and startup packages; otherwise it is treated as a raw endpoint. A
+failed startup connection leaves the shell running disconnected with a
+`connect failed:` notice, and `/connect` can retry the fixed target later.
+
+If no target was supplied at startup, `/connect <endpoint|preset>` resolves its
+argument the same way, auto-loads matching preset packages before connecting,
+and fixes the target for the rest of the invocation. Once a target is fixed,
+`/connect <target>` is an error; `/disconnect` and `/connect` (with no argument)
+reconnect to the fixed target.
 
 Configuration is loaded once at startup; there is no runtime config-reload
 command. Script paths in the config are resolved relative to the config file.
@@ -73,7 +81,33 @@ directory = "play-logs"
 - `banner` — startup transcript text template.
 - There is no config GMCP baseline; the built-in protocol baseline and script
   registrations define advertised GMCP modules. See [Scripting](scripting.md).
-- The connection endpoint is supplied on the command line, not in the config.
+- Raw endpoints may be supplied on the command line or to `/connect` before a
+  target is fixed. Named MUD presets may supply an endpoint and package aliases.
+
+## `[preset.<name>]`
+
+MUD presets are named startup targets. The table key is the preset name:
+
+```toml
+[preset.mume]
+endpoint = "mume.org:4242"
+packages = ["mume"]
+```
+
+Run the preset by passing its name where the endpoint would normally go:
+
+```sh
+halbarad mume
+```
+
+When started without a target, `/connect mume` resolves the same preset.
+
+- `endpoint` is required and must be a non-empty string.
+- `packages` is an optional ordered list of installed package aliases to load
+  automatically before connecting. Missing packages are reported as load
+  errors and do not block the remaining packages or the connection attempt.
+- Presets do not install, fetch, or update packages; `/reset` and later
+  `/connect` reconnects do not re-run preset auto-loading.
 
 ## `[completion]`
 

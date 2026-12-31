@@ -11,6 +11,14 @@
 
 ### Added
 
+- User config supports named MUD presets under `[preset.<name>]` with an
+  endpoint and optional ordered package aliases. Running `halbarad <name>`
+  selects a matching preset and auto-loads its packages before connecting;
+  non-matching arguments remain raw endpoints.
+- `/connect [endpoint|preset]` resolves presets and raw endpoints like the
+  startup argument and auto-loads preset packages before connecting. Once a
+  target is fixed, `/connect <target>` is refused with an error and bare
+  `/connect` reconnects to the fixed target.
 - Luau GMCP data tables expose `gmcp.null_keys(table)` so scripts can detect
   explicit JSON `null` object fields, which remain `nil`-valued in the table.
 - Diagnostics sessions now record `end_detail`, `event_count`, and
@@ -116,8 +124,9 @@
 - Combat-start detection now only sends a notification; it no longer echoes
   `Combat started` into the transcript or scrollback.
 - `/connect` is rejected while already connected with
-  `already connected to <endpoint>; disconnect first`; bare `/connect` reports
-  usage when disconnected.
+  `already connected to <endpoint>; disconnect first`; when disconnected, bare
+  `/connect` reconnects to the fixed target and `/connect <target>` is refused
+  once a target is fixed.
 - `/connect` and `/disconnect` preserve the VM, scripts, timers, and globals;
   `/reset` clears the VM and `/config <path>` replaces it. A failed
   `/config <path>` endpoint connect retains its prepared engine for a matching

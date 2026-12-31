@@ -1213,7 +1213,7 @@ while the VM is clean.
 ### Existing commands unchanged
 
 ```text
-/connect <endpoint>
+/connect [endpoint|preset]
 /disconnect
 /quit
 /globals list|show <name>|export <name> <path>|clear <name>

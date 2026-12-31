@@ -2,7 +2,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use halbarad_config::{RuntimeConfig, UserConfig};
+use halbarad_config::{MudPreset, RuntimeConfig, UserConfig};
 use halbarad_engine::{Engine, EngineAction, TelnetEngine};
 use halbarad_package::SystemGit;
 use halbarad_protocol::{ProtocolJournal, SessionEndDetail};
@@ -19,15 +19,47 @@ use super::help;
 use super::history::HistoryCoordinator;
 use super::job::JobSlot;
 use super::lifecycle::LifecycleSlot;
-use super::notice::{already_connected_notice, apply_notice};
+use super::notice::{
+    already_connected_notice, apply_notice, fixed_target_notice, no_connect_target_notice,
+};
 use super::outcome::ShellOutcome;
 use super::session::SessionLifecycle;
 use super::startup;
 
+/// Connection target resolved from the CLI input or the first `/connect`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartupTarget {
+    Endpoint(String),
+    Preset(MudPreset),
+}
+
+impl StartupTarget {
+    /// Resolve an input as a preset name when configured, otherwise a raw endpoint.
+    pub fn resolve(input: String, user_config: &UserConfig) -> Self {
+        match user_config.preset(&input) {
+            Some(preset) => Self::Preset(preset.clone()),
+            None => Self::Endpoint(input),
+        }
+    }
+
+    fn endpoint(&self) -> &str {
+        match self {
+            Self::Endpoint(endpoint) => endpoint,
+            Self::Preset(preset) => &preset.endpoint,
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            Self::Endpoint(endpoint) => endpoint,
+            Self::Preset(preset) => &preset.name,
+        }
+    }
+}
+
 pub struct SupervisorOptions {
-    /// Startup endpoint. Consumed and cleared by the supervisor; the live
-    /// endpoint is owned by `SessionLifecycle`.
-    pub endpoint: Option<String>,
+    /// Initial connect target retained by the supervisor.
+    pub target: Option<StartupTarget>,
     /// App home used for package registry/store storage. `None` disables package storage.
     pub package_home: Option<PathBuf>,
     /// User-state database configuration. `None` starts with persistence unavailable.
@@ -37,6 +69,7 @@ pub struct SupervisorOptions {
 pub struct Supervisor<'a> {
     user_config: &'a UserConfig,
     runtime_config: &'a mut RuntimeConfig,
+    target: Option<StartupTarget>,
     session: SessionLifecycle,
     context: ContextTracker,
     pending_notices: Vec<Notice>,
@@ -76,10 +109,17 @@ impl<'a> SupervisorBuilder<'a> {
         let mut engine =
             ScriptedEngine::new(TelnetEngine::new()).map_err(|error| anyhow::anyhow!("{error}"))?;
 
-        let endpoint = options
-            .endpoint
-            .take()
-            .map(|endpoint| normalize_endpoint(&endpoint));
+        let target = options.target.take();
+        let (endpoint, startup_packages) = match target.as_ref() {
+            Some(StartupTarget::Endpoint(endpoint)) => {
+                (Some(normalize_endpoint(endpoint)), Vec::new())
+            }
+            Some(StartupTarget::Preset(preset)) => (
+                Some(normalize_endpoint(&preset.endpoint)),
+                preset.packages.clone(),
+            ),
+            None => (None, Vec::new()),
+        };
         let package_error = match options.package_home.take() {
             Some(home) => match engine.open_package_runtime(home, Arc::new(SystemGit::new())) {
                 Ok(()) => None,
@@ -87,18 +127,20 @@ impl<'a> SupervisorBuilder<'a> {
             },
             None => None,
         };
-        let mut session = SessionLifecycle::new(engine, journal);
-        help::apply(runtime_config);
-        let transcript = Transcript::new(user_config.lines_transcript_memory)?;
+        let mut pending_actions = startup::load_startup_scripts(&mut engine, &user_config.scripts);
+        if package_error.is_none() {
+            pending_actions.extend(
+                startup::load_startup_packages(&mut engine, &startup_packages, runtime_config)
+                    .await,
+            );
+        }
         let mut pending_notices = startup_notices;
-        let mut pending_actions = Vec::new();
-        pending_actions.extend(startup::load_startup_scripts(
-            session.engine_mut(),
-            &user_config.scripts,
-        ));
         if let Some(error) = package_error {
             pending_notices.push(Notice::error(error));
         }
+        let mut session = SessionLifecycle::new(engine, journal);
+        help::apply(runtime_config);
+        let transcript = Transcript::new(user_config.lines_transcript_memory)?;
         if let Some(endpoint) = &endpoint {
             match session.connect(endpoint).await {
                 Ok(actions) => pending_actions.extend(actions),
@@ -122,6 +164,7 @@ impl<'a> SupervisorBuilder<'a> {
         Ok(Supervisor {
             user_config,
             runtime_config,
+            target,
             session,
             context,
             pending_notices,
@@ -298,14 +341,50 @@ impl<'a> Supervisor<'a> {
                 .await?;
                 match outcome {
                     ShellOutcome::Quit => break Ok(()),
-                    ShellOutcome::Connect(new_endpoint) => {
-                        let new_endpoint = normalize_endpoint(&new_endpoint);
+                    ShellOutcome::Connect(argument) => {
                         if self.session.is_connected() {
                             self.pending_notices
                                 .push(already_connected_notice(self.session.endpoint()));
-                        } else {
-                            self.start_connect_transition(&mut lifecycle, new_endpoint);
+                            continue;
                         }
+                        let endpoint = match argument {
+                            Some(argument) => {
+                                if let Some(target) = &self.target {
+                                    self.pending_notices
+                                        .push(fixed_target_notice(target.label()));
+                                    continue;
+                                }
+                                let target = StartupTarget::resolve(argument, self.user_config);
+                                if let StartupTarget::Preset(preset) = &target
+                                    && !preset.packages.is_empty()
+                                {
+                                    let actions = startup::load_startup_packages(
+                                        self.session.engine_mut(),
+                                        &preset.packages,
+                                        self.runtime_config,
+                                    )
+                                    .await;
+                                    ui.apply_config(self.runtime_config.clone())
+                                        .map_err(boxed_error)?;
+                                    self.session.sync_gmcp_modules();
+                                    self.pending_actions.extend(actions);
+                                }
+                                let endpoint = target.endpoint().to_owned();
+                                self.target = Some(target);
+                                endpoint
+                            }
+                            None => match &self.target {
+                                Some(target) => target.endpoint().to_owned(),
+                                None => {
+                                    self.pending_notices.push(no_connect_target_notice());
+                                    continue;
+                                }
+                            },
+                        };
+                        self.start_connect_transition(
+                            &mut lifecycle,
+                            normalize_endpoint(&endpoint),
+                        );
                     }
                     ShellOutcome::Disconnect => {
                         if !self.session.is_connected() {
@@ -580,10 +659,11 @@ mod tests {
                 self.wait_for_connection = false;
             }
             let input = self.recorder.inputs.lock().unwrap().pop_front()?;
-            self.wait_for_connection = input
-                .strip_prefix("/connect ")
-                .is_some_and(|endpoint| !endpoint.trim().is_empty())
-                || (input == "/disconnect" && self.connected);
+            let is_connect = input == "/connect"
+                || input
+                    .strip_prefix("/connect ")
+                    .is_some_and(|target| !target.trim().is_empty());
+            self.wait_for_connection = is_connect || (input == "/disconnect" && self.connected);
             Some(Ok(input))
         }
 
@@ -595,7 +675,10 @@ mod tests {
             match action {
                 ShellAction::Notice(notice) => {
                     let text = format!("notice:{}", notice.text);
-                    if notice.text.starts_with("connect failed: ") {
+                    if notice.text.starts_with("connect failed: ")
+                        || notice.text.starts_with("target fixed to ")
+                        || notice.text.starts_with("no connect target")
+                    {
                         self.recorder.connection_finished.notify_one();
                     }
                     self.recorder.push(text)
@@ -689,7 +772,7 @@ mod tests {
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
-            endpoint: None,
+            target: None,
             package_home: Some(home.path().to_path_buf()),
             user_state: Some(UserStateOptions::in_memory()),
         };
@@ -700,6 +783,85 @@ mod tests {
         assert!(supervisor.session.engine().package_is_configured());
         assert!(!supervisor.session.engine().package_is_loaded("dev-tools"));
         assert!(supervisor.session.engine().scripts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn startup_auto_loads_preset_packages_before_connect_hooks() {
+        let home = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 1\nscripts = [\"main.luau\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            package.path().join("main.luau"),
+            r#"connection.on_connect(function() print("pkg hook") end); pkg_marker = "loaded""#,
+        )
+        .unwrap();
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager
+            .add_local(package.path(), Some("dev-tools"))
+            .unwrap();
+        drop(manager);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let accept = tokio::spawn(async move {
+            let _ = listener.accept().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        let user_config = UserConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
+        let options = SupervisorOptions {
+            target: Some(StartupTarget::Preset(MudPreset {
+                name: "mume".to_owned(),
+                endpoint,
+                packages: vec!["missing".to_owned(), "dev-tools".to_owned()],
+            })),
+            package_home: Some(home.path().to_path_buf()),
+            user_state: Some(UserStateOptions::in_memory()),
+        };
+
+        let mut supervisor = Supervisor::builder(&user_config, &mut runtime_config, options)
+            .build()
+            .await
+            .unwrap();
+
+        assert!(supervisor.session.is_connected());
+        assert!(supervisor.session.engine().package_is_loaded("dev-tools"));
+        assert!(supervisor.pending_actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Error(text) if text.starts_with("load failed: package not found: missing")
+        )));
+        let loaded = supervisor
+            .pending_actions
+            .iter()
+            .position(|action| {
+                matches!(
+                    action,
+                    EngineAction::Notice(text) if text.starts_with("Loaded: dev-tools (")
+                )
+            })
+            .expect("package load notice");
+        let hook = supervisor
+            .pending_actions
+            .iter()
+            .position(|action| action == &EngineAction::ScriptOutput("pkg hook".to_owned()))
+            .expect("connect hook output");
+        assert!(
+            loaded < hook,
+            "package hook ran during connect: {:?}",
+            supervisor.pending_actions
+        );
+
+        supervisor
+            .session
+            .close_transport(SessionEndDetail::Closed)
+            .await
+            .unwrap();
+        accept.abort();
+        supervisor.user_state.shutdown().await;
     }
 
     #[tokio::test]
@@ -724,7 +886,7 @@ mod tests {
         };
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
-            endpoint: Some(endpoint),
+            target: Some(StartupTarget::Endpoint(endpoint)),
             package_home: None,
             user_state: Some(UserStateOptions::in_memory()),
         };
@@ -763,7 +925,7 @@ mod tests {
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
-            endpoint: None,
+            target: None,
             package_home: Some(home.path().to_path_buf()),
             user_state: Some(UserStateOptions::in_memory()),
         };
@@ -787,7 +949,7 @@ mod tests {
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
-            endpoint: None,
+            target: None,
             package_home: Some(home.path().to_path_buf()),
             user_state: Some(UserStateOptions::in_memory()),
         };
@@ -850,7 +1012,7 @@ mod tests {
         let user_config = UserConfig::default();
         let mut runtime_config = RuntimeConfig::default();
         let options = SupervisorOptions {
-            endpoint: None,
+            target: None,
             package_home: Some(home.path().to_path_buf()),
             user_state: Some(UserStateOptions::in_memory()),
         };
@@ -932,7 +1094,7 @@ mod tests {
         let events = run_with_inputs::<RecordingShell>(
             ["/disconnect".to_owned(), "/quit".to_owned()],
             SupervisorOptions {
-                endpoint: None,
+                target: None,
                 package_home: None,
                 user_state: Some(UserStateOptions::in_memory()),
             },
@@ -971,7 +1133,7 @@ mod tests {
             &user_config,
             &mut runtime_config,
             SupervisorOptions {
-                endpoint: None,
+                target: None,
                 package_home: None,
                 user_state: Some(UserStateOptions::in_memory()),
             },
@@ -1010,7 +1172,7 @@ mod tests {
         let events = run_with_inputs::<RecordingShell>(
             [format!("/connect {endpoint}"), "/quit".to_owned()],
             SupervisorOptions {
-                endpoint: None,
+                target: None,
                 package_home: None,
                 user_state: Some(UserStateOptions::in_memory()),
             },
@@ -1031,12 +1193,276 @@ mod tests {
         assert_eq!(events.last().map(String::as_str), Some("finish"));
     }
 
+    #[tokio::test]
+    async fn connect_preset_loads_packages_then_fixes_target_and_bare_connect_reconnects() {
+        let home = tempfile::tempdir().unwrap();
+        let package = local_package(
+            r#"connection.on_connect(function() print("pkg hook") end); pkg_marker = "loaded""#,
+        );
+        std::fs::write(
+            package.path().join("halbarad-package.toml"),
+            "schema = 1\nscripts = [\"main.luau\"]\nbanner = \"preset-pkg\"\n",
+        )
+        .unwrap();
+        let mut manager = PackageManager::open(home.path(), Arc::new(SystemGit::new())).unwrap();
+        manager
+            .add_local(package.path(), Some("dev-tools"))
+            .unwrap();
+        drop(manager);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 64];
+                    while stream.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
+                });
+            }
+        });
+        let user_config = UserConfig {
+            presets: vec![MudPreset {
+                name: "mume".to_owned(),
+                endpoint: endpoint.clone(),
+                packages: vec!["dev-tools".to_owned()],
+            }],
+            ..UserConfig::default()
+        };
+        let recorder = install_recorder([
+            "/connect mume".to_owned(),
+            "/disconnect".to_owned(),
+            "/connect other:1".to_owned(),
+            "/connect".to_owned(),
+            "/quit".to_owned(),
+        ]);
+        let mut runtime_config = RuntimeConfig::default();
+        Supervisor::builder(
+            &user_config,
+            &mut runtime_config,
+            SupervisorOptions {
+                target: None,
+                package_home: Some(home.path().to_path_buf()),
+                user_state: Some(UserStateOptions::in_memory()),
+            },
+        )
+        .build()
+        .await
+        .unwrap()
+        .run::<RecordingShell>()
+        .await
+        .unwrap();
+        TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let events = recorder.events();
+        let connected_event = format!("reset_session:{endpoint}");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| *event == &connected_event)
+                .count(),
+            2,
+            "{events:?}"
+        );
+        assert!(
+            events.iter().any(|event| {
+                event
+                    == "notice:target fixed to mume, use /connect to reconnect; restart to specify a new target"
+            }),
+            "{events:?}"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.starts_with("notice:Loaded: dev-tools ("))
+                .count(),
+            1,
+            "{events:?}"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| *event == "apply_config:preset-pkg")
+                .count(),
+            1,
+            "{events:?}"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| *event == "script:pkg hook")
+                .count(),
+            2,
+            "{events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| *event == "reset_session:disconnected"),
+            "{events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn startup_target_refuses_other_connect_and_bare_connect_reconnects() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 64];
+                    while stream.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
+                });
+            }
+        });
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let other_endpoint = closed.local_addr().unwrap().to_string();
+        drop(closed);
+        let recorder = install_recorder([
+            "/disconnect".to_owned(),
+            format!("/connect {other_endpoint}"),
+            "/connect".to_owned(),
+            "/quit".to_owned(),
+        ]);
+        let user_config = UserConfig::default();
+        let mut runtime_config = RuntimeConfig::default();
+        Supervisor::builder(
+            &user_config,
+            &mut runtime_config,
+            SupervisorOptions {
+                target: Some(StartupTarget::Endpoint(endpoint.clone())),
+                package_home: None,
+                user_state: Some(UserStateOptions::in_memory()),
+            },
+        )
+        .build()
+        .await
+        .unwrap()
+        .run::<RecordingShell>()
+        .await
+        .unwrap();
+        TEST_RECORDER.with(|cell| *cell.borrow_mut() = None);
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let events = recorder.events();
+        assert!(
+            events.iter().any(|event| {
+                event
+                    == &format!(
+                        "notice:target fixed to {endpoint}, use /connect to reconnect; restart to specify a new target"
+                    )
+            }),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| *event == format!("reset_session:{other_endpoint}")),
+            "{events:?}"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| *event == &format!("reset_session:{endpoint}"))
+                .count(),
+            1,
+            "{events:?}"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| *event == "reset_session:disconnected")
+                .count(),
+            1,
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn failed_first_connect_still_fixes_target() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = closed.local_addr().unwrap().to_string();
+        drop(closed);
+        let other_closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let other_endpoint = other_closed.local_addr().unwrap().to_string();
+        drop(other_closed);
+        let events = run_with_inputs::<RecordingShell>(
+            [
+                format!("/connect {endpoint}"),
+                format!("/connect {other_endpoint}"),
+                "/connect".to_owned(),
+                "/quit".to_owned(),
+            ],
+            SupervisorOptions {
+                target: None,
+                package_home: None,
+                user_state: Some(UserStateOptions::in_memory()),
+            },
+            RuntimeConfig::default(),
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.starts_with("notice:connect failed: "))
+                .count(),
+            2,
+            "{events:?}"
+        );
+        assert!(
+            events.iter().any(|event| {
+                event
+                    == &format!(
+                        "notice:target fixed to {endpoint}, use /connect to reconnect; restart to specify a new target"
+                    )
+            }),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.starts_with("reset_session:")),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn bare_connect_without_target_reports_error() {
+        let events = run_with_inputs::<RecordingShell>(
+            ["/connect".to_owned(), "/quit".to_owned()],
+            SupervisorOptions {
+                target: None,
+                package_home: None,
+                user_state: Some(UserStateOptions::in_memory()),
+            },
+            RuntimeConfig::default(),
+        );
+        assert_eq!(
+            events,
+            [
+                "open:disconnected".to_owned(),
+                "clear_history".to_owned(),
+                "notice:no connect target; use /connect <endpoint|preset>".to_owned(),
+                "finish".to_owned(),
+            ]
+        );
+    }
+
     #[test]
     fn reset_runs_inline_and_finalizes_local_submission() {
         let (events, recorder) = run_with_inputs_and_recorder::<RecordingShell>(
             ["/reset".to_owned(), "/quit".to_owned()],
             SupervisorOptions {
-                endpoint: None,
+                target: None,
                 package_home: None,
                 user_state: Some(UserStateOptions::in_memory()),
             },
@@ -1091,7 +1517,7 @@ mod tests {
             &user_config,
             &mut runtime_config,
             SupervisorOptions {
-                endpoint: Some(endpoint),
+                target: Some(StartupTarget::Endpoint(endpoint)),
                 package_home: None,
                 user_state: Some(UserStateOptions::in_memory()),
             },
@@ -1143,6 +1569,7 @@ mod tests {
         let mut supervisor = Supervisor {
             user_config: &user_config,
             runtime_config: &mut runtime_config,
+            target: None,
             session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1268,6 +1695,7 @@ mod tests {
         let mut supervisor = Supervisor {
             user_config: &user_config,
             runtime_config: &mut runtime_config,
+            target: None,
             session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1345,6 +1773,7 @@ mod tests {
         let mut supervisor = Supervisor {
             user_config: &user_config,
             runtime_config: &mut runtime_config,
+            target: None,
             session: SessionLifecycle::new(engine, None),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
@@ -1392,6 +1821,7 @@ mod tests {
         let mut supervisor = Supervisor {
             user_config: &user_config,
             runtime_config: &mut runtime_config,
+            target: None,
             session: SessionLifecycle::with_started(engine, None, old_epoch),
             context: ContextTracker::disconnected(),
             pending_notices: Vec::new(),
