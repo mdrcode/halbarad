@@ -5,7 +5,7 @@ use halbarad_config::RuntimeConfig;
 use halbarad_engine::{Engine, EngineAction, EngineEvent};
 use halbarad_play_logs::PlayLogsService;
 use halbarad_protocol::ProtocolEvent;
-use halbarad_shell::{Notice, Shell, ShellAction, ShellInput};
+use halbarad_shell::{Notice, Shell, ShellInput};
 use halbarad_transcript::Transcript;
 use halbarad_user_state::{ContextTracker, SubmittedLine, UserContext};
 use tokio::time::{MissedTickBehavior, interval};
@@ -224,11 +224,6 @@ pub(super) async fn run<S: Shell>(
                                     .send_secret(password.as_str())
                                     .await
                             );
-                            ui.apply_action(
-                                ShellAction::Notice(Notice::info("password sent")),
-                                transcript,
-                            )
-                            .map_err(boxed_error)?;
                             secret_input = true;
                         }
                     }
@@ -365,7 +360,7 @@ mod tests {
     use halbarad_package::SystemGit;
     use halbarad_protocol::TerminalSize;
     use halbarad_script::ScriptedEngine;
-    use halbarad_shell::PromptEchoPolicy;
+    use halbarad_shell::{PromptEchoPolicy, ShellAction};
     use halbarad_user_state::{UserStateOptions, UserStateService};
     use tokio::sync::Notify;
 

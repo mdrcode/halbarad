@@ -1238,9 +1238,7 @@ fn secret_input_never_reaches_the_screen() -> termlens::Result<()> {
     terminal.send_str("hunter2")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| {
-        screen.contains("password sent")
-            && !screen.contains("password input (masked)")
-            && screen.contains("secret input ended")
+        !screen.contains("password input (masked)") && screen.contains("secret input ended")
     })?;
 
     let text = terminal.screen().full_text();
@@ -1528,7 +1526,7 @@ fn password_prompt_repaint_keeps_stars_and_clears_on_next_prompt() -> termlens::
     assert!(terminal.screen().full_text().contains("By what name"));
     assert!(terminal.screen().full_text().contains("Account password:"));
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("password sent"))?;
+    terminal.wait_until(|screen| screen.contains("secret input ended"))?;
     advance.send(()).unwrap();
     terminal.wait_until(|screen| screen.contains("Account>") && !screen.contains("\u{f023}"))?;
     assert!(terminal.screen().full_text().contains("By what name"));
@@ -2779,7 +2777,7 @@ fn alias_trigger_and_secret_persistence_paths() -> termlens::Result<()> {
         terminal.send_str("hunter2")?;
         terminal.send(Key::Enter)?;
         terminal.wait_until(|screen| {
-            screen.contains("password sent") && !screen.contains("password input (masked)")
+            screen.contains("secret input ended") && !screen.contains("password input (masked)")
         })?;
 
         terminal.send(Key::Ctrl('c'))?;

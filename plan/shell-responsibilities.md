@@ -46,7 +46,7 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 - Apply `ShellAction`s: server prompts/lines, readiness, secret, character mode, script output, engine output, notices, notifications, completion hints.
 - Own notice ANSI styling and severity preservation; commit notices directly in action order.
 - Own shell-local `app_status` wording for connection, prompt-echo, and secret-input state; protocol/session telemetry is logged instead of routed through shell status events.
-- Apply notices, including persistence warnings routed by the supervisor, and turn password-sent events into notices.
+- Apply notices, including persistence warnings routed by the supervisor.
 
 ### 6. Configuration and session lifecycle
 - Apply shell config (`apply_config`): banner, prompt, leaders, dock layout, title bindings, completion/notification settings, help text.
