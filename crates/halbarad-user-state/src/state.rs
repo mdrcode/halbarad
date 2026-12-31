@@ -126,7 +126,7 @@ async fn configure_db(db: &DatabaseConnection) -> Result<()> {
     db.execute_unprepared("PRAGMA foreign_keys = ON").await?;
     db.execute_unprepared("PRAGMA busy_timeout = 5000").await?;
     db.execute_unprepared("PRAGMA journal_mode = WAL").await?;
-    db.execute_unprepared("PRAGMA synchronous = FULL").await?;
+    db.execute_unprepared("PRAGMA synchronous = NORMAL").await?;
     Ok(())
 }
 

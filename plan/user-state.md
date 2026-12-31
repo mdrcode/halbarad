@@ -338,7 +338,10 @@ automation sends, not direct expansions of the raw input.
   one background task/channel owning one SQLite connection. The command queue is
   bounded (64 entries); enqueue uses nonblocking `try_send`, dropping overflowing
   records with a warning and failing overflowing history loads without blocking.
-  The UI/event loop never waits on the service or its `synchronous=FULL` commits.
+  SQLite uses WAL with `synchronous=NORMAL`: commits avoid per-submission
+  fsync, clean shutdown checkpoints, and a power loss can roll back recent
+  commits while keeping the database consistent. The UI/event loop never waits
+  on the service or its commits.
   FIFO processing preserves write ordering, so a later history load observes
   earlier accepted submissions. History loads do not block input handling:
   supervisor `HistoryCoordinator` enqueues the load synchronously on a context
