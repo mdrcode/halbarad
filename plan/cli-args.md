@@ -59,7 +59,7 @@ the shell starts.
   successfully (even if other arguments are present).
 - Global options: `--db <path|url>`.
 - Commands: `list` (`--limit <n>`, `--json`) and `show` (`--latest`,
-  `--format transcript|events|json`, `--client`, `--payload`, or a session
+  `--format transcript|events|json`, `--no-client`, `--payload`, or a session
   UUID).
 - Help text is hard-coded in `DiagnosticsCli`'s `print_help()`; parsing errors
   use `anyhow` messages and are returned from `run`.

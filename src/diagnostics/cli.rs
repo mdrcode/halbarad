@@ -25,7 +25,7 @@ pub(super) struct ListArgs {
 pub(super) struct ShowArgs {
     pub(super) latest: bool,
     pub(super) format: Format,
-    pub(super) client: bool,
+    pub(super) include_client: bool,
     pub(super) payload: bool,
     pub(super) session: Option<String>,
 }
@@ -93,7 +93,7 @@ impl ShowArgs {
         let mut parsed = Self {
             latest: false,
             format: Format::Transcript,
-            client: false,
+            include_client: true,
             payload: false,
             session: None,
         };
@@ -111,7 +111,7 @@ impl ShowArgs {
                         None => bail!("--format requires transcript, events, or json"),
                     };
                 }
-                "--client" => parsed.client = true,
+                "--no-client" => parsed.include_client = false,
                 "--payload" => parsed.payload = true,
                 value if value.starts_with('-') => bail!("unknown show option: {value}"),
                 value => {
@@ -156,7 +156,7 @@ Global options:
 Show options:
   --latest              Show the newest session
   --format <format>     transcript (default), events, or json
-  --client              Include client-origin events
+  --no-client           Exclude client-origin events (server-only view)
   --payload             Include payload hex (events/json only)
 
 List options:
@@ -179,6 +179,13 @@ mod tests {
         .unwrap();
         assert!(parsed.latest);
         assert_eq!(parsed.format, Format::Json);
+        assert!(parsed.include_client);
+    }
+
+    #[test]
+    fn can_exclude_client_events() {
+        let parsed = ShowArgs::parse(&["--latest".to_owned(), "--no-client".to_owned()]).unwrap();
+        assert!(!parsed.include_client);
     }
 
     #[test]

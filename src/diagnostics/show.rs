@@ -17,7 +17,7 @@ pub(super) fn render_transcript(
     let mut encoding = CharacterEncoding::Utf8;
 
     for event in &session.events {
-        if !args.client && event.origin == "client" {
+        if !args.include_client && event.origin == "client" {
             continue;
         }
         let meta = parse_meta(event);
@@ -33,17 +33,15 @@ pub(super) fn render_transcript(
                 }
             }
             "application_data" => {
-                if args.client {
-                    let text = event
-                        .preview
-                        .as_deref()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            String::from_utf8_lossy(event.payload.as_deref().unwrap_or_default())
-                                .into_owned()
-                        });
-                    writeln!(out, "→ {text}")?;
-                }
+                let text = event
+                    .preview
+                    .as_deref()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        String::from_utf8_lossy(event.payload.as_deref().unwrap_or_default())
+                            .into_owned()
+                    });
+                writeln!(out, "→ {text}")?;
             }
             "command" => {
                 if matches!(meta_str(meta.as_ref(), "command"), Some("GA" | "GoAhead"))
@@ -121,7 +119,7 @@ pub(super) fn print_events(
 ) -> anyhow::Result<()> {
     print_header(out, session)?;
     for event in &session.events {
-        if !args.client && event.origin == "client" {
+        if !args.include_client && event.origin == "client" {
             continue;
         }
         let meta = parse_meta(event);
@@ -155,7 +153,7 @@ pub(super) fn print_json(
     args: &ShowArgs,
 ) -> anyhow::Result<()> {
     for event in &session.events {
-        if !args.client && event.origin == "client" {
+        if !args.include_client && event.origin == "client" {
             continue;
         }
         let mut object = Map::new();
@@ -294,7 +292,7 @@ mod tests {
         ShowArgs {
             latest: false,
             format: Format::Transcript,
-            client: false,
+            include_client: true,
             payload: false,
             session: Some("session".to_owned()),
         }

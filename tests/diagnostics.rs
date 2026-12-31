@@ -454,10 +454,7 @@ async fn round_trips_every_observation_variant() {
         assert_eq!(meta.as_ref(), expected.meta.as_ref(), "event {index} meta");
     }
 
-    let output = diagnostics(
-        &url,
-        &["show", &id, "--format", "json", "--client", "--payload"],
-    );
+    let output = diagnostics(&url, &["show", &id, "--format", "json", "--payload"]);
     assert!(
         output.status.success(),
         "{}",
@@ -479,6 +476,23 @@ async fn round_trips_every_observation_variant() {
     assert_eq!(lines[11]["kind"], "secret");
     assert!(lines[11].get("payload_hex").is_none());
     assert!(lines[3]["meta"].get("payload_text").is_none());
+
+    let output = diagnostics(&url, &["show", &id, "--format", "json", "--no-client"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        lines.len(),
+        expected.iter().filter(|event| event.origin == "server").count()
+    );
+    assert!(lines.iter().all(|line| line["origin"] == "server"));
 }
 
 #[tokio::test]

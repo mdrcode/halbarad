@@ -53,7 +53,7 @@ Formats:
 
 | Format | Output |
 |---|---|
-| `transcript` | Server lines and prompts reconstructed with `ServerOutputBuffer`; default |
+| `transcript` | Server lines/prompts reconstructed with `ServerOutputBuffer`, plus client-origin events; default |
 | `events` | One human-readable line per logical event |
 | `json` | JSONL, one object per event |
 
@@ -61,18 +61,19 @@ Options:
 
 | Option | Meaning |
 |---|---|
-| `--client` | Include client-origin events |
+| `--no-client` | Exclude client-origin events (server-only view) |
 | `--payload` | Include payload hex; events/JSON only |
 
 Examples:
 
 ```sh
-halbarad diagnostics show --latest --format events --client
+halbarad diagnostics show --latest --format events
 halbarad diagnostics show --latest --format json --payload
 ```
 
 The transcript is reconstructed from recorded application bytes, not from a
-stored screen. It does not reproduce the original terminal state.
+stored screen. It does not reproduce the original terminal state. Client-origin
+events are included by default; pass `--no-client` for a server-only view.
 
 ## Common workflows
 

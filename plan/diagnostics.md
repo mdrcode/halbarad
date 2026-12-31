@@ -97,7 +97,7 @@ halbarad diagnostics list
 halbarad diagnostics list --limit 50 --json
 halbarad diagnostics show --latest
 halbarad diagnostics show <session-uuid> --format transcript
-halbarad diagnostics show --latest --format events --client
+halbarad diagnostics show --latest --format events
 halbarad diagnostics show --latest --format json --payload
 ```
 
@@ -106,7 +106,7 @@ halbarad diagnostics show --latest --format json --payload
   - `transcript` reconstructs lines and prompts with `ServerOutputBuffer`.
   - `events` emits one human-readable line per logical event.
   - `json` emits JSONL, one object per event.
-- `--client` includes client-origin events; server events are the default.
+- Client-origin events are included by default; `--no-client` limits output to server events.
 - `--payload` adds payload hex to events/JSON output.
 - `--db` is a global session option accepting a path or SQLite URL; otherwise
   `[diagnostics] directory` in `config.toml` and the platform diagnostics path
