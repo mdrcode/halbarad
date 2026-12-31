@@ -10,8 +10,8 @@ latency has two layers:
 
 1. A PTY synthetic benchmark for `pty_keypress_to_render`.
 2. Trace metrics from the automated fixture shell, or manually from a real MUD, for
-   `shell_submit_to_send`, `shell_frame_render`, and
-   `shell_server_event_to_render`.
+   `shell_submit_to_send`, `shell_frame_render`, `shell_frame_build`,
+   `shell_frame_write`, `shell_frame_flush`, and `shell_server_event_to_render`.
 
 The runbook also runs the separate diagnostics writer, protocol-event overhead,
 resize-replay/transcript-recording, and server-flood keypress tests.
@@ -100,9 +100,9 @@ byte/write volume without PTY or terminal-emulator cost. Transcript storage
 and retention live in `halbarad-transcript`; the harness commits typed
 `TranscriptLine`s and passes the borrowed transcript to the renderer.
 
-Production defaults retain up to 10,000 logical transcript lines and re-emit at
+Production defaults retain up to 100,000 logical transcript lines and re-emit at
 most the newest 5,000 logical transcript lines on a resize
-(`lines_transcript_memory` and `lines_resize_replay`).
+(`lines_transcript_memory` and `lines_replay_resize`).
 The benchmarks below explicitly set both the transcript retention limit and the
 resize replay limit to the case's line count so they measure full replay
 scaling rather than the production replay window. Logical lines are counted
@@ -124,11 +124,23 @@ Defaults are lines `0,100,1000,10000,50000,100000`, styles `plain,ansi`, and
 percentiles, `retained_transcript_lines`, `resize_replay_lines`,
 `replayed_transcript_lines`, `wrapped_rows`, emitted `output_bytes`,
 `write_calls`, `allocations`, and `bytes_allocated` per replay at 80×24 and
-120×40. The 50k/100k cases explicitly raise both transcript retention and the
-replay limit to the case line count so they are not truncated by the production
-10,000-line retention default or the 5,000-line replay default; use
-release for those cases. `perf-testing.sh --debug` limits the debug smoke to
-10k lines.
+120×40. The 50k/100k cases explicitly set the replay limit to the case line
+count and keep retention at least the default 100,000 lines, so they are not
+truncated by the production 100,000-line retention default or the 5,000-line
+replay default; use release for those cases. `perf-testing.sh --debug` limits
+the debug smoke to 10k lines.
+
+To compare retention and replay windows independently, set
+`HALBARAD_TEST_PERF_RESIZE_WINDOWS` to comma-separated `retained:replay` pairs;
+it overrides `HALBARAD_TEST_PERF_RESIZE_LINES`:
+
+```sh
+HALBARAD_TEST_PERF_RESIZE_WINDOWS=10000:5000,5000:2000,5000:500 \
+HALBARAD_TEST_PERF_RESIZE_STYLES=plain,ansi \
+HALBARAD_TEST_PERF_RESIZE_SAMPLES=10 \
+  cargo test --release --test perf measures_resize_replay \
+  -- --ignored --nocapture
+```
 
 ### Resize storm
 
@@ -150,7 +162,7 @@ cargo test --release --test perf measures_transcript_push -- --ignored --nocaptu
 ```
 
 Measures moving 100,000 prebuilt typed `TranscriptLine`s into a
-default-bounded transcript (10,000 logical lines) with line-count eviction, ID
+default-bounded transcript (100,000 logical lines) with line-count eviction, ID
 binding, and timestamp assignment active; reports nanoseconds, alloc and
 realloc call counts, and allocated bytes per line.
 
@@ -216,8 +228,9 @@ Storm (60 events × 1,000 lines, replay limit 1,000): total 93,912 µs, p50
 1,563 µs, p99 1,737 µs, max 1,737 µs, 638.9 replays/s, 90,648 output bytes,
 63 write calls, and 2,516 allocations per replay.
 
-Transcript push (100,000 lines into the default-bounded transcript, 10,000
-retained): 23 ns/line, 0.00 allocations/line, 0.00 allocated bytes/line.
+Earlier transcript push measurement (100,000 lines into the former
+10,000-line default-bounded transcript, 10,000 retained): 23 ns/line, 0.00
+allocations/line, 0.00 allocated bytes/line.
 Long-line stress is manual and was not part of this full harness run.
 
 The 10,000-line 80×24 case produces 20,000 wrapped rows, 930,026 output bytes,
@@ -229,6 +242,71 @@ allocated bytes per replay.
 Remaining allocations are dominated by `wrap_to_width` row strings; streaming
 wrapping/writer reuse is the next optimization target. Do not gate on a timing
 budget until a baseline is accepted.
+
+### Retention/replay window comparison
+
+Measured 2026-12-30 in release with
+`HALBARAD_TEST_PERF_RESIZE_WINDOWS=10000:5000,5000:2000,5000:500`,
+`plain,ansi`, and `n=10`. Timing columns are microseconds. Replay cost scales
+with replayed logical lines; retained lines beyond the replay window do not
+affect replay time.
+
+| Retained | Replay | Geometry | Plain p50 | Plain p99 | ANSI p50 | ANSI p99 |
+|---:|---:|---|---:|---:|---:|---:|
+| 10,000 | 5,000 | 80×24 | 8004 | 10784 | 7976 | 8044 |
+| 10,000 | 5,000 | 120×40 | 7541 | 7674 | 7709 | 7815 |
+| 5,000 | 2,000 | 80×24 | 3161 | 3199 | 3177 | 3404 |
+| 5,000 | 2,000 | 120×40 | 3022 | 3192 | 3060 | 3148 |
+| 5,000 | 500 | 80×24 | 787 | 835 | 801 | 860 |
+| 5,000 | 500 | 120×40 | 749 | 798 | 762 | 834 |
+
+At 80×24 the 10k/5k, 5k/2k, and 5k/500 cases allocate 15,008, 6,008, and
+1,508 times per replay respectively. The 10k/5k 80×24 case emits 465,021
+output bytes over 459 `write_all` calls and 10,000 wrapped rows.
+
+### End-to-end resize replay
+
+`measures_resize_end_to_end` measures resize replay through a real PTY and a
+terminal emulator, and joins the result with the frame trace split:
+
+```sh
+HALBARAD_TEST_PERF_RESIZE_SAMPLES=10 \
+HALBARAD_TEST_PERF_RESIZE_WINDOWS=10000:5000,5000:2000,5000:500 \
+  cargo test --release --test perf measures_resize_end_to_end \
+  -- --ignored --nocapture
+```
+
+Defaults are the three windows above, styles are not involved, and each window
+uses a fresh release binary in a termlens PTY with tracing enabled. The
+benchmark streams `retention` short fixture lines, waits for the stream to go
+idle, performs two warm-up resizes, then alternates 80×24 and 120×40 resizes.
+`wall_p*_duration_us` covers `resize` through the matching completed DEC 2026
+synchronized frame, including SIGWINCH, event-loop scheduling, frame work, PTY
+writes, and terminal-emulator parsing; it excludes real GUI terminal
+compositor paint. `render_p*_duration_us` is `shell_frame_render`,
+`build_p50_duration_us` is non-I/O frame work, `write_p50_duration_us` is
+cumulative surface `write_all`, `flush_p50_duration_us` is surface `flush`, and
+`terminal_p*_duration_us` is `wall - render` (the tail after the app frame
+finishes).
+
+Measured 2026-12-30 in release with `n=10` per geometry. Timing columns are
+microseconds. The fixture lines do not wrap at either geometry, so these build
+timings are smaller than the counting-sink rows that use longer lines; compare
+splits across windows rather than `build` against the counting-sink table.
+
+| Retained | Replay | Geometry | Wall p50 | Wall p95 | Render p50 | Build p50 | Write p50 | Flush p50 | Terminal p50 |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 5,000 | 80×24 | 18923 | 19126 | 18691 | 3384 | 15301 | 0 | 231 |
+| 10,000 | 5,000 | 120×40 | 21051 | 21980 | 20669 | 3384 | 17284 | 0 | 376 |
+| 5,000 | 2,000 | 80×24 | 7952 | 8391 | 7687 | 1356 | 6249 | 80 | 256 |
+| 5,000 | 2,000 | 120×40 | 8728 | 9009 | 8295 | 1341 | 6936 | 0 | 432 |
+| 5,000 | 500 | 80×24 | 2073 | 2128 | 1735 | 352 | 1390 | 0 | 319 |
+| 5,000 | 500 | 120×40 | 2409 | 2787 | 1959 | 348 | 1597 | 0 | 453 |
+
+Most terminal-facing time appears inside `write_all` as PTY backpressure, not
+after the app frame finishes: at 10k/5k 80×24, `write_all` takes 15,301 of the
+18,691 µs render time, while the post-frame terminal tail is only 231 µs.
+`flush` is negligible.
 
 ### Real-terminal resize trace
 
@@ -257,9 +335,12 @@ Parse `metric="shell_frame_render"` frames from
 `/tmp/halbarad-resize-perf/halbarad-diagnostics.log`. With a 10,000-line
 transcript, ordinary stream and idle frames were below ~2.2 ms while resize
 replay frames were substantially larger; the last N frames above ~5 ms
-corresponded to the N resize events. These frame durations cover app-side frame
-construction, real PTY writes, and flush; they do not include terminal emulator
-paint/reflow after bytes are received.
+corresponded to the N resize events. Current builds also log
+`shell_frame_build`, `shell_frame_write`, and `shell_frame_flush` for each
+frame; `shell_frame_write` includes time blocked waiting for PTY/terminal
+backpressure. These frame durations cover app-side frame construction, real PTY
+writes, and flush; they do not include terminal emulator paint/reflow after
+bytes are received.
 
 Measured 2026-12-22 with release `170a3b7`, six measured frames per geometry
 after two warm-up resizes:
@@ -300,8 +381,21 @@ Unit field: `duration_us`
 | `shell_frame_render` | Dirty frame begins | The frame is flushed |
 
 `shell_frame_render` includes frame construction, optional resize, terminal
-writes, and flush. It is a diagnostic breakdown; `shell_server_event_to_render`
-is the client-side end-to-end value.
+writes, and flush. Frame metrics end when the local frame is flushed, before
+any connection resize notification. It is a diagnostic breakdown;
+`shell_server_event_to_render` is the client-side end-to-end value.
+
+`shell_frame_render` has three child duration metrics for the same frame:
+
+- `shell_frame_build`: app-side frame work excluding renderer surface I/O
+  (shell composition, title updates, wrapping, and buffer construction).
+- `shell_frame_write`: cumulative renderer surface `write_all` time. This
+  includes blocking on PTY or terminal backpressure.
+- `shell_frame_flush`: cumulative renderer surface `flush` time.
+
+`shell_frame_build + shell_frame_write + shell_frame_flush` is approximately
+`shell_frame_render`. The split excludes terminal-emulator paint/reflow after
+bytes are received.
 
 Metric nesting:
 
@@ -309,7 +403,8 @@ Metric nesting:
   the frame caused by that server event, plus preceding event handling and
   scheduling.
 - `shell_frame_render` can occur without a server event, so its `n` is usually
-  larger.
+  larger. Its `shell_frame_build`, `shell_frame_write`, and
+  `shell_frame_flush` child metrics have the same `n`.
 - `shell_submit_to_send` ends when outgoing sends complete. It does not include
   the following frame render or the later server response.
 - The metrics are not additive.
@@ -324,6 +419,9 @@ shell_server_event_to_render:  [server event] ───────────�
 metric="shell_submit_to_send" duration_us=... lines=... secret=...
 metric="shell_server_event_to_render" duration_us=... event_kind="prompt"|"line"
 metric="shell_frame_render" duration_us=... rows=...
+metric="shell_frame_build" duration_us=...
+metric="shell_frame_write" duration_us=...
+metric="shell_frame_flush" duration_us=...
 ```
 
 `event_kind=prompt` is a live server prompt, and `line` is a completed server

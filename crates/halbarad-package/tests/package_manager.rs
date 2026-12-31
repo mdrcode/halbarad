@@ -179,7 +179,7 @@ fn manifest_parses_shell_settings_and_ignores_unknown_fields() {
             banner = "Package ${endpoint}"
             unknown_shell_key = true
             lines_transcript_memory = 5
-            lines_resize_replay = 5
+            lines_replay_resize = 5
 
             [dock.content3]
             left = "${mume_char_status}"

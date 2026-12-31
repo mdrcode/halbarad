@@ -5,7 +5,7 @@ use std::fmt;
 use crate::{LineId, Timestamp, TranscriptLine};
 
 /// Default maximum number of logical transcript lines retained.
-pub const DEFAULT_TRANSCRIPT_MAX_LINES: usize = 10_000;
+pub const DEFAULT_TRANSCRIPT_MAX_LINES: usize = 100_000;
 
 /// Failure when binding a line that already belongs to a transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,8 +1,9 @@
 //! Trace-only interaction latency instrumentation.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use halbarad_protocol::ProtocolEvent;
+use halbarad_shell::FrameTimings;
 
 const TARGET: &str = "halbarad::latency";
 
@@ -62,13 +63,31 @@ impl LatencyProbe {
         }
     }
 
-    pub(super) fn finish_frame(&mut self, rows: usize) {
+    pub(super) fn finish_frame(&mut self, rows: usize, timings: FrameTimings) {
         if let Some(started) = self.frame_started.take() {
             tracing::trace!(
                 target: TARGET,
                 metric = "shell_frame_render",
                 duration_us = micros(started),
                 rows = rows,
+                "latency"
+            );
+            tracing::trace!(
+                target: TARGET,
+                metric = "shell_frame_build",
+                duration_us = duration_micros(timings.build),
+                "latency"
+            );
+            tracing::trace!(
+                target: TARGET,
+                metric = "shell_frame_write",
+                duration_us = duration_micros(timings.write),
+                "latency"
+            );
+            tracing::trace!(
+                target: TARGET,
+                metric = "shell_frame_flush",
+                duration_us = duration_micros(timings.flush),
                 "latency"
             );
         }
@@ -89,5 +108,9 @@ fn enabled() -> bool {
 }
 
 fn micros(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
+    duration_micros(started.elapsed())
+}
+
+fn duration_micros(duration: Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }

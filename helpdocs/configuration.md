@@ -38,8 +38,8 @@ See [Scripting](scripting.md) for `/scripts ...` management of loaded scripts.
 
 ```toml
 scripts = ["scripts/combat.luau", "scripts/shell_vars.luau"]
-lines_transcript_memory = 10000
-lines_resize_replay = 5000
+lines_transcript_memory = 100000
+lines_replay_resize = 5000
 compound_delimiter = ";"
 banner = "Halbarad shell\nConnection: ${endpoint}"
 
@@ -69,9 +69,9 @@ directory = "play-logs"
 - `scripts` — ordered list of user-wide Luau script paths loaded at startup.
   MUD-specific scripts belong to MUD packages.
 - `lines_transcript_memory` — maximum retained logical transcript lines before
-  terminal-width wrapping; default `10000`. Individual lines longer than
+  terminal-width wrapping; default `100000`. Individual lines longer than
   10,000 bytes are truncated. Transcript retention requires at least one line.
-- `lines_resize_replay` — maximum newest logical transcript lines replayed into
+- `lines_replay_resize` — maximum newest logical transcript lines replayed into
   terminal scrollback after resize; default `5000`. Each logical line can wrap
   into multiple terminal rows. `0` disables history replay on resize.
 - `compound_delimiter` — single character used to split compound input;

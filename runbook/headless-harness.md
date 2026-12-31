@@ -35,7 +35,7 @@ Coverage:
 Termlens is pinned to `=0.11.12` in `[dev-dependencies]`. It is test-only and
 must not enter the runtime dependency graph.
 
-Resize replay re-emits at most `lines_resize_replay` newest logical
+Resize replay re-emits at most `lines_replay_resize` newest logical
 transcript lines (default 5,000), wrapped at the new width; each logical line
 may occupy multiple terminal rows, and older retained transcript lines remain
 app-owned rather than reappearing after the resize.

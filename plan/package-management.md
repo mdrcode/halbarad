@@ -902,7 +902,7 @@ User-config direction (`plan/user-config.md`) extends package TOML beyond
 `scripts` to support top-level runtime shell settings using the same runtime
 `RuntimeConfig` parsing/validation rules as user config; package scripts
 declare GMCP modules through `gmcp.register`/`gmcp.unregister`; user-only
-`lines_transcript_memory` and `lines_resize_replay` limits are not package
+`lines_transcript_memory` and `lines_replay_resize` limits are not package
 settings;
 packages declare no `endpoint`. When packages are loaded, their specified nodes
 merge into user config/defaults in load order (last writer wins); unspecified

@@ -16,7 +16,7 @@ mod text;
 pub use actions::ShellAction;
 pub use notice::Notice;
 pub use prompt_echo::PromptEchoPolicy;
-pub use shell::{Shell, ShellError};
+pub use shell::{FrameTimings, Shell, ShellError};
 pub use submit::ShellInput;
 
 pub use terminal_shell::TerminalShell;

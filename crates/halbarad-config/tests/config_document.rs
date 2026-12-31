@@ -156,19 +156,19 @@ fn rejects_invalid_mud_presets() {
 }
 
 #[test]
-fn parses_transcript_and_resize_replay_limits_into_user_config() {
+fn parses_transcript_and_replay_resize_limits_into_user_config() {
     let (user, runtime) = parse_config(
-        "lines_transcript_memory = 5\nlines_resize_replay = 3\n",
+        "lines_transcript_memory = 5\nlines_replay_resize = 3\n",
         None,
     )
     .unwrap();
     assert_eq!(user.lines_transcript_memory, 5);
-    assert_eq!(user.lines_resize_replay, 3);
+    assert_eq!(user.lines_replay_resize, 3);
     assert_eq!(runtime, RuntimeConfig::default());
 }
 
 #[test]
-fn rejects_invalid_transcript_and_resize_replay_limits() {
+fn rejects_invalid_transcript_and_replay_resize_limits() {
     for (text, expected) in [
         (
             "lines_transcript_memory = -1",
@@ -179,12 +179,12 @@ fn rejects_invalid_transcript_and_resize_replay_limits() {
             "lines_transcript_memory must be at least 1",
         ),
         (
-            "lines_resize_replay = 1.5",
-            "lines_resize_replay must be an integer",
+            "lines_replay_resize = 1.5",
+            "lines_replay_resize must be an integer",
         ),
         (
-            "lines_resize_replay = \"5\"",
-            "lines_resize_replay must be an integer",
+            "lines_replay_resize = \"5\"",
+            "lines_replay_resize must be an integer",
         ),
     ] {
         assert_eq!(parse_config(text, None), Err(expected.to_owned()), "{text}");
@@ -409,8 +409,8 @@ fn empty_config_uses_defaults() {
     assert_eq!(runtime, RuntimeConfig::default());
     assert!(user.scripts.is_empty());
     assert!(user.presets.is_empty());
-    assert_eq!(user.lines_transcript_memory, 10_000);
-    assert_eq!(user.lines_resize_replay, 5_000);
+    assert_eq!(user.lines_transcript_memory, 100_000);
+    assert_eq!(user.lines_replay_resize, 5_000);
     assert_eq!(user.notifications, NotificationWhen::Background);
     assert_eq!(user.completion, UserConfig::default().completion);
     assert_eq!(user.diagnostics, DiagnosticsConfig::default());

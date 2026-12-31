@@ -11,7 +11,7 @@ use crate::config_node::{
 };
 use crate::runtime::NotificationWhen;
 use crate::user::{
-    DEFAULT_LINES_RESIZE_REPLAY, DEFAULT_LINES_TRANSCRIPT_MEMORY, DiagnosticsConfig, MudPreset,
+    DEFAULT_LINES_REPLAY_RESIZE, DEFAULT_LINES_TRANSCRIPT_MEMORY, DiagnosticsConfig, MudPreset,
     PlayLogsConfig,
 };
 
@@ -129,21 +129,21 @@ impl ConfigNode for LinesTranscriptMemoryNode {
     }
 }
 
-pub(crate) struct LinesResizeReplayNode;
+pub(crate) struct LinesReplayResizeNode;
 
-impl ConfigNode for LinesResizeReplayNode {
+impl ConfigNode for LinesReplayResizeNode {
     type Value = usize;
 
     fn key() -> &'static str {
-        "lines_resize_replay"
+        "lines_replay_resize"
     }
 
     fn default() -> Self::Value {
-        DEFAULT_LINES_RESIZE_REPLAY
+        DEFAULT_LINES_REPLAY_RESIZE
     }
 
     fn parse(value: &toml::Value, _source_path: Option<&Path>) -> Result<Self::Value, String> {
-        non_negative_count(value, "lines_resize_replay")
+        non_negative_count(value, "lines_replay_resize")
     }
 }
 

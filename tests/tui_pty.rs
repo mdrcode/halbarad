@@ -1336,7 +1336,7 @@ fn shrink_resize_replays_transcript_without_stale_dock_row() -> termlens::Result
 #[test]
 fn configured_resize_replay_limit_bounds_history_after_resize() -> termlens::Result<()> {
     let home = tempfile::tempdir().unwrap();
-    write_home_config(home.path(), "lines_resize_replay = 2\n");
+    write_home_config(home.path(), "lines_replay_resize = 2\n");
 
     let mut terminal = plain_builder_with_home(home.path())
         .size(100, 30)

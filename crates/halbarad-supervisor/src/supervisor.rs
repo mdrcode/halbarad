@@ -298,7 +298,7 @@ impl<'a> Supervisor<'a> {
         let mut ui = match S::open(
             self.session.endpoint(),
             self.runtime_config.clone(),
-            self.user_config.lines_resize_replay,
+            self.user_config.lines_replay_resize,
             self.user_config.notifications,
             self.user_config.completion,
             &mut self.transcript,

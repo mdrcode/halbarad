@@ -136,8 +136,8 @@ words, default `0`; `0` also ghosts next-word completion after a trailing
 space), `carousel` (enable automatic carousel display, default `true`), and
 `carousel_chars` (grapheme threshold for automatic carousel display, default
 `5`). Startup user limits `lines_transcript_memory` (maximum retained logical
-transcript lines before terminal-width wrapping, default `10000`; lines longer
-than 10,000 bytes are truncated) and `lines_resize_replay` (maximum newest
+transcript lines before terminal-width wrapping, default `100000`; lines longer
+than 10,000 bytes are truncated) and `lines_replay_resize` (maximum newest
 logical transcript lines replayed after a terminal resize, default `5000`; each
 logical line may wrap into multiple terminal rows) are not package settings.
 Zero disables resize replay, while transcript retention requires at least one

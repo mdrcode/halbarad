@@ -1,17 +1,22 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::fs;
+use std::path::Path;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use halbarad_text::wrap_to_width;
 use halbarad_transcript::{DEFAULT_TRANSCRIPT_MAX_LINES, LineKind, Transcript, TranscriptLine};
 use halbarad_tui::{DEFAULT_RESIZE_REPLAY_LINES, Renderer, Size, TerminalSurface};
 use serial_test::serial;
 use stats_alloc::Region;
+use termlens::{Key, Terminal};
 
 use crate::GLOBAL;
 
 const DEFAULT_REPLAY_LINES: &str = "0,100,1000,10000,50000,100000";
+const DEFAULT_E2E_WINDOWS: &str = "10000:5000,5000:2000,5000:500";
 const DEFAULT_REPLAY_STYLES: &str = "plain,ansi";
 const DEFAULT_REPLAY_SAMPLES: usize = 10;
 const DEFAULT_STORM_EVENTS: usize = 60;
@@ -130,6 +135,59 @@ fn replay_line_counts() -> Vec<usize> {
     }
 }
 
+fn parse_replay_windows(raw: &str) -> Vec<(usize, usize)> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            let (retained, replay) = value.split_once(':').unwrap_or_else(|| {
+                panic!(
+                    "invalid HALBARAD_TEST_PERF_RESIZE_WINDOWS entry {value:?}; expected retained:replay"
+                )
+            });
+            let retained = retained.trim().parse::<usize>().unwrap_or_else(|error| {
+                panic!("invalid retained line count in {value:?}: {error}")
+            });
+            let replay = replay.trim().parse::<usize>().unwrap_or_else(|error| {
+                panic!("invalid replay line count in {value:?}: {error}")
+            });
+            assert!(
+                retained > 0,
+                "retained line count must be positive in {value:?}"
+            );
+            (retained, replay)
+        })
+        .collect()
+}
+
+fn replay_cases() -> Vec<(usize, usize, usize)> {
+    if let Ok(raw) = std::env::var("HALBARAD_TEST_PERF_RESIZE_WINDOWS") {
+        let windows = parse_replay_windows(&raw);
+        if !windows.is_empty() {
+            return windows
+                .into_iter()
+                .map(|(retained, replay)| (retained, retained, replay))
+                .collect();
+        }
+    }
+
+    replay_line_counts()
+        .into_iter()
+        .map(|count| (count, count.max(DEFAULT_TRANSCRIPT_MAX_LINES), count))
+        .collect()
+}
+
+fn e2e_windows() -> Vec<(usize, usize)> {
+    let raw = std::env::var("HALBARAD_TEST_PERF_RESIZE_WINDOWS")
+        .unwrap_or_else(|_| DEFAULT_E2E_WINDOWS.to_owned());
+    let windows = parse_replay_windows(&raw);
+    if windows.is_empty() {
+        parse_replay_windows(DEFAULT_E2E_WINDOWS)
+    } else {
+        windows
+    }
+}
+
 fn replay_styles() -> Vec<LineStyle> {
     let Some(raw) = std::env::var("HALBARAD_TEST_PERF_RESIZE_STYLES").ok() else {
         return DEFAULT_REPLAY_STYLES
@@ -177,6 +235,75 @@ fn lines(count: usize, style: LineStyle) -> Vec<String> {
 fn percentile(samples: &[u64], quantile: f64) -> u64 {
     let rank = ((samples.len() as f64 * quantile).ceil() as usize).saturating_sub(1);
     samples[rank.min(samples.len() - 1)]
+}
+
+fn latency_summary(samples: &[u64]) -> (u64, u64, u64) {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    (
+        percentile(&sorted, 0.50),
+        percentile(&sorted, 0.95),
+        percentile(&sorted, 0.99),
+    )
+}
+
+fn write_resize_config(
+    home: &Path,
+    diagnostics_dir: &Path,
+    retention_lines: usize,
+    replay_lines: usize,
+) {
+    fs::write(
+        home.join("config.toml"),
+        format!(
+            "lines_transcript_memory = {retention_lines}\nlines_replay_resize = {replay_lines}\n\n[diagnostics]\nenabled = true\ndirectory = \"{}\"\n",
+            diagnostics_dir.display()
+        ),
+    )
+    .unwrap();
+}
+
+fn resize_e2e_harness(home: &Path) -> termlens::Result<Terminal> {
+    Terminal::builder()
+        .size(120, 40)
+        .env("TERM", "xterm-256color")
+        .env("HALBARAD_HOME_DIR", home)
+        .env("XDG_CACHE_HOME", home.join("xdg-cache"))
+        .env("RUST_LOG", "halbarad::latency=trace")
+        .arg(crate::common::echo_endpoint())
+        .timeout(Duration::from_secs(120))
+        .spawn(env!("CARGO_BIN_EXE_halbarad"))
+}
+
+fn frame_trace_sample(line: &str) -> Option<(&str, u64)> {
+    let metric = line.split_once("metric=\"")?.1.split_once('"')?.0;
+    if !matches!(
+        metric,
+        "shell_frame_render" | "shell_frame_build" | "shell_frame_write" | "shell_frame_flush"
+    ) {
+        return None;
+    }
+    let duration = line
+        .split_once("duration_us=")?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    Some((metric, duration))
+}
+
+fn collect_frame_traces(log: &str) -> BTreeMap<String, Vec<u64>> {
+    let mut groups = BTreeMap::new();
+    for line in log.lines() {
+        if let Some((metric, duration)) = frame_trace_sample(line) {
+            groups
+                .entry(metric.to_owned())
+                .or_insert_with(Vec::new)
+                .push(duration);
+        }
+    }
+    groups
 }
 
 fn replay_at_size(
@@ -254,16 +381,14 @@ fn report_durations(label: &str, durations: &mut [u64], extra: &str) {
 #[ignore = "manual resize replay benchmark"]
 fn measures_resize_replay() {
     let samples = env_positive_usize("HALBARAD_TEST_PERF_RESIZE_SAMPLES", DEFAULT_REPLAY_SAMPLES);
-    for line_count in replay_line_counts() {
+    for (line_count, retention_lines, resize_replay_lines) in replay_cases() {
         for style in replay_styles() {
             let (terminal, state) = CountingSurface::new(Size {
                 cols: 100,
                 rows: 30,
             });
             let history = lines(line_count, style);
-            let max_lines = line_count.max(DEFAULT_TRANSCRIPT_MAX_LINES);
-            let resize_replay_lines = line_count;
-            let mut transcript = Transcript::new(max_lines).unwrap();
+            let mut transcript = Transcript::new(retention_lines).unwrap();
             let mut renderer = Renderer::new(terminal, resize_replay_lines).unwrap();
             let history = transcript_lines(history);
             transcript.commit(history).unwrap();

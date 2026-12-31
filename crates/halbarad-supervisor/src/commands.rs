@@ -315,8 +315,12 @@ mod tests {
         fn render(
             &mut self,
             _transcript: &mut Transcript,
-        ) -> Result<(usize, TerminalSize), ShellError> {
-            Ok((0, TerminalSize { cols: 80, rows: 24 }))
+        ) -> Result<(usize, TerminalSize, halbarad_shell::FrameTimings), ShellError> {
+            Ok((
+                0,
+                TerminalSize { cols: 80, rows: 24 },
+                halbarad_shell::FrameTimings::default(),
+            ))
         }
 
         fn handle_input(

@@ -52,7 +52,7 @@ and loaded automatically.
     the config file
   - `[preset.<name>]`: named MUD startup targets with required `endpoint` and
     optional ordered `packages` aliases; the table key is the preset name
-  - top-level `lines_transcript_memory`, `lines_resize_replay`,
+  - top-level `lines_transcript_memory`, `lines_replay_resize`,
     `compound_delimiter`, and `banner`
   - `[completion]`: completion preview policy (`ghost`, `ghost_first_word_chars`,
     `ghost_nth_word_chars`, `carousel`, `carousel_chars`)
@@ -77,7 +77,7 @@ and loaded automatically.
   - Top-level TOML keys are `ConfigNode` definitions with explicit per-config
     node lists in `user_nodes.rs` and `runtime_nodes.rs`.
   - `UserConfig` is immutable after startup and owns `scripts`, `presets`,
-    `lines_transcript_memory`, `lines_resize_replay`, `notifications`,
+    `lines_transcript_memory`, `lines_replay_resize`, `notifications`,
     `completion: CompletionConfig`, `diagnostics: DiagnosticsConfig`, and
     `play_logs: PlayLogsConfig`. The
     supervisor borrows it as `&UserConfig` for startup script loading,
@@ -115,7 +115,7 @@ and loaded automatically.
   - top-level runtime shell settings (`banner`, `compound_delimiter`,
     `[shell_bindings]`, `[dock]`, `[keymap]`) using the same
     `RuntimeConfig` validation; user-only top-level settings
-    (`lines_transcript_memory`, `lines_resize_replay`, `[notifications]`,
+    (`lines_transcript_memory`, `lines_replay_resize`, `[notifications]`,
     `[completion]`) have no runtime target and are ignored
   - no `endpoint`
   - no `gmcp_modules`; GMCP modules come from script `gmcp.register`/`gmcp.unregister`

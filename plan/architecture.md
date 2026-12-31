@@ -59,8 +59,8 @@ is screen ownership, not retained vs. immediate.
 - **Logical transcript** — app-owned finished logical lines retained in memory
   as committed, before terminal-width wrapping; bounded by
   `UserConfig.lines_transcript_memory` (TOML `lines_transcript_memory`, default
-  10,000).
-- **Resize replay window** — newest `UserConfig.lines_resize_replay` logical
+  100,000).
+- **Resize replay window** — newest `UserConfig.lines_replay_resize` logical
   transcript lines (default 5,000) re-emitted after a resize; wrapping may
   produce more terminal rows than this count.
 
@@ -151,7 +151,7 @@ app. The supervisor owns the live bounded `Transcript` from
 `halbarad-transcript`: finished typed `TranscriptLine`s as committed, before
 width wrapping, with monotonic `LineId`s and wall-clock binding timestamps.
 Retention is bounded by `UserConfig.lines_transcript_memory` (TOML
-`lines_transcript_memory`, default 10,000 logical lines), with oldest-first
+`lines_transcript_memory`, default 100,000 logical lines), with oldest-first
 eviction. Lines retain their semantic `LineKind`,
 SGR/OSC sequences, and binding metadata so replay and future readers can query
 them. The live dock, stream partials, and secret input are never part of the
@@ -166,10 +166,10 @@ projection cursor and replays retained history when a resize is pending. On a
 terminal size
 change, the renderer defers work until the next render,
 then clears the viewport and scrollback (`CSI 3J`), replays at most the newest
-`UserConfig.lines_resize_replay` retained transcript lines (default 5,000) at
+`UserConfig.lines_replay_resize` retained transcript lines (default 5,000) at
 the new width, and redraws the dock and cursor in one synchronized frame. Each
 logical line may wrap into multiple terminal rows, so replay can emit more than
-`lines_resize_replay` rows. Older retained transcript lines remain available to
+`lines_replay_resize` rows. Older retained transcript lines remain available to
 supervisor-side query/snapshot access and future consumers but are not written
 back into terminal scrollback after a resize. This intentionally drops terminal
 scrollback that predates Halbarad; the transcript survives `/connect`,

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::time::Instant;
 
 use halbarad_protocol::TerminalSize;
 use halbarad_transcript::{LineKind, Transcript};
@@ -8,7 +9,7 @@ use halbarad_tui::{CrosstermSession, Event, KeyCode, KeyEventKind, KeyModifiers,
 use halbarad_config::{KeyContext, NotificationWhen, RuntimeConfig};
 use halbarad_input::CompletionConfig;
 
-use crate::{Shell, ShellError};
+use crate::{FrameTimings, Shell, ShellError};
 
 use super::actions::ShellAction;
 use super::prompt_echo::PromptEchoPolicy;
@@ -84,7 +85,11 @@ impl<S: TerminalSession> Shell for TerminalShell<S> {
         self.state.set_prompt_echo(policy);
     }
 
-    fn render(&mut self, transcript: &mut Transcript) -> Result<(usize, TerminalSize), ShellError> {
+    fn render(
+        &mut self,
+        transcript: &mut Transcript,
+    ) -> Result<(usize, TerminalSize, FrameTimings), ShellError> {
+        let started = Instant::now();
         self.state.refresh_bound_title();
         let dock = self.state.compose();
         let size = self.state.view.renderer.size();
@@ -92,12 +97,21 @@ impl<S: TerminalSession> Shell for TerminalShell<S> {
             .view
             .renderer
             .render(transcript, dock.lines, Some(dock.cursor))?;
+        let surface = self.state.view.renderer.last_surface_timings();
+        let elapsed = started.elapsed();
+        let timings = FrameTimings {
+            build: elapsed
+                .saturating_sub(surface.write)
+                .saturating_sub(surface.flush),
+            write: surface.write,
+            flush: surface.flush,
+        };
         let rows = self.state.view.renderer.rendered_dock_rows();
         let content_size = TerminalSize {
             cols: size.cols,
             rows: content_rows(size.rows, rows),
         };
-        Ok((rows, content_size))
+        Ok((rows, content_size, timings))
     }
 
     fn shell_var_names(&self) -> &[String] {

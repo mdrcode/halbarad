@@ -80,4 +80,4 @@ cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_keypress_to_rende
 echo "== trace ($PROFILE) =="
 cargo test ${CARGO_FLAGS:+"$CARGO_FLAGS"} --test perf measures_trace_latency \
     -- --ignored --nocapture 2>&1 \
-    | sed -n '/^shell_frame_render:/p;/^shell_server_event_to_render:/p;/^shell_submit_to_send:/p'
+    | sed -n '/^shell_frame_/p;/^shell_server_event_to_render:/p;/^shell_submit_to_send:/p'

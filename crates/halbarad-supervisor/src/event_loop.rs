@@ -80,12 +80,12 @@ pub(super) async fn run<S: Shell>(
         }
         if dirty {
             probe.begin_frame();
-            let (rows, content_size) = ui.render(transcript).map_err(boxed_error)?;
+            let (rows, content_size, timings) = ui.render(transcript).map_err(boxed_error)?;
+            probe.finish_frame(rows, timings);
             if reported_size != Some(content_size) {
                 connection_try!(session.connection_mut().resize(content_size).await);
                 reported_size = Some(content_size);
             }
-            probe.finish_frame(rows);
             dirty = false;
         }
 

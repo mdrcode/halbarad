@@ -1,6 +1,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 use halbarad_input::LiveCursor;
 use halbarad_text::wrap_to_width;
@@ -16,6 +17,13 @@ pub const END_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026l";
 
 /// Default maximum number of newest logical transcript lines replayed on resize.
 pub const DEFAULT_RESIZE_REPLAY_LINES: usize = 5_000;
+
+/// Time spent in terminal surface writes and flushes during the last frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurfaceTimings {
+    pub write: Duration,
+    pub flush: Duration,
+}
 
 const CLEAR_SCREEN_AND_SCROLLBACK: &[u8] = b"\x1b[r\x1b[2J\x1b[H\x1b[3J";
 
@@ -77,6 +85,9 @@ pub struct Renderer<T: TerminalSurface> {
     resize_replay_lines: usize,
     resize_pending: bool,
     rendered_through: Option<LineId>,
+    surface_timings: SurfaceTimings,
+    pending_surface_write: Duration,
+    pending_surface_flush: Duration,
 }
 
 impl<T: TerminalSurface> Renderer<T> {
@@ -97,7 +108,15 @@ impl<T: TerminalSurface> Renderer<T> {
             resize_replay_lines,
             resize_pending: false,
             rendered_through: None,
+            surface_timings: SurfaceTimings::default(),
+            pending_surface_write: Duration::ZERO,
+            pending_surface_flush: Duration::ZERO,
         })
+    }
+
+    /// Surface write and flush time accumulated during the last render call.
+    pub fn last_surface_timings(&self) -> SurfaceTimings {
+        self.surface_timings
     }
 
     pub fn size(&self) -> Size {
@@ -154,6 +173,22 @@ impl<T: TerminalSurface> Renderer<T> {
     /// transcript must already be committed; retention may evict older lines
     /// before they are rendered.
     pub fn render(
+        &mut self,
+        transcript: &Transcript,
+        live: Vec<String>,
+        cursor: Option<LiveCursor>,
+    ) -> Result<(), RenderError<T::Error>> {
+        self.pending_surface_write = Duration::ZERO;
+        self.pending_surface_flush = Duration::ZERO;
+        let result = self.render_inner(transcript, live, cursor);
+        self.surface_timings = SurfaceTimings {
+            write: self.pending_surface_write,
+            flush: self.pending_surface_flush,
+        };
+        result
+    }
+
+    fn render_inner(
         &mut self,
         transcript: &Transcript,
         live: Vec<String>,
@@ -248,7 +283,7 @@ impl<T: TerminalSurface> Renderer<T> {
         }
 
         self.begin_frame()?;
-        self.surface.write_all(CLEAR_SCREEN_AND_SCROLLBACK)?;
+        self.write_surface(CLEAR_SCREEN_AND_SCROLLBACK)?;
         self.history_end = 0;
         self.dock_rows = 0;
         self.append_history_rows(&rows, limit)?;
@@ -289,7 +324,7 @@ impl<T: TerminalSurface> Renderer<T> {
 
             append_cursor(&mut buffer, self.history_end + 1, 1);
             append_rows(&mut buffer, chunk);
-            self.surface.write_all(&buffer)?;
+            self.write_surface(&buffer)?;
             self.history_end += chunk_len as u16;
 
             offset += chunk_len;
@@ -310,14 +345,28 @@ impl<T: TerminalSurface> Renderer<T> {
         Ok(())
     }
 
+    fn write_surface(&mut self, bytes: &[u8]) -> Result<(), RenderError<T::Error>> {
+        let started = Instant::now();
+        let result = self.surface.write_all(bytes).map_err(RenderError::from);
+        self.pending_surface_write += started.elapsed();
+        result
+    }
+
+    fn flush_surface(&mut self) -> Result<(), RenderError<T::Error>> {
+        let started = Instant::now();
+        let result = self.surface.flush().map_err(RenderError::from);
+        self.pending_surface_flush += started.elapsed();
+        result
+    }
+
     fn begin_frame(&mut self) -> Result<(), RenderError<T::Error>> {
-        self.surface.write_all(BEGIN_SYNCHRONIZED_UPDATE)?;
+        self.write_surface(BEGIN_SYNCHRONIZED_UPDATE)?;
         Ok(())
     }
 
     fn end_frame(&mut self) -> Result<(), RenderError<T::Error>> {
-        self.surface.write_all(END_SYNCHRONIZED_UPDATE)?;
-        self.surface.flush()?;
+        self.write_surface(END_SYNCHRONIZED_UPDATE)?;
+        self.flush_surface()?;
         Ok(())
     }
 
@@ -329,7 +378,7 @@ impl<T: TerminalSurface> Renderer<T> {
         let mut buffer = Vec::with_capacity(32);
         append_cursor(&mut buffer, self.size.rows - self.dock_rows + 1, 1);
         buffer.extend_from_slice(b"\x1b[0J");
-        self.surface.write_all(&buffer)?;
+        self.write_surface(&buffer)?;
         Ok(())
     }
 
@@ -354,7 +403,7 @@ impl<T: TerminalSurface> Renderer<T> {
             append_cursor(&mut buffer, start + row, col + 1);
         }
 
-        self.surface.write_all(&buffer)?;
+        self.write_surface(&buffer)?;
         Ok(())
     }
 
@@ -366,7 +415,7 @@ impl<T: TerminalSurface> Renderer<T> {
         let mut buffer = Vec::with_capacity(32 + rows as usize * 2);
         append_cursor(&mut buffer, self.size.rows, 1);
         append_scroll_lines(&mut buffer, rows);
-        self.surface.write_all(&buffer)?;
+        self.write_surface(&buffer)?;
         Ok(())
     }
 }

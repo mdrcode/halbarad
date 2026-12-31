@@ -21,7 +21,7 @@ pub use dock::{
 pub use help::HelpPane;
 pub use renderer::{
     BEGIN_SYNCHRONIZED_UPDATE, DEFAULT_RESIZE_REPLAY_LINES, END_SYNCHRONIZED_UPDATE, RenderError,
-    Renderer,
+    Renderer, SurfaceTimings,
 };
 pub use size::Size;
 pub use surface::TerminalSurface;

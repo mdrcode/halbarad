@@ -37,8 +37,8 @@
   rejected.
 - Resize replay keeps a count-bounded in-memory logical transcript and rewraps
   the newest lines when the terminal resizes. `lines_transcript_memory`
-  (default 10,000 logical lines) controls retention, individual lines longer
-  than 10,000 bytes are truncated, and `lines_resize_replay` (default
+  (default 100,000 logical lines) controls retention, individual lines longer
+  than 10,000 bytes are truncated, and `lines_replay_resize` (default
   5,000 logical lines) bounds how much is replayed.
 - Package management: `/packages` can add HTTPS Git or local packages, list and
   inspect installed entries, check for upstream default-branch commits, update
@@ -82,7 +82,7 @@
   plus numbered `k2`–`k4`, `bs2`–`bs4`, and `x2`–`x4` aliases that preserve the
   target.
 - User config TOML settings are top-level values and sections matching their
-  runtime owners: `lines_transcript_memory`, `lines_resize_replay`,
+  runtime owners: `lines_transcript_memory`, `lines_replay_resize`,
   `compound_delimiter`, `banner`, `[completion]`, `[notifications]`,
   `[shell_bindings]`, `[dock]`, and `[keymap]`. Package manifests use the same
   top-level runtime shell settings.

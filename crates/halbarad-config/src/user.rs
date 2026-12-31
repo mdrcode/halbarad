@@ -8,12 +8,12 @@ use crate::config_node::ConfigNode;
 use crate::environment::HalbaradDirectories;
 use crate::runtime::NotificationWhen;
 use crate::user_nodes::{
-    CompletionNode, DiagnosticsNode, LinesResizeReplayNode, LinesTranscriptMemoryNode,
+    CompletionNode, DiagnosticsNode, LinesReplayResizeNode, LinesTranscriptMemoryNode,
     NotificationsNode, PlayLogsNode, PresetsNode, ScriptsNode,
 };
 
-pub(crate) const DEFAULT_LINES_TRANSCRIPT_MEMORY: usize = 10_000;
-pub(crate) const DEFAULT_LINES_RESIZE_REPLAY: usize = 5_000;
+pub(crate) const DEFAULT_LINES_TRANSCRIPT_MEMORY: usize = 100_000;
+pub(crate) const DEFAULT_LINES_REPLAY_RESIZE: usize = 5_000;
 const DEFAULT_DIAGNOSTICS_MAX_QUEUE_EVENTS: usize = 100_000;
 const DEFAULT_DIAGNOSTICS_RETENTION_DAYS: u64 = 30;
 const DEFAULT_DIAGNOSTICS_RETENTION_SESSIONS: usize = 512;
@@ -79,7 +79,7 @@ pub struct UserConfig {
     /// Maximum retained logical transcript lines.
     pub lines_transcript_memory: usize,
     /// Maximum newest logical transcript lines replayed after resize.
-    pub lines_resize_replay: usize,
+    pub lines_replay_resize: usize,
     /// Desktop-notification policy.
     pub notifications: NotificationWhen,
     /// Completion preview policy.
@@ -96,7 +96,7 @@ impl Default for UserConfig {
             scripts: Vec::new(),
             presets: Vec::new(),
             lines_transcript_memory: DEFAULT_LINES_TRANSCRIPT_MEMORY,
-            lines_resize_replay: DEFAULT_LINES_RESIZE_REPLAY,
+            lines_replay_resize: DEFAULT_LINES_REPLAY_RESIZE,
             notifications: NotificationWhen::default(),
             completion: CompletionConfig::default(),
             diagnostics: DiagnosticsConfig::default(),
@@ -112,7 +112,7 @@ impl UserConfig {
         config.scripts = ScriptsNode::read(table, source_path)?;
         config.presets = PresetsNode::read(table, source_path)?;
         config.lines_transcript_memory = LinesTranscriptMemoryNode::read(table, source_path)?;
-        config.lines_resize_replay = LinesResizeReplayNode::read(table, source_path)?;
+        config.lines_replay_resize = LinesReplayResizeNode::read(table, source_path)?;
         config.notifications = NotificationsNode::read(table, source_path)?;
         config.completion = CompletionNode::read(table, source_path)?;
         config.diagnostics = DiagnosticsNode::read(table, source_path)?;
