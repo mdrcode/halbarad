@@ -16,8 +16,9 @@ halbarad-shell = { path = "crates/halbarad-shell" }
 halbarad-supervisor = { path = "crates/halbarad-supervisor" }
 halbarad-telnet = { path = "crates/halbarad-telnet" }
 halbarad-text = { path = "crates/halbarad-text" }
-halbarad-user-state = { path = "crates/halbarad-user-state" }
-tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util"] }
+ halbarad-user-state = { path = "crates/halbarad-user-state" }
+open = "5"
+ tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util"] }
 toml.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

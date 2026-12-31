@@ -22,11 +22,11 @@ enum Invocation {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let invocation = parse_args(std::env::args().skip(1))?;
+    let directories = HalbaradDirectories::from_env();
     if let Invocation::RenderLog(args) = &invocation {
-        return render_log::run(args);
+        return render_log::run(args, || resolve_play_logs_dir(&directories));
     }
     telemetry::install_panic_hook();
-    let directories = HalbaradDirectories::from_env();
     let home_directory = directories.home_dir().map(Path::to_path_buf);
     let config_path = directories.config_path();
     let mut startup_notices = Vec::new();
@@ -69,6 +69,15 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn resolve_play_logs_dir(directories: &HalbaradDirectories) -> anyhow::Result<PathBuf> {
+    let config_path = directories.config_path();
+    let mut startup_notices = Vec::new();
+    let (user_config, _) = load_config(config_path.as_deref(), &mut startup_notices)?;
+    user_config.play_logs_dir(directories).context(
+        "play logs are disabled or no play logs directory is available; specify a log path",
+    )
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Invocation> {

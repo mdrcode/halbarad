@@ -11,9 +11,14 @@
 
 ### Added
 
-- `halbarad render-log <template> <path>` renders a MUD JSONL play log to a
-  sibling `.txt` (plain text) or `.html` (self-contained styled document) file;
-  both strip ANSI/OSC sequences and existing output files are refused.
+- `halbarad render-log <template> [path]` renders a MUD JSONL play log to a
+  sibling `.txt` (plain text) or `.html` (self-contained document with
+  Flexoki-inspired light and Darcula-inspired dark palettes plus a
+  dark-default mode toggle) file;
+  both strip ANSI/OSC sequences and open the rendered file with the system
+  default application. Existing output files are opened again without being
+  overwritten. Omitting `<path>` selects the most recent `.mud.jsonl` file in
+  the resolved play logs directory.
 - Play logs write one MUD JSONL file per application run under the resolved
   `[play_logs]` directory. Each line serializes a committed `TranscriptLine`
   (`id`, `ts`, `kind`, `text`, plus `level` for client notices); logging is

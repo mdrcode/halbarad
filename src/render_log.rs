@@ -29,19 +29,88 @@ impl Template {
     }
 }
 
-pub(crate) fn run(args: &[String]) -> anyhow::Result<()> {
+pub(crate) fn run(
+    args: &[String],
+    resolve_play_logs_dir: impl FnOnce() -> anyhow::Result<PathBuf>,
+) -> anyhow::Result<()> {
+    run_with(args, resolve_play_logs_dir, |path| open::that(path))
+}
+
+fn run_with(
+    args: &[String],
+    resolve_play_logs_dir: impl FnOnce() -> anyhow::Result<PathBuf>,
+    open: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> anyhow::Result<()> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print_help();
         return Ok(());
     }
     let (template, path) = match args {
-        [template, path] => (template.as_str(), Path::new(path)),
-        _ => bail!("usage: halbarad render-log <template> <path>"),
+        [template] => (template.as_str(), None),
+        [template, path] => (template.as_str(), Some(Path::new(path))),
+        _ => bail!("usage: halbarad render-log <template> [path]"),
     };
     let template = Template::parse(template)?;
-    let output = render_file(template, path)?;
-    println!("Rendered: {}", output.display());
+    let path = match path {
+        Some(path) => path.to_path_buf(),
+        None => {
+            let directory = resolve_play_logs_dir()?;
+            let path = most_recent_play_log(&directory)?;
+            println!(
+                "No log file specified, using most recent: {}",
+                path.display()
+            );
+            path
+        }
+    };
+    let output = render_file(template, &path)?;
+    match &output {
+        RenderOutcome::Rendered(path) => println!("Rendered: {}", path.display()),
+        RenderOutcome::AlreadyExisted(path) => {
+            println!("Already exists, opening: {}", path.display());
+        }
+    }
+    let path = output.path();
+    open(path).with_context(|| format!("open rendered file {}", path.display()))?;
     Ok(())
+}
+
+fn most_recent_play_log(directory: &Path) -> anyhow::Result<PathBuf> {
+    let entries = std::fs::read_dir(directory)
+        .with_context(|| format!("read play logs directory {}", directory.display()))?;
+    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in entries {
+        let entry =
+            entry.with_context(|| format!("read play logs directory {}", directory.display()))?;
+        let path = entry.path();
+        let is_play_log = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".mud.jsonl"));
+        if !is_play_log {
+            continue;
+        }
+        let metadata = entry
+            .metadata()
+            .with_context(|| format!("inspect play log {}", path.display()))?;
+        if !metadata.is_file() {
+            continue;
+        }
+        let modified = metadata
+            .modified()
+            .with_context(|| format!("read modification time for {}", path.display()))?;
+        let is_newer = newest
+            .as_ref()
+            .is_none_or(|(newest_modified, newest_path)| {
+                modified > *newest_modified || (modified == *newest_modified && path > *newest_path)
+            });
+        if is_newer {
+            newest = Some((modified, path));
+        }
+    }
+    newest
+        .map(|(_, path)| path)
+        .with_context(|| format!("no MUD JSONL play logs found in {}", directory.display()))
 }
 
 fn sibling_output_path(source: &Path, template: Template) -> PathBuf {
@@ -54,8 +123,21 @@ fn sibling_output_path(source: &Path, template: Template) -> PathBuf {
     source.with_extension(extension)
 }
 
-fn render_file(template: Template, path: &Path) -> anyhow::Result<PathBuf> {
-    let source = File::open(path).with_context(|| format!("open play log {}", path.display()))?;
+#[derive(Debug)]
+enum RenderOutcome {
+    Rendered(PathBuf),
+    AlreadyExisted(PathBuf),
+}
+
+impl RenderOutcome {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Rendered(path) | Self::AlreadyExisted(path) => path,
+        }
+    }
+}
+
+fn render_file(template: Template, path: &Path) -> anyhow::Result<RenderOutcome> {
     let output_path = sibling_output_path(path, template);
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -67,13 +149,21 @@ fn render_file(template: Template, path: &Path) -> anyhow::Result<PathBuf> {
     let output = match options.open(&output_path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            bail!("output file already exists: {}", output_path.display())
+            if !output_path.is_file() {
+                bail!(
+                    "output path exists and is not a file: {}",
+                    output_path.display()
+                );
+            }
+            return Ok(RenderOutcome::AlreadyExisted(output_path));
         }
         Err(error) => {
             return Err(error).with_context(|| format!("create output {}", output_path.display()));
         }
     };
     let result = (|| -> anyhow::Result<()> {
+        let source =
+            File::open(path).with_context(|| format!("open play log {}", path.display()))?;
         let reader = BufReader::new(source);
         let mut out = BufWriter::new(output);
         match template {
@@ -93,22 +183,28 @@ fn render_file(template: Template, path: &Path) -> anyhow::Result<PathBuf> {
         }
         return Err(error);
     }
-    Ok(output_path)
+    Ok(RenderOutcome::Rendered(output_path))
 }
 
 fn print_help() {
     println!(
-        "Usage: halbarad render-log <template> <path>
+        "Usage: halbarad render-log <template> [path]
 
 Render a MUD JSONL play log next to its source file.
 
+If path is omitted, the most recent .mud.jsonl log in the resolved play
+logs directory is used.
+
 Output paths:
   Replace the source's .mud.jsonl suffix with .txt or .html; otherwise
-  replace its extension. Existing output files are refused.
+  replace its extension. Existing output files are opened again without
+  being overwritten.
 
 Templates:
   txt       Plain text with ANSI/OSC sequences stripped
-  html      Self-contained HTML document
+  html      Self-contained HTML document with light/dark mode toggle
+
+The rendered file is opened with the system default application.
 
 Options:
   -h, --help        Show this help"
@@ -238,7 +334,12 @@ fn render_html<R: BufRead, W: Write>(reader: R, out: &mut W, path: &Path) -> any
 </head>
 <body>
 <main class=\"log\">
-<header><h1>{title}</h1>"
+<header>
+<div class=\"header-row\">
+<h1>{title}</h1>
+<button id=\"theme-toggle\" class=\"theme-toggle\" type=\"button\">☀️ Light mode</button>
+</div>
+"
     )?;
     if let Some(first) = &first {
         let start = escape_html(&first.timestamp);
@@ -259,6 +360,7 @@ fn render_html<R: BufRead, W: Write>(reader: R, out: &mut W, path: &Path) -> any
     write!(
         out,
         "</main>
+<script>{HTML_SCRIPT}</script>
 </body>
 </html>
 "
@@ -350,29 +452,28 @@ fn escape_html(text: &str) -> String {
 
 const HTML_STYLE: &str = r#"
 :root {
-  color-scheme: light dark;
-  --bg: #f6f6f4;
-  --fg: #202124;
-  --muted: #6b7280;
-  --border: #d8d8d3;
-  --input: #1d4ed8;
-  --notice: #b45309;
-  --error: #b91c1c;
-  --banner: #6d28d9;
-  --script: #0f766e;
+  color-scheme: dark;
+  --bg: #2b2b2b;
+  --fg: #a9b7c6;
+  --muted: #8b949e;
+  --border: #4a4d4f;
+  --input: #6897bb;
+  --notice: #cc7832;
+  --error: #e06c75;
+  --banner: #9876aa;
+  --script: #7fa56a;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121212;
-    --fg: #e6e6e6;
-    --muted: #9ca3af;
-    --border: #333;
-    --input: #93c5fd;
-    --notice: #fbbf24;
-    --error: #fca5a5;
-    --banner: #c4b5fd;
-    --script: #5eead4;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fffcf0;
+  --fg: #100f0f;
+  --muted: #6f6e69;
+  --border: #e6e4d9;
+  --input: #205ea6;
+  --notice: #bc5215;
+  --error: #af3029;
+  --banner: #5e409d;
+  --script: #66800b;
 }
 * { box-sizing: border-box; }
 body {
@@ -381,20 +482,46 @@ body {
   color: var(--fg);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.3;
 }
 main { max-width: 80rem; margin: 0 auto; padding: 1rem 1.5rem 3rem; }
 header { border-bottom: 1px solid var(--border); margin-bottom: 1rem; padding-bottom: .75rem; }
+.header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
 h1 { margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.theme-toggle {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: .78rem;
+  line-height: 1.2;
+  padding: .35rem .65rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.theme-toggle:hover {
+  color: var(--fg);
+  border-color: var(--fg);
+}
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--input);
+  outline-offset: 2px;
+}
 .started { margin: .35rem 0 0; color: var(--muted); font-size: .8rem; }
 .started time { color: inherit; font-size: inherit; padding-top: 0; }
 .line {
   display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr);
-  gap: .5rem;
-  padding: .1rem 0;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: .4rem;
+  padding: .03rem 0;
 }
-time { color: var(--muted); font-size: .78rem; padding-top: .15rem; white-space: nowrap; }
+time { color: var(--muted); font-size: .72rem; padding-top: .12rem; white-space: nowrap; }
 .content { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .prefix { color: var(--input); font-weight: 600; }
 .kind-user-input .text { color: var(--input); }
@@ -408,9 +535,28 @@ time { color: var(--muted); font-size: .78rem; padding-top: .15rem; white-space:
 .level-info { color: var(--muted); }
 .kind { color: var(--muted); }
 @media (max-width: 600px) {
+  .header-row { flex-wrap: wrap; }
   .line { grid-template-columns: 1fr; gap: .1rem; }
-  time { font-size: .72rem; }
 }
+"#;
+
+const HTML_SCRIPT: &str = r#"
+(() => {
+  const root = document.documentElement;
+  const button = document.getElementById('theme-toggle');
+  const currentTheme = () => root.dataset.theme || 'dark';
+  const updateButton = () => {
+    const dark = currentTheme() === 'dark';
+    button.textContent = dark ? '☀️ Light mode' : '🌙 Dark mode';
+    button.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+    button.setAttribute('aria-pressed', String(dark));
+  };
+  button.addEventListener('click', () => {
+    root.dataset.theme = currentTheme() === 'dark' ? 'light' : 'dark';
+    updateButton();
+  });
+  updateButton();
+})();
 "#;
 
 #[cfg(test)]
@@ -468,6 +614,10 @@ mod tests {
         );
         assert!(html.contains("Script says hi"));
         assert!(!html.contains('\u{1b}'));
+        assert!(html.contains(
+            "<button id=\"theme-toggle\" class=\"theme-toggle\" type=\"button\">☀️ Light mode</button>"
+        ));
+        assert!(html.contains("root.dataset.theme || 'dark'"));
     }
 
     #[test]
@@ -552,7 +702,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_sibling_file_and_refuses_existing_output() {
+    fn writes_sibling_file_and_reuses_existing_output() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("game.mud.jsonl");
         std::fs::write(
@@ -561,7 +711,9 @@ mod tests {
         )
         .unwrap();
 
-        let output = render_file(Template::Txt, &source).unwrap();
+        let outcome = render_file(Template::Txt, &source).unwrap();
+        assert!(matches!(&outcome, RenderOutcome::Rendered(_)));
+        let output = outcome.path().to_path_buf();
         assert_eq!(output, dir.path().join("game.txt"));
         assert_eq!(std::fs::read_to_string(&output).unwrap(), "Hello\n");
         #[cfg(unix)]
@@ -573,12 +725,11 @@ mod tests {
             );
         }
 
-        let err = render_file(Template::Txt, &source).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("output file already exists"),
-            "{err:#}"
-        );
-        assert_eq!(std::fs::read_to_string(&output).unwrap(), "Hello\n");
+        std::fs::write(&output, "keep me\n").unwrap();
+        let outcome = render_file(Template::Txt, &source).unwrap();
+        assert!(matches!(&outcome, RenderOutcome::AlreadyExisted(_)));
+        assert_eq!(outcome.path(), output);
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "keep me\n");
     }
 
     #[test]
@@ -593,5 +744,146 @@ mod tests {
             "{err:#}"
         );
         assert!(!dir.path().join("bad.html").exists());
+    }
+
+    #[test]
+    fn opens_rendered_file_after_writing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("game.mud.jsonl");
+        std::fs::write(
+            &source,
+            "{\"id\":1,\"ts\":\"2026-12-30T12:34:56.123Z\",\"kind\":\"server_output\",\"text\":\"Hello\"}\n",
+        )
+        .unwrap();
+        let opened = std::cell::RefCell::new(None);
+
+        run_with(
+            &["txt".to_owned(), source.display().to_string()],
+            || unreachable!("explicit path must not resolve the play logs directory"),
+            |path| {
+                assert_eq!(std::fs::read_to_string(path).unwrap(), "Hello\n");
+                *opened.borrow_mut() = Some(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(opened.into_inner(), Some(dir.path().join("game.txt")));
+    }
+
+    #[test]
+    fn reports_open_failure_after_rendering() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("game.mud.jsonl");
+        std::fs::write(
+            &source,
+            "{\"id\":1,\"ts\":\"2026-12-30T12:34:56.123Z\",\"kind\":\"server_output\",\"text\":\"Hello\"}\n",
+        )
+        .unwrap();
+
+        let err = run_with(
+            &["txt".to_owned(), source.display().to_string()],
+            || unreachable!("explicit path must not resolve the play logs directory"),
+            |_| Err(std::io::Error::other("no opener")),
+        )
+        .unwrap_err();
+
+        assert!(format!("{err:#}").contains("open rendered file"), "{err:#}");
+        assert!(dir.path().join("game.txt").exists());
+    }
+
+    fn write_file_at(path: &Path, text: &str, modified_secs: u64) {
+        std::fs::write(path, text).unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(modified_secs))
+            .unwrap();
+    }
+
+    fn log_record(text: &str) -> String {
+        format!(
+            "{{\"id\":1,\"ts\":\"2026-12-30T12:34:56.123Z\",\"kind\":\"server_output\",\"text\":\"{text}\"}}\n"
+        )
+    }
+
+    #[test]
+    fn finds_most_recent_mud_jsonl_play_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let older = dir.path().join("halbarad-20261230-120000.mud.jsonl");
+        let newer = dir.path().join("halbarad-20261231-120000.mud.jsonl");
+        let rendered = dir.path().join("halbarad-20261231-120000.html");
+        let unrelated = dir.path().join("notes.txt");
+        write_file_at(&older, &log_record("older"), 100);
+        write_file_at(&newer, &log_record("newer"), 200);
+        write_file_at(&rendered, "rendered", 300);
+        write_file_at(&unrelated, "notes", 400);
+
+        assert_eq!(most_recent_play_log(dir.path()).unwrap(), newer);
+    }
+
+    #[test]
+    fn omitting_path_renders_latest_play_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let older = dir.path().join("halbarad-20261230-120000.mud.jsonl");
+        let newer = dir.path().join("halbarad-20261231-120000.mud.jsonl");
+        write_file_at(&older, &log_record("older"), 100);
+        write_file_at(&newer, &log_record("newer"), 200);
+        let opened = std::cell::RefCell::new(None);
+
+        run_with(
+            &["txt".to_owned()],
+            || Ok(dir.path().to_path_buf()),
+            |path| {
+                *opened.borrow_mut() = Some(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        let expected_output = dir.path().join("halbarad-20261231-120000.txt");
+        assert_eq!(opened.into_inner(), Some(expected_output.clone()));
+        assert_eq!(std::fs::read_to_string(expected_output).unwrap(), "newer\n");
+    }
+
+    #[test]
+    fn omitting_path_opens_existing_rendered_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("halbarad-20261231-120000.mud.jsonl");
+        let existing = dir.path().join("halbarad-20261231-120000.html");
+        write_file_at(&log, &log_record("newer"), 200);
+        write_file_at(&existing, "already rendered", 300);
+        let opened = std::cell::RefCell::new(None);
+
+        run_with(
+            &["html".to_owned()],
+            || Ok(dir.path().to_path_buf()),
+            |path| {
+                *opened.borrow_mut() = Some(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(opened.into_inner(), Some(existing.clone()));
+        assert_eq!(
+            std::fs::read_to_string(existing).unwrap(),
+            "already rendered"
+        );
+    }
+
+    #[test]
+    fn reports_when_no_play_logs_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        write_file_at(
+            &dir.path().join("halbarad-20261231-120000.html"),
+            "rendered",
+            300,
+        );
+
+        let err = most_recent_play_log(dir.path()).unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("no MUD JSONL play logs found"),
+            "{err:#}"
+        );
     }
 }
