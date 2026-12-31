@@ -126,7 +126,9 @@ impl UserConfig {
 
     /// Look up a MUD preset by name.
     pub fn preset(&self, name: &str) -> Option<&MudPreset> {
-        self.presets.iter().find(|preset| preset.name == name)
+        self.presets
+            .iter()
+            .find(|preset| preset.name.eq_ignore_ascii_case(name))
     }
 
     /// Resolve the play logs directory from user config or platform defaults.

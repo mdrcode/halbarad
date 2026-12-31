@@ -107,6 +107,8 @@ fn parses_mud_presets_into_user_config() {
     assert_eq!(mume.name, "mume");
     assert_eq!(mume.endpoint, "mume.org:4242");
     assert_eq!(mume.packages, ["mume", "extras"]);
+    assert_eq!(user.preset("Mume"), Some(mume));
+    assert_eq!(user.preset("MUME"), Some(mume));
     let other = user.preset("other").unwrap();
     assert_eq!(other.endpoint, "other.example:4000");
     assert!(other.packages.is_empty());

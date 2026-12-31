@@ -103,6 +103,7 @@ halbarad mume
 
 When started without a target, `/connect mume` resolves the same preset.
 
+- Preset names are matched case-insensitively.
 - `endpoint` is required and must be a non-empty string.
 - `packages` is an optional ordered list of installed package aliases to load
   automatically before connecting. Missing packages are reported as load

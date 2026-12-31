@@ -19,7 +19,8 @@
 - User config supports named MUD presets under `[preset.<name>]` with an
   endpoint and optional ordered package aliases. Running `halbarad <name>`
   selects a matching preset and auto-loads its packages before connecting;
-  non-matching arguments remain raw endpoints.
+  preset names are matched case-insensitively; non-matching arguments remain
+  raw endpoints.
 - `/connect [endpoint|preset]` resolves presets and raw endpoints like the
   startup argument and auto-loads preset packages before connecting. Once a
   target is fixed, `/connect <target>` is refused with an error and bare
