@@ -13,7 +13,7 @@ use halbarad_tui::DockView;
 
 use crate::actions::ShellAction;
 use crate::prompt_echo::PromptEchoPolicy;
-use crate::text::{is_visually_blank, transcript_line};
+use crate::text::transcript_line;
 
 use super::config::variable_names;
 use super::notification::{NotificationOutcome, NotificationState};
@@ -135,9 +135,7 @@ impl ShellState {
             ShellAction::ServerPrompt(prompt) => self.input.prompt.receive(prompt),
             ShellAction::ServerLine { line, annotations } => {
                 if !self.input.prompt.is_committed(line.generation) {
-                    let mut combined = self.ambient_annotations_for(&line.text);
-                    combined.extend(annotations);
-                    self.push_line(line.text, combined, LineKind::ServerOutput, transcript)?;
+                    self.push_line(line.text, annotations, LineKind::ServerOutput, transcript)?;
                 }
             }
             ShellAction::ClearPrompt => self.input.prompt.clear(),
@@ -494,14 +492,6 @@ impl ShellState {
         self.context_annotations.values().cloned().collect()
     }
 
-    pub(super) fn ambient_annotations_for(&self, text: &str) -> Vec<Annotation> {
-        if is_visually_blank(text) {
-            Vec::new()
-        } else {
-            self.current_context_annotations()
-        }
-    }
-
     /// Commit one complete logical line, including an empty line.
     pub(super) fn push_line(
         &mut self,
@@ -510,7 +500,14 @@ impl ShellState {
         kind: LineKind,
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let line = transcript_line(line, kind).with_annotations(annotations);
+        let line = transcript_line(line, kind);
+        let mut combined = if line.is_blank() {
+            Vec::new()
+        } else {
+            self.current_context_annotations()
+        };
+        combined.extend(annotations);
+        let line = line.with_annotations(combined);
         self.commit_prepared_lines(transcript, vec![line])
     }
 

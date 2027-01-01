@@ -999,6 +999,9 @@ dependencies = [
 [[package]]
 name = "halbarad-transcript"
 version = "0.1.0"
+dependencies = [
+ "halbarad-text",
+]
 
 [[package]]
 name = "halbarad-tui"

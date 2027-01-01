@@ -65,6 +65,7 @@ pub struct TranscriptLine {
     id: Option<LineId>,
     timestamp: Option<Timestamp>,
     text: String,
+    blank: bool,
     kind: LineKind,
     annotations: Vec<Annotation>,
 }
@@ -72,10 +73,13 @@ pub struct TranscriptLine {
 impl TranscriptLine {
     /// Create an unbound logical line.
     pub fn new(text: impl Into<String>, kind: LineKind) -> Self {
+        let text = text.into();
+        let blank = halbarad_text::is_visually_blank(&text);
         Self {
             id: None,
             timestamp: None,
-            text: text.into(),
+            text,
+            blank,
             kind,
             annotations: Vec::new(),
         }
@@ -96,6 +100,12 @@ impl TranscriptLine {
     /// Annotation presentation hints are not materialized into this text.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Whether the stored text has no visible content after stripping
+    /// terminal controls and trimming whitespace.
+    pub fn is_blank(&self) -> bool {
+        self.blank
     }
 
     /// Semantic line origin.
@@ -123,5 +133,33 @@ impl TranscriptLine {
     pub(crate) fn bind(&mut self, id: LineId, timestamp: Timestamp) {
         self.id = Some(id);
         self.timestamp = Some(timestamp);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caches_visual_blankness_at_construction() {
+        let blank = TranscriptLine::new("", LineKind::ServerOutput);
+        assert!(blank.is_blank());
+
+        let styled_blank = TranscriptLine::new("\x1b[31m\x1b[0m \t", LineKind::ServerOutput);
+        assert!(styled_blank.is_blank());
+        assert!(
+            styled_blank
+                .clone()
+                .with_annotation(Annotation {
+                    kind: "test".to_owned(),
+                    text: None,
+                    value: None,
+                    render: None,
+                })
+                .is_blank()
+        );
+
+        let visible = TranscriptLine::new("\x1b[31mhello\x1b[0m", LineKind::ServerOutput);
+        assert!(!visible.is_blank());
     }
 }

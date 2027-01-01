@@ -318,6 +318,16 @@ mod tests {
         let encoded = encode_line(&line).unwrap();
         let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         assert!(value.get("annotations").is_none());
+        assert!(value.get("blank").is_none());
+    }
+
+    #[test]
+    fn does_not_serialize_derived_blankness() {
+        let line = bound_line("\x1b[31m\x1b[0m \t", LineKind::ServerOutput, 0);
+        assert!(line.is_blank());
+        let encoded = encode_line(&line).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        assert!(value.get("blank").is_none());
     }
 
     #[test]
