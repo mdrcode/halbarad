@@ -73,6 +73,8 @@
 
 ### Fixed
 
+- Shift-Tab now recalls previous history when the composer is empty or already
+  navigating history, matching Tab; non-empty completion still cycles backward.
 - MUME `combat.luau` no longer prints a duplicate `> bash <args>` line after
   literal `bash` input; alias expansions and automatic target substitutions
   still echo the command sent.

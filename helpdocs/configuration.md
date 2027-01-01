@@ -128,7 +128,8 @@ overridden by packages.
 
 For completion thresholds, `0` is a real threshold rather than a disable value;
 use `ghost` and `carousel` to disable automatic previews. Explicit Tab and
-Shift-Tab completion remains available.
+Shift-Tab completion remains available. With an empty composer or while
+navigating history, Tab and Shift-Tab both recall older history entries.
 
 ## `[diagnostics]`
 

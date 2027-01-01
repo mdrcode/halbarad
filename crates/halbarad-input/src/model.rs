@@ -325,6 +325,7 @@ impl InputModel {
         if self.composer.is_empty() || self.history.is_navigating() {
             self.completion = None;
             self.preview_suppressed = None;
+            self.recall_previous();
             return;
         }
         self.preview_suppressed = None;
@@ -1047,13 +1048,19 @@ mod tests {
     }
 
     #[test]
-    fn shift_tab_on_empty_line_does_not_recall_history() {
+    fn shift_tab_on_empty_or_history_line_recalls_history_backwards() {
         let mut input = InputModel::new();
         let syntax = syntax();
         input.record_history("look", &syntax);
+        input.record_history("loot", &syntax);
 
         input.tab_previous(&syntax, 8);
-        assert_eq!(input.text(), "");
+        assert_eq!(input.text(), "loot");
+        assert!(input.completion.is_none());
+        assert!(input.is_history_navigating());
+
+        input.tab_previous(&syntax, 8);
+        assert_eq!(input.text(), "look");
         assert!(input.completion.is_none());
     }
 

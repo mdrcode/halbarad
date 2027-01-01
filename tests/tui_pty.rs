@@ -1787,6 +1787,32 @@ fn compound_input_sends_each_command_and_keeps_joined_history() -> termlens::Res
 }
 
 #[test]
+fn shift_tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Result<()> {
+    let mut terminal = harness()?;
+
+    terminal.wait_until(|screen| screen.contains("Halbarad shell"))?;
+    terminal.send_str("one")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: one"))?;
+    terminal.send_str("two")?;
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("echo: two"))?;
+
+    let one = terminal.screen().full_text().matches("one").count();
+    let two = terminal.screen().full_text().matches("two").count();
+    terminal.send(Key::BackTab)?;
+    terminal.wait_until(|screen| screen.full_text().matches("two").count() > two)?;
+    terminal.send(Key::BackTab)?;
+    terminal.wait_until(|screen| screen.full_text().matches("one").count() > one)?;
+
+    terminal.send(Key::Ctrl('u'))?;
+    terminal.send_str("/quit")?;
+    terminal.send(Key::Enter)?;
+    assert!(terminal.wait_exit()?.success());
+    Ok(())
+}
+
+#[test]
 fn tab_cycles_backwards_through_history_when_input_is_empty() -> termlens::Result<()> {
     let mut terminal = harness()?;
 

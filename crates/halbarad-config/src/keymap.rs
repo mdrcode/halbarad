@@ -389,7 +389,7 @@ const KEY_HELP: &[KeyHelpEntry] = &[
         actions: &[InputAction::Tab],
     },
     KeyHelpEntry {
-        line: "Shift-Tab       cycle completions backward",
+        line: "Shift-Tab       empty/history: history; else complete backward",
         actions: &[InputAction::TabPrevious],
     },
     KeyHelpEntry {
