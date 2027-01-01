@@ -920,6 +920,7 @@ version = "0.1.0"
 dependencies = [
  "halbarad-text",
  "halbarad-transcript",
+ "serde_json",
 ]
 
 [[package]]

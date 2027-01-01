@@ -121,9 +121,17 @@ When a backend is available:
    compaction hook.
 
 The generic projection lives in `crates/halbarad-sam`; the offline
-measurement example is:
+measurement and scoring examples are:
 
 ```text
 cargo run -q -p halbarad-sam --example project_lines -- target < input.txt
 cargo run -q -p halbarad-sam --example project_lines -- context < input.txt
+cargo run -q -p halbarad-sam --example score_eval -- \
+  mume/sam/importance-eval.jsonl predictions.txt
 ```
+
+`predictions.txt` contains one line per corpus case in order: `1`, `2`, `3`,
+or `?` for a fail-open result. The scorer reports coverage, accuracy, critical
+recall, false-fold rate, and per-class precision/recall. Protected non-server
+cases that are kept without a model call should be supplied as `3` if checking
+the allowlist outcome, or `?` to record them as unclassified.

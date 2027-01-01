@@ -8,3 +8,6 @@ publish = false
 [dependencies]
 halbarad-text = { path = "../halbarad-text" }
 halbarad-transcript = { path = "../halbarad-transcript" }
+
+[dev-dependencies]
+serde_json.workspace = true

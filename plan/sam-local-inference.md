@@ -796,6 +796,16 @@ raw-cleaned versus context-projected prompts on the labeled corpus for
 accuracy, critical recall, false-fold rate, token count, and batch latency;
 measure prompt scaffolding and annotation overhead separately.
 
+**Offline batch and scoring contract:** `halbarad-sam` now includes
+`ClassificationBatch` (trusted instructions plus projected context/targets,
+deterministic prompt rendering, and strict one-digit-per-target parsing with
+fail-open `None`), generic line-selection helpers (`should_classify_line`,
+`is_protected_line`, `preclassified_importance`), and `EvaluationReport`
+(per-class precision/recall, accuracy, coverage, critical recall, false-fold
+rate, fail-open counts). `examples/score_eval.rs` scores a prediction file
+against `mume/sam/importance-eval.jsonl`. This gives the first model backend a
+drop-in evaluation target without needing model weights for development.
+
 ## Open questions and risks
 
 - **Backend choice:** llama.cpp gives the best current hybrid/SWA cache
