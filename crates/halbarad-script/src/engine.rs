@@ -453,6 +453,11 @@ pub(crate) fn map_action(action: ScriptAction) -> EngineAction {
         ScriptAction::ReplaceHints(hints) => EngineAction::ReplaceHints(hints),
         ScriptAction::SetCharacter(name) => EngineAction::SetCharacter(name),
         ScriptAction::ClearCharacter => EngineAction::ClearCharacter,
+        ScriptAction::SetContextAnnotation(annotation) => {
+            EngineAction::SetContextAnnotation(annotation)
+        }
+        ScriptAction::ClearContextAnnotation(kind) => EngineAction::ClearContextAnnotation(kind),
+        ScriptAction::ClearContextAnnotations => EngineAction::ClearContextAnnotations,
     }
 }
 

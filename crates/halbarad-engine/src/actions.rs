@@ -34,6 +34,12 @@ pub enum EngineAction {
     SetCharacter(String),
     /// Clear the active character while keeping the endpoint context.
     ClearCharacter,
+    /// Replace one ambient context annotation for future committed lines.
+    SetContextAnnotation(Annotation),
+    /// Remove one ambient context annotation by kind.
+    ClearContextAnnotation(String),
+    /// Remove all ambient context annotations.
+    ClearContextAnnotations,
     /// Send the supplied normal input line.
     SubmitInput(String),
     /// Send the current secret input.

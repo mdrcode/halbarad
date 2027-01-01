@@ -67,6 +67,15 @@ fn print_lines(actions: &[EngineAction]) -> Vec<String> {
         .collect()
 }
 
+fn room_id_annotation(id: i64) -> Annotation {
+    Annotation {
+        kind: "mume.room_id".to_owned(),
+        text: None,
+        value: Some(AnnotationValue::Number(AnnotationNumber::from_i64(id))),
+        render: None,
+    }
+}
+
 fn trophy_xp_annotation(victim: &str, callout: &str, value: Option<i64>) -> Annotation {
     Annotation {
         kind: "mume.trophy".to_owned(),
@@ -100,6 +109,7 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
             root.join("mume/scripts/completion_hints.luau"),
             root.join("mume/scripts/herbs.luau"),
             root.join("mume/scripts/trophy.luau"),
+            root.join("mume/scripts/room_id.luau"),
             root.join("mume/scripts/comms.luau"),
         ]
     );
@@ -1079,6 +1089,75 @@ fn mume_trophy_script_attributes_xp() {
     engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
     engine.apply(line(share));
     assert_kill(&mut engine, "A spirit", "? XP", None);
+}
+
+#[test]
+fn mume_room_id_script_publishes_context_annotations() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.load_script(script_path("room_id.luau")).unwrap();
+    engine.apply(gmcp_ready());
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    let clear = EngineAction::ClearContextAnnotation("mume.room_id".to_owned());
+
+    let actions = engine.apply(gmcp(
+        r#"Room.Info {"area":"Fornost","id":13131583,"name":"The Crown of Arnor Inn","exits":{"e":{"id":15795058}}}"#,
+    ));
+    assert!(
+        actions.contains(&EngineAction::SetContextAnnotation(room_id_annotation(
+            13131583
+        )))
+    );
+
+    let actions = engine.apply(gmcp(r#"Room.Info {"id":7690034,"name":"Market Square"}"#));
+    assert!(
+        actions.contains(&EngineAction::SetContextAnnotation(room_id_annotation(
+            7690034
+        )))
+    );
+
+    let actions = engine.apply(gmcp(r#"Room.Info {"name":"Dark room"}"#));
+    assert!(actions.contains(&clear));
+
+    engine.apply(gmcp(r#"Room.Info {"id":123}"#));
+    let outcome = engine.reload_script(script_path("room_id.luau")).unwrap();
+    assert!(
+        outcome
+            .actions
+            .contains(&EngineAction::SetContextAnnotation(room_id_annotation(123)))
+    );
+
+    let actions = engine.apply(gmcp("Core.Goodbye"));
+    assert!(actions.contains(&clear));
+
+    engine.apply(gmcp_ready());
+    engine.apply(gmcp(r#"Room.Info {"id":456}"#));
+    engine.connection_connected();
+    let actions = engine.connection_disconnected();
+    assert!(actions.contains(&clear));
+}
+
+#[test]
+fn mume_room_id_script_seeds_cached_room_info_after_vm_reset() {
+    let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+    engine.apply(gmcp_ready());
+
+    let gmcp =
+        |payload: &str| EngineEvent::Connection(ProtocolEvent::gmcp(payload.as_bytes()).unwrap());
+    engine.apply(gmcp(r#"Room.Info {"id":9876}"#));
+
+    assert!(engine.reset_vm().unwrap());
+    engine.activate_connected_gmcp();
+    let outcome = engine.load_script(script_path("room_id.luau")).unwrap();
+
+    assert!(
+        outcome
+            .actions
+            .contains(&EngineAction::SetContextAnnotation(room_id_annotation(
+                9876
+            )))
+    );
 }
 
 #[test]

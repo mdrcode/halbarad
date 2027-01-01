@@ -11,6 +11,10 @@
 
 ### Added
 
+- Luau `context.annotate` / `context.clear_annotation` publish ambient context
+  annotations without changing user-context scope or resetting state; they
+  attach to committed server output and user input lines. MUME `room_id.luau`
+  uses this to annotate both with `mume.room_id` from GMCP `Room.Info.id`.
 - `halbarad render-log <template> [path]` renders a MUD JSONL play log to a
   sibling `.txt` (plain text) or `.html` (self-contained document with
   Flexoki-inspired light and Darcula-inspired dark palettes plus a
@@ -95,7 +99,8 @@
 ### Changed
 
 - MUME targeting logic and aliases moved from `target.luau` into `combat.luau`;
-  `target.luau` was removed and the package manifest now loads nine scripts.
+  `target.luau` was removed and the package manifest now loads the current
+  sample scripts.
 - The MUME target script now keeps `base_target` and supports `t<N>` modifier
   switching (`t orc`, `t2` → `2.orc`, `t1` → `orc`); command aliases send the
   bare command when no target is set (`sh` → `shoot`). The `bash` alias (also `1`) appends

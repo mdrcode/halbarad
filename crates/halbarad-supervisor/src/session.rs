@@ -158,7 +158,10 @@ impl SessionLifecycle {
             .engine
             .reset_vm()
             .map_err(|error| anyhow::anyhow!("{error}"))?;
-        let mut actions = vec![EngineAction::ClearCharacter];
+        let mut actions = vec![
+            EngineAction::ClearCharacter,
+            EngineAction::ClearContextAnnotations,
+        ];
         if gmcp_was_ready {
             actions.extend(self.engine.activate_connected_gmcp());
         }
@@ -193,6 +196,7 @@ mod tests {
             session.reset_script_vm().unwrap(),
             [
                 EngineAction::ClearCharacter,
+                EngineAction::ClearContextAnnotations,
                 EngineAction::Notice("Reset: script VM cleared".to_owned()),
             ]
         );

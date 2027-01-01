@@ -1,4 +1,6 @@
-/// Input to the script host.
+//! Input to the script host.
+
+use halbarad_transcript::Annotation;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ScriptEvent {
     Prompt(String),
@@ -22,4 +24,7 @@ pub(crate) enum ScriptAction {
     ReplaceHints(Vec<halbarad_engine::CompletionHint>),
     SetCharacter(String),
     ClearCharacter,
+    SetContextAnnotation(Annotation),
+    ClearContextAnnotation(String),
+    ClearContextAnnotations,
 }

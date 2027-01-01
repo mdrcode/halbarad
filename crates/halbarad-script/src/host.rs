@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use halbarad_transcript::Annotation;
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use serde_json::Value as JsonValue;
 
@@ -102,6 +103,7 @@ struct HostState {
     gmcp_advertised_specs: Option<Vec<String>>,
     gmcp_ready: bool,
     gmcp_raw: HashMap<String, String>,
+    context_annotations: BTreeMap<String, u64>,
     next_rule_id: u64,
     current_script_generation: Option<u64>,
     current_source: String,
@@ -116,6 +118,40 @@ impl HostState {
 
     fn clear_actions(&mut self) {
         self.actions.clear();
+    }
+
+    fn set_context_annotation(&mut self, annotation: Annotation, script_generation: u64) {
+        self.context_annotations
+            .insert(annotation.kind.clone(), script_generation);
+        self.push_action(ScriptAction::SetContextAnnotation(annotation));
+    }
+
+    fn clear_context_annotation(&mut self, kind: &str) {
+        if self.context_annotations.remove(kind).is_some() {
+            self.push_action(ScriptAction::ClearContextAnnotation(kind.to_owned()));
+        }
+    }
+
+    fn clear_context_annotations(&mut self) {
+        if self.context_annotations.is_empty() {
+            return;
+        }
+        self.context_annotations.clear();
+        self.push_action(ScriptAction::ClearContextAnnotations);
+    }
+
+    fn remove_context_annotations_for_generation(&mut self, script_generation: u64) {
+        let kinds = self
+            .context_annotations
+            .iter()
+            .filter_map(|(kind, generation)| {
+                (*generation == script_generation).then(|| kind.clone())
+            })
+            .collect::<Vec<_>>();
+        for kind in kinds {
+            self.context_annotations.remove(&kind);
+            self.push_action(ScriptAction::ClearContextAnnotation(kind));
+        }
     }
 }
 
@@ -545,6 +581,7 @@ impl ScriptHost {
             .connection_disconnect_callbacks
             .retain(|callback| callback.script_generation != script_generation);
         state.gmcp_desired.remove(&script_generation);
+        state.remove_context_annotations_for_generation(script_generation);
         state.gmcp_supports_dirty = true;
     }
 
@@ -719,7 +756,9 @@ impl ScriptHost {
         self.state.borrow_mut().connection_connected = false;
         let callbacks = self.state.borrow().connection_disconnect_callbacks.clone();
         self.run_connection_phase_callbacks(callbacks, "disconnect");
-        std::mem::take(&mut self.state.borrow_mut().actions)
+        let mut state = self.state.borrow_mut();
+        state.clear_context_annotations();
+        std::mem::take(&mut state.actions)
     }
 
     pub(crate) fn reset_connection(&mut self) {
@@ -754,6 +793,7 @@ impl ScriptHost {
                 state.connection_disconnect_callbacks.len(),
                 state.next_rule_id,
                 state.gmcp_supports_dirty,
+                state.context_annotations.clone(),
             )
         };
 
@@ -781,6 +821,7 @@ impl ScriptHost {
                     connection_disconnect_callbacks_len,
                     next_rule_id,
                     gmcp_supports_dirty,
+                    context_annotations,
                 ) = snapshot;
                 state.triggers.truncate(triggers_len);
                 state.aliases.truncate(aliases_len);
@@ -799,6 +840,7 @@ impl ScriptHost {
                 state.gmcp_desired.remove(&script_generation);
                 state.next_rule_id = next_rule_id;
                 state.gmcp_supports_dirty = gmcp_supports_dirty;
+                state.context_annotations = context_annotations;
                 state.script_banner = None;
                 None
             } else {

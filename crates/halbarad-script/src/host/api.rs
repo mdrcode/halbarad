@@ -9,6 +9,7 @@ use super::gmcp::validate_gmcp_module;
 use super::json::json_null_keys;
 use super::{CallbackContext, GmcpCallback, HostState, MAX_TIMERS, ScriptCallback, Timer};
 use crate::ScriptAction;
+use crate::mutation_api::parse_annotation;
 use crate::rule::{MatchRule, Matcher};
 
 fn install_gmcp_api(lua: &Lua, context: CallbackContext, gmcp: &Table) -> anyhow::Result<()> {
@@ -202,6 +203,34 @@ pub(super) fn install_context_api(
             "clear_character",
             lua.create_function(move |_, _: Value| {
                 state.borrow_mut().push_action(ScriptAction::ClearCharacter);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = context.state.clone();
+        api.set(
+            "annotate",
+            lua.create_function(move |_, table: Table| {
+                let annotation = parse_annotation(&table)?;
+                let mut state = state.borrow_mut();
+                let script_generation = state.current_script_generation.unwrap_or_default();
+                state.set_context_annotation(annotation, script_generation);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let state = context.state.clone();
+        api.set(
+            "clear_annotation",
+            lua.create_function(move |_, kind: String| {
+                if kind.trim().is_empty() {
+                    return Err(mlua::Error::RuntimeError(
+                        "annotation kind must not be empty".to_owned(),
+                    ));
+                }
+                state.borrow_mut().clear_context_annotation(&kind);
                 Ok(())
             })?,
         )?;
@@ -507,7 +536,10 @@ fn install_timer(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use halbarad_engine::CompletionHint;
+    use halbarad_transcript::{Annotation, AnnotationNumber, AnnotationValue};
 
     use crate::host::ScriptHost;
     use crate::{ScriptAction, ScriptEvent};
@@ -546,6 +578,117 @@ mod tests {
         assert_eq!(
             host.on_line("clear", false).0,
             [ScriptAction::ClearCharacter]
+        );
+    }
+
+    #[test]
+    fn context_annotations_publish_replace_and_clear() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load_source(
+            "context.luau",
+            r#"
+                trigger_literal("enter", function()
+                    context.annotate({ kind = "mume.room_id", value = 123 })
+                end)
+                trigger_literal("clear", function()
+                    context.clear_annotation("mume.room_id")
+                end)
+            "#,
+        )
+        .unwrap();
+        let annotation = Annotation {
+            kind: "mume.room_id".to_owned(),
+            text: None,
+            value: Some(AnnotationValue::Number(AnnotationNumber::from_i64(123))),
+            render: None,
+        };
+
+        assert_eq!(
+            on_line(&mut host, "enter"),
+            [ScriptAction::SetContextAnnotation(annotation)]
+        );
+        assert_eq!(
+            on_line(&mut host, "clear"),
+            [ScriptAction::ClearContextAnnotation(
+                "mume.room_id".to_owned()
+            )]
+        );
+        assert!(on_line(&mut host, "clear").is_empty());
+    }
+
+    #[test]
+    fn context_annotations_replace_on_reload_and_clear_when_removed() {
+        let mut host = ScriptHost::new(0).unwrap();
+        let path = PathBuf::from("context.luau");
+        host.load_source(
+            "context.luau",
+            r#"context.annotate({ kind = "mume.room_id", value = 1 })"#,
+        )
+        .unwrap();
+        let annotation = |value| Annotation {
+            kind: "mume.room_id".to_owned(),
+            text: None,
+            value: Some(AnnotationValue::Number(AnnotationNumber::from_i64(value))),
+            render: None,
+        };
+        assert_eq!(
+            host.take_actions(),
+            [ScriptAction::SetContextAnnotation(annotation(1))]
+        );
+
+        host.reload_prepared(
+            path.clone(),
+            r#"context.annotate({ kind = "mume.room_id", value = 2 })"#.to_owned(),
+        )
+        .unwrap();
+        assert_eq!(
+            host.take_actions(),
+            [ScriptAction::SetContextAnnotation(annotation(2))]
+        );
+
+        assert!(
+            host.reload_prepared(path.clone(), "function (".to_owned())
+                .is_err()
+        );
+        assert!(host.take_actions().is_empty());
+
+        host.reload_prepared(path, "-- no annotations".to_owned())
+            .unwrap();
+        assert_eq!(
+            host.take_actions(),
+            [ScriptAction::ClearContextAnnotation(
+                "mume.room_id".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn disconnect_clears_remaining_context_annotations() {
+        let mut host = ScriptHost::new(0).unwrap();
+        host.load_source(
+            "context.luau",
+            r#"context.annotate({ kind = "mume.room_id", value = 123 })"#,
+        )
+        .unwrap();
+        assert_eq!(host.take_actions().len(), 1);
+        host.set_connection_connected(true);
+
+        assert_eq!(
+            host.disconnect_connection(),
+            [ScriptAction::ClearContextAnnotations]
+        );
+    }
+
+    #[test]
+    fn context_annotation_rejects_invalid_annotation_and_kind() {
+        let mut host = ScriptHost::new(0).unwrap();
+        assert!(
+            host.load_source("no-kind.luau", r#"context.annotate({})"#)
+                .is_err()
+        );
+        assert!(
+            host.load_source("blank-kind.luau", r#"context.clear_annotation("  ")"#)
+                .is_err()
         );
     }
 

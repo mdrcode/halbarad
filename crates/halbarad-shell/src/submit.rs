@@ -74,7 +74,8 @@ fn submit_line(
     if let Some(prompt_echo) = prompt_echo {
         state.push_text(&prompt_echo, LineKind::ServerPromptEcho, transcript)?;
     }
-    state.push_text(&input_echo, LineKind::UserInput, transcript)?;
+    let annotations = state.current_context_annotations();
+    state.push_line(input_echo, annotations, LineKind::UserInput, transcript)?;
     state.stash_prompt(prompt);
 
     let fragments = syntax
@@ -121,8 +122,9 @@ fn echo_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ShellAction;
     use halbarad_config::{InputAction, NotificationWhen, RuntimeConfig};
-    use halbarad_transcript::LineKind;
+    use halbarad_transcript::{Annotation, AnnotationNumber, AnnotationValue, LineKind};
 
     fn submit_for_test(state: &mut ShellState) -> Result<ShellInput, Box<dyn Error + Send + Sync>> {
         let mut transcript = Transcript::default();
@@ -131,6 +133,34 @@ mod tests {
 
     fn syntax() -> InputSyntax {
         InputSyntax::new(';')
+    }
+
+    #[test]
+    fn context_annotations_attach_to_user_input_lines() {
+        let mut state = prompt_state();
+        let mut transcript = Transcript::default();
+        let annotation = Annotation {
+            kind: "mume.room_id".to_owned(),
+            text: None,
+            value: Some(AnnotationValue::Number(AnnotationNumber::from_i64(42))),
+            render: None,
+        };
+        state
+            .apply(
+                ShellAction::SetContextAnnotation(annotation.clone()),
+                &mut transcript,
+            )
+            .unwrap();
+        state.input.model.set_text("north");
+
+        let input = submit(&mut state, &mut transcript).unwrap();
+        assert!(matches!(input, ShellInput::Line(_)));
+
+        let lines = transcript.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind(), LineKind::UserInput);
+        assert_eq!(lines[0].text(), "HP: 100> north");
+        assert_eq!(lines[0].annotations(), &[annotation]);
     }
 
     #[test]

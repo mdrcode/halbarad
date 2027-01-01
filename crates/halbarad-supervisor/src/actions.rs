@@ -48,6 +48,17 @@ pub(super) fn apply_engine_action<S: Shell>(
         EngineAction::ClearCharacter => {
             let _ = context.clear_character();
         }
+        EngineAction::SetContextAnnotation(annotation) => present(
+            ui,
+            ShellAction::SetContextAnnotation(annotation),
+            transcript,
+        )?,
+        EngineAction::ClearContextAnnotation(kind) => {
+            present(ui, ShellAction::ClearContextAnnotation(kind), transcript)?
+        }
+        EngineAction::ClearContextAnnotations => {
+            present(ui, ShellAction::ClearContextAnnotations, transcript)?
+        }
         EngineAction::Notify { title, body } => {
             present(ui, ShellAction::Notify { title, body }, transcript)?
         }

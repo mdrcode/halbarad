@@ -25,8 +25,8 @@ structured XP data alongside an optional `callout` hint.
   renderers.
 - Do not put presentation output into `TranscriptLine.text()`.
 - Do not annotate live prompts, stream partials, or secret input.
-- Do not annotate script/output lines in v1; server-line trigger mutations are
-  the only producer initially.
+- Do not annotate script/output, banner, or client-notice lines; server-line
+  trigger mutations and ambient context annotations are the producers.
 - Do not make diagnostics' raw protocol journal annotation-aware in v1.
 
 ## Annotation model
@@ -207,6 +207,12 @@ out:annotate({
 - `kind` is required. Invalid annotation tables fail at the script boundary with
   a clear error; an empty `render` table normalizes to no render payload.
 - Scripts can continue using `out:append` for ordinary text presentation.
+
+Ambient context annotations are published with `context.annotate({...})` and
+`context.clear_annotation(kind)`. They are keyed by `kind`, attach to committed
+`ServerOutput` and `UserInput` lines before line-specific trigger annotations,
+and never trigger user-context resets. Context keys (`context.set_character` /
+`context.clear_character`) remain scope identity and reset scoped user state.
 
 ### XP-per-kill migration
 

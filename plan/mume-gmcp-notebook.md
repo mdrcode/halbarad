@@ -3,6 +3,22 @@
 Open research notes on observed MUME GMCP behavior: payload shapes, gaps,
 quirks, and client implications.
 
+## Room.Info authoritative room ids
+
+Observed 2026-12-31 in diagnostics session 42:
+
+- `Room.Info` carries a top-level numeric `id` for the current room, and each
+  visible exit object carries the destination room's `id`, for example:
+  `Room.Info {"area":"Fornost","environment":"city","exits":{"e":{"id":15795058},"n":{"id":7690034}},"id":13131583,"name":"The Crown of Arnor Inn"}`.
+- `Room.Info` arrives before the room description text. In session 42, `id`
+  13131583 was sent at seq 3736 and the room title at seq 3739.
+- MUME's `help gmcp_room` documents `id` as the room number in
+  `[1..0x7fffffff]`, omitted if the room has none or the character cannot see
+  well enough. Exits that cannot be seen are omitted as well.
+- Implementation: `mume/scripts/room_id.luau` publishes the ambient context
+  annotation `{ kind = "mume.room_id", value = <id> }` while an id is known;
+  it attaches to committed server output and user input lines.
+
 ## Room.Chars omits snaring tangle of roots until combat
 
 Observed 2026-12-17 in **Bushy Grove** (`Room.Info` id `1680484`):

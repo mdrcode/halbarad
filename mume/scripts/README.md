@@ -1,6 +1,6 @@
 # Sample scripts
 
-`mume/halbarad-package.toml` is a MUD package that loads all nine sample scripts
+`mume/halbarad-package.toml` is a MUD package that loads all ten sample scripts
 plus the MUME shell/GMCP settings. Start Halbarad, then install and load it
 explicitly from the repo root:
 
@@ -22,6 +22,7 @@ Load them manually from the repo root:
 /scripts load mume/scripts/completion_hints.luau
 /scripts load mume/scripts/herbs.luau
 /scripts load mume/scripts/trophy.luau
+/scripts load mume/scripts/room_id.luau
 /scripts load mume/scripts/comms.luau
 ```
 
@@ -44,6 +45,7 @@ resolved relative to the config file.
 | `completion_hints.luau` | Publishes door-name completion hints from `exits.luau`. | Load after `exits.luau` |
 | `herbs.luau` | Appends the herb short name to its room description. | `look` at a herb |
 | `trophy.luau` | Annotates kill lines with an XP callout and records recent kills. | `kills`, `kills 20` |
+| `room_id.luau` | Annotates server output and user input lines with the current `mume.room_id` from `Room.Info.id`. | Requires `Room.Info` GMCP |
 | `comms.luau` | Records GMCP channel messages and browses tells, group tells, and narrates. | `tells`, `tells frodo`, `tells group`, `narrates`, optional count |
 
 ## Exit state
@@ -91,6 +93,23 @@ Lists show the 10 most recent rows by default; add a positive count to show more
 (`tells 20`, `tells frodo 5`, `tells group 25`, `narrates 20`). Incoming NPC
 tells are saved but excluded from player tell lists. Durable state survives
 `/scripts reload` within a session; a fresh VM resets it.
+
+## Room IDs
+
+`room_id.luau` registers `Room.Info` and tracks the current room id from
+`Room.Info.id` (MUME room number `[1..0x7fffffff]`; omitted when the room has
+none or cannot be seen well enough). While a room id is known, it publishes an
+ambient context annotation that attaches to committed server output and user
+input lines:
+
+```lua
+{ kind = "mume.room_id", value = <room id> }
+```
+
+The annotation has no render payload and does not change line text. A room
+change replaces the id; a `Room.Info` without an id clears it. `Core.Goodbye`
+and transport disconnect clear it. Durable state in `mume_room_id_state`
+survives `/scripts reload`, and a fresh load seeds from cached `Room.Info`.
 
 ## Output convention
 
@@ -243,7 +262,7 @@ Notes:
 - These aliases do not send anything to the server unless a script calls `send`.
 - Script load-time actions, including `send` and `notify`, execute normally when
   the script loads.
-- `mume/halbarad-package.toml` loads all nine sample scripts and the MUME
+- `mume/halbarad-package.toml` loads all ten sample scripts and the MUME
   settings when the package is explicitly loaded; startup does not auto-load
   packages. A fresh VM clears the active character context until a script
   republishes it.

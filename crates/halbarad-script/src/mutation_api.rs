@@ -100,7 +100,7 @@ impl UserData for LineMutationHandle {
     }
 }
 
-fn parse_annotation(table: &Table) -> mlua::Result<Annotation> {
+pub(crate) fn parse_annotation(table: &Table) -> mlua::Result<Annotation> {
     let kind = table
         .get::<Option<String>>("kind")?
         .ok_or_else(|| mlua::Error::runtime("annotation.kind is required"))?;

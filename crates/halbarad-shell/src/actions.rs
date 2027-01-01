@@ -34,4 +34,10 @@ pub enum ShellAction {
     Notice(Notice),
     /// Replace the session-scoped completion hints supplied by scripts.
     ReplaceHints(Vec<CompletionHint>),
+    /// Replace one ambient context annotation for future committed lines.
+    SetContextAnnotation(Annotation),
+    /// Remove one ambient context annotation by kind.
+    ClearContextAnnotation(String),
+    /// Remove all ambient context annotations.
+    ClearContextAnnotations,
 }

@@ -34,6 +34,7 @@ pub(super) struct ShellState {
     pending_prompt: Option<LivePrompt>,
     notification: NotificationState,
     shell_vars: ShellVars,
+    context_annotations: BTreeMap<String, Annotation>,
 }
 
 impl ShellState {
@@ -52,6 +53,7 @@ impl ShellState {
             pending_prompt: None,
             notification: NotificationState::default(),
             shell_vars,
+            context_annotations: BTreeMap::new(),
             config,
             notifications,
             completion,
@@ -114,6 +116,7 @@ impl ShellState {
 
         self.input.reset_session();
         self.pending_prompt = None;
+        self.context_annotations.clear();
         self.view.reset_session(endpoint);
         self.endpoint = endpoint.to_owned();
         self.refresh_title();
@@ -132,7 +135,9 @@ impl ShellState {
             ShellAction::ServerPrompt(prompt) => self.input.prompt.receive(prompt),
             ShellAction::ServerLine { line, annotations } => {
                 if !self.input.prompt.is_committed(line.generation) {
-                    self.push_line(line.text, annotations, LineKind::ServerOutput, transcript)?;
+                    let mut combined = self.current_context_annotations();
+                    combined.extend(annotations);
+                    self.push_line(line.text, combined, LineKind::ServerOutput, transcript)?;
                 }
             }
             ShellAction::ClearPrompt => self.input.prompt.clear(),
@@ -180,6 +185,16 @@ impl ShellState {
                 let hints = self.filter_hints(hints);
                 self.input.model.replace_hints(hints);
                 self.refresh_completion_preview();
+            }
+            ShellAction::SetContextAnnotation(annotation) => {
+                self.context_annotations
+                    .insert(annotation.kind.clone(), annotation);
+            }
+            ShellAction::ClearContextAnnotation(kind) => {
+                self.context_annotations.remove(&kind);
+            }
+            ShellAction::ClearContextAnnotations => {
+                self.context_annotations.clear();
             }
             ShellAction::Notify { title, body } => {
                 match self
@@ -475,6 +490,10 @@ impl ShellState {
         self.commit_prepared_lines(transcript, lines)
     }
 
+    pub(super) fn current_context_annotations(&self) -> Vec<Annotation> {
+        self.context_annotations.values().cloned().collect()
+    }
+
     /// Commit one complete logical line, including an empty line.
     pub(super) fn push_line(
         &mut self,
@@ -764,6 +783,112 @@ mod tests {
         let line = transcript.lines().next().expect("bound line");
         assert_eq!(line.text(), "A wolf is dead! R.I.P.");
         assert_eq!(line.annotations(), &[annotation]);
+    }
+
+    #[test]
+    fn ambient_context_annotations_attach_before_event_annotations() {
+        let mut state = ShellState::new(
+            "a:1",
+            RuntimeConfig::default(),
+            5_000,
+            halbarad_config::NotificationWhen::Background,
+            CompletionConfig::default(),
+        )
+        .unwrap();
+        let mut transcript = Transcript::default();
+        let context = Annotation {
+            kind: "mume.room_id".to_owned(),
+            text: None,
+            value: Some(halbarad_transcript::AnnotationValue::Number(
+                halbarad_transcript::AnnotationNumber::from_i64(42),
+            )),
+            render: None,
+        };
+        let event = Annotation {
+            kind: "mume.trophy".to_owned(),
+            text: Some("A wolf".to_owned()),
+            value: None,
+            render: Some(halbarad_transcript::AnnotationRender {
+                format: "callout".to_owned(),
+                text: Some("123 XP".to_owned()),
+                value: None,
+            }),
+        };
+
+        state
+            .apply(
+                ShellAction::SetContextAnnotation(context.clone()),
+                &mut transcript,
+            )
+            .unwrap();
+        state
+            .apply(
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: "A wolf is dead! R.I.P.".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: vec![event.clone()],
+                },
+                &mut transcript,
+            )
+            .unwrap();
+        let line = transcript.lines().next().expect("bound line");
+        assert_eq!(line.annotations(), &[context.clone(), event]);
+
+        state
+            .apply(
+                ShellAction::ClearContextAnnotation("mume.room_id".to_owned()),
+                &mut transcript,
+            )
+            .unwrap();
+        state
+            .apply(
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: "After clear".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: Vec::new(),
+                },
+                &mut transcript,
+            )
+            .unwrap();
+        assert!(
+            transcript
+                .lines()
+                .last()
+                .expect("last line")
+                .annotations()
+                .is_empty()
+        );
+
+        state
+            .apply(ShellAction::SetContextAnnotation(context), &mut transcript)
+            .unwrap();
+        state
+            .apply(ShellAction::ClearContextAnnotations, &mut transcript)
+            .unwrap();
+        state
+            .apply(
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: "After clear all".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: Vec::new(),
+                },
+                &mut transcript,
+            )
+            .unwrap();
+        assert!(
+            transcript
+                .lines()
+                .last()
+                .expect("last line")
+                .annotations()
+                .is_empty()
+        );
     }
 
     #[test]

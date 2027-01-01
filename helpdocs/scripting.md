@@ -169,6 +169,8 @@ A style table with no attributes raises a script error.
 | `completions.replace_hints(hints)` | Replace the session-scoped completion hints |
 | `context.set_character(name)` | Set the active character for durable user context |
 | `context.clear_character()` | Clear the active character, keeping the endpoint scope |
+| `context.annotate(annotation)` | Publish or replace an ambient context annotation |
+| `context.clear_annotation(kind)` | Remove an ambient context annotation by kind |
 
 `print` replaces Luau's built-in `print` and accepts a single string. It writes
 raw output: newlines are only inserted where `text` contains `\n`, and partial
@@ -211,6 +213,32 @@ reports a character goodbye, using only signals the MUD actually provides.
 Disconnect, connection loss, endpoint changes, and script VM resets also clear
 the active character; scripts loaded into a fresh VM should republish identity
 from authoritative state or leave it cleared.
+
+Context keys define durable user-state scope: changing `context.set_character`
+or `context.clear_character` clears/reloads scoped state such as input history.
+Do not put transient location state in context keys.
+
+### Context annotations
+
+Ambient context annotations are broad metadata attached to future committed
+transcript lines without changing user-context scope or resetting state:
+
+```lua
+context.annotate({ kind = "mume.room_id", value = 1234 })
+context.clear_annotation("mume.room_id")
+```
+
+`context.annotate` accepts the same annotation table shape as `out:annotate`
+(`kind`, optional `text`, `value`, and `render`). Each `kind` is keyed
+independently: a new value replaces that kind, and a clear removes only that
+kind. Ambient annotations attach to committed `ServerOutput` and `UserInput`
+lines, before line-specific trigger annotations. They do not attach to
+prompts, secret input, script output, banners, or client notices.
+
+Ambient annotations do not trigger context resets. Disconnect, session reset,
+and VM reset clear them; scripts republish from durable/cached state as they
+do for shell variables. A successful script reload replaces that script's
+annotations, while a failed reload leaves the old script's annotations active.
 
 ### Completion hints
 
