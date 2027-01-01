@@ -1,10 +1,16 @@
 //! Shared text-to-line conversion for the shell.
 
-use halbarad_text::truncate_to_bytes;
+use halbarad_text::{ansi, truncate_to_bytes};
 use halbarad_transcript::{LineKind, TranscriptLine};
 
 /// Maximum bytes retained for one logical transcript line.
 pub(crate) const MAX_TRANSCRIPT_LINE_BYTES: usize = 10_000;
+
+/// Whether text has no visible content after stripping terminal controls.
+pub(crate) fn is_visually_blank(text: &str) -> bool {
+    let (plain, _) = ansi::strip(text);
+    plain.trim().is_empty()
+}
 
 /// Create an unbound transcript line, truncating only lines over the byte cap.
 pub(crate) fn transcript_line(text: impl Into<String>, kind: LineKind) -> TranscriptLine {
@@ -19,6 +25,15 @@ pub(crate) fn transcript_line(text: impl Into<String>, kind: LineKind) -> Transc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_visually_blank_lines() {
+        assert!(is_visually_blank(""));
+        assert!(is_visually_blank(" \t\n"));
+        assert!(is_visually_blank("\x1b[31m\x1b[0m   "));
+        assert!(!is_visually_blank("hello"));
+        assert!(!is_visually_blank("\x1b[31mhello\x1b[0m"));
+    }
 
     #[test]
     fn truncates_transcript_lines_only_when_over_the_byte_cap() {

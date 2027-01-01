@@ -13,8 +13,9 @@
 
 - Luau `context.annotate` / `context.clear_annotation` publish ambient context
   annotations without changing user-context scope or resetting state; they
-  attach to committed server output and user input lines. MUME `room_id.luau`
-  uses this to annotate both with `mume.room_id` from GMCP `Room.Info.id`.
+  attach to non-blank committed server output and user input lines. MUME
+  `room_id.luau` uses this to annotate both with `mume.room_id` from GMCP
+  `Room.Info.id`.
 - `halbarad render-log <template> [path]` renders a MUD JSONL play log to a
   sibling `.txt` (plain text) or `.html` (self-contained document with
   Flexoki-inspired light and Darcula-inspired dark palettes plus a
@@ -73,6 +74,9 @@
 
 ### Fixed
 
+- Ambient context annotations are no longer attached to visually blank server
+  or user lines, avoiding play-log bloat; blank transcript lines and explicit
+  line-specific annotations are preserved.
 - Shift-Tab now recalls previous history when the composer is empty or already
   navigating history, matching Tab; non-empty completion still cycles backward.
 - MUME `combat.luau` no longer prints a duplicate `> bash <args>` line after

@@ -158,7 +158,7 @@ The first recognized format is `callout`.
 | `halbarad-transcript` | Owns `Annotation`, `AnnotationRender`, value type, and `TranscriptLine` annotations. `text()` remains stored logical/base line text. |
 | `halbarad-script` | Parses Luau annotation tables from line mutations and ambient context annotations; tracks ambient annotations by `kind` and script generation. |
 | `halbarad-engine` / supervisor | Carry annotations alongside server lines and propagate ambient context-annotation actions to the shell; protocol wire types stay annotation-free. |
-| `halbarad-shell` | Commits annotations onto the resulting `TranscriptLine`; attaches ambient context annotations to `ServerOutput` and `UserInput` lines; does not materialize callout text into the line. |
+| `halbarad-shell` | Commits annotations onto the resulting `TranscriptLine`; attaches ambient context annotations to non-blank `ServerOutput` and `UserInput` lines; does not materialize callout text into the line. |
 | `halbarad-tui` renderer | Owns the format registry and all physical presentation, including wrapping and callout placement. |
 | `halbarad-play-logs` | Serializes annotations with `TranscriptLine` records; does not write rendered callout output as line text. |
 
@@ -211,10 +211,13 @@ out:annotate({
 - Scripts can continue using `out:append` for ordinary text presentation.
 
 Ambient context annotations are published with `context.annotate({...})` and
-`context.clear_annotation(kind)`. They are keyed by `kind`, attach to committed
-`ServerOutput` and `UserInput` lines before line-specific trigger annotations,
-and never trigger user-context resets. Context keys (`context.set_character` /
-`context.clear_character`) remain scope identity and reset scoped user state.
+`context.clear_annotation(kind)`. They are keyed by `kind`, attach to non-blank
+committed `ServerOutput` and `UserInput` lines before line-specific trigger
+annotations, and never trigger user-context resets. Visually blank lines
+(empty after stripping ANSI/OSC and trimming whitespace) are still committed
+without ambient annotations; explicit line-specific annotations remain.
+Context keys (`context.set_character` / `context.clear_character`) remain
+scope identity and reset scoped user state.
 
 ### XP-per-kill migration
 
@@ -263,7 +266,8 @@ later consume structured annotations.
    without annotations.
 6. **Ambient context annotations** — add `context.annotate` /
    `context.clear_annotation`, per-kind generation-owned host tracking, shell
-   attachment to `ServerOutput` and `UserInput`, and migrate `mume.room_id`.
+   attachment to non-blank `ServerOutput` and `UserInput`, and migrate
+   `mume.room_id`.
 
 ## Test coverage
 

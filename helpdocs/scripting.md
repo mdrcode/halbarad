@@ -231,9 +231,11 @@ context.clear_annotation("mume.room_id")
 `context.annotate` accepts the same annotation table shape as `out:annotate`
 (`kind`, optional `text`, `value`, and `render`). Each `kind` is keyed
 independently: a new value replaces that kind, and a clear removes only that
-kind. Ambient annotations attach to committed `ServerOutput` and `UserInput`
-lines, before line-specific trigger annotations. They do not attach to
-prompts, secret input, script output, banners, or client notices.
+kind. Ambient annotations attach to non-blank committed `ServerOutput` and
+`UserInput` lines, before line-specific trigger annotations. They do not
+attach to visually blank lines, prompts, secret input, script output, banners,
+or client notices; blank lines are still committed, and line-specific trigger
+annotations still apply to them.
 
 Ambient annotations do not trigger context resets. Disconnect, session reset,
 and VM reset clear them; scripts republish from durable/cached state as they

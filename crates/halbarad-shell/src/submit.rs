@@ -74,7 +74,7 @@ fn submit_line(
     if let Some(prompt_echo) = prompt_echo {
         state.push_text(&prompt_echo, LineKind::ServerPromptEcho, transcript)?;
     }
-    let annotations = state.current_context_annotations();
+    let annotations = state.ambient_annotations_for(&input_echo);
     state.push_line(input_echo, annotations, LineKind::UserInput, transcript)?;
     state.stash_prompt(prompt);
 

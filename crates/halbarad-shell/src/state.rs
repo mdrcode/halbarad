@@ -13,7 +13,7 @@ use halbarad_tui::DockView;
 
 use crate::actions::ShellAction;
 use crate::prompt_echo::PromptEchoPolicy;
-use crate::text::transcript_line;
+use crate::text::{is_visually_blank, transcript_line};
 
 use super::config::variable_names;
 use super::notification::{NotificationOutcome, NotificationState};
@@ -135,7 +135,7 @@ impl ShellState {
             ShellAction::ServerPrompt(prompt) => self.input.prompt.receive(prompt),
             ShellAction::ServerLine { line, annotations } => {
                 if !self.input.prompt.is_committed(line.generation) {
-                    let mut combined = self.current_context_annotations();
+                    let mut combined = self.ambient_annotations_for(&line.text);
                     combined.extend(annotations);
                     self.push_line(line.text, combined, LineKind::ServerOutput, transcript)?;
                 }
@@ -492,6 +492,14 @@ impl ShellState {
 
     pub(super) fn current_context_annotations(&self) -> Vec<Annotation> {
         self.context_annotations.values().cloned().collect()
+    }
+
+    pub(super) fn ambient_annotations_for(&self, text: &str) -> Vec<Annotation> {
+        if is_visually_blank(text) {
+            Vec::new()
+        } else {
+            self.current_context_annotations()
+        }
     }
 
     /// Commit one complete logical line, including an empty line.
@@ -888,6 +896,97 @@ mod tests {
                 .expect("last line")
                 .annotations()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn ambient_context_annotations_skip_visually_blank_server_lines() {
+        let mut state = ShellState::new(
+            "a:1",
+            RuntimeConfig::default(),
+            5_000,
+            halbarad_config::NotificationWhen::Background,
+            CompletionConfig::default(),
+        )
+        .unwrap();
+        let mut transcript = Transcript::default();
+        let context = Annotation {
+            kind: "mume.room_id".to_owned(),
+            text: None,
+            value: Some(halbarad_transcript::AnnotationValue::Number(
+                halbarad_transcript::AnnotationNumber::from_i64(42),
+            )),
+            render: None,
+        };
+        let event = Annotation {
+            kind: "test.event".to_owned(),
+            text: None,
+            value: None,
+            render: None,
+        };
+        state
+            .apply(
+                ShellAction::SetContextAnnotation(context.clone()),
+                &mut transcript,
+            )
+            .unwrap();
+
+        state
+            .apply(
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: String::new(),
+                        generation: 1,
+                    },
+                    annotations: vec![event.clone()],
+                },
+                &mut transcript,
+            )
+            .unwrap();
+        let blank = transcript.lines().last().expect("blank line");
+        assert_eq!(blank.text(), "");
+        assert_eq!(blank.annotations(), &[event]);
+
+        state
+            .apply(
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: "\x1b[31m\x1b[0m \t".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: Vec::new(),
+                },
+                &mut transcript,
+            )
+            .unwrap();
+        assert!(
+            transcript
+                .lines()
+                .last()
+                .expect("styled blank line")
+                .annotations()
+                .is_empty()
+        );
+
+        state
+            .apply(
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: "Visible line".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: Vec::new(),
+                },
+                &mut transcript,
+            )
+            .unwrap();
+        assert_eq!(
+            transcript
+                .lines()
+                .last()
+                .expect("visible line")
+                .annotations(),
+            &[context]
         );
     }
 

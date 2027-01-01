@@ -99,8 +99,8 @@ tells are saved but excluded from player tell lists. Durable state survives
 `room_id.luau` registers `Room.Info` and tracks the current room id from
 `Room.Info.id` (MUME room number `[1..0x7fffffff]`; omitted when the room has
 none or cannot be seen well enough). While a room id is known, it publishes an
-ambient context annotation that attaches to committed server output and user
-input lines:
+ambient context annotation that attaches to non-blank committed server output
+and user input lines:
 
 ```lua
 { kind = "mume.room_id", value = <room id> }
