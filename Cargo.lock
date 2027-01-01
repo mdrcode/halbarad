@@ -915,6 +915,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbarad-sam"
+version = "0.1.0"
+dependencies = [
+ "halbarad-text",
+ "halbarad-transcript",
+]
+
+[[package]]
 name = "halbarad-script"
 version = "0.1.0"
 dependencies = [

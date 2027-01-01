@@ -1,0 +1,60 @@
+{"id":"mume-001","kind":"server_output","category":"ambient","protected":false,"label":1,"text":"The water of a small stream flows softly over the rocks here.","note":"ambient room description"}
+{"id":"mume-002","kind":"server_output","category":"ambient","protected":false,"label":1,"text":"A gentle breeze blows from the east.","note":"ambient weather"}
+{"id":"mume-003","kind":"server_output","category":"ambient","protected":false,"label":1,"text":"A squirrel chatters in the branches overhead.","note":"ambient wildlife"}
+{"id":"mume-004","kind":"server_output","category":"exits","protected":false,"label":1,"text":"Exits: north, east, south, west.","note":"routine exit list"}
+{"id":"mume-005","kind":"server_output","category":"exits","protected":false,"label":1,"text":"Exits: =north=, east, =south=, west.","note":"routine detailed exit list"}
+{"id":"mume-006","kind":"server_output","category":"ambient","protected":false,"label":1,"text":"The grass rustles softly in the wind.","note":"ambient scenery"}
+{"id":"mume-007","kind":"server_output","category":"description","protected":false,"label":1,"text":"A finely crafted crystal lamp is hanging from a tree branch.","note":"scenery item description"}
+{"id":"mume-008","kind":"server_output","category":"ambient","protected":false,"label":1,"text":"A swallow flies high above the ground.","note":"ambient wildlife"}
+{"id":"mume-009","kind":"server_output","category":"routine_combat","protected":false,"label":1,"text":"You miss a Dunlending huntsman.","note":"routine combat miss"}
+{"id":"mume-010","kind":"server_output","category":"routine_combat","protected":false,"label":1,"text":"A Dunlending huntsman misses you.","note":"routine combat miss"}
+{"id":"mume-011","kind":"server_output","category":"routine_combat","protected":false,"label":1,"text":"You scratch a Dunlending huntsman.","note":"routine combat exchange"}
+{"id":"mume-012","kind":"server_output","category":"routine_combat","protected":false,"label":1,"text":"A Dunlending huntsman scratches you.","note":"routine combat exchange"}
+{"id":"mume-013","kind":"server_output","category":"ambient","protected":false,"label":1,"text":"A bee flies around here, collecting nectar from the flowers.","note":"ambient wildlife"}
+{"id":"mume-014","kind":"server_output","category":"ambient","protected":false,"label":1,"text":"A fallow deer is grazing peacefully here.","note":"ambient wildlife"}
+{"id":"mume-015","kind":"server_output","category":"description","protected":false,"label":1,"text":"There is an old street-lamp on the border of the street.","note":"scenery description"}
+{"id":"mume-016","kind":"server_output","category":"description","protected":false,"label":1,"text":"A mass of dark green leaves clings to a wall.","note":"scenery description"}
+{"id":"mume-017","kind":"server_output","category":"description","protected":false,"label":1,"text":"The corpse of a large bat is lying here.","note":"corpse description without state change"}
+{"id":"mume-018","kind":"server_output","category":"description","protected":false,"label":1,"text":"A wooden sign points east along the road.","note":"scenery description"}
+{"id":"mume-019","kind":"server_output","category":"description","protected":false,"label":1,"text":"The tunnel slopes downward slightly.","note":"terrain description"}
+{"id":"mume-020","kind":"server_output","category":"ambient","protected":false,"label":1,"text":"A nightingale is here, chirping a sweet melody.","note":"ambient wildlife"}
+{"id":"mume-021","kind":"server_output","category":"inventory","protected":false,"label":2,"text":"You are carrying:","note":"inventory state header"}
+{"id":"mume-022","kind":"server_output","category":"inventory","protected":false,"label":2,"text":"You pick up a silver coin.","note":"inventory state change"}
+{"id":"mume-023","kind":"server_output","category":"inventory","protected":false,"label":2,"text":"You drop a torch.","note":"inventory state change"}
+{"id":"mume-024","kind":"server_output","category":"combat_state","protected":false,"label":2,"text":"A Dunlending huntsman has arrived from the west.","note":"combat participant arrives"}
+{"id":"mume-025","kind":"server_output","category":"combat_state","protected":false,"label":2,"text":"A Dunlending huntsman leaves east.","note":"combat participant leaves"}
+{"id":"mume-026","kind":"server_output","category":"combat_state","protected":false,"label":2,"text":"A Dunlending huntsman nocks a missile in a shortbow.","note":"enemy action changes combat state"}
+{"id":"mume-027","kind":"server_output","category":"combat_state","protected":false,"label":2,"text":"A Dunlending huntsman seems to avoid the fight.","note":"combat participant behavior"}
+{"id":"mume-028","kind":"server_output","category":"combat_state","protected":false,"label":2,"text":"A Dunlending huntsman panics, and attempts to flee.","note":"enemy flees"}
+{"id":"mume-029","kind":"server_output","category":"combat_state","protected":false,"label":2,"text":"You successfully escaped the fight!","note":"combat outcome"}
+{"id":"mume-030","kind":"server_output","category":"recovery","protected":false,"label":2,"text":"Your scratches and bruises disappear.","note":"ordinary recovery"}
+{"id":"mume-031","kind":"server_output","category":"recovery","protected":false,"label":2,"text":"You feel a bit better.","note":"ordinary recovery"}
+{"id":"mume-032","kind":"server_output","category":"action","protected":false,"label":2,"text":"You start to concentrate...","note":"spell/action preparation"}
+{"id":"mume-033","kind":"server_output","category":"action","protected":false,"label":2,"text":"You begin to move silently to the back of your victim...","note":"sneak/combat preparation"}
+{"id":"mume-034","kind":"server_output","category":"reward","protected":false,"label":2,"text":"You receive your share of experience.","note":"reward/state change"}
+{"id":"mume-035","kind":"server_output","category":"skill","protected":false,"label":2,"text":"Your skill in piercing weapons improves.","note":"skill progression"}
+{"id":"mume-036","kind":"server_output","category":"equipment","protected":false,"label":2,"text":"You are wielding a thin sword in your right hand.","note":"equipment state"}
+{"id":"mume-037","kind":"server_output","category":"navigation","protected":false,"label":2,"text":"The door opens.","note":"navigation state change"}
+{"id":"mume-038","kind":"server_output","category":"navigation","protected":false,"label":2,"text":"You enter the tunnel.","note":"position change"}
+{"id":"mume-039","kind":"server_output","category":"social","protected":false,"label":2,"text":"A dwarf says 'Hello there.'","note":"non-protected ambient speech"}
+{"id":"mume-040","kind":"server_output","category":"shop","protected":false,"label":2,"text":"The shopkeeper offers you a bronze medallion for five silver.","note":"shop offer"}
+{"id":"mume-041","kind":"server_output","category":"tells","protected":true,"label":3,"text":"Someone tells you 'Meet me at the gate.'","note":"private tell is always protected"}
+{"id":"mume-042","kind":"server_output","category":"tells","protected":true,"label":3,"text":"Sam tells you 'Hi'.","note":"private tell is always protected"}
+{"id":"mume-043","kind":"server_output","category":"group","protected":true,"label":3,"text":"Your group says 'Incoming orcs!'","note":"group coordination is always protected"}
+{"id":"mume-044","kind":"server_output","category":"quest","protected":true,"label":3,"text":"A quest objective has been completed.","note":"quest progress is always protected"}
+{"id":"mume-045","kind":"server_output","category":"safety","protected":true,"label":3,"text":"You have been poisoned.","note":"poison warning is always protected"}
+{"id":"mume-046","kind":"server_output","category":"safety","protected":true,"label":3,"text":"You are bleeding badly!","note":"bleeding warning is always protected"}
+{"id":"mume-047","kind":"server_output","category":"safety","protected":true,"label":3,"text":"You are disarmed!","note":"disarm warning is always protected"}
+{"id":"mume-048","kind":"server_output","category":"safety","protected":true,"label":3,"text":"You have been stunned.","note":"stun warning is always protected"}
+{"id":"mume-049","kind":"server_output","category":"status_critical","protected":true,"label":3,"text":"You are badly wounded.","note":"critical health warning is always protected"}
+{"id":"mume-050","kind":"server_output","category":"death","protected":true,"label":3,"text":"You are dead.","note":"death is always protected"}
+{"id":"mume-051","kind":"server_output","category":"safety","protected":true,"label":3,"text":"A trapdoor opens beneath you!","note":"trap warning is always protected"}
+{"id":"mume-052","kind":"server_output","category":"failure","protected":true,"label":3,"text":"You fail to open the door.","note":"action failure is always protected"}
+{"id":"mume-053","kind":"server_output","category":"failure","protected":true,"label":3,"text":"You cannot go that way.","note":"action failure is always protected"}
+{"id":"mume-054","kind":"server_output","category":"failure","protected":true,"label":3,"text":"No way! You are fighting for your life!","note":"combat failure is always protected"}
+{"id":"mume-055","kind":"server_output","category":"safety","protected":true,"label":3,"text":"A Dunlending hunter has spotted you.","note":"detection warning is always protected"}
+{"id":"mume-056","kind":"server_output","category":"safety","protected":true,"label":3,"text":"You feel a wrench in your gut as you realise a Dunlending hunter has spotted you.","note":"detection warning is always protected"}
+{"id":"mume-057","kind":"client_notice","category":"client_notice","protected":true,"label":3,"text":"Connection lost: host closed the connection.","note":"client notices are never suppressed"}
+{"id":"mume-058","kind":"user_input","category":"user_input","protected":true,"label":3,"text":"k dunlending huntsman","note":"user input is never suppressed"}
+{"id":"mume-059","kind":"server_prompt_echo","category":"prompt_echo","protected":true,"label":3,"text":"> !.~ cSW HP:Hurt Mana:Cold>","note":"prompt echo is never suppressed"}
+{"id":"mume-060","kind":"server_output","category":"safety","protected":true,"label":3,"text":"You have been blinded!","note":"blindness warning is always protected"}

@@ -754,6 +754,48 @@ results are in `/tmp/halbarad-sam-bench/` (temporary; not committed).
 Next benchmark run should repeat the same fixtures with Qwen3.5-4B GGUF and
 MLX 4-bit on a non-throttled network, and add TUI frame-time sampling.
 
+## Offline evaluation seed and projection measurements (2027-01-01)
+
+**Importance evaluation seed:** `mume/sam/importance-eval.jsonl` and
+`mume/sam/README.md` define the MUME-specific 1–3 taxonomy, hard allowlist,
+fail-open rules, and 60 labeled cases (20 per score). The corpus includes
+protected non-server `LineKind`s so allowlist tests can verify that user input,
+prompt echoes, and client notices are never classified away.
+`tests/mume_sam_eval.rs` validates the JSONL schema, unique IDs, label range,
+and protected-implies-critical invariant.
+
+**Generic Sam core:** `crates/halbarad-sam` now contains the MUD-agnostic
+building blocks:
+
+- `Importance` (`Ignorable = 1`, `Relevant = 2`, `Critical = 3`) plus
+  `sam.importance` annotation construction/parsing.
+- Pure, deterministic `Projection` with `ProjectionMode::Target` (minimal
+  ANSI/OSC stripping and trimming) and `ProjectionMode::Context` (whitespace
+  compaction). Projected lines retain stable `LineId` and `LineKind` and
+  project semantic annotations while excluding presentation-only render hints.
+- `PROJECTION_VERSION = "1"` for cache-key invalidation.
+- `cargo run -p halbarad-sam --example project_lines -- <target|context>` for
+  offline projection/token measurements.
+
+**Qwen3.5 tokenizer measurement** on the existing ANSI-free benchmark
+fixtures. Counts cover projected line text only; prompt scaffolding, line
+IDs/kinds, and annotation formatting are excluded. Dropping blank lines did
+not change the token count for these fixtures.
+
+| Window | Raw lines | Raw tokens | Target tokens | Target Δ | Context tokens | Context Δ |
+|---|---:|---:|---:|---:|---:|---:|
+| Last 500 | 500 | 6,023 | 5,967 | -0.9% | 5,830 | -3.2% |
+| Last 1,000 | 1,000 | 13,128 | 13,015 | -0.9% | 11,895 | -9.4% |
+| Last 5,000 | 5,000 | 49,160 | 48,937 | -0.5% | 47,503 | -3.4% |
+| Full session | 12,526 | 114,524 | 114,123 | -0.4% | 112,263 | -2.0% |
+
+The generic projection is deterministic and cheap, but whitespace compaction
+alone is not a major token win and can remove formatting cues. Do not add a
+MUME-specific projection hook yet. Once a model is benchmarkable, evaluate
+raw-cleaned versus context-projected prompts on the labeled corpus for
+accuracy, critical recall, false-fold rate, token count, and batch latency;
+measure prompt scaffolding and annotation overhead separately.
+
 ## Open questions and risks
 
 - **Backend choice:** llama.cpp gives the best current hybrid/SWA cache
