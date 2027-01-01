@@ -1,7 +1,7 @@
 # Querying Play Logs with jq and DuckDB
 
 **Status:** active
-**Last updated:** 2026-12-30
+**Last updated:** 2026-12-31
 **Tools:** jq 1.8.2+, DuckDB 2.0.x LTS
 
 Play logs are UTF-8 MUD JSONL files with one `TranscriptLine` object per line:
@@ -17,7 +17,12 @@ Fields:
 - `kind` — `server_output`, `server_prompt_echo`, `user_input`, `script_output`,
   `client_notice`, or `client_banner`.
 - `level` — present only for `client_notice` (`info`, `warning`, or `error`).
-- `text` — exact rendered text, including ANSI/OSC sequences.
+- `text` — stored line text, including ANSI/OSC sequences. Annotation callout
+  presentation is not materialized into this text.
+- `annotations` — optional array of structured annotations, omitted when empty.
+  Each annotation has required `kind`, optional `text` and `value`, and optional
+  `render` (`format`, plus optional `text` and `value`). `value` is
+  heterogeneous: a JSON number, string, boolean, or null.
 
 Logs are one flat file per app run under the resolved play logs directory.
 The default is `~/Documents/halbarad/logs`; override it with
@@ -279,6 +284,98 @@ read_ndjson_auto(
 The default `sample_size` is 20,480 objects. `sample_size = -1` scans all
 objects for type inference, which is slower but avoids missing fields that
 appear only in later files.
+
+### Projecting annotation values into typed columns
+
+Keep heterogeneous annotation `value` fields as JSON at scan time and project
+them into typed columns at query time. Do not rely on automatic inference for
+`annotations`: a numeric-only sample makes DuckDB infer a concrete numeric
+`value` column, while mixed number/string/boolean/null values require JSON.
+
+Specify the annotation columns explicitly with `annotations: 'JSON[]'`, unnest
+the array, and branch by type:
+
+```sh
+duckdb -c "
+WITH logs AS (
+  SELECT *
+  FROM read_json(
+    '$LATEST',
+    format = 'newline_delimited',
+    columns = {
+      id: 'BIGINT',
+      ts: 'TIMESTAMP WITH TIME ZONE',
+      kind: 'VARCHAR',
+      text: 'VARCHAR',
+      level: 'VARCHAR',
+      annotations: 'JSON[]'
+    }
+  )
+)
+SELECT
+  l.id,
+  json_extract_string(a, '$.kind') AS annotation_kind,
+  json_extract_string(a, '$.text') AS annotation_text,
+  json_type(json_extract(a, '$.value')) AS value_type,
+  TRY_CAST(json_extract_string(a, '$.value') AS DOUBLE) AS number_value,
+  TRY_CAST(json_extract_string(a, '$.value') AS BOOLEAN) AS bool_value,
+  CASE
+    WHEN json_type(json_extract(a, '$.value')) = 'VARCHAR'
+      THEN json_extract_string(a, '$.value')
+  END AS string_value,
+  CASE
+    WHEN json_exists(a, '$.value')
+      AND json_type(json_extract(a, '$.value')) = 'NULL'
+      THEN true
+    ELSE false
+  END AS is_null,
+  json_extract_string(a, '$.render.text') AS callout
+FROM logs l,
+     UNNEST(l.annotations) AS t(a)
+WHERE l.annotations IS NOT NULL
+ORDER BY l.id;"
+```
+
+`json_extract` returns JSON so `json_type` can identify the dynamic value type
+(`UBIGINT`/`BIGINT`/`DOUBLE`, `VARCHAR`, `BOOLEAN`, or `NULL`).
+`json_extract_string` returns unquoted text and SQL `NULL` for JSON null;
+`TRY_CAST` returns `NULL` instead of failing when a value is another type.
+Use `json_exists` to distinguish an omitted `value` field from an explicit
+JSON null.
+
+For numeric values that must stay exact, such as integer XP totals, cast to
+`BIGINT` instead of `DOUBLE` and filter by the kinds or numeric JSON types you
+intend to include:
+
+```sh
+duckdb -c "
+WITH logs AS (
+  SELECT *
+  FROM read_json(
+    '$LATEST',
+    format = 'newline_delimited',
+    columns = {
+      id: 'BIGINT',
+      ts: 'TIMESTAMP WITH TIME ZONE',
+      text: 'VARCHAR',
+      annotations: 'JSON[]'
+    }
+  )
+)
+SELECT
+  l.id,
+  l.ts,
+  TRY_CAST(json_extract_string(a, '$.value') AS BIGINT) AS xp
+FROM logs l,
+     UNNEST(l.annotations) AS t(a)
+WHERE json_extract_string(a, '$.kind') = 'mume.trophy'
+  AND json_type(json_extract(a, '$.value')) IN ('UBIGINT', 'BIGINT')
+ORDER BY l.id;"
+```
+
+The same approach works when reading a glob; keep the explicit
+`annotations: 'JSON[]'` column definition so type inference cannot narrow
+`value` based on the first sampled files.
 
 ## Practical notes
 
