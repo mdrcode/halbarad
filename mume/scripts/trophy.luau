@@ -14,7 +14,7 @@
 -- current XP delta so unrelated XP does not leak onto the next kill. The
 -- checkpoint survives reconnects and resets only when the character changes.
 -- `kills [count]` lists the most recent kills; count defaults to 10.
--- Durable state lives in `mume_xp_per_kill` so it also survives /scripts reload
+-- Durable state lives in `mume_trophy` so it also survives /scripts reload
 -- and /config; only the transient kill-sequence parser state resets.
 
 local SHARE_MOB = "You receive your share of experience."
@@ -28,7 +28,7 @@ local DEFAULT_KILLS = 10
 local STATE_VERSION = 1
 
 -- Durable state survives /scripts reload and /config. Transient parser state does not.
-local state = mume_xp_per_kill
+local state = mume_trophy
 local fresh = type(state) ~= "table" or state.version ~= STATE_VERSION
 if fresh then
     state = {
@@ -38,7 +38,7 @@ if fresh then
         last_xp = nil,
         recent_kills = {},
     }
-    mume_xp_per_kill = state
+    mume_trophy = state
 end
 state.recent_kills = type(state.recent_kills) == "table" and state.recent_kills or {}
 
@@ -116,7 +116,15 @@ local function append_xp(out, victim)
     local gained = checkpoint()
     local xp = (gained ~= nil and gained > 0) and gained or nil
     local text = xp ~= nil and format_points(xp) or "?"
-    out:append(" [" .. text .. " xp]")
+    local annotation = {
+        kind = "mume.trophy",
+        text = victim,
+        render = { format = "callout", text = text .. " XP" },
+    }
+    if xp ~= nil then
+        annotation.value = xp
+    end
+    out:annotate(annotation)
     table.insert(state.recent_kills, 1, { name = victim, xp = xp })
     if #state.recent_kills > MAX_KILLS then
         table.remove(state.recent_kills)

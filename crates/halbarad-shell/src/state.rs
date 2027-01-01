@@ -8,7 +8,7 @@ use std::error::Error;
 use halbarad_config::{InputAction, KeyContext, NotificationWhen, RuntimeConfig};
 use halbarad_input::{CompletionConfig, CompletionHint, InputSyntax};
 use halbarad_text::split_lines;
-use halbarad_transcript::{LineKind, Transcript, TranscriptLine};
+use halbarad_transcript::{Annotation, LineKind, Transcript, TranscriptLine};
 use halbarad_tui::DockView;
 
 use crate::actions::ShellAction;
@@ -130,9 +130,9 @@ impl ShellState {
         tracing::trace!(?action, "shell action");
         match action {
             ShellAction::ServerPrompt(prompt) => self.input.prompt.receive(prompt),
-            ShellAction::ServerLine(line) => {
+            ShellAction::ServerLine { line, annotations } => {
                 if !self.input.prompt.is_committed(line.generation) {
-                    self.push_line(line.text, LineKind::ServerOutput, transcript)?;
+                    self.push_line(line.text, annotations, LineKind::ServerOutput, transcript)?;
                 }
             }
             ShellAction::ClearPrompt => self.input.prompt.clear(),
@@ -479,10 +479,12 @@ impl ShellState {
     pub(super) fn push_line(
         &mut self,
         line: String,
+        annotations: Vec<Annotation>,
         kind: LineKind,
         transcript: &mut Transcript,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        self.commit_prepared_lines(transcript, vec![transcript_line(line, kind)])
+        let line = transcript_line(line, kind).with_annotations(annotations);
+        self.commit_prepared_lines(transcript, vec![line])
     }
 
     fn commit_prepared_lines(
@@ -661,10 +663,13 @@ mod tests {
             .unwrap();
         state
             .apply(
-                ShellAction::ServerLine(halbarad_protocol::ServerLine {
-                    text: String::new(),
-                    generation: 1,
-                }),
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: String::new(),
+                        generation: 1,
+                    },
+                    annotations: Vec::new(),
+                },
                 &mut transcript,
             )
             .unwrap();
@@ -722,6 +727,46 @@ mod tests {
     }
 
     #[test]
+    fn server_line_annotations_commit_with_the_line() {
+        let mut state = ShellState::new(
+            "a:1",
+            RuntimeConfig::default(),
+            5_000,
+            halbarad_config::NotificationWhen::Background,
+            CompletionConfig::default(),
+        )
+        .unwrap();
+        let mut transcript = Transcript::default();
+        let annotation = Annotation {
+            kind: "mume.trophy".to_owned(),
+            text: Some("A wolf".to_owned()),
+            value: None,
+            render: Some(halbarad_transcript::AnnotationRender {
+                format: "callout".to_owned(),
+                text: Some("123 XP".to_owned()),
+                value: None,
+            }),
+        };
+
+        state
+            .apply(
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: "A wolf is dead! R.I.P.".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: vec![annotation.clone()],
+                },
+                &mut transcript,
+            )
+            .unwrap();
+
+        let line = transcript.lines().next().expect("bound line");
+        assert_eq!(line.text(), "A wolf is dead! R.I.P.");
+        assert_eq!(line.annotations(), &[annotation]);
+    }
+
+    #[test]
     fn notice_commits_immediately_with_level_and_kind() {
         let mut state = ShellState::new(
             "a:1",
@@ -754,10 +799,13 @@ mod tests {
 
         state
             .apply(
-                ShellAction::ServerLine(halbarad_protocol::ServerLine {
-                    text: "server".to_owned(),
-                    generation: 1,
-                }),
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: "server".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: Vec::new(),
+                },
                 &mut transcript,
             )
             .unwrap();
@@ -838,10 +886,13 @@ mod tests {
         let mut transcript = Transcript::default();
         state
             .apply(
-                ShellAction::ServerLine(halbarad_protocol::ServerLine {
-                    text: "before reset".to_owned(),
-                    generation: 1,
-                }),
+                ShellAction::ServerLine {
+                    line: halbarad_protocol::ServerLine {
+                        text: "before reset".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: Vec::new(),
+                },
                 &mut transcript,
             )
             .unwrap();

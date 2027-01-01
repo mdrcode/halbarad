@@ -396,26 +396,41 @@ impl<E: Engine> Engine for ScriptedEngine<E> {
 }
 
 fn apply_server_line_mutation(actions: &mut Vec<EngineAction>, mutated: LineOutcome) {
-    if mutated == LineOutcome::Unchanged {
-        return;
-    }
+    let (text, annotations) = match mutated {
+        LineOutcome::Gag => {
+            if let Some(index) = actions
+                .iter()
+                .position(|action| matches!(action, EngineAction::ServerLine { .. }))
+            {
+                actions.remove(index);
+            }
+            return;
+        }
+        LineOutcome::Unchanged(annotations) => {
+            if annotations.is_empty() {
+                return;
+            }
+            (None, annotations)
+        }
+        LineOutcome::Replace(text, annotations) => (Some(text), annotations),
+    };
     let Some(index) = actions
         .iter()
-        .position(|action| matches!(action, EngineAction::ServerLine(_)))
+        .position(|action| matches!(action, EngineAction::ServerLine { .. }))
     else {
         return;
     };
-    match mutated {
-        LineOutcome::Replace(text) => {
-            if let EngineAction::ServerLine(line) = &mut actions[index] {
-                line.text = text;
-            }
-        }
-        LineOutcome::Gag => {
-            actions.remove(index);
-        }
-        LineOutcome::Unchanged => {}
+    let EngineAction::ServerLine {
+        line,
+        annotations: line_annotations,
+    } = &mut actions[index]
+    else {
+        unreachable!("position found a ServerLine action");
+    };
+    if let Some(text) = text {
+        line.text = text;
     }
+    line_annotations.extend(annotations);
 }
 
 impl<E> ScriptedEngine<E> {
@@ -448,6 +463,7 @@ mod tests {
     use crate::host::default_gmcp_baseline_specs;
     use halbarad_engine::TelnetEngine;
     use halbarad_protocol::ServerLine;
+    use halbarad_transcript::{Annotation, AnnotationNumber, AnnotationRender, AnnotationValue};
 
     fn gmcp_ready() -> ProtocolEvent {
         ProtocolEvent::GmcpReady {
@@ -983,8 +999,14 @@ mod tests {
             .unwrap();
 
         let actions = engine.apply(server_event("hello"));
-        assert!(actions.contains(&EngineAction::ServerLine(server_line("goodbye"))));
-        assert!(!actions.contains(&EngineAction::ServerLine(server_line("hello"))));
+        assert!(actions.contains(&EngineAction::ServerLine {
+            line: server_line("goodbye"),
+            annotations: Vec::new(),
+        }));
+        assert!(!actions.contains(&EngineAction::ServerLine {
+            line: server_line("hello"),
+            annotations: Vec::new(),
+        }));
     }
 
     #[test]
@@ -1002,7 +1024,7 @@ mod tests {
         assert!(
             !actions
                 .iter()
-                .any(|action| matches!(action, EngineAction::ServerLine(_)))
+                .any(|action| matches!(action, EngineAction::ServerLine { .. }))
         );
     }
 
@@ -1023,9 +1045,10 @@ mod tests {
             .unwrap();
 
         let actions = engine.apply(server_event("hello"));
-        assert!(actions.contains(&EngineAction::ServerLine(server_line(
-            "\x1b[38;2;255;0;0mhello!\x1b[0m"
-        ))));
+        assert!(actions.contains(&EngineAction::ServerLine {
+            line: server_line("\x1b[38;2;255;0;0mhello!\x1b[0m"),
+            annotations: Vec::new(),
+        }));
     }
 
     #[test]
@@ -1040,9 +1063,78 @@ mod tests {
             .unwrap();
 
         let actions = engine.apply(server_event("one two"));
-        assert!(actions.contains(&EngineAction::ServerLine(server_line(
-            "one \x1b[1mtwo\x1b[0m"
-        ))));
+        assert!(actions.contains(&EngineAction::ServerLine {
+            line: server_line("one \x1b[1mtwo\x1b[0m"),
+            annotations: Vec::new(),
+        }));
+    }
+
+    #[test]
+    fn trigger_can_annotate_a_server_line_orthogonally() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "annotate.luau",
+                r#"
+                    trigger_literal("hello", function(_, _, out)
+                        out:replace("goodbye")
+                        out:annotate({ kind = "test.empty_render", render = {} })
+                        out:annotate({
+                            kind = "mume.trophy",
+                            text = "A wolf",
+                            value = 12000,
+                            render = { format = "callout", text = "12k XP" },
+                        })
+                    end)
+                "#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(server_event("hello"));
+        assert!(actions.contains(&EngineAction::ServerLine {
+            line: server_line("goodbye"),
+            annotations: vec![
+                Annotation {
+                    kind: "test.empty_render".to_owned(),
+                    text: None,
+                    value: None,
+                    render: None,
+                },
+                Annotation {
+                    kind: "mume.trophy".to_owned(),
+                    text: Some("A wolf".to_owned()),
+                    value: Some(AnnotationValue::Number(AnnotationNumber::from_i64(12_000))),
+                    render: Some(AnnotationRender {
+                        format: "callout".to_owned(),
+                        text: Some("12k XP".to_owned()),
+                        value: None,
+                    }),
+                },
+            ],
+        }));
+    }
+
+    #[test]
+    fn annotation_requires_kind() {
+        let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
+        engine
+            .host_mut()
+            .load_source(
+                "invalid_annotation.luau",
+                r#"trigger_literal("hello", function(_, _, out) out:annotate({ text = "no kind" }) end)"#,
+            )
+            .unwrap();
+
+        let actions = engine.apply(server_event("hello"));
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            EngineAction::Error(message) if message.contains("annotation.kind is required")
+        )));
+        assert!(actions.contains(&EngineAction::ServerLine {
+            line: server_line("hello"),
+            annotations: Vec::new(),
+        }));
     }
 
     #[test]
@@ -1054,7 +1146,10 @@ mod tests {
                 "prompt.luau",
                 r#"
                     trigger_literal("prompt", function(_, _, out)
-                        if out:is_prompt() and not out:gag() then
+                        if out:is_prompt()
+                            and not out:gag()
+                            and not out:annotate({ kind = "test" })
+                        then
                             print("prompt mutation rejected")
                         end
                     end)

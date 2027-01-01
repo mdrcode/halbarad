@@ -31,7 +31,11 @@ pub(super) fn apply_engine_action<S: Shell>(
         EngineAction::ServerPrompt(prompt) => {
             present(ui, ShellAction::ServerPrompt(prompt), transcript)?
         }
-        EngineAction::ServerLine(line) => present(ui, ShellAction::ServerLine(line), transcript)?,
+        EngineAction::ServerLine { line, annotations } => present(
+            ui,
+            ShellAction::ServerLine { line, annotations },
+            transcript,
+        )?,
         EngineAction::ClearPrompt => present(ui, ShellAction::ClearPrompt, transcript)?,
         EngineAction::Readiness(ready) => present(ui, ShellAction::Readiness(ready), transcript)?,
         EngineAction::Secret(enabled) => present(ui, ShellAction::Secret(enabled), transcript)?,

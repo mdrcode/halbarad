@@ -4,8 +4,9 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 
 use halbarad_input::LiveCursor;
-use halbarad_text::wrap_to_width;
-use halbarad_transcript::{LineId, Transcript, TranscriptLine};
+use halbarad_text::ansi;
+use halbarad_text::{display_width, truncate_to_width, wrap_to_width};
+use halbarad_transcript::{Annotation, LineId, Transcript, TranscriptLine};
 
 use crate::size::Size;
 use crate::surface::TerminalSurface;
@@ -260,7 +261,7 @@ impl<T: TerminalSurface> Renderer<T> {
         let width = self.size.cols as usize;
         lines
             .into_iter()
-            .flat_map(|line| wrap_to_width(line.text(), width))
+            .flat_map(|line| wrap_annotated_line(line, width))
             .collect()
     }
 
@@ -420,6 +421,79 @@ impl<T: TerminalSurface> Renderer<T> {
     }
 }
 
+fn wrap_annotated_line(line: &TranscriptLine, width: usize) -> Vec<String> {
+    let mut rows = wrap_to_width(line.text(), width);
+    let Some(annotation) = last_callout(line) else {
+        return rows;
+    };
+    let Some(text) = callout_text(annotation) else {
+        return rows;
+    };
+
+    let callout = format!("    [{text}]");
+    let callout_width = display_width(&callout);
+    if callout_width > width {
+        tracing::warn!(
+            line_id = ?line.id().map(LineId::get),
+            terminal_width = width,
+            callout_width,
+            "omitting callout wider than terminal row"
+        );
+        return rows;
+    }
+
+    let available = width - callout_width;
+    let Some(last) = rows.last_mut() else {
+        return rows;
+    };
+    if display_width(last) > available {
+        *last = clip_row_to_width(last, available);
+    }
+    let base_width = display_width(last);
+    let padding = width.saturating_sub(base_width + callout_width);
+    last.push_str(&" ".repeat(padding));
+    last.push_str(&callout);
+    rows
+}
+
+fn last_callout(line: &TranscriptLine) -> Option<&Annotation> {
+    line.annotations().iter().rev().find(|annotation| {
+        annotation
+            .render
+            .as_ref()
+            .is_some_and(|render| render.format == "callout")
+    })
+}
+
+fn callout_text(annotation: &Annotation) -> Option<&str> {
+    let render = annotation.render.as_ref()?;
+    render
+        .text
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .or_else(|| annotation.text.as_deref().filter(|text| !text.is_empty()))
+        .or_else(|| (!annotation.kind.is_empty()).then_some(annotation.kind.as_str()))
+}
+
+fn clip_row_to_width(row: &str, max_width: usize) -> String {
+    let clipped = truncate_to_width(row, max_width);
+    if clipped.len() == row.len() {
+        return clipped.to_owned();
+    }
+
+    let mut output = clipped.to_owned();
+    let (_, had_ansi) = ansi::strip(row);
+    if had_ansi {
+        if !output.ends_with(ansi::RESET_STYLE) {
+            output.push_str(ansi::RESET_STYLE);
+        }
+        if row.contains("\x1b]8;;") {
+            output.push_str("\x1b]8;;\x07");
+        }
+    }
+    output
+}
+
 fn append_cursor(buffer: &mut Vec<u8>, row: u16, col: u16) {
     write!(buffer, "\x1b[{row};{col}H").expect("writing to Vec<u8> cannot fail");
 }
@@ -450,7 +524,7 @@ fn wrap_dock(lines: &[String], width: usize) -> Vec<String> {
 mod tests {
     use std::convert::Infallible;
 
-    use halbarad_transcript::{LineKind, TranscriptLine};
+    use halbarad_transcript::{AnnotationRender, LineKind, TranscriptLine};
 
     use super::*;
 
@@ -542,6 +616,13 @@ mod tests {
                 .into_iter()
                 .map(|text| TranscriptLine::new(text, LineKind::ServerOutput))
                 .collect::<Vec<_>>();
+            self.push_history_lines(lines)
+        }
+
+        fn push_history_lines(
+            &mut self,
+            lines: Vec<TranscriptLine>,
+        ) -> Result<(), RenderError<Infallible>> {
             self.transcript.commit(lines).unwrap();
             let live = self.last_live.clone();
             let cursor = self.last_cursor;
@@ -1159,6 +1240,216 @@ mod tests {
         assert_eq!(
             renderer.surface.take(),
             frame("\x1b[9;1H\x1b[0J\x1b[9;1H\x1b[10;1H\x1b[0Jrule")
+        );
+    }
+
+    fn callout_annotation(annotation_text: Option<&str>, render_text: Option<&str>) -> Annotation {
+        Annotation {
+            kind: "test.callout".to_owned(),
+            text: annotation_text.map(str::to_owned),
+            value: None,
+            render: Some(AnnotationRender {
+                format: "callout".to_owned(),
+                text: render_text.map(str::to_owned),
+                value: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn right_aligns_callout_on_an_unwrapped_line() {
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
+
+        renderer
+            .push_history_lines(vec![
+                TranscriptLine::new("hello", LineKind::ServerOutput)
+                    .with_annotation(callout_annotation(None, Some("bashed"))),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            renderer.surface.take(),
+            frame("\x1b[1;1Hhello       [bashed]")
+        );
+    }
+
+    #[test]
+    fn attaches_callout_to_the_final_wrapped_row() {
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 8)).unwrap();
+        renderer.surface.take();
+
+        renderer
+            .push_history_lines(vec![
+                TranscriptLine::new("abcdefghijkl", LineKind::ServerOutput)
+                    .with_annotation(callout_annotation(None, Some("XP"))),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            renderer.surface.take(),
+            frame("\x1b[1;1Habcdefghij\r\nkl    [XP]")
+        );
+    }
+
+    #[test]
+    fn callout_wins_collision_and_clips_the_final_row() {
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 8)).unwrap();
+        renderer.surface.take();
+
+        renderer
+            .push_history_lines(vec![
+                TranscriptLine::new("abcdefghijklmnopq", LineKind::ServerOutput)
+                    .with_annotation(callout_annotation(None, Some("123"))),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            renderer.surface.take(),
+            frame("\x1b[1;1Habcdefghij\r\nk    [123]")
+        );
+    }
+
+    #[test]
+    fn omits_callouts_without_a_recognized_render_format() {
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
+
+        renderer
+            .push_history_lines(vec![
+                TranscriptLine::new("one", LineKind::ServerOutput).with_annotation(Annotation {
+                    kind: "test.noop".to_owned(),
+                    text: Some("ignored".to_owned()),
+                    value: None,
+                    render: None,
+                }),
+                TranscriptLine::new("two", LineKind::ServerOutput).with_annotation(Annotation {
+                    kind: "test.unknown".to_owned(),
+                    text: Some("ignored".to_owned()),
+                    value: None,
+                    render: Some(AnnotationRender {
+                        format: "alert".to_owned(),
+                        text: Some("also ignored".to_owned()),
+                        value: None,
+                    }),
+                }),
+            ])
+            .unwrap();
+
+        assert_eq!(renderer.surface.take(), frame("\x1b[1;1Hone\r\ntwo"));
+    }
+
+    #[test]
+    fn last_callout_wins_and_uses_text_fallback_chain() {
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
+
+        let first = callout_annotation(None, Some("first"));
+        let mut second = callout_annotation(Some("second"), None);
+        second.render.as_mut().unwrap().format = "callout".to_owned();
+
+        renderer
+            .push_history_lines(vec![
+                TranscriptLine::new("hi", LineKind::ServerOutput)
+                    .with_annotations(vec![first, second]),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            renderer.surface.take(),
+            frame("\x1b[1;1Hhi          [second]")
+        );
+    }
+
+    #[test]
+    fn callout_falls_back_to_annotation_kind() {
+        let mut renderer = TestRenderer::new(MockSurface::new(20, 10)).unwrap();
+        renderer.surface.take();
+
+        renderer
+            .push_history_lines(vec![
+                TranscriptLine::new("x", LineKind::ServerOutput).with_annotation(Annotation {
+                    kind: "mume.trophy".to_owned(),
+                    text: None,
+                    value: None,
+                    render: Some(AnnotationRender {
+                        format: "callout".to_owned(),
+                        text: None,
+                        value: None,
+                    }),
+                }),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            renderer.surface.take(),
+            frame("\x1b[1;1Hx      [mume.trophy]")
+        );
+    }
+
+    #[test]
+    fn omits_callouts_wider_than_the_terminal_row() {
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 8)).unwrap();
+        renderer.surface.take();
+
+        renderer
+            .push_history_lines(vec![
+                TranscriptLine::new("hi", LineKind::ServerOutput)
+                    .with_annotation(callout_annotation(None, Some("12345"))),
+            ])
+            .unwrap();
+
+        assert_eq!(renderer.surface.take(), frame("\x1b[1;1Hhi"));
+    }
+
+    #[test]
+    fn clipping_styled_row_resets_style_before_callout() {
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 8)).unwrap();
+        renderer.surface.take();
+
+        renderer
+            .push_history_lines(vec![
+                TranscriptLine::new("\x1b[31mabcdefghijkl\x1b[0m", LineKind::ServerOutput)
+                    .with_annotation(callout_annotation(None, Some("123"))),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            renderer.surface.take(),
+            frame("\x1b[1;1H\x1b[31mabcdefghij\r\nk\x1b[0m    [123]")
+        );
+    }
+
+    #[test]
+    fn replay_rewraps_callout_from_retained_annotations() {
+        let mut renderer = TestRenderer::new(MockSurface::new(10, 8)).unwrap();
+        renderer.surface.take();
+
+        let line = TranscriptLine::new("abcdefghijkl", LineKind::ServerOutput)
+            .with_annotation(callout_annotation(None, Some("XP")));
+        renderer.push_history_lines(vec![line]).unwrap();
+        assert_eq!(
+            renderer.surface.take(),
+            frame("\x1b[1;1Habcdefghij\r\nkl    [XP]")
+        );
+
+        renderer.surface.size = Size { cols: 20, rows: 8 };
+        renderer.refresh_size().unwrap();
+        renderer.render_live(vec!["dock".to_owned()]).unwrap();
+
+        assert_eq!(
+            renderer.surface.take(),
+            frame("\x1b[r\x1b[2J\x1b[H\x1b[3J\x1b[1;1Habcdefghijkl    [XP]\x1b[8;1H\x1b[0Jdock")
+        );
+        assert_eq!(
+            renderer
+                .transcript
+                .lines()
+                .next()
+                .unwrap()
+                .annotations()
+                .len(),
+            1
         );
     }
 }

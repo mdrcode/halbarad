@@ -315,7 +315,7 @@ fn globals_commands_render_list_show_export_and_refuse_overwrite() -> termlens::
         &script,
         r#"
             answer = 42
-            mume_xp_per_kill = { orc = 12, troll = 30 }
+            mume_trophy = { orc = 12, troll = 30 }
         "#,
     )
     .unwrap();
@@ -328,12 +328,12 @@ fn globals_commands_render_list_show_export_and_refuse_overwrite() -> termlens::
 
     terminal.send_str("/globals list")?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("globals: answer, mume_xp_per_kill"))?;
+    terminal.wait_until(|screen| screen.contains("globals: answer, mume_trophy"))?;
 
-    terminal.send_str("/globals show mume_xp_per_kill")?;
+    terminal.send_str("/globals show mume_trophy")?;
     terminal.send(Key::Enter)?;
     terminal.wait_until(|screen| {
-        screen.contains("mume_xp_per_kill = {")
+        screen.contains("mume_trophy = {")
             && screen.contains("\"orc\": 12")
             && screen.contains("\"troll\": 30")
             && screen.contains("bytes JSON")
@@ -341,18 +341,18 @@ fn globals_commands_render_list_show_export_and_refuse_overwrite() -> termlens::
 
     let export = dir.path().join("state.json");
     terminal.send_str(&format!(
-        "/globals export mume_xp_per_kill {}",
+        "/globals export mume_trophy {}",
         export.display()
     ))?;
     terminal.send(Key::Enter)?;
-    terminal.wait_until(|screen| screen.contains("Exported mume_xp_per_kill to "))?;
+    terminal.wait_until(|screen| screen.contains("Exported mume_trophy to "))?;
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&export).unwrap()).unwrap();
     assert_eq!(value["orc"], 12);
     assert_eq!(value["troll"], 30);
 
     terminal.send_str(&format!(
-        "/globals export mume_xp_per_kill {}",
+        "/globals export mume_trophy {}",
         export.display()
     ))?;
     terminal.send(Key::Enter)?;

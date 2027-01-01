@@ -4,7 +4,8 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use mlua::{Table, UserData, UserDataMethods};
+use halbarad_transcript::{Annotation, AnnotationNumber, AnnotationRender, AnnotationValue};
+use mlua::{Table, UserData, UserDataMethods, Value};
 
 use crate::line::{LineMutation, StyleSpan};
 
@@ -87,6 +88,80 @@ impl UserData for LineMutationHandle {
             });
             Ok(true)
         });
+
+        methods.add_method("annotate", |_, this, table: Table| {
+            if this.is_prompt {
+                return Self::reject_prompt();
+            }
+            let annotation = parse_annotation(&table)?;
+            this.mutation.borrow_mut().annotations.push(annotation);
+            Ok(true)
+        });
+    }
+}
+
+fn parse_annotation(table: &Table) -> mlua::Result<Annotation> {
+    let kind = table
+        .get::<Option<String>>("kind")?
+        .ok_or_else(|| mlua::Error::runtime("annotation.kind is required"))?;
+    if kind.trim().is_empty() {
+        return Err(mlua::Error::runtime("annotation.kind must not be empty"));
+    }
+    let text = table.get::<Option<String>>("text")?;
+    let value = annotation_value(table.get::<Value>("value")?)?;
+    let render = match table.get::<Value>("render")? {
+        Value::Nil => None,
+        Value::Table(render) => parse_render(&render)?,
+        _ => {
+            return Err(mlua::Error::runtime("annotation.render must be a table"));
+        }
+    };
+    Ok(Annotation {
+        kind,
+        text,
+        value,
+        render,
+    })
+}
+
+fn parse_render(table: &Table) -> mlua::Result<Option<AnnotationRender>> {
+    if table.is_empty() {
+        return Ok(None);
+    }
+    let format = table
+        .get::<Option<String>>("format")?
+        .ok_or_else(|| mlua::Error::runtime("annotation.render.format is required"))?;
+    if format.trim().is_empty() {
+        return Err(mlua::Error::runtime(
+            "annotation.render.format must not be empty",
+        ));
+    }
+    let text = table.get::<Option<String>>("text")?;
+    let value = annotation_value(table.get::<Value>("value")?)?;
+    Ok(Some(AnnotationRender {
+        format,
+        text,
+        value,
+    }))
+}
+
+fn annotation_value(value: Value) -> mlua::Result<Option<AnnotationValue>> {
+    match value {
+        Value::Nil => Ok(None),
+        Value::Integer(value) => Ok(Some(AnnotationValue::Number(AnnotationNumber::from_i64(
+            value,
+        )))),
+        Value::Number(value) => AnnotationNumber::from_f64(value)
+            .map(AnnotationValue::Number)
+            .map(Some)
+            .ok_or_else(|| mlua::Error::runtime("annotation value must be finite")),
+        Value::String(value) => Ok(Some(AnnotationValue::String(
+            value.to_string_lossy().to_string(),
+        ))),
+        Value::Boolean(value) => Ok(Some(AnnotationValue::Bool(value))),
+        _ => Err(mlua::Error::runtime(
+            "annotation value must be a number, string, or boolean",
+        )),
     }
 }
 

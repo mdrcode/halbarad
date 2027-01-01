@@ -1,5 +1,6 @@
 use halbarad_input::CompletionHint;
 use halbarad_protocol::{ServerLine, ServerPrompt};
+use halbarad_transcript::Annotation;
 
 use crate::notice::Notice;
 
@@ -10,7 +11,10 @@ use crate::notice::Notice;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellAction {
     ServerPrompt(ServerPrompt),
-    ServerLine(ServerLine),
+    ServerLine {
+        line: ServerLine,
+        annotations: Vec<Annotation>,
+    },
     ClearPrompt,
     /// Whether the server is ready for more input.
     Readiness(bool),

@@ -1,5 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::annotation::Annotation;
+
 /// Monotonic identity assigned to a line when it binds to a transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LineId(pub(crate) u64);
@@ -64,6 +66,7 @@ pub struct TranscriptLine {
     timestamp: Option<Timestamp>,
     text: String,
     kind: LineKind,
+    annotations: Vec<Annotation>,
 }
 
 impl TranscriptLine {
@@ -74,6 +77,7 @@ impl TranscriptLine {
             timestamp: None,
             text: text.into(),
             kind,
+            annotations: Vec::new(),
         }
     }
 
@@ -87,7 +91,9 @@ impl TranscriptLine {
         self.timestamp
     }
 
-    /// Final rendered text, including SGR/OSC sequences.
+    /// Stored line text, including SGR/OSC sequences.
+    ///
+    /// Annotation presentation hints are not materialized into this text.
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -95,6 +101,23 @@ impl TranscriptLine {
     /// Semantic line origin.
     pub fn kind(&self) -> LineKind {
         self.kind
+    }
+
+    /// Structured annotations attached to this line.
+    pub fn annotations(&self) -> &[Annotation] {
+        &self.annotations
+    }
+
+    /// Attach a collection of annotations to an unbound line.
+    pub fn with_annotations(mut self, annotations: Vec<Annotation>) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// Attach one annotation to an unbound line.
+    pub fn with_annotation(mut self, annotation: Annotation) -> Self {
+        self.annotations.push(annotation);
+        self
     }
 
     pub(crate) fn bind(&mut self, id: LineId, timestamp: Timestamp) {

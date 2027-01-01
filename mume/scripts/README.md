@@ -21,7 +21,7 @@ Load them manually from the repo root:
 /scripts load mume/scripts/exits.luau
 /scripts load mume/scripts/completion_hints.luau
 /scripts load mume/scripts/herbs.luau
-/scripts load mume/scripts/xp_per_kill.luau
+/scripts load mume/scripts/trophy.luau
 /scripts load mume/scripts/comms.luau
 ```
 
@@ -43,7 +43,7 @@ resolved relative to the config file.
 | `exits.luau` | Owns visible room exit state and door names; publishes `mume_exits_api`. | Load before `completion_hints.luau` |
 | `completion_hints.luau` | Publishes door-name completion hints from `exits.luau`. | Load after `exits.luau` |
 | `herbs.luau` | Appends the herb short name to its room description. | `look` at a herb |
-| `xp_per_kill.luau` | Appends XP to kill lines and records recent kills. | `kills`, `kills 20` |
+| `trophy.luau` | Annotates kill lines with an XP callout and records recent kills. | `kills`, `kills 20` |
 | `comms.luau` | Records GMCP channel messages and browses tells, group tells, and narrates. | `tells`, `tells frodo`, `tells group`, `narrates`, optional count |
 
 ## Exit state
@@ -226,7 +226,7 @@ publishes:
 
 It seeds cached `Char.Name` and `Char.Vitals` on a fresh load, clears cached character and vitals state on `Core.Goodbye` and transport disconnect, and clears channel-enable state on disconnect so channels are re-enabled after reconnecting.
 
-`combat.luau` also seeds its fighting baseline from cached `Char.Vitals` on load. `xp_per_kill.luau` seeds the character name and XP checkpoint from cached `Char.Name` and `Char.Vitals` on a fresh load.
+`combat.luau` also seeds its fighting baseline from cached `Char.Vitals` on load. `trophy.luau` seeds the character name and XP checkpoint from cached `Char.Name` and `Char.Vitals` on a fresh load.
 
 `combat.luau` publishes `mume_target_status` as `target: <name>`, or `target:` when empty. It keeps the unmodified target name in `base_target`: `t<N>` for N > 1 switches `target` to `<N>.<base_target>`, while `t1` restores bare `base_target` (for example, `t orc`, `t2` → `2.orc`, `t1` → `orc`). Setting a target with an explicit leading modifier such as `t 2.orc` strips that modifier into `base_target`, so `t1` still resolves to `orc`. If no target is set, command aliases send the bare command (`sh` → `shoot`, `k`/`2` → `kill`, `bs` → `backstab`, `xx` → `exa`, `vv` → `track`, `zz` → `pursue`). The `bash` alias (also `1`) sends `bash <target>` when a target is set and you are not fighting, and bare `bash` when no target is set or while fighting; explicit arguments such as `bash door` are preserved. `tk <name>` sets the target and immediately sends `kill <name>`; `tk` without arguments kills the current target (or bare `kill` when none is set). `tbs <name>` sets the target and backstabs it; `tbs` without arguments backstabs the current target (or bare `backstab` when none is set). Target shorthands are `tor` → `orc`, `ttr` → `troll`, `tan` → `animal`, `tsw` → `shadow`, `tma` → `man`, `twg` → `warg`, `tpl` → `plant`, `tsn` → `snake`, and `to`/`tt`/`tm` → `*orc*`/`*troll*`/`*man*` (literal asterisks, for player targets). `k2`, `k3`, and `k4` send `kill 2.<base_target>` through `kill 4.<base_target>`; `bs2`, `bs3`, and `bs4` send `backstab 2.<base_target>` through `backstab 4.<base_target>`; `x2`, `x3`, and `x4` send `exa 2.<base_target>` through `exa 4.<base_target>`. None of these change `target`; all report no target if none is set. It also notifies once when `Char.Vitals` transitions into fighting.
 

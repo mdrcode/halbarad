@@ -10,6 +10,7 @@ use halbarad_engine::{Engine, EngineAction, EngineEvent, TelnetEngine};
 use halbarad_package::read_manifest;
 use halbarad_protocol::{ProtocolEvent, ServerLine, ServerPrompt};
 use halbarad_script::ScriptedEngine;
+use halbarad_transcript::{Annotation, AnnotationNumber, AnnotationRender, AnnotationValue};
 
 fn gmcp_ready() -> EngineEvent {
     EngineEvent::Connection(ProtocolEvent::GmcpReady {
@@ -66,6 +67,19 @@ fn print_lines(actions: &[EngineAction]) -> Vec<String> {
         .collect()
 }
 
+fn trophy_xp_annotation(victim: &str, callout: &str, value: Option<i64>) -> Annotation {
+    Annotation {
+        kind: "mume.trophy".to_owned(),
+        text: Some(victim.to_owned()),
+        value: value.map(|value| AnnotationValue::Number(AnnotationNumber::from_i64(value))),
+        render: Some(AnnotationRender {
+            format: "callout".to_owned(),
+            text: Some(callout.to_owned()),
+            value: None,
+        }),
+    }
+}
+
 #[test]
 fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -85,7 +99,7 @@ fn mume_package_manifest_parses_with_settings_and_relative_scripts() {
             root.join("mume/scripts/exits.luau"),
             root.join("mume/scripts/completion_hints.luau"),
             root.join("mume/scripts/herbs.luau"),
-            root.join("mume/scripts/xp_per_kill.luau"),
+            root.join("mume/scripts/trophy.luau"),
             root.join("mume/scripts/comms.luau"),
         ]
     );
@@ -266,7 +280,7 @@ fn mume_scripts_seed_cached_gmcp_state_after_vm_reset() {
     engine.activate_connected_gmcp();
     engine.load_script(script_path("combat.luau")).unwrap();
     load_shell_vars(&mut engine);
-    engine.load_script(script_path("xp_per_kill.luau")).unwrap();
+    engine.load_script(script_path("trophy.luau")).unwrap();
 
     let names = [
         "mume_char_status",
@@ -293,10 +307,22 @@ fn mume_scripts_seed_cached_gmcp_state_after_vm_reset() {
     engine.apply(gmcp("Char.Vitals {\"xp\":1123}"));
     engine.apply(line("You receive your share of experience."));
     let actions = engine.apply(line("A wolf is dead! R.I.P."));
-    assert!(actions.contains(&EngineAction::ServerLine(ServerLine {
-        text: "A wolf is dead! R.I.P. [123 xp]".to_owned(),
-        generation: 1,
-    })));
+    assert!(actions.contains(&EngineAction::ServerLine {
+        line: ServerLine {
+            text: "A wolf is dead! R.I.P.".to_owned(),
+            generation: 1,
+        },
+        annotations: vec![Annotation {
+            kind: "mume.trophy".to_owned(),
+            text: Some("A wolf".to_owned()),
+            value: Some(AnnotationValue::Number(AnnotationNumber::from_i64(123))),
+            render: Some(AnnotationRender {
+                format: "callout".to_owned(),
+                text: Some("123 XP".to_owned()),
+                value: None,
+            }),
+        }],
+    }));
 }
 
 #[test]
@@ -889,10 +915,13 @@ fn mume_herbs_script_appends_short_names() {
             generation: 1,
         },
     )));
-    assert!(actions.contains(&EngineAction::ServerLine(ServerLine {
-        text: format!("{line} [athelas]"),
-        generation: 1,
-    })));
+    assert!(actions.contains(&EngineAction::ServerLine {
+        line: ServerLine {
+            text: format!("{line} [athelas]"),
+            generation: 1,
+        },
+        annotations: Vec::new(),
+    }));
 
     let line = "A sad-looking misty plant is lying on the ground, its stem broken off.";
     let actions = engine.apply(EngineEvent::Connection(ProtocolEvent::ServerLine(
@@ -901,16 +930,19 @@ fn mume_herbs_script_appends_short_names() {
             generation: 1,
         },
     )));
-    assert!(actions.contains(&EngineAction::ServerLine(ServerLine {
-        text: format!("{line} [hithlain]"),
-        generation: 1,
-    })));
+    assert!(actions.contains(&EngineAction::ServerLine {
+        line: ServerLine {
+            text: format!("{line} [hithlain]"),
+            generation: 1,
+        },
+        annotations: Vec::new(),
+    }));
 }
 
 #[test]
-fn mume_xp_per_kill_script_attributes_xp() {
+fn mume_trophy_script_attributes_xp() {
     let mut engine = ScriptedEngine::new(TelnetEngine::new()).unwrap();
-    engine.load_script(script_path("xp_per_kill.luau")).unwrap();
+    engine.load_script(script_path("trophy.luau")).unwrap();
     engine.apply(gmcp_ready());
 
     let gmcp =
@@ -921,58 +953,57 @@ fn mume_xp_per_kill_script_attributes_xp() {
             generation: 1,
         }))
     };
-    let server_text = |engine: &mut ScriptedEngine<TelnetEngine>, text: &str| {
+    let server_line = |engine: &mut ScriptedEngine<TelnetEngine>, text: &str| {
         let actions = engine.apply(line(text));
-        actions
-            .into_iter()
-            .find_map(|action| match action {
-                EngineAction::ServerLine(line) => Some(line.text),
-                _ => None,
-            })
-            .unwrap_or_default()
+        actions.into_iter().find_map(|action| match action {
+            EngineAction::ServerLine { line, annotations } => Some((line.text, annotations)),
+            _ => None,
+        })
     };
-    let killed = |engine: &mut ScriptedEngine<TelnetEngine>, victim: &str| {
-        server_text(engine, &format!("{victim} is dead! R.I.P."))
+    let assert_line = |engine: &mut ScriptedEngine<TelnetEngine>,
+                       text: &str,
+                       expected_line: &str,
+                       victim: &str,
+                       callout: &str,
+                       value: Option<i64>| {
+        let (actual_line, annotations) = server_line(engine, text).expect("expected server line");
+        assert_eq!(actual_line, expected_line);
+        assert_eq!(
+            annotations,
+            vec![trophy_xp_annotation(victim, callout, value)]
+        );
+    };
+    let assert_kill = |engine: &mut ScriptedEngine<TelnetEngine>,
+                       victim: &str,
+                       callout: &str,
+                       value: Option<i64>| {
+        let text = format!("{victim} is dead! R.I.P.");
+        assert_line(engine, &text, &text, victim, callout, value);
     };
     let share = "You receive your share of experience.";
 
     engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
     engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
     engine.apply(line(share));
-    assert_eq!(
-        killed(&mut engine, "A husky smuggler"),
-        "A husky smuggler is dead! R.I.P. [? xp]"
-    );
+    assert_kill(&mut engine, "A husky smuggler", "? XP", None);
 
     engine.apply(gmcp("Char.Vitals {\"xp\":1123}"));
     engine.apply(line(share));
-    assert_eq!(
-        killed(&mut engine, "A husky smuggler"),
-        "A husky smuggler is dead! R.I.P. [123 xp]"
-    );
+    assert_kill(&mut engine, "A husky smuggler", "123 XP", Some(123));
 
     engine.apply(gmcp("Char.Vitals {\"xp\":2357}"));
     engine.apply(line(share));
-    assert_eq!(
-        killed(&mut engine, "A wild bull (x)"),
-        "A wild bull (x) is dead! R.I.P. [1.2k xp]"
-    );
+    assert_kill(&mut engine, "A wild bull (x)", "1.2k XP", Some(1_234));
 
     engine.apply(line(share));
-    assert_eq!(
-        killed(&mut engine, "A tree-snake"),
-        "A tree-snake is dead! R.I.P. [? xp]"
-    );
+    assert_kill(&mut engine, "A tree-snake", "? XP", None);
 
     engine.apply(gmcp("Char.Vitals {\"xp\":2857}"));
     engine.apply(line("You achieved something new!"));
     engine.apply(line("You aided the hunter in the Tower Hills."));
     engine.apply(gmcp("Char.Vitals {\"xp\":2957}"));
     engine.apply(line(share));
-    assert_eq!(
-        killed(&mut engine, "A spirit"),
-        "A spirit is dead! R.I.P. [100 xp]"
-    );
+    assert_kill(&mut engine, "A spirit", "100 XP", Some(100));
 
     engine.apply(gmcp("Char.Vitals {\"xp\":5000}"));
     engine.apply(gmcp("Core.Goodbye"));
@@ -980,26 +1011,30 @@ fn mume_xp_per_kill_script_attributes_xp() {
     engine.apply(gmcp("Char.Name {\"name\":\"Helfric\"}"));
     engine.apply(gmcp("Char.Vitals {\"xp\":5100}"));
     engine.apply(line(share));
-    assert_eq!(
-        killed(&mut engine, "A spirit"),
-        "A spirit is dead! R.I.P. [2.1k xp]"
-    );
+    assert_kill(&mut engine, "A spirit", "2.1k XP", Some(2_143));
 
     engine.apply(gmcp("Char.Vitals {\"xp\":6100}"));
     engine.apply(line("You feel more experienced."));
-    assert_eq!(
-        server_text(
-            &mut engine,
-            "*an Elf* (k) has drawn his last breath! R.I.P."
-        ),
-        "*an Elf* (k) has drawn his last breath! R.I.P. [1.0k xp]"
+    let elf_line = "*an Elf* (k) has drawn his last breath! R.I.P.";
+    assert_line(
+        &mut engine,
+        elf_line,
+        elf_line,
+        "*an Elf* (k)",
+        "1.0k XP",
+        Some(1_000),
     );
 
     engine.apply(gmcp("Char.Vitals {\"xp\":6200}"));
     engine.apply(line(share));
-    assert_eq!(
-        server_text(&mut engine, "A spirit disappears into nothing."),
-        "A spirit disappears into nothing. [100 xp]"
+    let disappearance = "A spirit disappears into nothing.";
+    assert_line(
+        &mut engine,
+        disappearance,
+        disappearance,
+        "A spirit",
+        "100 XP",
+        Some(100),
     );
 
     engine.apply(gmcp("Char.Vitals {\"xp\":6300}"));
@@ -1012,13 +1047,10 @@ fn mume_xp_per_kill_script_attributes_xp() {
             },
         )));
     }
-    assert_eq!(
-        killed(&mut engine, "A spirit"),
-        "A spirit is dead! R.I.P. [100 xp]"
-    );
+    assert_kill(&mut engine, "A spirit", "100 XP", Some(100));
 
     engine
-        .reload_script(script_path("xp_per_kill.luau"))
+        .reload_script(script_path("trophy.luau"))
         .unwrap();
     let actions = engine.apply(EngineEvent::Input("kills 3".to_owned()));
     assert!(actions.contains(&EngineAction::ScriptOutput("Recent kills:\n".to_owned())));
@@ -1035,10 +1067,7 @@ fn mume_xp_per_kill_script_attributes_xp() {
 
     engine.apply(gmcp("Char.Vitals {\"xp\":6400}"));
     engine.apply(line(share));
-    assert_eq!(
-        killed(&mut engine, "A spirit"),
-        "A spirit is dead! R.I.P. [100 xp]"
-    );
+    assert_kill(&mut engine, "A spirit", "100 XP", Some(100));
 
     engine.apply(gmcp("Char.Name {\"name\":\"Other\"}"));
     let actions = engine.apply(EngineEvent::Input("kills".to_owned()));
@@ -1049,10 +1078,7 @@ fn mume_xp_per_kill_script_attributes_xp() {
 
     engine.apply(gmcp("Char.Vitals {\"xp\":1000}"));
     engine.apply(line(share));
-    assert_eq!(
-        killed(&mut engine, "A spirit"),
-        "A spirit is dead! R.I.P. [? xp]"
-    );
+    assert_kill(&mut engine, "A spirit", "? XP", None);
 }
 
 #[test]

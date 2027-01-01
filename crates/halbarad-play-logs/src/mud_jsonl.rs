@@ -1,7 +1,10 @@
 use std::error::Error;
 use std::fmt;
 
-use halbarad_transcript::{LineKind, NoticeLevel, TranscriptLine};
+use halbarad_transcript::{
+    Annotation, AnnotationNumber, AnnotationRender, AnnotationValue, LineKind, NoticeLevel,
+    TranscriptLine,
+};
 use serde::Serialize;
 
 /// Failure encoding one transcript line as MUD JSONL.
@@ -37,6 +40,84 @@ struct Record<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     level: Option<&'static str>,
     text: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    annotations: Vec<AnnotationRecord<'a>>,
+}
+
+#[derive(Serialize)]
+struct AnnotationRecord<'a> {
+    kind: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<ValueRecord<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    render: Option<RenderRecord<'a>>,
+}
+
+#[derive(Serialize)]
+struct RenderRecord<'a> {
+    format: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<ValueRecord<'a>>,
+}
+
+enum ValueRecord<'a> {
+    Number(&'a AnnotationNumber),
+    String(&'a str),
+    Bool(bool),
+    Null,
+}
+
+impl serde::Serialize for ValueRecord<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::Number(number) => {
+                let text = number.as_str();
+                if let Ok(value) = text.parse::<i64>() {
+                    serializer.serialize_i64(value)
+                } else if let Ok(value) = text.parse::<f64>() {
+                    serializer.serialize_f64(value)
+                } else {
+                    serializer.serialize_str(text)
+                }
+            }
+            Self::String(text) => serializer.serialize_str(text),
+            Self::Bool(value) => serializer.serialize_bool(*value),
+            Self::Null => serializer.serialize_unit(),
+        }
+    }
+}
+
+fn annotation_record(annotation: &Annotation) -> AnnotationRecord<'_> {
+    AnnotationRecord {
+        kind: &annotation.kind,
+        text: annotation.text.as_deref(),
+        value: annotation.value.as_ref().map(value_record),
+        render: annotation.render.as_ref().map(render_record),
+    }
+}
+
+fn render_record(render: &AnnotationRender) -> RenderRecord<'_> {
+    RenderRecord {
+        format: &render.format,
+        text: render.text.as_deref(),
+        value: render.value.as_ref().map(value_record),
+    }
+}
+
+fn value_record(value: &AnnotationValue) -> ValueRecord<'_> {
+    match value {
+        AnnotationValue::Number(number) => ValueRecord::Number(number),
+        AnnotationValue::String(text) => ValueRecord::String(text),
+        AnnotationValue::Bool(value) => ValueRecord::Bool(*value),
+        AnnotationValue::Null => ValueRecord::Null,
+    }
 }
 
 /// Encode one bound transcript line as a single MUD JSONL object.
@@ -50,6 +131,7 @@ pub fn encode_line(line: &TranscriptLine) -> Result<String, EncodeError> {
         kind,
         level,
         text: line.text(),
+        annotations: line.annotations().iter().map(annotation_record).collect(),
     };
     serde_json::to_string(&record).map_err(EncodeError::Json)
 }
@@ -150,12 +232,13 @@ mod tests {
     use halbarad_transcript::{Timestamp, Transcript};
 
     fn bound_line(text: &str, kind: LineKind, millis: u64) -> TranscriptLine {
+        bound_transcript_line(TranscriptLine::new(text, kind), millis)
+    }
+
+    fn bound_transcript_line(line: TranscriptLine, millis: u64) -> TranscriptLine {
         let mut transcript = Transcript::new(10).unwrap();
         transcript
-            .push_at(
-                TranscriptLine::new(text, kind),
-                Timestamp::from_unix_millis(millis),
-            )
+            .push_at(line, Timestamp::from_unix_millis(millis))
             .unwrap();
         transcript.lines().next().unwrap().clone()
     }
@@ -227,5 +310,68 @@ mod tests {
     fn rejects_unbound_lines() {
         let line = TranscriptLine::new("unbound", LineKind::ServerOutput);
         assert!(matches!(encode_line(&line), Err(EncodeError::UnboundLine)));
+    }
+
+    #[test]
+    fn omits_annotations_field_when_empty() {
+        let line = bound_line("hello", LineKind::ServerOutput, 0);
+        let encoded = encode_line(&line).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        assert!(value.get("annotations").is_none());
+    }
+
+    #[test]
+    fn encodes_annotations_and_all_value_shapes() {
+        let line = TranscriptLine::new("Mithnaur is dead! R.I.P.", LineKind::ServerOutput)
+            .with_annotations(vec![
+                Annotation {
+                    kind: "mume.trophy".to_owned(),
+                    text: Some("Mithnaur the Dragon".to_owned()),
+                    value: Some(AnnotationValue::Number(AnnotationNumber::from_i64(12_000))),
+                    render: Some(AnnotationRender {
+                        format: "callout".to_owned(),
+                        text: Some("12k XP".to_owned()),
+                        value: None,
+                    }),
+                },
+                Annotation {
+                    kind: "test.string".to_owned(),
+                    text: None,
+                    value: Some(AnnotationValue::String("text".to_owned())),
+                    render: None,
+                },
+                Annotation {
+                    kind: "test.bool".to_owned(),
+                    text: None,
+                    value: Some(AnnotationValue::Bool(true)),
+                    render: None,
+                },
+                Annotation {
+                    kind: "test.null".to_owned(),
+                    text: None,
+                    value: Some(AnnotationValue::Null),
+                    render: None,
+                },
+            ]);
+        let encoded = encode_line(&bound_transcript_line(line, 0)).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        let annotations = value["annotations"].as_array().unwrap();
+        assert_eq!(annotations.len(), 4);
+        assert_eq!(annotations[0]["kind"], "mume.trophy");
+        assert_eq!(annotations[0]["text"], "Mithnaur the Dragon");
+        assert_eq!(annotations[0]["value"], 12_000);
+        assert_eq!(annotations[0]["render"]["format"], "callout");
+        assert_eq!(annotations[0]["render"]["text"], "12k XP");
+        assert!(annotations[0]["render"].get("value").is_none());
+        assert_eq!(annotations[1]["value"], "text");
+        assert_eq!(annotations[2]["value"], true);
+        assert!(
+            annotations[3]
+                .as_object()
+                .unwrap()
+                .get("value")
+                .is_some_and(serde_json::Value::is_null)
+        );
+        assert!(annotations[1].get("render").is_none());
     }
 }

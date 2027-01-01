@@ -55,7 +55,10 @@ impl TelnetEngine {
                 let mut actions = vec![
                     EngineAction::Readiness(false),
                     EngineAction::ClearPrompt,
-                    EngineAction::ServerLine(line.clone()),
+                    EngineAction::ServerLine {
+                        line: line.clone(),
+                        annotations: Vec::new(),
+                    },
                 ];
                 if secret {
                     actions.push(EngineAction::Secret(true));
@@ -241,10 +244,13 @@ mod tests {
             [
                 EngineAction::Readiness(false),
                 EngineAction::ClearPrompt,
-                EngineAction::ServerLine(ServerLine {
-                    text: "hello".to_owned(),
-                    generation: 1,
-                })
+                EngineAction::ServerLine {
+                    line: ServerLine {
+                        text: "hello".to_owned(),
+                        generation: 1,
+                    },
+                    annotations: Vec::new(),
+                }
             ]
         );
     }

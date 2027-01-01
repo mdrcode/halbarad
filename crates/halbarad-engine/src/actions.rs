@@ -1,4 +1,5 @@
 use halbarad_protocol::{ServerLine, ServerPrompt};
+use halbarad_transcript::Annotation;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionHint {
@@ -19,7 +20,10 @@ pub enum EngineAction {
     /// Complete engine-local output text.
     EngineOutput(String),
     ServerPrompt(ServerPrompt),
-    ServerLine(ServerLine),
+    ServerLine {
+        line: ServerLine,
+        annotations: Vec<Annotation>,
+    },
     ClearPrompt,
     /// Whether the server is ready for more input.
     Readiness(bool),

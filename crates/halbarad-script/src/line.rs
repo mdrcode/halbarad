@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use halbarad_text::{ansi, graphemes};
+use halbarad_transcript::Annotation;
 
 /// Last-line-of-defense limit for lines composed for display after mutation.
 const MAX_MUTATED_LINE_GRAPHEMES: usize = 4096;
@@ -11,13 +12,14 @@ pub(crate) struct LineMutation {
     pub(crate) rewrite: Option<String>,
     pub(crate) appends: Vec<String>,
     pub(crate) styles: Vec<StyleSpan>,
+    pub(crate) annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LineOutcome {
-    Unchanged,
+    Unchanged(Vec<Annotation>),
     Gag,
-    Replace(String),
+    Replace(String, Vec<Annotation>),
 }
 
 #[derive(Clone, Debug)]
@@ -148,16 +150,20 @@ impl StyledLine {
 impl LineMutation {
     pub(crate) fn apply(&self, mut line: StyledLine) -> LineOutcome {
         if line.is_prompt {
-            return LineOutcome::Unchanged;
+            return LineOutcome::Unchanged(Vec::new());
         }
         if self.gag {
             return LineOutcome::Gag;
         }
+        let annotations = self.annotations.clone();
         if let Some(rewrite) = &self.rewrite {
-            return LineOutcome::Replace(StyledLine::parse_ansi(rewrite, false).to_ansi());
+            return LineOutcome::Replace(
+                StyledLine::parse_ansi(rewrite, false).to_ansi(),
+                annotations,
+            );
         }
         if self.styles.is_empty() && self.appends.is_empty() {
-            return LineOutcome::Unchanged;
+            return LineOutcome::Unchanged(annotations);
         }
 
         for span in &self.styles {
@@ -166,7 +172,7 @@ impl LineMutation {
         for suffix in &self.appends {
             line.append(suffix);
         }
-        LineOutcome::Replace(line.to_ansi())
+        LineOutcome::Replace(line.to_ansi(), annotations)
     }
 }
 
@@ -199,7 +205,7 @@ mod tests {
         };
         assert_eq!(
             mutation.apply(line),
-            LineOutcome::Replace("\x1b[31mred\x1b[0m".to_owned())
+            LineOutcome::Replace("\x1b[31mred\x1b[0m".to_owned(), Vec::new())
         );
     }
 
@@ -210,10 +216,11 @@ mod tests {
             appends: vec![" suffix".to_owned()],
             ..LineMutation::default()
         };
-        let LineOutcome::Replace(rendered) = mutation.apply(line) else {
+        let LineOutcome::Replace(rendered, annotations) = mutation.apply(line) else {
             panic!("expected a replacement");
         };
         assert_eq!(rendered, "\x1b[35mpink suffix\x1b[0m");
+        assert!(annotations.is_empty());
     }
 
     #[test]
@@ -227,10 +234,11 @@ mod tests {
             appends: vec![" suffix".to_owned()],
             ..LineMutation::default()
         };
-        let LineOutcome::Replace(rendered) = mutation.apply(line) else {
+        let LineOutcome::Replace(rendered, annotations) = mutation.apply(line) else {
             panic!("expected a replacement");
         };
         assert_eq!(rendered, "\x1b[35mpink suffix\x1b[0m");
+        assert!(annotations.is_empty());
     }
 
     #[test]
@@ -244,10 +252,11 @@ mod tests {
             rewrite: Some(oversized),
             ..LineMutation::default()
         };
-        let LineOutcome::Replace(rendered) = mutation.apply(line) else {
+        let LineOutcome::Replace(rendered, annotations) = mutation.apply(line) else {
             panic!("expected a replacement");
         };
         assert_eq!(rendered.matches('x').count(), MAX_MUTATED_LINE_GRAPHEMES);
+        assert!(annotations.is_empty());
         assert!(rendered.ends_with("\x1b[0m"));
     }
 
@@ -261,10 +270,11 @@ mod tests {
             }],
             ..LineMutation::default()
         };
-        let LineOutcome::Replace(rendered) = mutation.apply(line) else {
+        let LineOutcome::Replace(rendered, annotations) = mutation.apply(line) else {
             panic!("expected a replacement");
         };
         assert_eq!(rendered, "one \x1b[1mtwo\x1b[0m");
+        assert!(annotations.is_empty());
     }
 
     #[test]
@@ -278,7 +288,55 @@ mod tests {
                 range: None,
                 sgr: "\x1b[1m".to_owned(),
             }],
+            annotations: vec![annotation()],
         };
-        assert_eq!(mutation.apply(line), LineOutcome::Unchanged);
+        assert_eq!(mutation.apply(line), LineOutcome::Unchanged(Vec::new()));
+    }
+
+    fn annotation() -> Annotation {
+        Annotation {
+            kind: "mume.trophy".to_owned(),
+            text: Some("A wolf".to_owned()),
+            value: None,
+            render: None,
+        }
+    }
+
+    #[test]
+    fn annotation_only_preserves_text_and_returns_annotations() {
+        let line = StyledLine::parse_ansi("\x1b[31mhello\x1b[0m", false);
+        let mutation = LineMutation {
+            annotations: vec![annotation()],
+            ..LineMutation::default()
+        };
+        assert_eq!(
+            mutation.apply(line),
+            LineOutcome::Unchanged(vec![annotation()])
+        );
+    }
+
+    #[test]
+    fn rewrite_retains_annotations() {
+        let line = StyledLine::parse_ansi("hello", false);
+        let mutation = LineMutation {
+            rewrite: Some("replacement".to_owned()),
+            annotations: vec![annotation()],
+            ..LineMutation::default()
+        };
+        assert_eq!(
+            mutation.apply(line),
+            LineOutcome::Replace("replacement".to_owned(), vec![annotation()])
+        );
+    }
+
+    #[test]
+    fn gag_drops_annotations() {
+        let line = StyledLine::parse_ansi("hello", false);
+        let mutation = LineMutation {
+            gag: true,
+            annotations: vec![annotation()],
+            ..LineMutation::default()
+        };
+        assert_eq!(mutation.apply(line), LineOutcome::Gag);
     }
 }

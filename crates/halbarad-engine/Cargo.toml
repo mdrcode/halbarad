@@ -8,5 +8,6 @@ publish = false
 [dependencies]
 halbarad-protocol = { path = "../halbarad-protocol" }
 halbarad-telnet = { path = "../halbarad-telnet" }
+halbarad-transcript = { path = "../halbarad-transcript" }
 serde_json.workspace = true
 tracing.workspace = true
