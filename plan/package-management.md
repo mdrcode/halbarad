@@ -1,7 +1,7 @@
 # Package Management
 
 **Status:** v1 multi-script package support implemented (manifest now also supports top-level runtime shell settings); runtime states and B-114 conflict policy landed; user-config package settings/startup-explicit loading landed; schema validation temporarily removed; remaining test coverage tracked by B-122
-**Branch:** `feat/package-management`  
+**Last updated:** 2026-12-31
 **Crates:** `halbarad-package` (storage/Git/registry); `halbarad-script` (`ScriptedEngine` owns the embedded package runtime)
 **Related:** `plan/backlog.md` B-058, B-119, B-122, `plan/user-state.md`,
 `plan/architecture.md`, `helpdocs/scripting.md`,

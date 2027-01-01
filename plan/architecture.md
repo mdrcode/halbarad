@@ -1,7 +1,7 @@
 # Architecture
 
 **Status:** design accepted; main-screen shell boundaries implemented
-**Last updated:** 2026-12-29
+**Last updated:** 2026-12-31
 **Implementation:** `crates/halbarad-supervisor`, `crates/halbarad-config`,
 `crates/halbarad-shell`, `crates/halbarad-engine`, `crates/halbarad-script`,
 `crates/halbarad-tui`, `crates/halbarad-transcript`,
@@ -211,10 +211,11 @@ a no-op.
 
 - `halbarad-transcript` owns the std-only logical transcript model:
   `TranscriptLine`, `LineKind`, `NoticeLevel`, `LineId`, `Timestamp`,
-  `Transcript`, `BindError`, `TranscriptLimitError`, and
-  `DEFAULT_TRANSCRIPT_MAX_LINES`. `Transcript` handles binding/rejection,
-  single/batch commit, retention limits with oldest-first eviction, line
-  iteration, and cloning. It has no renderer/shell/terminal dependencies.
+  `Annotation`, `AnnotationValue`, `AnnotationRender`, `Transcript`,
+  `BindError`, `TranscriptLimitError`, and `DEFAULT_TRANSCRIPT_MAX_LINES`.
+  `Transcript` handles binding/rejection, single/batch commit, retention limits
+  with oldest-first eviction, line iteration, and cloning. It has no
+  renderer/shell/terminal dependencies.
 - `halbarad-text` owns pure text and ANSI primitives: display width and
   grapheme helpers, ANSI tokenization/stripping/SGR state, width and byte
   truncation, width wrapping, and logical line splitting. It has no workspace
@@ -320,7 +321,8 @@ a no-op.
   package lifecycle transitions. `host.rs` owns VM/host
   state, script loading, callback timeouts, actions, globals, and shell-variable
   reads; `host/api.rs` installs the Lua API tables and rules/timers, including
-  `context.set_character`/`clear_character`; `host/changes.rs` owns sequential
+  `context.set_character`/`clear_character` and ambient
+  `context.annotate`/`clear_annotation`; `host/changes.rs` owns sequential
   script-set changes; `host/gmcp.rs` owns protocol default baseline and script
   desired specs, cache seeding, ready transitions, and `Core.Supports.Set`
   emission; `host/json.rs`

@@ -2,7 +2,7 @@
 
 **Status:** B-044 and B-047 implemented; logical protocol journal, exhaustive
 observation vocabulary, and read-only diagnostics CLI (`list`/`show`)
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-31
 **Related:** `plan/backlog.md` B-044/B-045/B-047/B-055/B-056/B-057, `plan/archive/diagnostics-performance.md`, `plan/architecture.md`
 **Crate:** `crates/halbarad-diagnostics`
 **Environment:** `crates/halbarad-config` (`HalbaradDirectories`)
@@ -12,7 +12,7 @@ observation vocabulary, and read-only diagnostics CLI (`list`/`show`)
 
 Provide a local diagnostic record of how Halbarad sessions and the application
 have behaved. The first journal is `ProtocolLogicalJournal`: a decoded protocol
-event stream. Exact raw wire journaling is deferred.
+event stream. Exact raw wire journaling is abandoned (B-045).
 
 This crate is for diagnostics, not general user-data persistence. Completion
 history, aliases, and preferences belong in separate stores.
@@ -29,19 +29,21 @@ history, aliases, and preferences belong in separate stores.
 - Background worker; gameplay never waits on the database.
 - SeaORM read access and read-only diagnostics CLI (`list`/`show`).
 
-### Deferred: recorded TUI session playback
+### Abandoned: recorded TUI session playback
 
 Read-only shell/renderer playback from recorded post-engine output, not by
-re-running the current engine. Kept as backlog B-055 and depends on the
-semantic/app event journal (B-056); the optional frame journal (B-057) provides
-near-exact visual playback. TUI simulation playback is not a product path.
-“95% accuracy” is a figurative/abstract goal, not a hard metric.
+re-running the current engine. Abandoned in the backlog along with the
+semantic/app event journal (B-056) and optional frame journal (B-057): no known
+TUI bug or regression-fixture need justified historical playback. TUI
+simulation playback is not a product path. “95% accuracy” is a
+figurative/abstract goal, not a hard metric.
 
-### Deferred: `ProtocolRawJournal`
+### Abandoned: `ProtocolRawJournal`
 
 Exact socket-boundary bytes for wire-accurate replay and low-level protocol
-debugging. Kept as backlog B-045. It is a separate opt-in journal, not the
-default storage foundation.
+debugging. Abandoned as B-045: the logical protocol journal covers current
+diagnostics needs, and no known bug or exact wire-replay need justifies an
+opt-in raw-bytes journal.
 
 ## Logical journal boundary
 
@@ -57,8 +59,8 @@ Emit at the connection/protocol boundary:
 
 Observations are logical actions, not encoded wire batches. The logical journal
 preserves protocol semantics without promising exact compression bytes, IAC
-escaping, fragmentation, or wire replay; exact raw wire bytes remain deferred
-to `ProtocolRawJournal` (B-045).
+escaping, fragmentation, or wire replay; exact raw wire bytes are abandoned
+(B-045).
 
 ## Service
 
@@ -306,7 +308,7 @@ DiagnosticsOptions {
   database.
 - **Retention:** age plus session count; keep the newest completed session
   unconditionally; defaults are 30 days and 512 sessions.
-- **Raw wire:** deferred as B-045.
+- **Raw wire:** abandoned as B-045.
 - **Postgres:** use SeaORM throughout; only revisit if a needed query is not
   expressible in SeaORM.
 - **Session creation:** create the session row only after a successful connect;
@@ -328,8 +330,8 @@ DiagnosticsOptions {
 - **Read API:** expose SeaORM's `DatabaseConnection` and entities; callers use
   SeaORM queries directly.
 - **Journal inspection:** read-only logical journal inspection via
-  `diagnostics show` (B-047); recorded TUI playback later (B-055) depends on
-  the semantic journal (B-056); exact wire replay requires B-045.
+  `diagnostics show` (B-047). Recorded TUI playback (B-055/B-056/B-057) and
+  exact wire replay (B-045) are abandoned.
 
 ## Phases
 
@@ -338,9 +340,9 @@ DiagnosticsOptions {
 3. SeaORM read access. Done.
 4. Read-only logical journal inspection via `diagnostics show` (B-047)
    implemented.
-5. Semantic/app event journal (B-056) and optional frame journal (B-057) deferred.
+5. Semantic/app event journal (B-056) and optional frame journal (B-057) abandoned.
 6. Recorded TUI playback (B-055) and `ProtocolRawJournal` / exact wire replay
-   (B-045) remain deferred.
+   (B-045) abandoned.
 7. Postgres backend is unscoped future intent; no backlog item exists yet.
 
 ## Open questions
@@ -348,5 +350,5 @@ DiagnosticsOptions {
 ### API and journal inspection
 
 - Transcript reconstruction semantics for `diagnostics show`.
-- Recorded TUI playback fidelity: semantic journal (B-056) versus optional
-  frame journal (B-057), and which config/geometry context must be captured.
+- Recorded TUI playback fidelity is no longer an open question; the playback,
+  semantic-journal, and frame-journal backlog items are abandoned.

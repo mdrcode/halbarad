@@ -3,8 +3,8 @@
 **Status:** Phases 1–4 and runtime connection lifecycle transitions implemented;
 startup preparation and startup endpoint connection remain deferred pending a
 config/startup scheme review
-**Last updated:** 2026-12-29
-**Baseline:** `a7d3817` on `feat/package-management`  
+**Last updated:** 2026-12-31
+**Baseline:** `a7d3817`
 **Related:** `plan/archive/architecture-iter5.md`, `plan/script-runtime.md`,
 `plan/package-management.md`, `plan/backlog.md` B-120
 

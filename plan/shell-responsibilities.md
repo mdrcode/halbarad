@@ -1,5 +1,8 @@
 # Shell Responsibilities
 
+**Status:** current boundary reference; revisit tracked by B-109
+**Last updated:** 2026-12-31
+
 The shell is the **interactive presentation adapter** between the supervisor/application state and the terminal. Its jobs fall into these groups:
 
 ### 1. Terminal lifecycle and rendering
@@ -40,10 +43,10 @@ The shell is the **interactive presentation adapter** between the supervisor/app
 - Commit into the supervisor-owned `Transcript` through `Transcript` binding/ID assignment, in display order.
 - Keep commits terminal-side-effect-free; `Shell::render` owns composing and drawing the live frame.
 - Truncate individual logical lines above the transcript line byte cap with a fast byte-length check and token/grapheme-aware slow path.
-- Preserve transcript across `/connect`, `/disconnect`, and `/scripts reset`; flush pending output where appropriate.
+- Preserve transcript across `/connect`, `/disconnect`, and `/reset`; flush pending output where appropriate.
 
 ### 5. Presentation actions and notices
-- Apply `ShellAction`s: server prompts/lines, readiness, secret, character mode, script output, engine output, notices, notifications, completion hints.
+- Apply `ShellAction`s: server prompts/lines, readiness, secret, character mode, script output, engine output, notices, notifications, completion hints, and ambient context annotation updates.
 - Own notice ANSI styling and severity preservation; commit notices directly in action order.
 - Own shell-local `app_status` wording for connection, prompt-echo, and secret-input state; protocol/session telemetry is logged instead of routed through shell status events.
 - Apply notices, including persistence warnings routed by the supervisor.

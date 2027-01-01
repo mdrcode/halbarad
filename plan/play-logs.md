@@ -1,13 +1,13 @@
 # Play Logs
 
 **Status:** implemented (2026-12-30); v1 writes strict `TranscriptLine` records
-with no metadata header
-**Last updated:** 2026-12-30
-**Branch:** `feat/play-logs`
+with optional annotations and no metadata header
+**Last updated:** 2026-12-31
 **Related:** `plan/backlog.md` B-132, `plan/architecture.md`,
-`plan/archive/transcript.md`, `plan/user-config.md`, `plan/user-state.md`,
-`helpdocs/files-and-directories.md`, `helpdocs/configuration.md`
-**Proposed crate:** `halbarad-play-logs`
+`plan/archive/transcript.md`, `plan/annotations.md`, `plan/user-config.md`,
+`plan/user-state.md`, `helpdocs/files-and-directories.md`,
+`helpdocs/configuration.md`
+**Crate:** `halbarad-play-logs`
 
 ## Goal
 
@@ -47,8 +47,16 @@ for disk.
   in a transcript-backed play log.
 - `halbarad-config` provides private storage helpers (`0700` directories,
   `0600` newly created Unix files).
-- `[play_logs]` currently resolves a path but writes nothing; the docs say play
-  log saving is not yet available.
+- `halbarad-play-logs` writes one flat-directory
+  `halbarad-YYYYMMDD-HHMMSS.mud.jsonl` file per app run via a named worker
+  thread and a bounded 10,000-line queue; startup, queue-overflow, and write
+  failures warn once and never block transcript commits. `[play_logs] enabled`,
+  `directory`, and `flush_interval_seconds` (default `5`) are implemented.
+- Records include an optional `annotations` array when the committed
+  `TranscriptLine` carries annotations; the field is omitted when empty.
+- `halbarad render-log <template> [path]` renders MUD JSONL to `.txt` or `.html`;
+  the in-shell `/render-transcript [html|txt]` renders retained transcript.
+  Rendering strips ANSI/OSC and does not modify the source log.
 
 ## Design invariants
 
@@ -80,7 +88,7 @@ for disk.
    client-side errors; those become part of the log when shared. Keep the raw
    materialization in v1; future exporters can strip/redact local-only details.
 
-## Proposed architecture
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -173,10 +181,10 @@ Worker design:
 - No Tokio task owns the writer; a named `std::thread` with a blocking receive
   loop keeps file I/O predictable and matches the requested model.
 
-### MUD JSONL v1 draft schema (example for review)
+### MUD JSONL v1 schema
 
-One UTF-8 JSON object per line; one trailing `\n` per record. Proposed
-human-readable, forward-flexible record shape:
+One UTF-8 JSON object per line; one trailing `\n` per record. Human-readable,
+forward-flexible record shape:
 
 ```json
 {"id":1,"ts":"2026-12-30T12:34:56.123Z","kind":"server_output","text":"Hello, world"}
@@ -185,7 +193,7 @@ human-readable, forward-flexible record shape:
 {"id":4,"ts":"2026-12-30T12:34:56.500Z","kind":"script_output","text":"\u001b[1;32mScript says hi\u001b[0m"}
 ```
 
-Draft field mapping (from private `TranscriptLine` fields):
+Field mapping (from private `TranscriptLine` fields):
 
 | JSON field | Source | Encoding |
 |---|---|---|
@@ -194,6 +202,7 @@ Draft field mapping (from private `TranscriptLine` fields):
 | `text` | `TranscriptLine::text()` | exact string as stored, including SGR/OSC; JSON escapes control characters |
 | `kind` | `TranscriptLine::kind()` | snake_case string |
 | `level` | `LineKind::ClientNotice { level }` | `info` / `warning` / `error`; present only for `client_notice` |
+| `annotations` | `TranscriptLine::annotations()` | optional array of `{ kind, text?, value?, render? }`; omitted when empty |
 
 `kind` values:
 
@@ -321,8 +330,8 @@ Supervisor::run
 2. **Line scope:** log every committed `TranscriptLine`; secret input remains
    absent by construction. Local paths in client notices/banners are a known
    caveat for future exporters.
-3. **Schema:** human-readable MUD JSONL example above is under review; see
-   remaining schema choices below.
+3. **Schema:** human-readable MUD JSONL schema above is implemented, including
+   optional `annotations` records.
 4. **Text fidelity:** exact `TranscriptLine.text`, including ANSI/OSC; exporter
    handles stripping/pretty rendering.
 5. **Tap API:** optional `TranscriptObserver` in `halbarad-transcript`; the
@@ -337,9 +346,11 @@ Supervisor::run
 9. **Format config:** MUD JSONL only in v1; no `format` key; `[play_logs]`
    enablement uses `enabled = true|false` like other nodes (existing `directory`
    override remains).
-10. **Scope:** writer only now; no viewer/exporter in this work.
+10. **Scope:** writer plus `.txt`/`.html` rendering via `halbarad render-log`
+    and `/render-transcript`; interactive viewing/replay remains out of scope.
 11. **Metadata:** skip header metadata in v1; every line is a strict
-    `TranscriptLine` record (`id`, `ts`, `text`, `kind`, optional `level`).
+    `TranscriptLine` record (`id`, `ts`, `text`, `kind`, optional `level` and
+    `annotations`).
 
 ## Schema decision: metadata/versioning
 
@@ -372,26 +383,27 @@ format version.
 - Performance smoke: ensure disabled path has no allocation/tap work; enabled
   bind path does not perform serialization or file I/O on the shell thread.
 
-## Proposed implementation slices
+## Implementation slices (completed)
 
-1. Add optional `Transcript` observer hook and its tests; preserve all existing
-   shell/renderer APIs and confirm no clone regressions.
-2. Add `halbarad-play-logs` crate with MUD JSONL DTO/serializer and
+1. Added the optional `Transcript` observer hook and its tests; preserved
+   existing shell/renderer APIs and confirmed no clone regressions.
+2. Added the `halbarad-play-logs` crate with MUD JSONL DTO/serializer and
    schema/escaping tests.
-3. Add `PlayLogsService` worker, bounded 10k-line channel, flat file naming,
-   permissions, warnings, batching, and graceful shutdown tests.
-4. Wire config resolution through `main.rs`/`SupervisorOptions`, attach the
-   observer, emit startup/runtime warnings once, and add supervisor/PTY
+3. Added the `PlayLogsService` worker, bounded 10k-line channel, flat file
+   naming, permissions, warnings, batching, and graceful shutdown tests.
+4. Wired config resolution through `main.rs`/`SupervisorOptions`, attached the
+   observer, emitted startup/runtime warnings once, and added supervisor/PTY
    integration tests.
-5. Update `helpdocs/configuration.md`, `helpdocs/files-and-directories.md`, and
-   changelog once behavior is implemented; remove "saving not yet available".
+5. Updated `helpdocs/configuration.md`, `helpdocs/files-and-directories.md`,
+   and changelog; removed "saving not yet available". Subsequent annotation
+   support added optional `annotations` records.
 
 ## Out of scope for v1
 
-- Viewing/replaying MUD JSONL inside Halbarad.
-- Alternate formats (plain text, HTML, rendered screenshots).
-- Exporters that strip ANSI/OSC or redact local paths.
-- Compression, encryption, or sharing/upload integration.
+- Interactive viewing/replaying MUD JSONL inside Halbarad.
+- Rendered screenshots.
+- Redaction/privacy filtering of local paths or sharing/upload integration.
+- Compression or encryption.
 - Automatic file naming/organization beyond a minimal timestamp filename.
 - Log rotation, retention, pruning, or multi-process locking.
 - Logging non-transcript UI/dock/stream/secret state.

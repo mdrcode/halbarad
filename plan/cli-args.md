@@ -1,15 +1,17 @@
 # CLI arguments and help
 
 **Status:** notes; design pending
-**Last updated:** 2026-12-25
+**Last updated:** 2026-12-31
 **Related:** `src/main.rs`, `src/diagnostics/cli.rs`,
 `src/diagnostics/run.rs`, `helpdocs/configuration.md`,
-`runbook/diagnostics-cli.md`, `plan/backlog.md`
+`runbook/diagnostics-cli.md`, `runbook/play-log-querying.md`,
+`plan/backlog.md`
 
 **User-config update:** `plan/user-config.md` is implemented: config is
 auto-discovered at `<app_home>/config.toml`, loaded once at startup, and changed
 only by restarting the app; `--config` and `/config` were removed. The
-current-behavior notes below predate that change.
+current-behavior section below reflects the current parser; design sections
+remain pending.
 
 ## Purpose
 
@@ -18,34 +20,32 @@ argument and help system deliberately later. Nothing here is implemented yet.
 
 ## Current behavior
 
-### Top level (`src/main.rs:47-72`)
+### Top level (`src/main.rs`)
 
 Invocation forms currently recognized:
 
 ```text
-halbarad [--config <path>] [endpoint]
+halbarad [endpoint|preset]
 halbarad diagnostics [diagnostics args...]
+halbarad render-log <template> [path]
 ```
 
-- The first argument is treated as the `diagnostics` subcommand only when it is
-  exactly `diagnostics`; all remaining arguments are forwarded to the
-  diagnostics CLI.
-- `--config` consumes the next argument; missing path errors with
-  `--config requires a path`.
-- The first non-`--config` argument becomes the endpoint. A second positional
-  argument errors with `unexpected argument: <arg>`.
-- `--config` and the endpoint can appear in either order.
+- The first argument selects the `diagnostics` or `render-log` subcommand only
+  when it exactly matches that name; all remaining arguments are forwarded to
+  the selected subcommand.
+- The first positional argument becomes the endpoint or preset name. A second
+  positional argument errors with `unexpected argument: <arg>`.
 - There is no `-h`/`--help` handling, no `--version`, and no `--` option
   terminator.
-- `-h` or `--help` falls through as a positional endpoint. The app starts the
-  shell, attempts an endpoint connection, and queues a `connect failed:` startup
-  notice rather than printing help.
+- `-h` or `--help` falls through as a positional endpoint/preset. The app starts
+  the shell, attempts an endpoint connection, and queues a `connect failed:`
+  startup notice rather than printing help.
 - Unknown flag-like arguments behave the same way if first
-  (`halbarad --bogus` becomes an endpoint) or error as a second positional
+  (`halbarad --bogus` becomes an endpoint/preset) or error as a second positional
   argument (`unexpected argument: --bogus`).
-- Because `diagnostics` is recognized only as the first argument,
-  `halbarad --config x diagnostics` treats `diagnostics` as the endpoint, not
-  as the subcommand.
+- Because `diagnostics` and `render-log` are recognized only as the first
+  argument, `halbarad foo diagnostics` treats `diagnostics` as a second
+  positional argument and errors instead of selecting the subcommand.
 
 Startup failures intentionally keep the shell running: missing/invalid config
 becomes a `config failed:` notice, and endpoint connection failure becomes a
@@ -83,7 +83,8 @@ the shell starts.
 2. Unknown options can silently masquerade as an endpoint.
 3. There is no single, discoverable top-level usage contract; diagnostics has
    separate help text.
-4. `diagnostics` is positionally special and cannot follow global flags.
+4. `diagnostics` and `render-log` are positionally special and cannot follow
+   other arguments or shared options.
 5. No `--version` or option terminator, and no subcommand-specific help.
 6. `-h`/`--help` anywhere in diagnostics args acts as global help; that
    behavior may or may not be desirable once subcommands have their own help.
@@ -104,10 +105,9 @@ the shell starts.
 - **Unknown options:** reject unknown `-*`/`--*` with a clear usage error and
   non-zero exit code. Decide whether `--` ends option parsing for endpoints
   beginning with `-`.
-- **Subcommand placement:** should global options be accepted before a
-  subcommand (`halbarad --config x diagnostics ...`), or is `diagnostics`
-  strictly first? If accepted globally, decide which options apply to which
-  subcommands.
+- **Subcommand placement:** should shared options be accepted before a
+  subcommand, or must `diagnostics`/`render-log` remain strictly first? If
+  accepted globally, decide which options apply to which subcommands.
 - **Version output:** add `--version`? What version string (`halbarad 0.1.0`)?
 - **Output/errors:** help to stdout; parse errors to stderr with usage;
   confirm exit codes for usage errors vs runtime/startup failures.

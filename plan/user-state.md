@@ -6,7 +6,7 @@ single-connection service with ordered reads/writes, bounded queue, fail-open
 warnings, async startup and history loading, managed-storage permission
 hardening, and context-scoped recall implemented; repeat parsing, history
 retention, and the deferred items below remain future work
-**Last updated:** 2026-12-26
+**Last updated:** 2026-12-31
 **Related:** `plan/backlog.md` B-048, B-086, B-103,
 `helpdocs/files-and-directories.md`
 **Crate:** `crates/halbarad-user-state`
@@ -113,13 +113,16 @@ Current Luau exposure is intentionally narrow and one-way:
   user-state storage. Reload/VM-reset clearing happens in the supervisor, not in
   the Lua host.
 
-Broader User Context / User State exposure to Luau is deferred until a concrete
-consumer exists. Read-only context getters (`context.endpoint()`,
+Broader durable User Context / User State exposure to Luau is deferred until a
+concrete consumer exists. Read-only context getters (`context.endpoint()`,
 `context.character()`) would require pushing the supervisor's context snapshot
 into the script host on connect/disconnect/context changes, and querying or
 mutating durable user state would need an async/capability/privacy design
-rather than exposing SQLite operations directly. Keep mutations action-based so
-the supervisor stays the single context authority.
+rather than exposing SQLite operations directly. Runtime ambient context
+annotations (`context.annotate` / `context.clear_annotation`) are separate
+transcript metadata owned by the script/shell/supervisor path; they do not
+change `UserContext` scope or durable user state. Keep mutations action-based
+so the supervisor stays the single context authority.
 
 ## Input submissions, fragments, and expansions
 
@@ -502,9 +505,12 @@ Integration points:
   training or diagnostics (not part of user input).
 - Persistent history search, ranking, and cross-context recall.
 - Profiles/multiple identities beyond `(endpoint, character)`.
-- Broader Luau exposure of User Context/User State: read-only context getters,
-  capability-gated history queries, and context-scoped persistent script state.
-  Current scope is `context.set_character`/`clear_character` only.
+- Broader Luau exposure of durable User Context/User State: read-only context
+  getters, capability-gated history queries, and context-scoped persistent
+  script state. Durable context-key scope remains
+  `context.set_character`/`clear_character` only; runtime ambient context
+  annotations (`context.annotate`/`context.clear_annotation`) do not affect
+  durable user state.
 - Export/backup format and user-facing reset commands.
 - History retention and database maintenance (B-086): context-size or age
   pruning, VACUUM/auto_vacuum, WAL/sidecar rotation, backups, and reset/export

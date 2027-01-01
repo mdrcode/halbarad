@@ -4,7 +4,7 @@
 **Last updated:** 2026-12-31
 **Related:** `plan/archive/transcript.md`, `plan/archive/scripting-output-mutation.md`,
 `plan/play-logs.md`, `plan/script-runtime.md`, `plan/backlog.md`,
-`mume/scripts/trophy.luau`
+`mume/scripts/trophy.luau`, `mume/scripts/room_id.luau`
 
 ## Goal
 
@@ -13,10 +13,11 @@ logical data about the line and, optionally, an abstract presentation hint.
 Annotations are not a second transcript or a wire-protocol feature: they are
 structured metadata attached to committed play-history lines.
 
-The motivating example is kill XP. The XP-per-kill script currently mutates the
-death line with `out:append(" [12k xp]")`, making XP recoverable only by parsing
-display text. With annotations, the line keeps its logical text and carries
-structured XP data alongside an optional `callout` hint.
+The motivating example is kill XP. Before annotations, the XP-per-kill script
+mutated the death line with `out:append(" [12k xp]")`, making XP recoverable
+only by parsing display text. The trophy script now uses a `mume.trophy`
+annotation instead: the line keeps its logical text and carries structured XP
+data alongside an optional `callout` hint.
 
 ## Non-goals
 
@@ -155,9 +156,9 @@ The first recognized format is `callout`.
 | Layer | Responsibility |
 |---|---|
 | `halbarad-transcript` | Owns `Annotation`, `AnnotationRender`, value type, and `TranscriptLine` annotations. `text()` remains stored logical/base line text. |
-| `halbarad-script` | Parses Luau annotation tables from line mutations and carries them on `LineMutation`/`LineOutcome`. |
-| `halbarad-engine` / supervisor | Carry annotations alongside server lines to the shell; protocol wire types stay annotation-free. |
-| `halbarad-shell` | Commits annotations onto the resulting `TranscriptLine`; does not materialize callout text into the line. |
+| `halbarad-script` | Parses Luau annotation tables from line mutations and ambient context annotations; tracks ambient annotations by `kind` and script generation. |
+| `halbarad-engine` / supervisor | Carry annotations alongside server lines and propagate ambient context-annotation actions to the shell; protocol wire types stay annotation-free. |
+| `halbarad-shell` | Commits annotations onto the resulting `TranscriptLine`; attaches ambient context annotations to `ServerOutput` and `UserInput` lines; does not materialize callout text into the line. |
 | `halbarad-tui` renderer | Owns the format registry and all physical presentation, including wrapping and callout placement. |
 | `halbarad-play-logs` | Serializes annotations with `TranscriptLine` records; does not write rendered callout output as line text. |
 
@@ -194,8 +195,9 @@ out:annotate({
 
 - Like other line mutation methods, `out:annotate` returns `false` and warns on
   prompts instead of mutating them.
-- V1 is limited to server-line trigger mutations. `print`/script-output and
-  engine-output lines are not annotatable yet.
+- `out:annotate` is limited to non-prompt server-line trigger mutations;
+  `print`/script-output and engine-output lines are not annotatable through
+  `out`. Ambient context annotations use `context.annotate` (below).
 - Annotations are orthogonal to text mutations, not minor mutations:
   - `gag` is absorbing and drops the line and all its annotations.
   - `rewrite` replaces only the text; annotations attached by the mutation are
@@ -259,6 +261,9 @@ later consume structured annotations.
    and update its expected output.
 5. **Play logs** — serialize annotations in MUD JSONL and cover old records
    without annotations.
+6. **Ambient context annotations** — add `context.annotate` /
+   `context.clear_annotation`, per-kind generation-owned host tracking, shell
+   attachment to `ServerOutput` and `UserInput`, and migrate `mume.room_id`.
 
 ## Test coverage
 
@@ -276,6 +281,9 @@ later consume structured annotations.
 - Script path: annotations accumulate in trigger order on server lines; prompt
   mutations are rejected; gag drops the line and annotations; rewrite retains
   annotations; script-output lines cannot be annotated in v1.
+- Ambient context annotations: set/clear by kind; attach to server output and
+  user input before trigger annotations; reload/rollback/disconnect/VM-reset
+  lifecycle preserves ownership and clears correctly.
 - XP script: known and unknown XP produce the expected annotation and callout.
 - Play logs: annotations round-trip; annotation-free records omit the field and
   retain their shape.
