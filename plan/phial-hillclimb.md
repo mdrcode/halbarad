@@ -146,8 +146,8 @@ quality gain (+48 percentage points accuracy) currently justifies the cost.
 
 ## Context-length sweep (2027-01-02)
 
-Swept context lengths `0, 64, 128, 256, 512, 1024` on the 512 draft and the
-harness. Quality used the draft's stream context with P9; latency used
+Swept context lengths `0, 16, 32, 64, 128, 256, 512, 1024` on the 512 draft
+and the harness. Quality used the draft's stream context with P9; latency used
 `--limit 512 --context-lines L` (default `--ctx 8192`; `1024` requires
 `--ctx 16384` and otherwise fails at ~8.2k prompt tokens). All runs parsed
 512/512.
@@ -157,21 +157,25 @@ harness. Quality used the draft's stream context with P9; latency used
 | Context L | Accuracy | Important-vs-rest | False-fold | F1 (1/2/3/4) | Quality wall |
 |---:|---:|---:|---:|---|---:|
 | 0 | 94.3% (483) | 97.5% | 0.26% | .95/.89/.93/1.00 | 36.9s |
+| 16 | **94.7%** (485) | 97.9% | 0.26% | .96/.91/.92/1.00 | 62.4s |
+| 32 | 94.1% (482) | 98.0% | 0.26% | .96/.91/.90/.99 | 73.6s |
 | 64 | 93.8% (480) | **98.4%** | 0.52% | .97/.90/.89/.98 | 75.4s |
 | 128 | 94.1% (482) | 97.5% | 0.26% | .95/.91/.91/.99 | 83.9s |
-| 256 | **94.5%** (484) | 97.5% | 0.52% | .95/.93/.92/.98 | 90.1s |
-| 512 | **94.5%** (484) | 97.1% | 0.52% | .94/.93/.93/.98 | 103.8s |
+| 256 | 94.5% (484) | 97.5% | 0.52% | .95/.93/.92/.98 | 90.1s |
+| 512 | 94.5% (484) | 97.1% | 0.52% | .94/.93/.93/.98 | 103.8s |
 | 1024* | 91.2% (467) | 95.3% | 0.52% | .91/.87/.91/.97 | 108.6s |
 
-`*` `ctx=16384`. Quality is essentially flat from 0–512 (max +0.2pp over
-zero context), with L64 best for Important-vs-rest; L1024 degrades accuracy
-and adds Normal/Important/Background errors.
+`*` `ctx=16384`. Quality is essentially flat from 0–512 (max +0.4pp over
+zero context at L16), with L64 best for Important-vs-rest; L1024 degrades
+accuracy and adds Normal/Important/Background errors.
 
 ### Latency/throughput (harness, 512 lines)
 
 | Context L | Lines/s | Inference wall | Mean | Median | p95 | Cache hit | Rollovers |
 |---:|---:|---:|---:|---:|---:|---:|---:|
 | 0 | **13.382** | 38.26s | 75ms | 73ms | 85ms | 99.05% | 0 |
+| 16 | 10.299 | 49.71s | 97ms | 88ms | 133ms | 97.68% | 70 |
+| 32 | 10.468 | 48.91s | 96ms | 85ms | 169ms | 97.75% | 36 |
 | 64 | 10.040 | 50.99s | 100ms | 86ms | 105ms | 97.78% | 18 |
 | 128 | 8.527 | 60.05s | 117ms | 91ms | 113ms | 97.28% | 8 |
 | 256 | 9.458 | 54.14s | 106ms | 91ms | 106ms | 98.45% | 3 |
@@ -182,21 +186,21 @@ and adds Normal/Important/Background errors.
 
 Main observations:
 
-- **Zero context is the speed/quality Pareto point**: 94.3% accuracy at
-  13.38 lines/s (75ms mean), ~2.6× faster than L512 for only 0.2pp lower
-  accuracy on this draft.
+- **Zero context is the speed point**: 94.3% accuracy at 13.38 lines/s
+  (75ms mean), ~2.6× faster than L512. L16 is the accuracy point: 94.7% at
+  10.30 lines/s; L0 and L16 are the practical Pareto points on this draft.
 - Context provides little quality benefit on this draft; L64 has the best
-  Important-vs-rest (98.4%) and label-1 F1 (.97), but costs ~25% throughput
-  versus L0 and has frequent rollover cache misses.
-- **L128 is anomalously slow** (8.53 lines/s): its 8 rollover calls cost
-  ~1.5s each (cache/checkpoint re-prefill), not noise; L64 has 18 cheaper
-  ~0.3s rollovers, while L512/L1024 amortize rollovers better. Rollover spikes
-  are the dominant tail-latency effect (`p99` up to ~1.5s at L128).
+  Important-vs-rest (98.4%) and label-1 F1 (.97), while L16 has the best
+  exact accuracy (94.7%) and perfect label-4 F1 (1.00).
+- **Short contexts have high rollover overhead:** L16/L32 have 70/36 rollover
+  calls with p95 latency 133/169ms; L128 is worst overall (8.53 lines/s)
+  because 8 rollover calls cost ~1.5s each. L512/L1024 amortize rollovers
+  better. Rollover spikes dominate tail latency.
 - L1024 is slower and less accurate here; do not enlarge context without a
   quality/latency reason and higher `--ctx`.
 - Caveat: these are provisional draft labels and sparse draft contexts; a
   larger/gold corpus and interactive ambiguity cases may change the context
-  tradeoff. Re-check L0 vs L64 vs L256/512 after gold promotion.
+  tradeoff. Re-check L0 vs L16/L64 vs L256/512 after gold promotion.
 
 ### Context-dependence probe (2027-01-02)
 
