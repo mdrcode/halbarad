@@ -198,6 +198,28 @@ Main observations:
   larger/gold corpus and interactive ambiguity cases may change the context
   tradeoff. Re-check L0 vs L64 vs L256/512 after gold promotion.
 
+### Context-dependence probe (2027-01-02)
+
+The flat 0–512 quality curve raised the question of whether the model uses
+context at all. A small counterfactual probe:
+
+- Target: `A dread guardsman strongly smites your body and tickles it.`
+- Context A: enemy arrival/wield only (first engagement).
+- Context B: same arrival plus earlier hits (ongoing fight).
+- P9 predicted **2 / 2**; appending a context rule to P9 still predicted **2 / 2**
+  because P9's earlier fixed rule (combat action/hit → Normal 2) dominates.
+- A minimal context-only prompt (1 = first hostile action in a new encounter,
+  2 = repeated hit in an ongoing fight) predicted **1 / 2** on the same pair.
+
+Conclusion: E2B can condition on context when the prompt defines a
+context-dependent rule without a conflicting fixed rule. The current P9 prompt
+and draft labels are largely context-independent, so the flat context sweep
+measures a rubric that does not ask for temporal nuance, not a model that is
+incapable of using context. To test the desired behavior (for example,
+first hostile hit Important, subsequent hits Normal/Background), add explicit
+context-dependent policy to the rubric and a paired counterfactual eval;
+measure both flip sensitivity and accuracy across context lengths.
+
 ## Caveats and next steps
 
 - Labels are provisional drafts; promote the 512 draft to reviewed gold before
