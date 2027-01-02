@@ -299,9 +299,11 @@ Observations:
   gold promotion.
 - Quality testing was an ad hoc script; consider adding a committed reusable
   scorer/runner for the draft so prompt comparisons are one command.
-- Prompt length is now ~1.8k system tokens. If latency matters, try a shorter
-  P9-derived prompt after gold labels exist; do not shrink before re-measuring
-  quality.
+- Prompt length is now ~1.8k system tokens. Prompt-length sweep found no
+  quality degradation through 8x (~13.8k system tokens), but latency rises
+  sharply; keep P9 1x as the working prompt and treat extra examples up to 4x
+  as quality-safe only with latency/context budgeting. 6x/8x require
+  `ctx=16384`.
 - Re-run E4B/E2B/model comparisons with P9 before changing the leader.
 
 ## Checkpoint

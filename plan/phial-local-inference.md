@@ -1067,6 +1067,13 @@ pending the fresh v2 4-class corpus. Raw JSONs are temporary under
   `eval/phial/prompts/mume-priority-v1.txt` (P9; 94.5% on 512 draft, 92.6%
   holdout). Full iteration table, prompt size, latency/variance measurements,
   residual errors, and next steps are in `plan/phial-hillclimb.md`.
+- **Prompt-length sweep (2027-01-02):** P9 expanded 1x–8x with additional
+  synthetic rule-consistent examples at L32 context: quality held at
+  92.8–95.7% through 8x (6x best 95.7%, 8x 95.5%), so no quality degradation
+  was observed in range. Latency cost is roughly linear (10.74→6.14 lines/s,
+  first call 1.1→11.2s); 6x/8x require `ctx=16384`. Keep P9 1x as the working
+  prompt; extra examples up to 4x look quality-safe but need latency/context
+  budgeting. Details in `plan/phial-hillclimb.md`.
 
 ## Open questions and risks
 
