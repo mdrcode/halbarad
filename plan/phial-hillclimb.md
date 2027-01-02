@@ -241,6 +241,55 @@ first hostile hit Important, subsequent hits Normal/Background), add explicit
 context-dependent policy to the rubric and a paired counterfactual eval;
 measure both flip sensitivity and accuracy across context lengths.
 
+## Prompt-length sweep (2027-01-02)
+
+Question: if we double/quadruple the prompt to support more worked examples, when
+does quality degrade? Method: P9 prompt expanded with additional synthetic,
+rule-consistent worked examples (not eval-corpus rows) to approximate raw
+prompt token targets 1x, 2x, 3x, 4x, 6x, 8x. Evaluated on all 512 draft cases
+with L32 context and `ctx=16384` (1x reproduces L32's 94.1%). All points parsed
+512/512.
+
+### Quality
+
+| Scale | Raw tokens | Full system tokens | Accuracy | Important-vs-rest | F1 (1/2/3/4) | Quality wall |
+|---:|---:|---:|---:|---:|---|---:|
+| 1x | 1,719 | 1,790 | 94.1% (482) | 98.0% | .96/.91/.90/.99 | 69.1s |
+| 2x | 3,436 | 3,508 | 92.8% (475) | 97.9% | .96/.88/.88/.98 | 78.3s |
+| 3x | 5,153 | 5,225 | 94.3% (483) | 98.2% | .97/.91/.91/.99 | 87.5s |
+| 4x | 6,870 | 6,942 | 94.9% (486) | 98.0% | .96/.92/.93/.99 | 94.4s |
+| 6x | 10,301 | 10,373 | **95.7%** (490) | **98.4%** | .97/.93/.94/.99 | 108.0s |
+| 8x | 13,741 | 13,813 | 95.5% (489) | 98.2% | .97/.92/.94/.99 | 120.1s |
+
+### Latency/throughput (harness, 512 lines, L32, ctx=16384)
+
+| Scale | Lines/s | Inference wall | Mean | Median | p95 | First call | Cache hit | Prompt tokens |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1x | 10.742 | 47.66s | 93ms | 83ms | 164ms | 1.11s | 97.75% | 1,055,247 |
+| 2x | 9.804 | 52.23s | 102ms | 89ms | 182ms | 2.12s | 98.69% | 1,934,863 |
+| 4x | 8.363 | 61.22s | 120ms | 101ms | 212ms | 4.58s | 99.22% | 3,693,071 |
+| 6x | 7.213 | 70.98s | 139ms | 112ms | 242ms | 7.60s | 99.41% | 5,449,743 |
+| 8x | 6.136 | 83.44s | 163ms | 128ms | 281ms | 11.21s | 99.50% | 7,211,023 |
+
+Observations:
+
+- **No quality degradation was observed through 8x** (13.7k raw / 13.8k full
+  system tokens): quality stayed 92.8–95.7%, with 6x best (95.7%) and 8x at
+  95.5%. The 2x dip (92.8%) is small/noisy; there is no monotonic length
+  penalty in this range. Prompt length is therefore not the quality bottleneck
+  yet; the observed ceiling is the **server context window** (~8x at
+  `ctx=16384` with L32).
+- **Latency cost is real and roughly linear:** 8x drops throughput from 10.74
+  to 6.14 lines/s, raises mean latency 93→163ms and p95 164→281ms, and raises
+  cold first-call prefill 1.1→11.2s. Cache hit rises (97.75→99.50%) because
+  the larger system prefix stays cached, but attention/context cost remains.
+- **Practical guidance:** 4x (~6.9k system tokens) fits `ctx=8192` on average
+  with L32 but has little headroom; 6x/8x require `ctx=16384`. Extra examples
+  up to 4x look quality-safe; budget latency accordingly and validate any real
+  added examples (this sweep used synthetic consistent examples) on gold
+  labels. To find an actual quality degradation point, test beyond 8x with a
+  larger context budget and genuinely varied examples.
+
 ## Caveats and next steps
 
 - Labels are provisional drafts; promote the 512 draft to reviewed gold before
