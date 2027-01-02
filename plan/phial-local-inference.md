@@ -1,13 +1,15 @@
 # Phial: Pluggable Local Inference Research
 
 **Status:** active research / proposal
-**Last updated:** 2027-01-01
+**Last updated:** 2027-01-02
 **Branch:** `feat/phial-local-inference`
 **Active baseline:** **Gemma 4 E2B QAT GGUF / llama.cpp** — current Phial
-leader for all future inference testing (9.56 lines/s at 512 lines, 98.6%
-prefix cache; v2 4-class quality eval pending).
-**Related:** `plan/phial-models.md` (semi-retired reference), `plan/backlog.md`
-B-011, B-136, `plan/annotations.md`, `plan/play-logs.md`,
+leader for all future inference testing (9.25 lines/s mean at 512-line
+context with P9 prompt, 98.99% prefix cache; 94.5% on the 512-case v2 draft
+under `plan/phial-hillclimb.md`).
+**Related:** `plan/phial-hillclimb.md` (prompt experiments),
+`plan/phial-models.md` (semi-retired reference), `plan/backlog.md` B-011,
+B-136, `plan/annotations.md`, `plan/play-logs.md`,
 `plan/archive/architecture-iter1.md`
 **Supersedes:** the deleted `plan/ai-model-thinking.md` (iteration-1 model-role note)
 
@@ -1060,17 +1062,10 @@ pending the fresh v2 4-class corpus. Raw JSONs are temporary under
   512/512 parsed, 85.5s; per-label F1: 1=0.54, 2=0.37, 3=0.71, 4=0.20;
   Important-vs-rest 81.8%. Largest confusion: 70 Important→Normal
   (detections), 104 Ignorable→Normal (command echoes), 28 Background→Normal.
-- **Prompt hillclimb (2027-01-01):** iterative E2B prompt tuning on the
-  512 draft, 256/256 stratified dev/holdout split. Dev accuracy progression:
-  P0 44.9%, P1 62.5%, P2 66.4%, P3 60.9%, P4 60.9%, P5 78.5%, P6 80.5%,
-  P7 74.6%, P8 87.5%, P9 96.5%. Full-512 P9 validation: **484/512 = 94.5%**
-  accuracy (holdout 237/256 = 92.6%); F1 1=0.94, 2=0.93, 3=0.93, 4=0.98;
-  Important-vs-rest 97.1%; 512/512 parsed; 100.9s. Remaining full errors are
-  mostly rare detections (`You have found a sleuthing orc!`),
-  `Player3 tells/narrates`, `o= cSW HP:Wounded Move:Weak>`, and a few
-  track/room-presence edge cases. P9 saved at
-  `eval/phial/prompts/mume-priority-v1.txt` and made the harness default in
-  `eval/phial/bench_inference.py`; smoke run 5/5 parsed.
+- **Prompt hillclimb (2027-01-01):** default prompt updated to
+  `eval/phial/prompts/mume-priority-v1.txt` (P9; 94.5% on 512 draft, 92.6%
+  holdout). Full iteration table, prompt size, latency/variance measurements,
+  residual errors, and next steps are in `plan/phial-hillclimb.md`.
 
 ## Open questions and risks
 
