@@ -19,9 +19,9 @@ For each line:
 Every NeedsModel line is inferred individually with the context accumulated
 up to that point. No NeedsModel lines are batched together.
 
-Context is append-only up to --context-lines (default 330, P0). On overflow
-the oldest half is dropped once as a rollover checkpoint, then context grows
-append-only again. The fixed instructions live in the system message so its
+Context is append-only up to --context-lines (default 32). On overflow
+the oldest half is dropped once as a rollover checkpoint, then
+context grows append-only again. The fixed instructions live in the system message so its
 prefix can be cached; context lines are appended before the target line so
 each request extends the previous prompt as far as the engine allows.
 
@@ -654,8 +654,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--context-lines",
         type=int,
-        default=330,
-        help="append-only context window in lines (P0 default: 330; 0 = none)",
+        default=32,
+        help="append-only context window in lines (default: 32; 0 = none)",
     )
     parser.add_argument("--port", type=int, default=18081)
     parser.add_argument("--ollama-port", type=int, default=11434)

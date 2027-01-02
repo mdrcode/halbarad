@@ -4,9 +4,10 @@
 **Last updated:** 2027-01-02
 **Branch:** `feat/phial-local-inference`
 **Active baseline:** **Gemma 4 E2B QAT GGUF / llama.cpp** — current Phial
-leader for all future inference testing (9.25 lines/s mean at 512-line
-context with P9 prompt, 98.99% prefix cache; 94.5% on the 512-case v2 draft
-under `plan/phial-hillclimb.md`).
+leader for all future inference testing, using the P9 prompt with a **32-line
+working context** (94.1% on the 512-case v2 draft; 10.47 lines/s in the
+L32 context sweep; rollover engineering is explicitly in scope; see
+`plan/phial-hillclimb.md`).
 **Related:** `plan/phial-hillclimb.md` (prompt experiments),
 `plan/phial-models.md` (semi-retired reference), `plan/backlog.md` B-011,
 B-136, `plan/annotations.md`, `plan/play-logs.md`,

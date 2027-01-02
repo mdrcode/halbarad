@@ -202,6 +202,23 @@ Main observations:
   larger/gold corpus and interactive ambiguity cases may change the context
   tradeoff. Re-check L0 vs L16/L64 vs L256/512 after gold promotion.
 
+### Working decision (2027-01-02)
+
+Adopt **L32** as the working context for Phial experiments for now. It is not
+the provisional-data accuracy winner (L16 is 3 cases ahead; L0 is much faster),
+but it is a deliberate engineering baseline:
+
+- keeps a real context window in play so future context-dependent policies
+  (fight onset, repeated descriptions, room memory) have something to work on;
+- keeps rollover engineering visible and testable: L32 had 36 rollovers in the
+  512-line latency sweep (6.23s rollover cost, p95 169ms);
+- working baseline metrics: 94.1% accuracy, 98.0% Important-vs-rest, 10.47
+  lines/s, mean 96ms, median 85ms, p95 169ms, 512/512 parsed.
+
+L0/L16 remain speed/accuracy comparison points; revisit the decision after
+gold labels and paired context-dependent evaluation. Harness default is now
+`--context-lines 32`.
+
 ### Context-dependence probe (2027-01-02)
 
 The flat 0–512 quality curve raised the question of whether the model uses
