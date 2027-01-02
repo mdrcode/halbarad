@@ -1,31 +1,35 @@
-# Sam: Pluggable Local Inference Research
+# Phial: Pluggable Local Inference Research
 
-**Status:** research / proposal
+**Status:** active research / proposal
 **Last updated:** 2027-01-01
-**Branch:** `feat/sam-local-inference`
-**Related:** `plan/sam-models.md`, `plan/backlog.md` B-011, B-136, `plan/annotations.md`,
-`plan/play-logs.md`, `plan/archive/architecture-iter1.md`
+**Branch:** `feat/phial-local-inference`
+**Active baseline:** **Gemma 4 E2B QAT GGUF / llama.cpp** — current Phial
+leader for all future inference testing (9.56 lines/s at 512 lines, 98.6%
+prefix cache; v2 4-class quality eval pending).
+**Related:** `plan/phial-models.md` (semi-retired reference), `plan/backlog.md`
+B-011, B-136, `plan/annotations.md`, `plan/play-logs.md`,
+`plan/archive/architecture-iter1.md`
 **Supersedes:** the deleted `plan/ai-model-thinking.md` (iteration-1 model-role note)
 
 ## Direction
 
 Two AI levels for Halbarad:
 
-- **Sam** — local, on-device, always with you. It consumes committed
+- **Phial** — local, on-device, always with you. It consumes committed
   `TranscriptLine`s through the transcript/observer model, maintains a
   bounded sliding context window, and keeps a warm prefill cache for many fast,
-  small questions. Sam is local-only and never auto-executes MUD commands.
+  small questions. Phial is local-only and never auto-executes MUD commands.
 - **Istar** — remote, agentic, high-powered. It cannot carry the whole
   transcript, so it will use explicit tools/MCP to search and query context.
 
-This document is about **Sam** only. Istar remains a separate, explicit,
+This document is about **Phial** only. Istar remains a separate, explicit,
 opt-in boundary.
 
 Non-goals:
 
 - No GPU maxxing and no single-model lock-in.
 - No requirement that users own a high-memory or discrete-GPU machine.
-- No silent network calls for Sam.
+- No silent network calls for Phial.
 - No raw KV-tensor manipulation in Halbarad unless engine APIs prove
   insufficient. Halbarad owns context planning and cache orchestration; the
   inference engine owns model tensors, attention/recurrent state, tokenization,
@@ -37,24 +41,25 @@ Everything selected below is open source software with open weights
 
 ## Primary use case: AI-powered spam reduction
 
-Sam's first high-value job is not open-ended Q&A: during spammy sessions,
+Phial's first high-value job is not open-ended Q&A: during spammy sessions,
 classify each MUD output line (or burst) by importance so the renderer can
 collapse/hide noise without losing the logical transcript.
 
 This is a much better fit for lightweight local inference than chat:
 
-- Many tiny decisions, not long generations: one constrained importance digit
-  per line on a **1–3 scale** (`1` = ignorable, `2` = relevant, `3` =
-  critical), so output cost is 1 token per line rather than a sentence.
+- Many tiny decisions, not long generations: one constrained priority digit
+  per line on a **1–4 scale** (`1` = important, `2` = normal, `3` =
+  background, `4` = ignorable), so output cost is 1 token per line rather than
+  a sentence.
 - Classification usually needs only local context — current room/combat,
   recent lines, player state — not the full 5,000-line window. A small cached
-  rolling context plus a new line is enough; a larger Sam context is for
+  rolling context plus a new line is enough; a larger Phial context is for
   richer questions.
 - Batches are natural: lines arrive in bursts (the 55-minute sample session
   emitted 10,569 server lines, ~3.2 lines/s average with much higher bursts),
   so one request can classify a chunk and amortize latency.
 - Constrained output, no tools, no free-form generation, no prompt-injection
-  action surface. Treat MUD text as untrusted data and fail open: if Sam is
+  action surface. Treat MUD text as untrusted data and fail open: if Phial is
   slow, unavailable, or uncertain, show the line.
 - The smallest models may be sufficient. Use the fast tier (0.8B/2B) for the
   classifier; 4B decoding is usually too slow for a live pre-commit gate
@@ -66,8 +71,8 @@ Keep the Rust core strictly MUD-agnostic:
 
 - `halbarad-*` owns generic mechanics: transcript observation, context
   assembly, batching/queueing, backend calls, output validation, fail-open,
-  generic `sam.importance` (`1..3`) annotations, and renderer threshold
-  policy.
+  generic `Importance` values (`1..4`), and renderer threshold policy. Script
+  annotations are deferred (see the Luau follow-up).
 - A MUD package/user profile owns MUD semantics: the rubric/prompt wording,
   example lines, hard allow/deny rules (tells, group, quest, safety, combat
   wording, exits, etc.), state/context features, and heuristic candidate
@@ -84,25 +89,80 @@ Keep the Rust core strictly MUD-agnostic:
 - Keep MUME fixtures in package/script tests; core tests use synthetic lines
   and generic profiles.
 
-### Proposed Luau API for MUD-specific code
+### PhialDisposition (v1)
 
-Keep the new API deliberately small; existing script APIs already cover MUD
-heuristics and state:
+`PhialDisposition` is the generic pre-model routing decision. In v1 it is
+defined solely from `LineKind` and `is_blank`; there is no annotation or
+profile-script input yet:
+
+```rust
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhialDisposition {
+    Exclude,
+    ContextOnly,
+    NeedsModel,
+}
+
+impl PhialDisposition {
+    pub fn from_line(line: &TranscriptLine) -> Self {
+        if line.is_blank() {
+            return Self::Exclude;
+        }
+        match line.kind() {
+            LineKind::ServerOutput => Self::NeedsModel,
+            LineKind::ClientNotice { .. } | LineKind::ClientBanner => Self::Exclude,
+            LineKind::ServerPromptEcho
+            | LineKind::UserInput
+            | LineKind::ScriptOutput => Self::ContextOnly,
+        }
+    }
+}
+```
+
+- Blankness is checked before kind. Blank lines remain in the transcript and
+  play log, but never enter Phial context and never reach the model.
+- `ClientNotice` and `ClientBanner` lines are also excluded from Phial context
+  and model input; they remain visible in the transcript and UI. `Exclude`
+  controls Phial input only, not display.
+- `ServerPromptEcho`, `UserInput`, and `ScriptOutput` are context-only:
+  included in model context, never classified; folding/protection policy is
+  deferred.
+- Non-blank `ServerOutput` lines are model candidates. The candidate is pushed
+  into context before inference; model results and fail-open behavior are
+  separate from disposition.
+- Prompt snapshots that are recorded as `ServerOutput` are `NeedsModel` under
+  v1. Profile-driven prompt handling is deferred with the Luau work below.
+- There is no `Resolved` disposition yet; deterministic preclassification is
+  deferred with script annotations.
+
+### Follow-up: Luau profile API and heuristic annotations (deferred)
+
+**Intended future Luau-based heuristic annotations:** not part of v1 or the
+current pure quality-eval phase. Once the core `LineKind`/`is_blank` path and
+quality loop work, a MUD script should be able to attach deterministic
+heuristic annotations (for example preclassifying a `ServerOutput` line or
+providing protection/allowlist overrides) before model classification. Until
+then, `dispose()` ignores all annotations and quality labels are pure model
+outputs.
+
+Keep the planned API small; existing script APIs already cover MUD heuristics
+and state:
 
 - Existing triggers (`trigger`, `trigger_literal`, `trigger_glob`) express
   MUD-specific patterns.
-- Existing line mutation `out:annotate({ kind = "sam.importance", value = 1 | 2 | 3 })`
-  lets a MUD script assign deterministic scores, hard allowlist critical lines
-  (`3`), or force-fold obvious noise (`1`). Sam skips model classification for
-  lines that already have a valid `sam.importance` annotation.
+- Planned line mutation `out:annotate({ kind = "phial.importance", value = 1 | 2 | 3 | 4 })`
+  lets a MUD script assign deterministic priority scores (`1` important,
+  `2` normal, `3` background, `4` ignorable), flag/protect critical lines
+  later, or force-fold obvious noise. Phial skips model classification for
+  lines that already have a valid annotation once this follow-up lands.
 - Existing `gmcp`/`gmcp.receive`, `out:is_prompt()`, and ambient
   `context.annotate` APIs remain the MUD state and metadata sources.
 
 Add one small profile API, with MUD semantics supplied by Luau:
 
 ```lua
-sam.policy({
-    instructions = [=[ ... MUD-specific 1-3 rubric, examples, allowed/denied categories ... ]=],
+phial.policy({
+    instructions = [=[ ... MUD-specific 1-4 rubric, examples, allowed/denied categories ... ]=],
     context = function()
         return {
             hp = gmcp.Char.Vitals.hp,
@@ -115,27 +175,30 @@ sam.policy({
 ```
 
 - `instructions` (required string): trusted profile rubric and few-shot
-  guidance for the 1–3 scale. Core wraps it as trusted instructions and treats
+  guidance for the 1–4 scale. Core wraps it as trusted instructions and treats
   transcript lines as untrusted data.
 - `context` (optional function): returns a bounded JSON-serializable table of
   current MUD state to include in the classifier prompt; core owns limits,
   validation, and serialization. Called when a classification batch is built;
   errors or invalid values fail open.
-- `sam.policy` is generation-owned like other registrations: reload replaces
+- `phial.policy` is generation-owned like other registrations: reload replaces
   it, failed reload keeps the old policy, `/reset` clears it. Proposed v1 rule:
   one active policy per session; duplicate registration from another script is
   rejected with a clear script error. (Revisit if multiple MUD profiles must
   compose.)
-- Batching, timing, timeouts, label parsing, fail-open behavior, the generic
-  `sam.importance` annotation, and renderer thresholds stay in the Rust core.
+- Batching, timing, timeouts, label parsing, fail-open behavior, future
+  annotation validation, and renderer thresholds stay in the Rust core.
 - No async Lua callback API is needed for v1: deterministic scoring uses
   existing trigger annotations, while core batches remaining lines. A future
-  `sam.on_score`/result callback can be added only if a MUD script needs to
+  `phial.on_score`/result callback can be added only if a MUD script needs to
   react to model scores directly.
 
-Pipeline ordering matters: script triggers must run and attach deterministic
-`sam.importance` annotations before the Sam gate inspects/classifies a
-`ServerOutput` line.
+Pipeline ordering matters for the follow-up: script triggers must run and
+attach deterministic annotations before the Phial gate inspects/classifies a
+`ServerOutput` line. The follow-up may add a script-provided
+`phial.disposition` annotation and a `Resolved(Importance)` disposition, with
+the core validating and enforcing structural invariants (blank/non-server
+lines cannot be overridden). Until then, `dispose()` ignores all annotations.
 
 ### Model context projection (alternate rendering)
 
@@ -143,14 +206,14 @@ Treat the model prompt as a **third rendering surface**, separate from terminal
 rendering and play-log records:
 
 - `TranscriptLine` stays the canonical logical line. Play logs keep it intact;
-  the renderer shows it; Sam gets a **model-only projection** built from it.
+  the renderer shows it; Phial gets a **model-only projection** built from it.
   Never mutate the transcript to make a summary; projections can be recomputed,
   versioned, and audited.
 - A generic core projection should strip ANSI/OSC, normalize line endings and
   whitespace, preserve line kind and a stable line ID, and optionally project
   selected annotations (e.g. `kind=value` or annotation text). Line IDs are
   required for batch classification: target lines must map one-to-one to the
-  returned 1–3 digits.
+  returned 1–4 digits.
 - Keep projection **pure and deterministic**. Include a projection/profile
   version in the cached-prefix key; changing a transform invalidates the KV
   prefix cache. Do not regenerate past context lines from a non-deterministic
@@ -169,7 +232,7 @@ rendering and play-log records:
   enough; no LLM summary is needed.
 - MUD-specific compaction belongs in the MUD profile/script, not the Rust core.
   The core can expose an optional profile projection hook (for example a
-  `project(line, annotations) -> string | nil` function on `sam.policy`),
+  `project(line, annotations) -> string | nil` function on `phial.policy`),
   with a generic fallback; core still owns ID mapping, token limits, batching,
   validation, and fail-open behavior. Add this hook only when log measurements
   show a real token/accuracy benefit.
@@ -179,26 +242,27 @@ rendering and play-log records:
 
 ### Proposed behavior and integration
 
-1. **Importance taxonomy and policy**
-   - Per-line scalar importance score on a **1–3 scale**: `1` = ignorable,
-     `2` = relevant, `3` = critical. The model emits only the digit; the
-     renderer policy applies thresholds and modes (`off`, `annotate-only`,
-     `collapse`, `hide`).
-   - Always preserve/allowlist prompts, user input, client notices/errors,
-     tells/private messages, group/quest/safety lines, and failures; never let
-     the model suppress those.
-   - Prefer collapsing unimportant runs (`[Sam folded 17 combat lines]`) over
-     deletion; provide a reveal path. Suggested default policy: fold `1`, show
-     `2`, emphasize/never-hide `3`; all thresholds user-configurable.
-   - Require structured output of one digit per line and validate the exact
-     line count; any parse failure, timeout, or low-confidence result fails
-     open by showing the lines.
+1. **Priority taxonomy and policy**
+   - Current eval direction is pure model quality on a **1–4 priority scale**:
+     `1` = important, `2` = normal, `3` = background, `4` = ignorable. The
+     model emits only the digit; renderer thresholds/modes (`off`,
+     `annotate-only`, `collapse`, `hide`) are downstream.
+   - Protection/hard allowlist and MUD-specific heuristic annotations are
+     deferred to future Luau/MUD policy; current quality evaluation does not
+     apply or score protection.
+   - Prefer collapsing ignorable runs (`[Phial folded 17 combat lines]`) over
+     deletion; provide a reveal path. Suggested future default policy:
+     highlight `1`, show `2`, de-emphasize/condense `3`, fold `4`; all
+     thresholds user-configurable.
+   - Require structured output of one digit (1–4) per line and validate the
+     exact line count; any parse failure, timeout, or low-confidence result is
+     unclassified/fail-open by showing the lines.
 2. **Data path**
-   - Keep the canonical `Transcript` and play log complete; attach a
-     structured annotation such as `sam.importance` with value `1..3` and the
-     policy decision left to the renderer. Use the existing annotation model
-     and B-136's unified rendering work rather than burning presentation text
-     into the logical line.
+   - Keep the canonical `Transcript` and play log complete; the eventual
+     structured annotation can carry `phial.importance` value `1..4` (future
+     Luau/manual annotation work), with the policy decision left to the
+     renderer. Use the existing annotation model and B-136's unified rendering
+     work rather than burning presentation text into the logical line.
    - `TranscriptObserver` is post-commit, so an immediate hide needs a
      pre-commit classification gate/buffer for `ServerOutput` lines. The
      alternative is async post-commit classification with renderer reflow
@@ -206,7 +270,7 @@ rendering and play-log records:
      thread; bound queues, batch by time/size, and drop to fail-open display
      when the classifier misses its budget.
    - Classify only heuristic candidates where possible: regex/duplicate/run
-     folding handles obvious noise instantly; Sam handles semantically
+     folding handles obvious noise instantly; Phial handles semantically
      ambiguous lines.
 3. **Latency budget**
    - One-line classification with a warm prefix cache should be in the
@@ -232,7 +296,7 @@ MLX exposes `mx.set_wired_limit` on macOS 15+, with the limit strictly below
 total memory ([MLX documentation](https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.set_wired_limit.html)).
 mistral.rs plans on reserving 25% headroom on unified-memory devices.
 
-Practical planning budget for Sam:
+Practical planning budget for Phial:
 
 | Class | Weights + cache + runtime | Expectation |
 |---|---|---|
@@ -250,9 +314,9 @@ The small-model frontier is now dense multimodal hybrids, not old text-only
 7B/8B models. Both Qwen3.5 and Gemma 4 are Apache-2.0, which fits the
 hardcore-open-source goal.
 
-| Model | License | Context | Architecture notes | Quantized size | Role for Sam |
+| Model | License | Context | Architecture notes | Quantized size | Role for Phial |
 |---|---|---|---|---|---|
-| **Qwen3.5-4B** | Apache-2.0 | 262,144 native; extensible to 1,010,000 | 4B LM params; 32 layers: 8 × (3 Gated DeltaNet → FFN, 1 Gated Attention → FFN); 4 KV heads × 256 head dim; native multimodal | MLX 4-bit: 3.03 GB | **Default Sam model** |
+| **Qwen3.5-4B** | Apache-2.0 | 262,144 native; extensible to 1,010,000 | 4B LM params; 32 layers: 8 × (3 Gated DeltaNet → FFN, 1 Gated Attention → FFN); 4 KV heads × 256 head dim; native multimodal | MLX 4-bit: 3.03 GB | **Default Phial model** |
 | **Qwen3.5-2B** | Apache-2.0 | 262,144 native | 24 layers: 6 × (3 GDN + 1 Gated Attention); 2 KV heads × 256; native multimodal | MLX 4-bit: 1.72 GB | Fast/low-power tier |
 | **Qwen3.5-0.8B** | Apache-2.0 | 262,144 native | 24 layers; same hybrid pattern; native multimodal | < 1.7 GB (4-bit) | Extreme latency/battery fallback only; weakest quality |
 | **Qwen3.5-9B** | Apache-2.0 | 262,144 native; extensible to 1,010,000 | 32 layers, same hybrid pattern; hidden size 4096 | MLX 4-bit: ~5.95 GB | Upper-quality option; tight and slower on 16 GB |
@@ -269,7 +333,7 @@ Sources: [Qwen3.5-4B card](https://huggingface.co/Qwen/Qwen3.5-4B),
 Notes:
 
 - Qwen3.5 models are natively vision-language; Gemma 4 E2B/E4B include
-  vision and audio encoders. Sam is text-only: prefer text-only serving paths
+  vision and audio encoders. Phial is text-only: prefer text-only serving paths
   or at least account for the whole artifact in memory planning. The sizes
   above include the published artifacts, not a separate text-only pruning.
 - The Qwen3.5 hybrid layout is a major opportunity: only every fourth layer is
@@ -293,18 +357,33 @@ Notes:
   [community M2 benchmark examples](https://rapidmlx.com/benchmarks/qwen3.5-4b-4bit/apple-m2)
   and [llamaperf M2 Pro reports](https://llamaperf.com/gpu/m2-pro-16gb).
 
-### Recommended model ladder for Sam
+### Recommended model ladder for Phial
 
-1. **Qwen3.5-4B** — default. Apache-2.0, 262K context, compact hybrid KV,
-   3.03 GB MLX 4-bit, strong small-model capability. Fits comfortably with a
-   5,000-line window (~49k prompt tokens; use a ~65k-token budget for
-   instructions/response headroom) on 16 GB.
-2. **Qwen3.5-2B** — fast tier / low-power / battery mode. 1.72 GB 4-bit.
-3. **Gemma 4 E4B** — alternative default when its tool/system-prompt behavior
-   or ecosystem is preferred; watch memory headroom and speed.
-4. **Qwen3.5-9B** — optional high-quality tier when the user accepts slower
-   responses and tighter memory.
-5. **Gemma 4 E2B / Qwen3.5-0.8B** — ultra-light fallback only.
+**Current working leader (2027-01-01): Gemma 4 E2B QAT GGUF on llama.cpp.**
+Chosen on quality-adjusted speed: 9.56 lines/s at 512 lines with 98.58%
+measured prefix-cache reuse; all near-term Phial testing uses this baseline
+unless a comparison is explicitly called out. This supersedes the earlier
+Qwen3.5-4B default for current experiments.
+
+1. **Gemma 4 E2B QAT GGUF / llama.cpp** — current working leader. 3.35 GB
+   official QAT artifact; 9.56 lines/s at 512 lines; official hybrid
+   local/global cache works in llama.cpp (98.6% cache hit); v2 4-class
+   quality eval pending.
+2. **Gemma 4 E4B QAT GGUF / llama.cpp** — quality alternative. 4.9 GB;
+   3.73 lines/s at 512 lines; ~2.6x slower than E2B; keep available for
+   corrected-corpus quality checks. E4B MLX 4-bit append scored 3.25 lines/s,
+   below E4B GGUF on speed.
+3. **Qwen3.5-2B MLX 4-bit** — fast / quality challenger. 5.51 lines/s at 512
+   lines with append-only cache; needs a fresh v2 quality eval before
+   promotion.
+4. **Qwen3.5-4B** — quality-capable but rolling-context cache-limited in the
+   tested engines; 2.49 lines/s at 512 with append-only MLX, and poor cache
+   reuse in rolling llama.cpp trials. Keep as a comparison model, not the
+   active test default.
+5. **Qwen3.5-0.8B** — ultra-light fallback only; prior quality runs were
+   below the 2B/4B/Gemma tiers.
+6. **Qwen3.5-9B / 12B+ models** — optional quality experiments only when
+   memory and latency allow; not near-term Phial defaults.
 
 A model profile must capture architecture-specific cache behavior, tokenizer,
 chat template, recommended context budget, and expected memory—not just a
@@ -312,7 +391,7 @@ model name.
 
 ## Hosting options and backend comparison
 
-| Engine | License | Apple Silicon status | Cache / incremental features | Fit for Sam |
+| Engine | License | Apple Silicon status | Cache / incremental features | Fit for Phial |
 |---|---|---|---|---|
 | **llama.cpp `llama-server`** | MIT | Metal; GGUF; Qwen3.5 and Gemma 4 architectures are implemented | Prompt caching on by default; `--cache-reuse` KV shifting; RAM prompt cache (`--cache-ram`); experimental disk prompt cache (`--cache-disk`); context checkpoints (`--ctx-checkpoints`, default 32) for hybrid/SWA; slot save/restore/erase; KV cache quantization (`-ctk/-ctv`, q8_0/q4_0/etc.); `/tokenize`; `/metrics`; response `tokens_cached` and timings; `n_predict: 0` evaluates prompt into cache | **First baseline sidecar**; best documented hybrid/SWA checkpoint + disk-cache control today |
 | **MLX / `mlx-lm`** | MIT | Native Apple MLX; 4-bit MLX models; Qwen3.5, Gemma 4, LFM3 among supported architectures | In-memory LRU prompt cache (`--prompt-cache-size` default 10, `--prompt-cache-bytes`, longest-prefix match, deepcopy/trim); offline `mlx_lm.cache_prompt` / `--prompt-cache-file` safetensors; `--max-kv-size` rotating cache with `keep=4` attention sinks; `--kv-bits` KV quantization (disables batching, `--quantized-kv-start` default 5000); `usage.prompt_tokens_details.cached_tokens` | **Apple-native alternative**; excellent speed/potential, but Python sidecar and actively changing cache APIs |
@@ -352,7 +431,7 @@ Sources: [llama.cpp server README](https://github.com/ggml-org/llama.cpp/blob/ma
   end of December 2026) adds sequence allocation/copy/read/rollback,
   `StateCache` for GDN/SSM/conv layers, `DenseTokenStorage` with sliding
   window + rollback ring + attention sinks, and per-sequence persistence.
-  That is exactly the shape Sam needs, but it is not yet merged—pin versions
+  That is exactly the shape Phial needs, but it is not yet merged—pin versions
   and isolate the adapter.
 - **mistral.rs**: paged attention is default on supported Metal models and
   prefix caching is default on; hybrid models may keep fewer saved recurrent
@@ -364,24 +443,28 @@ Sources: [llama.cpp server README](https://github.com/ggml-org/llama.cpp/blob/ma
   architectures, and recent releases page inactive conversations to disk with
   checkpoint restoration. Good user convenience, but the daemon owns model
   residency and does not expose the per-window cache orchestration we need for
-  Sam v1.
+  Phial v1.
 
 ### Hosting recommendation
 
 Use a **local HTTP sidecar boundary first**, with two adapters behind one
 `LocalBackend` contract:
 
-1. `llama-server` — baseline for Qwen3.5-4B (GGUF) and Gemma 4 E4B (QAT
-   GGUF). It has the most mature hybrid/SWA checkpoint, slot, disk-cache, and
-   KV-quantization controls on the M2 Air today, plus tokenizer/metrics
-   endpoints.
-2. `mlx_lm.server` — Apple-native performance alternative. Evaluate it on the
-   same context-window benchmark; adopt it where its speed/memory wins and
-   its cache API is stable.
+1. `llama-server` — baseline for the current leader **Gemma 4 E2B QAT GGUF**
+   and the E4B QAT GGUF comparison. It has the most mature hybrid/SWA
+   checkpoint, slot, disk-cache, and KV-quantization controls on the M2 Air
+   today, plus tokenizer/metrics endpoints; measured 98.6% prefix-cache reuse
+   for the 512-line Gemma loop.
+2. `mlx_lm.server` — Apple-native performance alternative, but stock 0.32.2
+   cannot reuse wrapped sliding-window/hybrid prefix caches (`RotatingKVCache`
+   becomes non-trimmable; MLX E2B fell to 0.48 lines/s at 512 lines). Do not
+   adopt stock `mlx_lm.server` for Phial's rolling context; an append-only
+   cache sidecar/prototype works (8.58 lines/s E2B) but requires owning cache
+   state outside the stock server.
 
 Keep `mistral.rs` (Rust SDK or `mistralrs serve`) as the leading candidate for
 a future embedded/native backend once Qwen3.5 cache behavior improves. Treat
-Ollama as an optional compatibility backend, not the controller of Sam’s
+Ollama as an optional compatibility backend, not the controller of Phial’s
 context cache.
 
 Sidecar requirements: loopback/Unix-socket only, random or explicit local
@@ -458,13 +541,13 @@ overhead on top of weights (3.03 GB MLX 4-bit for Qwen3.5-4B). A 5,000-line
 window is realistically affordable on a 16 GB Air, whereas a dense model
 would spend materially more on KV.
 
-### Proposed Sam context cache
+### Proposed Phial context cache
 
 1. **Transcript ingestion**
    - `TranscriptObserver` currently has a single observer (play logs use it).
-     Extend to fan out or wrap a composite observer so play logs and Sam both
+     Extend to fan out or wrap a composite observer so play logs and Phial both
      observe every committed line without coupling.
-   - The Sam observer only enqueues lightweight line references/copies into a
+   - The Phial observer only enqueues lightweight line references/copies into a
      bounded queue; no tokenization, HTTP, or model work on the commit/UI
      path. If the queue overflows, mark the context stale and resynchronize
      from the retained `Transcript` by `LineId` rather than silently losing
@@ -478,7 +561,7 @@ would spend materially more on KV.
 
 2. **Token-budgeted window**
    - Configure by tokens, with line presets as UX hints (500 / 1,000 / 5,000
-     lines). Start with a default around 8k–16k tokens for fast Sam queries
+     lines). Start with a default around 8k–16k tokens for fast Phial queries
      and allow a larger “deep recent” window up to ~65k tokens (5,000 lines =
      49,160 prompt tokens on Qwen3.5, leaving instruction/response headroom)
      when the user/model needs it.
@@ -531,7 +614,7 @@ would spend materially more on KV.
      verify model/config/hash and invalidate on character/session changes.
    - Prompt-cache files contain prompt tokens (llama.cpp docs explicitly warn
      about this). Use `0600` permissions, never sync/share them, and keep
-     Istar isolated from Sam’s local cache.
+     Istar isolated from Phial’s local cache.
    - Existing engine facilities to evaluate: llama.cpp `--cache-disk` and slot
      files; MLX offline `cache_prompt` safetensors; Ollama conversation paging;
      MLX server-side automatic persistence is not upstream yet.
@@ -560,7 +643,7 @@ Keep the domain layer thin and adapters replaceable:
     binary constraints), Ollama optional compatibility adapter.
   - A deterministic fake backend for unit/integration tests.
 - **Supervisor/shell integration**
-  - Supervisor owns the Sam service and sidecar process lifecycle; shell only
+  - Supervisor owns the Phial service and sidecar process lifecycle; shell only
     renders status/results and sends user queries. No inference work blocks
     the supervisor event loop or renderer.
   - Fail fast and inform: missing backend binary/model, unsupported
@@ -569,7 +652,7 @@ Keep the domain layer thin and adapters replaceable:
 - **Configuration sketch** (off by default; exact keys finalized later):
 
 ```toml
-[ai.sam]
+[ai.phial]
 enabled = false
 backend = "llama_server"   # "mlx_server" | "ollama" | ...
 model = "qwen3.5-4b"
@@ -579,7 +662,7 @@ window_lines = 1000
 kv_cache = "q8_0"
 prefill_chunk_tokens = 512
 
-[ai.sam.performance]
+[ai.phial.performance]
 background_prefill = true
 start_on_idle = true
 unload_after_idle_seconds = 600
@@ -592,7 +675,7 @@ unload_after_idle_seconds = 600
 
 ## Adaptive performance and rendering impact (stretch goal)
 
-Sam must stay invisible when it is not wanted and must not degrade MUD
+Phial must stay invisible when it is not wanted and must not degrade MUD
 responsiveness. Model the governor as a small state machine driven by
 objective telemetry:
 
@@ -629,7 +712,7 @@ objective telemetry:
   maintenance, consider shorter window/2B model.
 - Thermal `serious`/`critical` or memory pressure/swap: stop background work,
   trim cache/window; interactive only at reduced budget, or unload/disable
-  Sam with a visible status notice.
+  Phial with a visible status notice.
 - Never run two large inference jobs concurrently on the 16 GB Air; single
   worker/sidecar queue, coalesce/abort stale background work, and expose
   status (`starting`, `warming`, `ready`, `paused`, `throttled`, `disabled`).
@@ -660,11 +743,11 @@ objective telemetry:
 5. **Add governor/telemetry** after baseline numbers; evaluate whether mistral.rs
    embedded Rust is worth adopting for a unified single-binary path.
 6. **Later (Istar):** reuse the transcript/query context APIs and expose
-   explicit MCP tools for local search/retrieval; keep Sam local and isolated.
+   explicit MCP tools for local search/retrieval; keep Phial local and isolated.
 
 Proposed success criteria to calibrate in step 1 (not specs yet):
 
-- Warm TTFT for a short Sam question with a 1k-line context substantially
+- Warm TTFT for a short Phial question with a 1k-line context substantially
   faster than cold prefill and within interactive latency on the target Air.
 - 5k-line context (~49k prompt tokens, ~65k budget on the Qwen3.5 tokenizer)
   fits with comfortable memory headroom using Qwen3.5-4B 4-bit plus Q8 or
@@ -706,7 +789,7 @@ not the 5.15 GB MLX 4-bit or ~4.5 GB official Q4_0 baseline in the catalog.
 
 Observations:
 
-- **Prompt cache behavior is not sufficient for Sam's pattern.** An exact
+- **Prompt cache behavior is not sufficient for Phial's pattern.** An exact
   repeat prompt is a full cache hit (prefill 0.041 s), but changing only the
   trailing question causes a full re-prefill (27.84 s for 12,671 tokens).
   Appending 100 newer lines to a 1,000-line prefix also did not behave like a
@@ -727,98 +810,286 @@ Observations:
   prompt/response headroom), and P3 to **131,072** for the full-session ceiling.
 - **Different question/answer formatting does not rescue cache reuse.** The
   same conversation transcript with `Question:` changed still re-prefilled;
-  this is exactly the many-fast-questions workload Sam needs to optimize.
+  this is exactly the many-fast-questions workload Phial needs to optimize.
 
-### llama.cpp `llama-server`: prompt-cache smoke
+### Qwen3.5-4B GGUF on llama.cpp: context and cache
 
-Because Qwen3.5-4B GGUF was not downloaded, `llama-server` 1.2.0 was exercised
-with the existing `smollm2:135m` F16 GGUF (259 MB; model context capped at
-8,192 tokens) to validate prompt-cache behavior and the sidecar API. Numbers
-are not representative of Qwen3.5-4B speed, but they prove the protocol path.
+Artifact: `unsloth/Qwen3.5-4B-GGUF` `Qwen3.5-4B-Q4_K_M.gguf`
+(2,740,937,888 bytes / 2.74 GB). Engine: llama.cpp `llama-server` 1.2.0
+(build 13368), ctx 65,536, one slot, `--cache-prompt --cache-ram 2048
+--ctx-checkpoints 32`, reasoning off, temperature 0, max 32 output tokens.
+Prompt: system message plus transcript and trailing question in a user
+message. Server load-to-health 2.56 s; peak RSS 7,026 MB (runner RSS
+5,803 MB).
 
-| Case (500-line transcript, 6,288 tokens) | `cache_n` | `prompt_n` | Wall | Prefill tok/s | Decode tok/s |
+| Case | Prompt tokens | `cache_n` | Prefill | Wall | Decode |
 |---|---:|---:|---:|---:|---:|
-| Cold | 0 | 6,273 | 1.785 s | 3,834 | 115 |
-| Exact repeat | 6,272 | 1 | 0.109 s | — | 154 |
-| Same transcript, different question | 6,257 | 17 | 0.130 s | 613 | 153 |
+| Cold, 500 lines | 6,088 | 38 | 20.83 s (290 tok/s) | 21.44 s | 16 tok / 0.59 s (25.4 tok/s) |
+| Same 500 lines, different question | 6,089 | **5,572** | 1.96 s (264 tok/s) | 3.15 s | 31 tok / 1.19 s (25.1 tok/s) |
+| Exact repeat, 500 lines | 6,088 | **6,084** | 0.072 s | 0.67 s | 16 tok / 0.59 s (25.3 tok/s) |
+| Cold, 1,000 lines | 13,193 | 38 | 49.74 s (264 tok/s) | 50.47 s | 17 tok / 0.70 s (22.9 tok/s) |
+| Same 1,000 lines, different question | 13,194 | **12,677** | 2.39 s (216 tok/s) | 3.09 s | 17 tok / 0.68 s (23.4 tok/s) |
+| Exact repeat, 1,000 lines | 13,193 | **13,189** | 0.086 s | 0.79 s | 17 tok / 0.70 s (23.0 tok/s) |
+| Cold, 5,000 lines | 49,225 | 38 | 256.53 s (192 tok/s) | 257.88 s | 21 tok / 1.27 s (15.7 tok/s) |
+| Same 5,000 lines, different question | 49,226 | **48,709** | 4.12 s (125 tok/s) | 5.21 s | 17 tok / 1.04 s (15.4 tok/s) |
+| Exact repeat, 5,000 lines | 49,225 | **49,221** | 0.128 s | 1.45 s | 21 tok / 1.29 s (15.5 tok/s) |
 
-- `llama-server` reused **6,257 of 6,289 prompt tokens** when only the trailing
-  question changed; this is the behavior Sam needs. It also exposes
-  `tokens_cached`, `cache_n`, `prompt_n`, timing fields, and `/tokenize`.
-- 1,000-line requests were rejected because this tiny test model's context is
-  capped at 8,192; Qwen3.5-4B's 262K context and hybrid checkpoints remain to
-  be tested once weights are available.
+Observations:
 
-**Artifacts:** benchmark scripts, transcribed text fixtures, and raw JSON
-results are in `/tmp/halbarad-sam-bench/` (temporary; not committed).
-Next benchmark run should repeat the same fixtures with Qwen3.5-4B GGUF and
-MLX 4-bit on a non-throttled network, and add TUI frame-time sampling.
+- **Prefix reuse works for changing suffixes.** `llama-server` reused 91.5%,
+  96.1%, and 99.0% of prompt tokens for the 500/1,000/5,000-line windows when
+  only the question changed (3.15 s / 3.09 s / 5.21 s versus cold 21.44 s /
+  50.47 s / 257.88 s). Exact repeats are full hits dominated by decode
+  (0.67–1.45 s).
+- **Cold 5,000-line prefill is 4.3 minutes.** This cannot be an interactive
+  wait; Phial needs background prefill/chunking and context checkpoints.
+- **Appending newer lines is much cheaper than a cold rebuild.** A 1,000-line
+  prefix took 55.32 s cold; appending 100 newer lines (14,388 prompt tokens)
+  reused 12,785 tokens and took 8.19 s (1,603 tokens / 7.44 s prefill).
+- **Switching back to a smaller window after 5,000 lines missed the cache.**
+  The 500-line repeat after the 5,000-line run cached only 38 tokens and took
+  28.19 s; retain multiple slots/checkpoints or accept a rebuild when the
+  active window changes.
+- **Memory is close to the comfort ceiling at 65,536 context.** Peak RSS was
+  ~7.0 GB (runner ~5.8 GB) at 49k-token prompts; KV quantization
+  (`-ctk/-ctv q8_0`) and a smaller active budget deserve measurement before
+  enabling this by default on a 16 GB fanless Air.
 
-## Offline evaluation seed and projection measurements (2027-01-01)
+### Qwen3.5-4B MLX 4-bit on `mlx_lm.server`: partial context/cache trial
 
-**Importance evaluation seed:** `mume/sam/importance-eval.jsonl` and
-`mume/sam/README.md` define the MUME-specific 1–3 taxonomy, hard allowlist,
-fail-open rules, and 60 labeled cases (20 per score). The corpus includes
-protected non-server `LineKind`s so allowlist tests can verify that user input,
-prompt echoes, and client notices are never classified away.
-`tests/mume_sam_eval.rs` validates the JSONL schema, unique IDs, label range,
-and protected-implies-critical invariant.
+Artifact: `mlx-community/Qwen3.5-4B-4bit` (`model.safetensors`
+3,034,300,695 bytes / 3.03 GB). Engine: mlx-lm 0.32.2 / MLX 0.33.0, prompt
+cache 4 sequences / 4 GiB, thinking disabled, same prompts as above.
 
-**Generic Sam core:** `crates/halbarad-sam` now contains the MUD-agnostic
-building blocks:
+- Cold 500 lines: 26.05 s; exact repeat 0.905 s (6,084 cached); same transcript
+  with a different question: 25.85 s with only 41 cached tokens (full
+  re-prefill).
+- Cold 1,000 lines: 59.32 s; exact repeat 1.131 s (13,189 cached); same
+  transcript with a different question: 59.58 s with only 41 cached tokens.
+- The 5,000-line request failed with Metal `Insufficient Memory` after
+  ~30.7k prompt tokens while the prompt cache held multiple sequences and
+  system swap was already ~4.2 GB. Retry with a smaller prompt cache / KV
+  quantization is still required; this is not a demonstrated model limit.
+- **Why changing-question reuse failed:** this server splits chat prompts into
+  a system segment and a single user segment. The transcript and question were
+  in the same user message, so changing the question invalidated that whole
+  segment and only the 41-token system segment cached. Phial should keep the
+  canonical transcript in a stable segment or use an engine cache API explicitly.
 
-- `Importance` (`Ignorable = 1`, `Relevant = 2`, `Critical = 3`) plus
-  `sam.importance` annotation construction/parsing.
-- Pure, deterministic `Projection` with `ProjectionMode::Target` (minimal
-  ANSI/OSC stripping and trimming) and `ProjectionMode::Context` (whitespace
-  compaction). Projected lines retain stable `LineId` and `LineKind` and
-  project semantic annotations while excluding presentation-only render hints.
-- `PROJECTION_VERSION = "1"` for cache-key invalidation.
-- `cargo run -p halbarad-sam --example project_lines -- <target|context>` for
-  offline projection/token measurements.
+**Artifacts:** temporary model assets, the MLX append prototype, and current
+server logs live in `/tmp/halbarad-phial-bench/` (not committed). Legacy
+eval corpus/results and old eval harnesses were removed to avoid mixing the
+old 1–3/protected scheme with the v2 4-level quality eval.
 
-**Qwen3.5 tokenizer measurement** on the existing ANSI-free benchmark
-fixtures. Counts cover projected line text only; prompt scaffolding, line
-IDs/kinds, and annotation formatting are excluded. Dropping blank lines did
-not change the token count for these fixtures.
+**Active inference focus:** iterate Phial inference with **Gemma 4 E2B QAT
+GGUF / llama.cpp** as the baseline for all future testing. Keep new model
+decisions and benchmarks in this plan; `plan/phial-models.md` is semi-retired
+reference only. Next work: E2B prompt/context layout and quality evals, raw vs
+projected context prompts, TUI frame-time sampling, and targeted comparisons
+only when they can change the active leader.
 
-| Window | Raw lines | Raw tokens | Target tokens | Target Δ | Context tokens | Context Δ |
-|---|---:|---:|---:|---:|---:|---:|
-| Last 500 | 500 | 6,023 | 5,967 | -0.9% | 5,830 | -3.2% |
-| Last 1,000 | 1,000 | 13,128 | 13,015 | -0.9% | 11,895 | -9.4% |
-| Last 5,000 | 5,000 | 49,160 | 48,937 | -0.5% | 47,503 | -3.4% |
-| Full session | 12,526 | 114,524 | 114,123 | -0.4% | 112,263 | -2.0% |
+### Gemma 4 / Qwen 3.5 512-line rolling-context harness sweep (2027-01-01)
 
-The generic projection is deterministic and cheap, but whitespace compaction
-alone is not a major token win and can remove formatting cues. Do not add a
-MUME-specific projection hook yet. Once a model is benchmarkable, evaluate
-raw-cleaned versus context-projected prompts on the labeled corpus for
-accuracy, critical recall, false-fold rate, token count, and batch latency;
-measure prompt scaffolding and annotation overhead separately.
+**Current decision:** use **Gemma 4 E2B QAT GGUF on llama.cpp** as the current
+Phial leader and default for future testing. It is the fastest measured
+512-line configuration at **9.56 lines/s**, uses the engine's working hybrid
+prefix cache (98.6%), and fits the target footprint at 3.35 GB. Gemma 4 E2B
+is **>8 lines/s on two independent harnesses** (llama.cpp 9.56; append-only
+MLX 8.58), and **Qwen 3.5-2B** is **>5 lines/s** (append-only MLX 5.51). The
+progressive sliding-window/cache issue is a stock-MLX `LRUPromptCache`
+limitation, not a model or fundamental ceiling: append-only boundary caches
+avoid trimming and restore MLX to near-llama.cpp speed while preserving the
+512-token sliding-window semantics.
 
-**Offline batch and scoring contract:** `halbarad-sam` now includes
-`ClassificationBatch` (trusted instructions plus projected context/targets,
-deterministic prompt rendering, and strict one-digit-per-target parsing with
-fail-open `None`), generic line-selection helpers (`should_classify_line`,
-`is_protected_line`, `preclassified_importance`), and `EvaluationReport`
-(per-class precision/recall, accuracy, coverage, critical recall, false-fold
-rate, fail-open counts). `examples/score_eval.rs` scores a prediction file
-against `mume/sam/importance-eval.jsonl`. This gives the first model backend a
-drop-in evaluation target without needing model weights for development.
+`eval/phial/bench_inference.py --context-lines 512 --ctx 16384 --offset 1000`
+with one `NeedsModel` line per request, append-only context, and rollover to
+256 lines after overflow:
+
+- **E2B QAT GGUF / llama-server:** 700 lines in 73.2 s = **9.56 lines/s**;
+  mean 0.105 s, median 0.097 s, p95 0.128 s; 2 rollovers; parsed 700/700;
+  `cache_hit_ratio` **98.58%** (2,200,770/2,232,481 tokens; `cache_n` grew
+  with context, e.g. 5,040 at 485 lines with only 28 new tokens).
+- **E4B QAT GGUF / llama-server:** 700 lines in 187.6 s = **3.73 lines/s**;
+   mean 0.268 s, median 0.228 s, p95 0.347 s; 2 rollovers; parsed 700/700;
+  `cache_hit_ratio` **98.58%** (same prompt cache behavior).
+- **E2B MLX 4-bit / `mlx_lm.server` 0.32.2:** 450 lines in 943.9 s =
+  **0.477 lines/s**; mean 2.098 s, median 2.133 s, p95 4.014 s; 1 rollover;
+  parsed 450/450; `cache_hit_ratio` **8.37%**. Small-context probe cached
+  ~90% of the prompt, but at 512 lines `mlx_lm.server` cached only 226 tokens
+  per call while prompt tokens reached 5,068, so it re-prefilled the whole
+  context every request. `mlx_lm.server` is ~20x slower than llama-server E2B
+  on the same 512-line input.
+  - **Root cause:** Gemma 4's local attention layers use `RotatingKVCache`
+    (`sliding_window=512`). Once the ring wraps (`offset >= max_size`),
+    `RotatingKVCache.is_trimmable()` returns `False`; `LRUPromptCache` then
+    cannot trim the longer assistant/user cache to the new common prefix and
+    falls back to the 226-token system cache. Small-context prompts (<512
+    tokens) were trimmable and cached normally.
+  - **Upstream status:** mlx-lm issue #980 documents this for hybrid models;
+    PR #999 added wrapped-rotating-cache trimming but was closed unmerged
+    (maintainer backlog) and main still has the `offset < max_size` gate.
+    Issue #1494 warns that naive windowed-cache trim can return KV state that
+    does not match the keyed prefix.
+  - **Append-only MLX prototype (works):** `/tmp/halbarad-phial-bench/bench_mlx_append.py`
+    keeps a separate context-boundary prompt cache, deep-copies it for each
+    prediction, and advances the saved cache only by appending tokens shared
+    with the next prompt (no trim). 450 lines at 512 context: **52.5 s =
+    8.58 lines/s**, 450/450 parsed, 1 rollover; 444/450 labels matched the
+    stock cold MLX baseline (6 near-tie flips from chunking/numerics).
+    This is ~18x faster than stock `mlx_lm.server` and close to llama-server
+    E2B while preserving the 512-token sliding-window semantics. The same
+    prototype loaded Qwen3.5-4B MLX 4-bit (attention + linear/SSM hybrid) and
+    ran a 30-line probe at 2.66 lines/s with 30/30 parsed, confirming the
+    snapshot/append pattern is not Gemma-specific.
+  - **Append-only 512-line sweep (450 lines each, temperature 0, one rollover):**
+    E2B MLX 4-bit: 52.5 s = **8.58 lines/s** (median 0.107 s, p95 0.135 s);
+    Qwen3.5-2B MLX 4-bit: 81.6 s = **5.51 lines/s** (median 0.182 s, p95
+    0.213 s); Gemma 4 E4B MLX 4-bit: 138.5 s = **3.25 lines/s** (median
+    0.268 s, p95 0.359 s); Qwen3.5-4B MLX 4-bit: 180.7 s = **2.49 lines/s**
+    (median 0.407 s, p95 0.452 s). All 450/450 parsed. The 512-line rollover
+    checkpoint was the max call for each (E2B 2.1 s, Qwen2B 4.3 s, E4B 7.1 s,
+    Qwen4B 10.8 s). For comparison, E2B QAT GGUF on llama-server is 9.56
+    lines/s and E4B QAT GGUF is 3.73 lines/s.
+  - **Quality comparability:** legacy 1–3/protected quality results were
+    removed from the active eval path; all candidates need a fresh matched
+    v2 4-class evaluation before quality ranking.
+  - **Rejected workaround:** expanding `text_config.sliding_window` to 8192
+    made stock `mlx_lm.server` cache at 94% (8.18 lines/s) but broke model
+    outputs at long context (only 63/450 parsed; cold prompt produced empty
+    output); reverted.
+  - **Implication:** stock `mlx_lm.server` has no flag that fixes this; an
+    MLX sidecar should own append-only cache snapshots (or patch the cache
+    contract with correctness tests) rather than rely on `LRUPromptCache`
+    trimming wrapped rotating caches.
+- **E4B Ollama (MLX runtime):** 500 lines in 184.3 s = **2.71 lines/s**;
+  mean 0.369 s, median 0.315 s, p95 0.439 s, first-call load 13.6 s; 1
+  rollover; parsed 500/500. `prompt_eval_count` grew to 5,068 while
+  `prompt_eval_duration` stayed ~0.09–0.18 s, so prefix caching works, but
+  Ollama exposes no cached-token count.
+- **12B Ollama (MLX runtime):** 60-line probe = 1.02 lines/s; at 512 lines
+  (6,428 prompt tokens) an exact-repeat prompt took 0.55 s, but any changed
+  prompt (different target or shifted context) took **62–63 s** prefill
+  (~100 tok/s); full 500-line run timed out after 1,200 s. Not viable at the
+  512-line window here.
+
+ **Takeaway:** for a 512-line Phial context, llama.cpp is the working harness:
+**Gemma 4 E2B QAT GGUF is the current leader** (9.56 lines/s, 98.6% measured
+prefix cache), with E4B QAT GGUF as the quality alternative (3.73 lines/s).
+E2B MLX 4-bit append-only also reaches 8.58 lines/s, while stock
+`mlx_lm.server` 0.32.2 drops to 8.4% cache hit and 0.48 lines/s at 512 lines.
+Ollama's E4B MLX runtime is ~27% slower than llama-server E4B with no
+cached-token telemetry; 12B is ruled out at this window. Quality rankings are
+pending the fresh v2 4-class corpus. Raw JSONs are temporary under
+`/tmp/phial-gemma-*-c512*.json`; candidates: `gemma4-e2b-mlx`,
+`gemma4-e4b-gguf`, and `gemma4-12b-ollama`.
+
+## Evaluation direction: v2 four-level quality eval
+
+- **Taxonomy:** `1` Important, `2` Normal, `3` Background, `4` Ignorable;
+  lower number means higher priority. The old 1–3/protected seed corpus, trial
+  tables, and legacy results were removed to avoid mixing schemes.
+- **Disposition:** `PhialDisposition` depends only on `LineKind` and
+  `is_blank()`: blank/client lines `Exclude`; prompt echo/user input/script
+  output `ContextOnly`; non-blank `ServerOutput` `NeedsModel`.
+- **Protection:** hard allowlist/protection is not part of the current quality
+  eval. It is deferred to future Luau/MUD heuristic annotations (see the
+  deferred profile/annotation follow-up above).
+- **Current slice:** the reviewed, redacted PK/poison source slice lives at
+  `eval/phial/genesis/pk-poison-a-man.mud.jsonl` (plus `.sxs.tsv`); it is
+  unlabeled and will seed the new 1–4 eval corpus after redaction review.
+- **Harness:** `eval/phial/bench_inference.py` defaults to the redacted slice
+  and the current leader **Gemma 4 E2B QAT GGUF / llama.cpp**; its prompt and
+  parser use the 1–4 scheme.
+- **Smoke (2027-01-01):** 30 lines on `pk-poison-a-man.mud.jsonl` with E2B QAT
+  GGUF/llama.cpp: 3.87 s, 7.74 lines/s, 30/30 parsed, outputs observed across
+  `1..4` (counts 4/12/13/1 for 1/2/3/4). A 1,000-line validation run on the
+  same redacted slice recovered the expected steady state: 98.1 s =
+  **10.20 lines/s**, 98.7% cache hit, 4 rollovers, 1000/1000 parsed (mean
+  0.098 s, median 0.090 s, p95 0.106 s); no speed regression vs the earlier
+  9.56 lines/s baseline.
+- **Labeling pilot:** `eval/phial/labeling/pk-poison-pilot-draft.jsonl` holds
+  the first 51 sampled cases (every 50th `NeedsModel` line across the slice)
+  with draft labels, context, and rubric notes. Provisional edge rules are
+  recorded in `mume/phial/README.md` and applied to the pilot: target-health
+  prompts → Normal, other prompts → Background, `HP:Wounded` prompt →
+  Important, enemy death → Normal, tactical tracks/presence → Normal,
+  command/score echoes → Ignorable. Distribution remains Background-skewed
+  and needs stratification in the next batch.
+- **Stratified 512 draft:** `eval/phial/labeling/pk-poison-eval-512-draft.jsonl`
+  holds 512 cases balanced **128 per label**, spanning the full redacted slice
+  (292 before venom / 220 after venom) and including the corrected 51-case
+  pilot. Labels are rule-assisted drafts layered on the agreed edge rules and
+  need audit before locking as gold. High-value patterns were checked to keep
+  `1` coverage.
+- **Audit pass 1 (2027-01-01):** fixed prompt detection for parenthesized
+  prompt markers (`*( ...>`), moved room titles/descriptions/separators and
+  `- panic` from Normal to Background, classified `You seek to escape...` as
+  Normal, and rebuilt the 512 draft keeping 128 per label. Decisions recorded:
+  `HP:Bad/Awful/Dying` plus `Move:Tired/Slow/Weak` prompts are Important;
+  `Backstab whom?` is prompt noise → Background; ambient wolf/horse tracks
+  remain Background; search feedback remains Background. Applied to the draft
+  and rebalanced to 128 per label after replacing duplicate Background rows
+  with additional Important cases. Next: finish semantic audit of Normal
+  action/state bucket, promote to gold, then run the clean quality
+  hill-climbing pass against the E2B leader.
+- **Audit pass 2 (2027-01-01):** reviewed Normal `action_other` and
+  Background room/room-entity/status rows. Fixed 7 Background→Normal combat/
+  hostile cases (wolf-rider arrivals, enemy combat actions/bleeding/joining
+  fight, hostile room listing) and 7 Normal→Background ambient/feedback cases
+  (bear/grasshopper/finch/dot-in-sky sightings, pack-horse condition,
+  already-following feedback); kept ambient crow/grasshopper arrivals as
+  Background. Rebalanced to 128 per label. Remaining review: ambient wildlife
+  movement/arrival boundary and `A ...` room-presence heuristics.
+- **Audit pass 3 (2027-01-01):** checked all Background rows for hostile/combat
+  verbs and all Normal rows for background patterns; prompt/target-health/
+  tracks/hostile-presence categories are consistent with the recorded rules.
+  Only deliberate ambient-wildlife Background movements remain (crow/grasshopper/
+  finch); flagged `A garden snake slithers harmlessly here.` as a borderline
+  Normal→Background candidate.
+- **Audit pass 4 (2027-01-01):** moved `A garden snake slithers harmlessly
+  here.` (`24350`) Normal→Background; rebalanced by removing a duplicate exits
+  row (`22192`) and adding wolf-rider hostile arrival `21330` as Normal.
+  Draft remains 512 cases with 128 per label.
+- **Audit pass 5 (2027-01-01):** cross-label residual scans clean: Important
+  detections/poison/health prompts reviewed; Normal combat hits/presence/tracks
+  intentional; Background only ambient wildlife/scenery residuals. No label
+  changes. Noted duplicate density for future selection review: 296 unique
+  lines across 512 rows (label1 47 unique, label2 114, label3 114, label4 21).
+- **Quick E2B quality test (2027-01-01):** current 512 draft vs
+  `gemma4-e2b-gguf` with harness default prompt: 238/512 accuracy (46.5%),
+  512/512 parsed, 85.5s; per-label F1: 1=0.54, 2=0.37, 3=0.71, 4=0.20;
+  Important-vs-rest 81.8%. Largest confusion: 70 Important→Normal
+  (detections), 104 Ignorable→Normal (command echoes), 28 Background→Normal.
+- **Prompt hillclimb (2027-01-01):** iterative E2B prompt tuning on the
+  512 draft, 256/256 stratified dev/holdout split. Dev accuracy progression:
+  P0 44.9%, P1 62.5%, P2 66.4%, P3 60.9%, P4 60.9%, P5 78.5%, P6 80.5%,
+  P7 74.6%, P8 87.5%, P9 96.5%. Full-512 P9 validation: **484/512 = 94.5%**
+  accuracy (holdout 237/256 = 92.6%); F1 1=0.94, 2=0.93, 3=0.93, 4=0.98;
+  Important-vs-rest 97.1%; 512/512 parsed; 100.9s. Remaining full errors are
+  mostly rare detections (`You have found a sleuthing orc!`),
+  `Player3 tells/narrates`, `o= cSW HP:Wounded Move:Weak>`, and a few
+  track/room-presence edge cases. P9 saved at
+  `eval/phial/prompts/mume-priority-v1.txt` and made the harness default in
+  `eval/phial/bench_inference.py`; smoke run 5/5 parsed.
 
 ## Open questions and risks
 
-- **Backend choice:** llama.cpp gives the best current hybrid/SWA cache
-  controls on macOS; MLX is Apple-native and potentially faster but its cache
-  APIs are moving; mistral.rs is Rust-native but has a known Qwen3.5 Metal
-  prefix-cache limitation. Benchmark before committing.
-- **Model quality vs. latency:** is Qwen3.5-4B sufficient for Sam’s small
-  questions, or do some questions need 9B/Gemma E4B? Do not silently switch
-  models; make the profile explicit.
+- **Backend choice:** llama.cpp is the current baseline sidecar: it has working
+  hybrid/SWA prefix-cache reuse for the 512-line Gemma loop (98.6% measured
+  cache hit, 9.56 lines/s E2B; 3.73 lines/s E4B), while stock MLX
+  `mlx_lm.server` 0.32.2 fails to reuse wrapped rotating caches (0.48 lines/s
+  E2B). An append-only MLX cache sidecar restores 8.58 lines/s for E2B and
+  supports Qwen hybrids (5.51 lines/s Qwen3.5-2B) but requires owning cache
+  state outside the stock server; measure `mistral.rs` before committing.
+- **Model quality vs. latency:** the current working decision favors **Gemma 4
+  E2B QAT GGUF / llama.cpp** on speed-adjusted throughput (9.56 lines/s at 512
+  vs E4B GGUF 3.73). All quality rankings must be redone under the new 1–4
+  pure-classification corpus; legacy 1–3/protected numbers are not comparable.
+  Do not silently switch models; make the profile explicit.
 - **Context value:** how much of the recent window actually helps short
   questions? Compare raw recent lines, annotations/metadata, and rolling
   summaries later.
-- **Observer API:** `Transcript` currently supports one observer; adding Sam
+- **Observer API:** `Transcript` currently supports one observer; adding Phial
   requires multi-observer fan-out or supervisor-level multiplexing. Define
   ordering, overflow, and teardown semantics.
 - **Privacy/security:** local prompt caches contain MUD text and possibly

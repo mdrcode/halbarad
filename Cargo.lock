@@ -814,6 +814,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbarad-ai"
+version = "0.1.0"
+dependencies = [
+ "halbarad-text",
+ "halbarad-transcript",
+ "serde_json",
+]
+
+[[package]]
 name = "halbarad-config"
 version = "0.1.0"
 dependencies = [
@@ -911,15 +920,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "halbarad-telnet",
- "serde_json",
-]
-
-[[package]]
-name = "halbarad-sam"
-version = "0.1.0"
-dependencies = [
- "halbarad-text",
- "halbarad-transcript",
  "serde_json",
 ]
 

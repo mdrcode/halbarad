@@ -29,7 +29,7 @@ pub struct EvaluationReport {
     classified: usize,
     fail_open: usize,
     correct: usize,
-    classes: [ClassStats; 3],
+    classes: [ClassStats; 4],
     false_folds: usize,
     true_non_ignorable: usize,
 }
@@ -37,11 +37,11 @@ pub struct EvaluationReport {
 impl EvaluationReport {
     /// Record one expected label and its optional predicted label.
     ///
-    /// `None` represents a fail-open result: the line is displayed and is not
-    /// counted as a classified prediction.
+    /// `None` represents an unclassified/fail-open result: the line is
+    /// displayed and is not counted as a classified prediction.
     pub fn record(&mut self, expected: Importance, predicted: Option<Importance>) {
         self.total += 1;
-        if expected >= Importance::Relevant {
+        if expected != Importance::Ignorable {
             self.true_non_ignorable += 1;
         }
 
@@ -62,7 +62,7 @@ impl EvaluationReport {
             self.classes[predicted_index].false_positive += 1;
         }
 
-        if expected >= Importance::Relevant && predicted == Importance::Ignorable {
+        if expected != Importance::Ignorable && predicted == Importance::Ignorable {
             self.false_folds += 1;
         }
     }
@@ -97,9 +97,9 @@ impl EvaluationReport {
         &self.classes[(importance.value() - 1) as usize]
     }
 
-    /// Recall for critical (`3`) lines over classified predictions.
-    pub fn critical_recall(&self) -> Option<f64> {
-        self.class(Importance::Critical).recall()
+    /// Recall for important (`1`) lines over classified predictions.
+    pub fn important_recall(&self) -> Option<f64> {
+        self.class(Importance::Important).recall()
     }
 
     pub fn false_folds(&self) -> usize {
@@ -107,7 +107,7 @@ impl EvaluationReport {
     }
 
     /// False-fold rate over all non-ignorable expected lines, including
-    /// fail-open cases (which do not fold).
+    /// unclassified/fail-open cases (which do not fold).
     pub fn false_fold_rate(&self) -> Option<f64> {
         (self.true_non_ignorable > 0)
             .then(|| self.false_folds as f64 / self.true_non_ignorable as f64)
@@ -121,17 +121,17 @@ mod tests {
     #[test]
     fn perfect_predictions_score_full_accuracy() {
         let mut report = EvaluationReport::default();
-        report.record(Importance::Ignorable, Some(Importance::Ignorable));
-        report.record(Importance::Relevant, Some(Importance::Relevant));
-        report.record(Importance::Critical, Some(Importance::Critical));
+        for importance in Importance::ALL {
+            report.record(importance, Some(importance));
+        }
 
-        assert_eq!(report.total(), 3);
-        assert_eq!(report.classified(), 3);
+        assert_eq!(report.total(), 4);
+        assert_eq!(report.classified(), 4);
         assert_eq!(report.fail_open(), 0);
-        assert_eq!(report.correct(), 3);
+        assert_eq!(report.correct(), 4);
         assert_eq!(report.accuracy(), Some(1.0));
         assert_eq!(report.coverage(), Some(1.0));
-        assert_eq!(report.critical_recall(), Some(1.0));
+        assert_eq!(report.important_recall(), Some(1.0));
         assert_eq!(report.false_fold_rate(), Some(0.0));
         for importance in Importance::ALL {
             assert_eq!(report.class(importance).precision(), Some(1.0));
@@ -143,9 +143,9 @@ mod tests {
     fn tracks_confusions_fail_open_and_false_folds() {
         let mut report = EvaluationReport::default();
         report.record(Importance::Ignorable, Some(Importance::Ignorable));
-        report.record(Importance::Relevant, Some(Importance::Ignorable));
-        report.record(Importance::Critical, Some(Importance::Relevant));
-        report.record(Importance::Critical, None);
+        report.record(Importance::Background, Some(Importance::Ignorable));
+        report.record(Importance::Important, Some(Importance::Normal));
+        report.record(Importance::Important, None);
 
         assert_eq!(report.total(), 4);
         assert_eq!(report.classified(), 3);
@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(report.coverage(), Some(0.75));
         assert_eq!(report.false_folds(), 1);
         assert_eq!(report.false_fold_rate(), Some(1.0 / 3.0));
-        assert_eq!(report.critical_recall(), Some(0.0));
+        assert_eq!(report.important_recall(), Some(0.0));
 
         assert_eq!(
             report.class(Importance::Ignorable),
@@ -165,8 +165,17 @@ mod tests {
                 false_negative: 0,
             }
         );
+        assert_eq!(
+            report.class(Importance::Background),
+            &ClassStats {
+                true_positive: 0,
+                false_positive: 0,
+                false_negative: 1,
+            }
+        );
         assert_eq!(report.class(Importance::Ignorable).precision(), Some(0.5));
-        assert_eq!(report.class(Importance::Relevant).recall(), Some(0.0));
+        assert_eq!(report.class(Importance::Background).recall(), Some(0.0));
+        assert_eq!(report.class(Importance::Normal).precision(), Some(0.0));
     }
 
     #[test]
@@ -174,7 +183,7 @@ mod tests {
         let report = EvaluationReport::default();
         assert_eq!(report.accuracy(), None);
         assert_eq!(report.coverage(), None);
-        assert_eq!(report.critical_recall(), None);
+        assert_eq!(report.important_recall(), None);
         assert_eq!(report.false_fold_rate(), None);
     }
 }

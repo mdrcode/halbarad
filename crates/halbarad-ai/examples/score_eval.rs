@@ -3,19 +3,20 @@ use std::error::Error;
 use std::fs;
 use std::io;
 
-use halbarad_sam::{EvaluationReport, Importance};
+use halbarad_ai::{EvaluationReport, Importance};
 
 fn parse_importance(
     value: &str,
     context: &str,
 ) -> Result<Importance, Box<dyn Error + Send + Sync>> {
     match value.trim() {
-        "1" => Ok(Importance::Ignorable),
-        "2" => Ok(Importance::Relevant),
-        "3" => Ok(Importance::Critical),
+        "1" => Ok(Importance::Important),
+        "2" => Ok(Importance::Normal),
+        "3" => Ok(Importance::Background),
+        "4" => Ok(Importance::Ignorable),
         other => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("{context}: expected 1, 2, 3, or ?, got {other:?}"),
+            format!("{context}: expected 1, 2, 3, 4, or ?, got {other:?}"),
         )
         .into()),
     }
@@ -40,13 +41,13 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let eval_path = args.next().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: score_eval <importance-eval.jsonl> <predictions.txt>",
+            "usage: score_eval <eval-corpus.jsonl> <predictions.txt>",
         )
     })?;
     let prediction_path = args.next().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: score_eval <importance-eval.jsonl> <predictions.txt>",
+            "usage: score_eval <eval-corpus.jsonl> <predictions.txt>",
         )
     })?;
 
@@ -94,7 +95,10 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     println!("fail_open: {}", report.fail_open());
     println!("coverage: {}", format_rate(report.coverage()));
     println!("accuracy: {}", format_rate(report.accuracy()));
-    println!("critical_recall: {}", format_rate(report.critical_recall()));
+    println!(
+        "important_recall: {}",
+        format_rate(report.important_recall())
+    );
     println!("false_fold_rate: {}", format_rate(report.false_fold_rate()));
     for importance in Importance::ALL {
         let stats = report.class(importance);

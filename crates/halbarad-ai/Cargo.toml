@@ -1,5 +1,5 @@
 [package]
-name = "halbarad-sam"
+name = "halbarad-ai"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

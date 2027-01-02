@@ -1,6 +1,6 @@
 use std::io::{self, BufRead, Write};
 
-use halbarad_sam::{Projection, ProjectionMode};
+use halbarad_ai::{Projection, ProjectionMode};
 use halbarad_transcript::{LineKind, TranscriptLine};
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

@@ -1,13 +1,18 @@
-# Sam Model Catalog
+# Phial Model Catalog
 
-**Status:** active research reference
+**Status:** semi-retired reference (2027-01-01) — historical model catalog
 **Last updated:** 2027-01-01
-**Related:** `plan/sam-local-inference.md`, `plan/backlog.md` B-011
+**Related:** `plan/phial-local-inference.md`, `plan/backlog.md` B-011
 **Baseline machine:** Apple M2 MacBook Air, 16 GB unified memory
-**Maintenance:** add/update a model whenever it is considered for Sam; keep the
-tables ordered by weightedness and record both measured artifacts and estimates.
+**Maintenance:** reference only for now; do not add/update models unless the
+catalog is explicitly revived. Active inference research, model decisions, and
+benchmarks live in `plan/phial-local-inference.md`. Current working leader:
+**Gemma 4 E2B QAT GGUF / llama.cpp**. Legacy 1–3/protected quality results were
+removed; active v2 quality eval is the 4-level pure `server_output` priority
+scheme (`1` important, `2` normal, `3` background, `4` ignorable) in
+`plan/phial-local-inference.md`.
 
-This document tracks candidate local models for Sam, ordered by **weightedness**
+This document tracks candidate local models for Phial, ordered by **weightedness**
 (ascending quantized weight footprint, the amount of resident weight memory a
 model actually consumes). The summary and per-model tables record the project
 context token budgets and the resulting KV-cache and total memory estimates.
@@ -20,7 +25,7 @@ context tokens**; leave response-token room inside the active budget.
 | Budget | Tokens | Approx. lines | Basis |
 |---|---:|---:|---|
 | **P0 — Short / active** | 4,096 | ~330 | Active-room + recent window |
-| **P1 — Default** | 16,384 | ~1,250 | Default Sam context ceiling; covers the 1,000-line preset with headroom |
+| **P1 — Default** | 16,384 | ~1,250 | Default Phial context ceiling; covers the 1,000-line preset with headroom |
 | **P2 — Deep recency** | 65,536 | ~5,000 | 5k lines = 49,160 prompt tokens + instruction/response headroom |
 | **P3 — Session ceiling** | 131,072 | ~13,000 | Full example session = 114,524 tokens |
 
@@ -71,10 +76,10 @@ runtime overhead).
 | Rank | Model | Weightedness / params | 4-bit weight artifact | P0 4K | P1 16K | P2 65K | P3 131K | Role |
 |---:|---|---|---:|---:|---:|---:|---:|---|
 | 1 | **Qwen3.5-0.8B** | 0.8B LM; ~0.85B total artifact | 0.625 GB | 0.68 GB | 0.83 GB | 1.43 GB | 2.24 GB | Ultra-light fallback |
-| 2 | **Qwen3.5-2B** | 2B LM; ~2.2B total artifact | 1.722 GB | 1.77 GB | 1.92 GB | 2.53 GB | 3.33 GB | Fast / low-power |
-| 3 | **Qwen3.5-4B** | 4B LM; ~4.5B total artifact | 3.034 GB | 3.17 GB | 3.57 GB | 5.18 GB | 7.33 GB | **Default Sam model** |
-| 4 | **Gemma 4 E2B** | 2.3B effective / 5.1B total | 3.551 GB | 3.58 GB | 3.66 GB | 3.96 GB | 4.36 GB | Fast alternative |
-| 5 | **Gemma 4 E4B** | 4.5B effective / 8B total | 5.147 GB | 5.24 GB | 5.44 GB | 6.24 GB | 7.32 GB | Alternative default |
+| 2 | **Qwen3.5-2B** | 2B LM; ~2.2B total artifact | 1.722 GB | 1.77 GB | 1.92 GB | 2.53 GB | 3.33 GB | Fast / quality challenger |
+| 3 | **Qwen3.5-4B** | 4B LM; ~4.5B total artifact | 3.034 GB | 3.17 GB | 3.57 GB | 5.18 GB | 7.33 GB | Alternative / cache-limited |
+| 4 | **Gemma 4 E2B** | 2.3B effective / 5.1B total | 3.551 GB | 3.58 GB | 3.66 GB | 3.96 GB | 4.36 GB | **Current working leader (QAT GGUF / llama.cpp)** |
+| 5 | **Gemma 4 E4B** | 4.5B effective / 8B total | 5.147 GB | 5.24 GB | 5.44 GB | 6.24 GB | 7.32 GB | Quality alternative |
 | 6 | **Qwen3.5-9B** | 9B LM; ~9.4B total artifact | 5.950 GB | 6.08 GB | 6.49 GB | 8.10 GB | 10.25 GB | Optional quality tier (tight) |
 
 Note ordering: Gemma 4 E2B has fewer *effective* parameters than Qwen3.5-4B
@@ -105,17 +110,18 @@ has the same per-token attention-KV footprint as Qwen3.5-4B.
 | P2 65,536 | ~5,000 | 805.3 MB | 402.7 MB | 1.431 GB | 1.028 GB |
 | P3 131,072 | ~13,000 | 1,610.6 MB | 805.3 MB | 2.236 GB | 1.431 GB |
 
-### 2. Qwen3.5-2B (fast / low-power tier)
+### 2. Qwen3.5-2B (fast / quality challenger)
 
-- **Weightedness:** 2B language params; ~2.2B total artifact; 4-bit MLX
-  artifact **1.722 GB**.
+- **Weightedness:** 2B language params; ~2.2B total artifact; measured 4-bit
+  MLX artifact **1.722 GB**; measured `Qwen3.5-2B-Q4_K_M.gguf` **1.281 GB**.
 - **License / context:** Apache-2.0; 262,144 tokens native; native multimodal;
   24 layers: 6 × (3 GDN + 1 Gated Attention).
 - **Attention/KV shape:** 6 full-attention layers; 2 KV heads; head dim 256 →
   **12 KiB/token F16** (~6 KiB/token Q8).
-- **Role/risks:** best speed/headroom compromise when 4B is too slow or the
-  machine is thermally constrained. Lower capability than 4B; still a native
-  multimodal checkpoint, so account for full artifact memory.
+- **Role/risks:** fast / quality challenger: append-only MLX 4-bit measured
+  **5.51 lines/s** at 512 lines (450/450 parsed); needs a fresh v2 quality eval
+  before promotion over the current leader. Lower capability than 4B; still a
+  native multimodal checkpoint, so account for full artifact memory.
 
 | Budget | Approx. lines | KV F16 | KV Q8 | Total F16 (weights+KV) | Total Q8 (weights+KV) |
 |---|---:|---:|---:|---:|---:|
@@ -124,20 +130,24 @@ has the same per-token attention-KV footprint as Qwen3.5-4B.
 | P2 65,536 | ~5,000 | 805.3 MB | 402.7 MB | 2.528 GB | 2.125 GB |
 | P3 131,072 | ~13,000 | 1,610.6 MB | 805.3 MB | 3.333 GB | 2.528 GB |
 
-### 3. Qwen3.5-4B (default Sam model)
+### 3. Qwen3.5-4B (alternative / cache-limited)
 
-- **Weightedness:** 4B language params; ~4.5–4.7B total artifact; 4-bit MLX
-  artifact **3.034 GB**.
+- **Weightedness:** 4B language params; ~4.5–4.7B total artifact; measured
+  4-bit MLX artifact **3.034 GB** (`model.safetensors` 3,034,300,695 bytes);
+  measured `Qwen3.5-4B-Q4_K_M.gguf` **2.741 GB** (2,740,937,888 bytes).
 - **License / context:** Apache-2.0; 262,144 tokens native, extensible to
   1,010,000; native multimodal; 32 layers: 8 × (3 GDN + 1 Gated Attention).
 - **Attention/KV shape:** **8 full-attention layers**; 4 KV heads; head dim
   256; K and V separate → **32 KiB/token F16** (~16 KiB/token Q8). GDN
   recurrent state adds a small fixed amount (tens of MB-ish; measure per
   engine).
-- **Role/risks:** chosen default: strongest capability among the 3 GB-class
-  models, compact hybrid KV, comfortable at P1–P2 on 16 GB. Native multimodal
-  checkpoint; text-only serving should avoid loading/serving vision where
-  possible.
+- **Role/risks:** quality-capable alternative, no longer the near-term test
+  default. Rolling-context cache reuse is the blocker in tested engines:
+  Qwen3.5-4B MLX append-only scored 2.49 lines/s at 512 lines (vs 9.56 for
+  Gemma E2B GGUF), and rolling llama.cpp trials showed poor cache reuse.
+  Quality must be re-evaluated under v2 before reconsideration. Native
+  multimodal checkpoint; text-only serving should avoid loading/serving vision
+  where possible.
 
 | Budget | Approx. lines | KV F16 | KV Q8 | Total F16 (weights+KV) | Total Q8 (weights+KV) |
 |---|---:|---:|---:|---:|---:|
@@ -146,7 +156,7 @@ has the same per-token attention-KV footprint as Qwen3.5-4B.
 | P2 65,536 | ~5,000 | 2,147.5 MB | 1,073.7 MB | 5.182 GB | 4.108 GB |
 | P3 131,072 | ~13,000 | 4,295.0 MB | 2,147.5 MB | 7.329 GB | 5.182 GB |
 
-### 4. Gemma 4 E2B (fast alternative)
+### 4. Gemma 4 E2B (current working leader — QAT GGUF / llama.cpp)
 
 - **Weightedness:** 2.3B effective / 5.1B total parameters; 4-bit MLX artifact
   **3.551 GB**; official QAT Q4_0 GGUF text artifact **3.350 GB** (official
@@ -163,9 +173,13 @@ has the same per-token attention-KV footprint as Qwen3.5-4B.
   head dim, K and V separate → **6 KiB/token F16** (~3 KiB/token Q8).
   Total at any budget = global KV + 6.29 MB fixed local cache; KV-shared layers
   add no separate cache.
-- **Role/risks:** fast alternative to Qwen3.5-2B/4B; excellent long-context
-  efficiency and official QAT; E2B has less capability than E4B/4B but a much
-  smaller KV footprint. Confirm KV sharing behavior in the chosen engine.
+- **Role/risks:** **current working leader for Phial v1 testing** on
+  quality-adjusted speed. Official QAT Q4_0 GGUF on llama.cpp measured 9.56
+  lines/s at 512-line rolling context with 98.58% cache reuse. The independent
+  append-only MLX 4-bit path also measured 8.58 lines/s at 512 lines (450/450
+  parsed), confirming >8 classifications/s across two harness architectures.
+  E2B has a smaller KV footprint and the best measured speed; quality ranking
+  is pending the fresh v2 corpus; keep E4B available for comparisons.
 
 | Budget | Approx. lines | KV F16 (global + local) | KV Q8 est. | Total F16 (weights+KV) | Total Q8 (weights+KV) |
 |---|---:|---:|---:|---:|---:|
@@ -174,7 +188,7 @@ has the same per-token attention-KV footprint as Qwen3.5-4B.
 | P2 65,536 | ~5,000 | 402.7 + 6.3 = 408.9 MB | 204.5 MB | 3.960 GB | 3.755 GB |
 | P3 131,072 | ~13,000 | 805.3 + 6.3 = 811.6 MB | 405.8 MB | 4.362 GB | 3.956 GB |
 
-### 5. Gemma 4 E4B (alternative default)
+### 5. Gemma 4 E4B (quality alternative)
 
 - **Weightedness:** 4.5B effective / 8B total parameters; 4-bit MLX artifact
   **5.147 GB**; official QAT Q4_0 GGUF text artifact **5.155 GB** (official
@@ -190,14 +204,16 @@ has the same per-token attention-KV footprint as Qwen3.5-4B.
   fixed F16** for all 20. Global layers: 2 KV heads × 512 global head dim, K/V
   separate → **16 KiB/token F16** (~8 KiB/token Q8). KV-shared layers add no
   separate cache.
-- **Role/risks:** alternative default if Gemma tooling/system-prompt behavior
-  or official QAT is preferred; larger weights and lower speed than
-  Qwen3.5-4B, but very compact long-context KV.
+- **Role/risks:** quality alternative: QAT GGUF on llama.cpp measured 3.73
+  lines/s at 512 lines with 98.58% cache reuse. E4B MLX 4-bit append-only was
+  slower (3.25 lines/s); prefer E4B GGUF for quality comparisons rather than
+  the active test default. Quality ranking is pending the fresh v2 corpus.
+  Very compact long-context KV.
 - **Measured Ollama caveat (2027-01-01):** the installed `gemma4:e4b` Ollama
   artifact is NVFP4 safetensors + draft metadata and occupies **9.5 GB**, not
   the 4-bit baseline above. On the 16 GB Air at 49,152 context it reported
   9.34–9.62 GB `size_vram`, pushed system swap to ~5.18 GB, and decoded mostly
-  at 2–10 tok/s. Prefer the 4-bit MLX/QAT artifact for Sam and verify memory
+  at 2–10 tok/s. Prefer the 4-bit MLX/QAT artifact for Phial and verify memory
   before enabling long contexts.
 
 | Budget | Approx. lines | KV F16 (global + local) | KV Q8 est. | Total F16 (weights+KV) | Total Q8 (weights+KV) |
@@ -260,14 +276,11 @@ When considering a new model, update this document and keep the ordering:
 ## Changelog
 
 - **2027-01-01** — Initial catalog: Qwen3.5-0.8B/2B/4B/9B, Gemma 4 E2B/E4B,
-  plus heavier models considered and rejected as 16 GB defaults. Added project
-  token budgets and per-model KV/total memory tables.
-- **2027-01-01 (benchmark)** — Measured Gemma 4 E4B tokenizer on session
-  windows: 500/1,000/5,000 lines = 6,076/12,670/48,768 prompt tokens; revised
-  P2 budget 36,864 → 49,152 and line approximations. Recorded the Ollama NVFP4
-  E4B 9.5 GB memory/swap observation.
-- **2027-01-01 (exact Qwen3.5 tokenizer)** — Tokenized the fixtures with the
-  downloaded Qwen3.5 tokenizer files: 500/1,000/5,000 lines = 6,023/13,128/
-  49,160 prompt tokens; full 12,526-line session = 114,524 tokens. Final
-  budgets: P2 = 65,536 (5k lines + headroom), P3 = 131,072 (full-session
-  ceiling); all memory tables recalculated.
+  plus heavier models rejected as 16 GB defaults. Project token budgets and
+  per-model KV/total memory tables use measured tokenizer/window sizes.
+- **2027-01-01 (semi-retired / v2 direction)** — Catalog is reference-only.
+  The old 1–3/protected eval corpus and trial results were removed; active
+  quality eval is the 4-level pure `server_output` priority scheme with
+  `LineKind`/`is_blank` disposition, and protection/Luau heuristic annotations
+  are deferred. Current working leader: **Gemma 4 E2B QAT GGUF / llama.cpp**;
+  active benchmarks and cache findings live in `plan/phial-local-inference.md`.

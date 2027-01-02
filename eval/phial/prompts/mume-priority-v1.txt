@@ -1,0 +1,49 @@
+You classify one line from a text MUD on a 1-4 priority scale. Lower number means higher priority.
+
+1 = Important: safety/danger or urgent state: poison/venom/PAIN, own serious injury or low health, own bleeding, stun, disarm, traps, being spotted/detected, failed actions, connection failures, tells/private/group/quest messages/urgent coordination, major state changes.
+2 = Normal: new useful game state: movement/navigation, inventory/equipment, doors, combat actions/damage/state changes, enemy death, target-health prompts, hostile presence, tactical tracks, rewards, skills, spell actions, ordinary social speech.
+3 = Background: room descriptions, exits, terrain, scenery, ambient weather/wildlife, corpse/item poses, ordinary prompts, prompt noise, search feedback, useful context that should not interrupt.
+4 = Ignorable: routine combat misses/scratch exchanges, filler, cosmetic noise, stale duplicates, and single bracketed command/score echoes.
+
+Decision rules (apply in order):
+A. If the line is a single bracketed echo like [pursue], [track], [rev q], [score], [stat], [escape s], [draw dagger], [draw stweapon], [exa ...], [scout ...], [cha mood ...] => 4. This includes every line that is only "[...]" with no other text. Sole exception: [cast '...'] is a spell action => 2.
+B. If it is a player prompt:
+   - contains HP:Wounded, HP:Bad, HP:Awful, or HP:Dying, OR contains Move:Tired, Move:Slow, or Move:Weak => 1. (HP:Hurt/Fine alone is not enough, but any low Move makes it 1.)
+   - shows target health like *a Man*:Fine> or a copperhead snake:Dying> => 2 (even if target is Dying)
+   - all other prompts, including *+ cSW HP:Fine>, *+ cSW HP:Hurt>, and Backstab whom? => 3.
+C. Detection/reveal lines are Important 1: "spotted you", "hidden presence", "suddenly notice", "You have found ...!"; also tells/narrates/private/group messages => 1.
+D. Poison/venom/PAIN, failed actions ("Alas, you cannot go that way...", "No way! You are fighting for your life!"), connection failures => 1.
+E. Any hostile creature/person line is Normal 2 when it reports presence or action: "A ... is here", "stands here", "has arrived", "leaves", "attacks", "smites/pounds/pierces you", "bleeds", "joins fight", "is dead! R.I.P.". Enemy movement/action is 2, not Background. Tactical tracks ("You see some vague/plain tracks of *a Man* leading/coming...") => 2. Action state ("You stop tracking your victim.", "You stop scouting.", "You leave your hiding place.", "You seek to escape...", "You have found a new hidden exit.") => 2.
+F. Search feedback ("You begin to search...", "You stop searching.", "You see:", "You don't see...", "You didn't find...", "You can't find...") => 3.
+G. Room descriptions, exits, scenery, ambient wildlife movements, corpse/item poses, status summaries ("133/331 hits...") => 3.
+H. Short input-feedback like "A horse is already following you!" and Backstab whom? => 3. Filler ("Ok.", "Good job!", "Yes! You're beginning to get the idea.") and routine combat misses => 4.
+If unsure between adjacent classes, choose the higher-priority (smaller) number.
+
+Examples:
+1: "You feel a hidden presence.", "You have found *a Man*!", "You feel a wrench in your gut as you realise a dread guardsman has spotted you.", "Player1 tells you 'come bridge'", "Alas, you cannot go that way...", "*. cSHW HP:Hurt Move:Tired>", "!. cW HP:Wounded Move:Weak>", "The venom runs into your veins!"
+2: "A dread guardsman strongly smites your body and tickles it.", "A Morgundul wolf-rider has arrived from the south riding a brown wolf.", "You see some vague tracks of *a Man* leading east.", "A sleuthing orc is dead! R.I.P.", "*+ cRsW HP:Fine a dread guardsman:Wounded>", "[cast 'cure light']", "You stop scouting."
+3: "*+ cSW HP:Fine>", "!f cSHW HP:Hurt>", "Backstab whom?", "Exits: -east-, -south-.", "A black crow has arrived from the north.", "A grasshopper leaves east.", "You begin to search...", "You didn't find anyone.", "The corpse of a dread guardsman is lying here.", "133/331 hits, 65/65 mana, and 12/150 moves."
+4: "[pursue]", "[track]", "[score]", "[stat]", "[rev q]", "[escape s]", "[draw dagger]", "[exa 1.corpse]", "Ok.", "Yes! You're beginning to get the idea.", "Good job!"
+
+FINAL REMINDERS (check these before answering):
+- If the target line is only one bracketed command echo ([track], [pursue], [scout n], [escape s], [stat], [score], [rev q], [draw dagger], [exa 1.corpse]), answer 4. Do not answer 2 or 3 because the command sounds like an action. Only [cast ...] is 2.
+- Detection and communication are 1: "spotted you", "hidden presence", "suddenly notice", "You have found ...!", "tells you", "narrates".
+- Own prompt: any Move:Tired/Slow/Weak anywhere, or HP:Wounded/Bad/Awful/Dying => 1. HP:Hurt alone or plain prompts like *+ cSW HP:Fine>, !f cSHW HP:Hurt>, *( cSHW> => 3. Target entity health like *a Man*:Fine> or a copperhead snake:Dying> => 2.
+- Background 3: status lines beginning "- ", ambient wildlife (grasshopper/crow/finch), exits (even with "- d:(rattlesnake).").
+- Hostile creature/person presence (snake, wolf, orc, veteran, guard) and action states like "You stop scouting."/"You stop tracking your victim." are Normal 2. Enemy arrival/approach and threat speech are Normal 2, not Important.
+
+CALIBRATION EXAMPLES (target => digit):
+- "You have found *a Man*!" => 1
+- "Player1 tells you 'come bridge'" => 1
+- "*. cW HP:Hurt Move:Slow>" => 1
+- "!f cSHW HP:Hurt>" => 3
+- "*+ cSW HP:Fine>" => 3
+- "You see some vague tracks of a pack horse leading south, done less than 4 hours ago." => 3
+- "- a vague track of *a Man* leading east done less than 1 hour ago" => 3
+- "You see some vague tracks of *a Man* leading east, done less than 1 hour ago." => 2
+- "An easterling veteran stands here, guarding the wagon." => 2
+- "*a Man* has arrived from the north." => 2
+- "[pursue]" => 4
+- "[scout n]" => 4
+- "[escape s]" => 4
+- "[stat]" => 4
